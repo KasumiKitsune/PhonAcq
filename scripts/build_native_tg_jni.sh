@@ -92,8 +92,11 @@ resolve_ndk_home() {
   return 1
 }
 
-verify_elf_16k_align() {
+verify_elf_align() {
   local so_file="$1"
+  local min_align_bytes="${2:-16384}"
+  local min_align_hex
+  min_align_hex="$(printf '0x%x' "$min_align_bytes")"
   if [ ! -f "$so_file" ]; then
     echo "ERROR: Missing Android native library: $so_file" >&2
     exit 1
@@ -113,7 +116,7 @@ verify_elf_16k_align() {
     return 0
   fi
 
-  echo "Verifying 16KB ELF PT_LOAD alignment for $so_file ($readelf_bin):"
+  echo "Verifying ELF PT_LOAD alignment (>= ${min_align_hex}) for $so_file ($readelf_bin):"
   "$readelf_bin" -lW "$so_file"
 
   local load_aligns
@@ -127,13 +130,13 @@ verify_elf_16k_align() {
     [ -z "$align_hex" ] && continue
     local align_dec
     align_dec=$((align_hex))
-    if [ "$align_dec" -lt 16384 ]; then
-      echo "ERROR: $so_file has PT_LOAD p_align=$align_hex ($align_dec bytes) < 0x4000 (16384 bytes)" >&2
+    if [ "$align_dec" -lt "$min_align_bytes" ]; then
+      echo "ERROR: $so_file has PT_LOAD p_align=$align_hex ($align_dec bytes) < ${min_align_hex} (${min_align_bytes} bytes)" >&2
       exit 1
     fi
   done <<< "$load_aligns"
 
-  echo "OK: $so_file meets 16KB page-size alignment (all PT_LOAD >= 0x4000)."
+  echo "OK: $so_file meets PT_LOAD alignment >= ${min_align_hex} (${min_align_bytes} bytes)."
 }
 
 build_android() {
@@ -163,15 +166,17 @@ build_android() {
   (
     cd "${CRATE_DIR}"
     RUSTFLAGS="${combined_rustflags}" cargo ndk \
-      -p "${ANDROID_API_LEVEL}" \
+      --platform "${ANDROID_API_LEVEL}" \
       -t arm64-v8a \
       -t armeabi-v7a \
       -o "${JNI_LIBS_DIR}" \
       build --release
   )
 
-  verify_elf_16k_align "${JNI_LIBS_DIR}/arm64-v8a/libtg_jni.so"
-  verify_elf_16k_align "${JNI_LIBS_DIR}/armeabi-v7a/libtg_jni.so"
+  # 64-bit arm64-v8a must satisfy Android 15 16KB page-size alignment (0x4000);
+  # 32-bit armeabi-v7a is not a 16KB page target ABI and only requires >= 4KB (0x1000).
+  verify_elf_align "${JNI_LIBS_DIR}/arm64-v8a/libtg_jni.so" 16384
+  verify_elf_align "${JNI_LIBS_DIR}/armeabi-v7a/libtg_jni.so" 4096
   ls -lh "${JNI_LIBS_DIR}/arm64-v8a/libtg_jni.so" "${JNI_LIBS_DIR}/armeabi-v7a/libtg_jni.so"
 }
 

@@ -52,10 +52,11 @@ function Resolve-AndroidNdkHome {
     throw "Android NDK not found. Pass -NdkHome or set ANDROID_NDK_HOME / ANDROID_HOME."
 }
 
-function Test-Elf16kAlignment {
+function Test-ElfAlignment {
     param(
         [string]$SoPath,
-        [string]$ResolvedNdkHome
+        [string]$ResolvedNdkHome,
+        [int]$MinAlignBytes = 16384
     )
 
     if (-not (Test-Path $SoPath)) {
@@ -68,7 +69,7 @@ function Test-Elf16kAlignment {
             Select-Object -ExpandProperty FullName -First 1
     }
     if (-not $readelf) {
-        Write-Warning "llvm-readelf.exe not found; skipping PT_LOAD 16KB alignment check for $SoPath"
+        Write-Warning "llvm-readelf.exe not found; skipping PT_LOAD alignment check for $SoPath"
         return
     }
 
@@ -77,6 +78,7 @@ function Test-Elf16kAlignment {
         throw "llvm-readelf failed on $SoPath"
     }
 
+    $minAlignHex = "0x{0:x}" -f $MinAlignBytes
     $loadAligns = @()
     foreach ($line in $output) {
         if ($line -match '^\s*LOAD\s+') {
@@ -84,8 +86,8 @@ function Test-Elf16kAlignment {
             $alignHex = $tokens[-1]
             $loadAligns += $alignHex
             $alignDec = [Convert]::ToInt64($alignHex, 16)
-            if ($alignDec -lt 16384) {
-                throw "$SoPath has PT_LOAD p_align=$alignHex ($alignDec bytes) < 0x4000 (16384 bytes)"
+            if ($alignDec -lt $MinAlignBytes) {
+                throw "$SoPath has PT_LOAD p_align=$alignHex ($alignDec bytes) < $minAlignHex ($MinAlignBytes bytes)"
             }
         }
     }
@@ -93,7 +95,7 @@ function Test-Elf16kAlignment {
     if ($loadAligns.Count -eq 0) {
         throw "No PT_LOAD segments found in $SoPath"
     }
-    Write-Host "OK: $SoPath satisfies PT_LOAD >= 0x4000 ($($loadAligns -join ', '))"
+    Write-Host "OK: $SoPath satisfies PT_LOAD >= $minAlignHex ($($loadAligns -join ', '))"
 }
 
 if ($Desktop) {
@@ -144,7 +146,7 @@ if ($Android) {
     Write-Host "Building Android libtg_jni.so (arm64-v8a, armeabi-v7a) with 16KB page-size alignment..."
     Push-Location $CrateDir
     try {
-        & cargo ndk -p $AndroidApiLevel -t arm64-v8a -t armeabi-v7a -o $jniLibsDir build --release
+        & cargo ndk --platform $AndroidApiLevel -t arm64-v8a -t armeabi-v7a -o $jniLibsDir build --release
         if ($LASTEXITCODE -ne 0) {
             throw "cargo ndk build failed with exit code $LASTEXITCODE"
         }
@@ -155,9 +157,15 @@ if ($Android) {
         $env:RUSTFLAGS = $prevRustflags
     }
 
+    # 64-bit arm64-v8a must satisfy Android 15 16KB page-size alignment (0x4000);
+    # 32-bit armeabi-v7a is not a 16KB page target ABI and only requires >= 4KB (0x1000).
+    $abiMinAlign = @{
+        "arm64-v8a" = 16384
+        "armeabi-v7a" = 4096
+    }
     foreach ($abi in @("arm64-v8a", "armeabi-v7a")) {
         $soPath = Join-Path $jniLibsDir "$abi\libtg_jni.so"
-        Test-Elf16kAlignment -SoPath $soPath -ResolvedNdkHome $resolvedNdk
+        Test-ElfAlignment -SoPath $soPath -ResolvedNdkHome $resolvedNdk -MinAlignBytes $abiMinAlign[$abi]
         $sizeKb = [math]::Round((Get-Item $soPath).Length / 1KB, 1)
         Write-Host "Built $soPath ($sizeKb KB)"
     }
