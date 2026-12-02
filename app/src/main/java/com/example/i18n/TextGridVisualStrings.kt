@@ -69,7 +69,12 @@ class TextGridVisualStrings(
     val collectionItemBadge: (Int, Int) -> String,
     val simpleModeSettingsBanner: String,
     val exportMiniStripConfigureBtn: String,
-    val loadTextGridFailedToast: String
+    val loadTextGridFailedToast: String,
+    val prefAutoSplitMode: String = "自动切分方式",
+    val optAutoSplitSmart: String = "智能声学（推荐）",
+    val optAutoSplitClassic: String = "经典能量",
+    val prefAutoSplitSmartHint: String = "优先识别清擦音、送气音与连读过渡特征，在嘈杂环境下也能获得更贴合音节与音素的边界；不可用时自动平滑回退。",
+    val prefAutoSplitClassicHint: String = "仅按传统音量与能量谷值切分语音区间，轻量稳定。"
 ) {
     companion object {
         val zhCN = TextGridVisualStrings(
@@ -141,7 +146,12 @@ class TextGridVisualStrings(
             collectionItemBadge = { idx, total -> "对象 $idx / $total" },
             simpleModeSettingsBanner = "选择适合你研究流程的 Praat TextGrid 层级预设，下方可实时预览只读谱面与源码效果。",
             exportMiniStripConfigureBtn = "配置模板",
-            loadTextGridFailedToast = "无法读取 TextGrid：{msg}"
+            loadTextGridFailedToast = "无法读取 TextGrid：{msg}",
+            prefAutoSplitMode = "自动切分方式",
+            optAutoSplitSmart = "智能声学（推荐）",
+            optAutoSplitClassic = "经典能量",
+            prefAutoSplitSmartHint = "优先识别清擦音、送气音与连读过渡特征，在嘈杂环境下也能获得更贴合音节与音素的边界；不可用时自动平滑回退。",
+            prefAutoSplitClassicHint = "仅按传统音量与能量谷值切分语音区间，轻量稳定。"
         )
 
         val enUS = TextGridVisualStrings(
@@ -213,7 +223,12 @@ class TextGridVisualStrings(
             collectionItemBadge = { idx, total -> "Item $idx / $total" },
             simpleModeSettingsBanner = "Choose a Praat TextGrid tier preset for your workflow and preview the read-only score & source below.",
             exportMiniStripConfigureBtn = "Configure",
-            loadTextGridFailedToast = "Unable to load TextGrid: {msg}"
+            loadTextGridFailedToast = "Unable to load TextGrid: {msg}",
+            prefAutoSplitMode = "Auto Segmentation Mode",
+            optAutoSplitSmart = "Smart Acoustic (Recommended)",
+            optAutoSplitClassic = "Classic Energy",
+            prefAutoSplitSmartHint = "Analyzes fricative, aspiration, and coarticulation cues for cleaner syllable and phone boundaries, falling back automatically when needed.",
+            prefAutoSplitClassicHint = "Uses classic loudness and energy-valley boundaries only."
         )
     }
 }

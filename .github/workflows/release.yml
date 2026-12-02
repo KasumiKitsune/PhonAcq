@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（如 2.0.3 或 v2.0.3）'
+        description: '发布版本号（如 2.0.4 或 v2.0.4）'
         required: true
-        default: '2.0.3'
+        default: '2.0.4'
         type: string
       release_notes:
         description: '本次版本更新说明（支持 Markdown；留空则自动生成变更记录）'
@@ -83,6 +83,53 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Ensure Android NDK r27+
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          NDK_DIR=""
+          if [ -d "$SDK_ROOT/ndk" ]; then
+            NDK_DIR="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | awk -F'/' '{ split($NF, v, "."); if (int(v[1]) >= 27) print $0 }' | tail -n 1 || true)"
+          fi
+          if [ -z "$NDK_DIR" ]; then
+            NDK_PKG="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | awk '{print $1}' | grep -E '^ndk;(2[7-9]|[3-9][0-9])\.' | sort -V | tail -n 1 || true)"
+            if [ -z "$NDK_PKG" ]; then
+              NDK_PKG="ndk;27.2.12479018"
+            fi
+            echo "Installing ${NDK_PKG}..."
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "$NDK_PKG"
+            NDK_VER="${NDK_PKG#ndk;}"
+            NDK_DIR="${SDK_ROOT}/ndk/${NDK_VER}"
+          fi
+          if [ ! -d "$NDK_DIR" ]; then
+            echo "::error::未找到有效的 Android NDK r27+ 目录: ${NDK_DIR}"
+            exit 1
+          fi
+          echo "Using Android NDK: ${NDK_DIR}"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"
+
+      - name: Set up Rust Toolchain (Android Targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Android Rust JNI Libraries (16KB Page Aligned) & Verify ELF
+        run: |
+          bash scripts/build_native_tg_jni.sh --android
+          for abi in arm64-v8a armeabi-v7a; do
+            SO_PATH="app/src/main/jniLibs/${abi}/libtg_jni.so"
+            if [ ! -f "$SO_PATH" ]; then
+              echo "::error::缺少原生库产物: ${SO_PATH}"
+              exit 1
+            fi
+          done
+
       - name: Prepare Keystore & Build Android APK
         id: apk
         env:
@@ -155,6 +202,20 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Set up Rust Toolchain (Windows x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build Windows Rust JNI Library (tg_jni.dll)
+        shell: pwsh
+        run: |
+          & .\scripts\build_native_tg_jni.ps1 -Desktop
+          if (-not (Test-Path "desktop-windows/src/main/resources/native/win-x64/tg_jni.dll")) {
+            Write-Error "未找到生成的 win-x64/tg_jni.dll"
+            exit 1
+          }
+
       - name: Package & Smoke-Verify Windows Installer (.exe)
         env:
           RAW_VERSION: ${{ needs.prepare.outputs.raw_version }}
@@ -218,6 +279,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+
+      - name: Set up Rust Toolchain (macOS arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Build macOS arm64 Rust JNI Library (libtg_jni.dylib)
+        run: |
+          bash scripts/build_native_tg_jni.sh --desktop --target aarch64-apple-darwin
+          DYLIB="desktop-windows/src/main/resources/native/macos-arm64/libtg_jni.dylib"
+          if [ ! -f "$DYLIB" ] || ! file "$DYLIB" | grep -q "arm64"; then
+            echo "::error::macOS arm64 libtg_jni.dylib 构建或架构校验失败"
+            exit 1
+          fi
 
       - name: Build, Sign Entitlements & Package macOS Apple Silicon (.dmg)
         env:
@@ -308,6 +383,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+
+      - name: Set up Rust Toolchain (macOS x64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Build macOS x64 Rust JNI Library (libtg_jni.dylib)
+        run: |
+          bash scripts/build_native_tg_jni.sh --desktop --target x86_64-apple-darwin
+          DYLIB="desktop-windows/src/main/resources/native/macos-x64/libtg_jni.dylib"
+          if [ ! -f "$DYLIB" ] || ! file "$DYLIB" | grep -q "x86_64"; then
+            echo "::error::macOS x64 libtg_jni.dylib 构建或架构校验失败"
+            exit 1
+          fi
 
       - name: Build, Sign Entitlements & Package macOS Intel x64 (.dmg)
         env:

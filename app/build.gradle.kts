@@ -29,11 +29,11 @@ android {
         val patch = nums.getOrElse(2) { 0 }.coerceIn(0, 99)
         (major * 10000 + minor * 100 + patch).coerceAtLeast(2)
       } else {
-        20003
+        20004
       }
-    } ?: 20003
+    } ?: 20004
     versionCode = computedVersionCode
-    versionName = rawPropVersion ?: "2.0.3"
+    versionName = rawPropVersion ?: "2.0.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,9 +68,17 @@ android {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
+      ndk {
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      }
     }
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = false
     }
   }
   compileOptions {

@@ -88,53 +88,53 @@ object TextGridThemePaletteResolver {
             isDark = false,
             isBw = false,
             surfaceBg = Color(0xFFFCFBF8),
-            cardBorder = Color(0xFFDCD8CE),
+            cardBorder = Color(0xFFD2CEC4),
             gutterBg = Color(0xFFF6F4EE),
             gutterDivider = Color(0xFFE3DFD6),
-            ink = Color(0xFF1C1B19),
-            border = Color(0xFF8C877C),
-            muted = Color(0xFF66625A),
-            faint = Color(0xFF948F84),
-            faintTick = Color(0xFFABA69B),
-            rule = Color(0xFFD2CEC4),
-            bridgeMajor = Color(0xFFB5B0A4),
-            bridgeMinor = Color(0xFFDCD8CE),
-            linearTrackBg = Color(0xFFF1EEE7),
-            linearActiveFill = Color(0xFF3E4C5E).copy(alpha = 0.24f),
+            ink = Color(0xFF141413),
+            border = Color(0xFF2A2926),
+            muted = Color(0xFF54514A),
+            faint = Color(0xFF5E5B53),
+            faintTick = Color(0xFF5C5951),
+            rule = Color(0xFFC8C4BA),
+            bridgeMajor = Color(0xFFA8A49A),
+            bridgeMinor = Color(0xFFD6D2C8),
+            linearTrackBg = Color(0xFFF3F1EC),
+            linearActiveFill = Color(0xFF3A3935).copy(alpha = 0.24f),
             linearCollapsedBg = Color(0xFFE7E3DA),
-            emptyCell = Color(0xFFF5F3EC),
+            emptyCell = Color(0xFFF2F0EA),
             cellFill = Color(0xFFFFFFFF),
-            wire = Color(0xFF68645B),
-            selectionAccent = Color(0xFF2563EB),
-            selectionFill = Color(0x182563EB),
+            wire = Color(0xFF52504A),
+            selectionAccent = Color(0xFF1D4ED8),
+            selectionFill = Color(0x181D4ED8),
             playheadColor = Color(0xFFC2410C),
-            playRangeFill = Color(0x142563EB),
+            playRangeFill = Color(0x141D4ED8),
             stretchHint = Color(0xFFB45309),
-            gapBg = Color(0xFFFEF8EC),
+            gapBg = Color(0xFFFBF8F3),
             gapStroke = Color(0xFFD97706),
-            oodBg = Color(0xFFEEECE5),
-            oodStroke = Color(0xFF9C978C),
-            overlapStroke = Color(0xFFDC2626),
+            oodBg = Color(0xFFECEAE4),
+            oodStroke = Color(0xFF9E9B92),
+            overlapStroke = Color(0xFFB91C1C),
             zeroBg = Color(0xFFFFFBEB),
             glossColor = Color(0xFF6D28D9),
             metaSymbolColor = Color(0xFF0F766E),
             ctrlCharColor = Color(0xFF9A3412),
             tierAccents = listOf(
-                Color(0xFF2C5282),
-                Color(0xFF2F6F62),
-                Color(0xFF7B5B3A),
-                Color(0xFF5A4E82),
-                Color(0xFF7C4355),
-                Color(0xFF475569)
+                Color(0xFF1E3A5F),
+                Color(0xFF4A5568),
+                Color(0xFF5B4B3A),
+                Color(0xFF2D5A4A),
+                Color(0xFF6B3A4E),
+                Color(0xFF3F4F6B)
             ),
             codeBg = Color(0xFFFAF8F3),
             codeGutterBg = Color(0xFFF3F0E8),
-            codeLineNum = Color(0xFF9A958A),
+            codeLineNum = Color(0xFF646057),
             codeKeyword = Color(0xFF3B5998),
             codeString = Color(0xFF1F6F5B),
             codeNumber = Color(0xFF9A4E1C),
-            codeBracket = Color(0xFF6E6A61),
-            codeActiveLineBg = Color(0x1C2563EB)
+            codeBracket = Color(0xFF54514A),
+            codeActiveLineBg = Color(0x1C1D4ED8)
         )
     }
 
@@ -144,52 +144,52 @@ object TextGridThemePaletteResolver {
             isDark = false,
             isBw = true,
             surfaceBg = Color(0xFFFFFFFF),
-            cardBorder = Color(0xFFD4D4D4),
+            cardBorder = Color(0xFFBDBDBD),
             gutterBg = Color(0xFFFAFAFA),
-            gutterDivider = Color(0xFFE5E5E5),
-            ink = Color(0xFF111111),
-            border = Color(0xFF404040),
-            muted = Color(0xFF525252),
-            faint = Color(0xFF7A7A7A),
-            faintTick = Color(0xFF9A9A9A),
-            rule = Color(0xFFC8C8C8),
-            bridgeMajor = Color(0xFF9E9E9E),
-            bridgeMinor = Color(0xFFDCDCDC),
-            linearTrackBg = Color(0xFFF2F2F2),
-            linearActiveFill = Color(0xFF171717).copy(alpha = 0.22f),
+            gutterDivider = Color(0xFFE0E0E0),
+            ink = Color(0xFF000000),
+            border = Color(0xFF000000),
+            muted = Color(0xFF3B3B3B),
+            faint = Color(0xFF525252),
+            faintTick = Color(0xFF545454),
+            rule = Color(0xFFB5B5B5),
+            bridgeMajor = Color(0xFF8C8C8C),
+            bridgeMinor = Color(0xFFD4D4D4),
+            linearTrackBg = Color(0xFFF5F5F5),
+            linearActiveFill = Color(0xFF000000).copy(alpha = 0.22f),
             linearCollapsedBg = Color(0xFFE5E5E5),
-            emptyCell = Color(0xFFF7F7F7),
+            emptyCell = Color(0xFFF4F4F4),
             cellFill = Color(0xFFFFFFFF),
-            wire = Color(0xFF404040),
+            wire = Color(0xFF1F1F1F),
             selectionAccent = Color(0xFF1D4ED8),
             selectionFill = Color(0x161D4ED8),
             playheadColor = Color(0xFFB91C1C),
             playRangeFill = Color(0x12000000),
-            stretchHint = Color(0xFF666666),
+            stretchHint = Color(0xFF525252),
             gapBg = Color(0xFFF7F7F7),
-            gapStroke = Color(0xFF666666),
-            oodBg = Color(0xFFF0F0F0),
+            gapStroke = Color(0xFF595959),
+            oodBg = Color(0xFFEFEFEF),
             oodStroke = Color(0xFF737373),
-            overlapStroke = Color(0xFF262626),
+            overlapStroke = Color(0xFF222222),
             zeroBg = Color(0xFFF5F5F5),
-            glossColor = Color(0xFF525252),
+            glossColor = Color(0xFF555555),
             metaSymbolColor = Color(0xFF666666),
             ctrlCharColor = Color(0xFF4D4D4D),
             tierAccents = listOf(
-                Color(0xFF171717),
-                Color(0xFF404040),
-                Color(0xFF525252),
+                Color(0xFF000000),
                 Color(0xFF262626),
-                Color(0xFF666666),
+                Color(0xFF404040),
+                Color(0xFF171717),
+                Color(0xFF525252),
                 Color(0xFF333333)
             ),
             codeBg = Color(0xFFFFFFFF),
             codeGutterBg = Color(0xFFF7F7F7),
-            codeLineNum = Color(0xFF8C8C8C),
+            codeLineNum = Color(0xFF595959),
             codeKeyword = Color(0xFF171717),
             codeString = Color(0xFF404040),
             codeNumber = Color(0xFF262626),
-            codeBracket = Color(0xFF666666),
+            codeBracket = Color(0xFF525252),
             codeActiveLineBg = Color(0x141D4ED8)
         )
     }
@@ -210,7 +210,27 @@ object TextGridThemePaletteResolver {
         val crispBorder = if (isDark) {
             colorScheme.outline.copy(alpha = 0.56f)
         } else {
-            colorScheme.outline.copy(alpha = 0.48f)
+            lerp(colorScheme.outline, colorScheme.onSurfaceVariant, 0.28f).copy(alpha = 0.65f)
+        }
+        val mutedText = if (isDark) {
+            colorScheme.onSurfaceVariant
+        } else {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.onSurface, 0.14f)
+        }
+        val faintText = if (isDark) {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.outline, 0.35f)
+        } else {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.outline, 0.28f)
+        }
+        val faintTickText = if (isDark) {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.outline, 0.45f)
+        } else {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.outline, 0.24f)
+        }
+        val codeLineNumColor = if (isDark) {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.outline, 0.40f)
+        } else {
+            lerp(colorScheme.onSurfaceVariant, colorScheme.outline, 0.30f)
         }
         val mutedAccents = chart.take(6).map { raw ->
             lerp(raw, colorScheme.onSurfaceVariant, if (isDark) 0.16f else 0.18f)
@@ -226,12 +246,12 @@ object TextGridThemePaletteResolver {
             gutterDivider = colorScheme.outlineVariant.copy(alpha = 0.6f),
             ink = colorScheme.onSurface,
             border = crispBorder,
-            muted = colorScheme.onSurfaceVariant,
-            faint = colorScheme.outline,
-            faintTick = colorScheme.outline.copy(alpha = 0.62f),
+            muted = mutedText,
+            faint = faintText,
+            faintTick = faintTickText,
             rule = colorScheme.outlineVariant,
-            bridgeMajor = colorScheme.outline.copy(alpha = if (isDark) 0.44f else 0.42f),
-            bridgeMinor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.48f else 0.60f),
+            bridgeMajor = colorScheme.outline.copy(alpha = if (isDark) 0.44f else 0.46f),
+            bridgeMinor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.48f else 0.62f),
             linearTrackBg = colorScheme.surfaceContainer,
             linearActiveFill = colorScheme.primary.copy(alpha = if (isDark) 0.32f else 0.22f),
             linearCollapsedBg = colorScheme.surfaceContainerHigh,
@@ -255,7 +275,7 @@ object TextGridThemePaletteResolver {
             tierAccents = mutedAccents,
             codeBg = surfaceBg,
             codeGutterBg = colorScheme.surfaceContainerLow.copy(alpha = 0.72f),
-            codeLineNum = colorScheme.outline.copy(alpha = 0.75f),
+            codeLineNum = codeLineNumColor,
             codeKeyword = colorScheme.primary,
             codeString = if (isDark) Color(0xFF7DD3A8) else Color(0xFF1B6B53),
             codeNumber = if (isDark) Color(0xFFF3B27A) else Color(0xFF9C4A1A),

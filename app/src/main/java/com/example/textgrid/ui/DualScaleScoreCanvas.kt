@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -28,12 +29,15 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.textgrid.layout.BandLayout
 import com.example.textgrid.layout.CachedTextWidthMeasurer
+import com.example.textgrid.layout.DualScaleLayoutEngine
+import com.example.textgrid.layout.RichTextLayout
 import com.example.textgrid.layout.RichTokenKind
 import com.example.textgrid.layout.ScoreFontRole
 import com.example.textgrid.layout.ScoreLayout
@@ -43,6 +47,7 @@ import com.example.textgrid.layout.TextWidthMeasurer
 import com.example.textgrid.layout.TierLayout
 import com.example.textgrid.layout.TierLayoutMeta
 import com.example.textgrid.model.TextGridDocument
+import com.example.textgrid.model.TextGridScaleMode
 import com.example.textgrid.model.TextGridSelection
 import com.example.textgrid.model.TextGridTier
 import com.example.textgrid.model.TimeRange
@@ -147,6 +152,12 @@ fun DualScaleScoreCanvas(
                 fontSize = 8.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.faint
+            ),
+            continuationGhost = TextStyle(
+                fontFamily = phoneticFontFamily,
+                fontSize = 11.sp,
+                fontStyle = FontStyle.Italic,
+                color = palette.muted
             )
         )
     }
@@ -235,7 +246,8 @@ private data class ScoreCanvasTextStyles(
     val glossRaw: TextStyle,
     val ctrlTag: TextStyle,
     val metaSymbol: TextStyle,
-    val collapsedMarker: TextStyle
+    val collapsedMarker: TextStyle,
+    val continuationGhost: TextStyle
 )
 
 /**
@@ -359,19 +371,53 @@ private fun DrawScope.drawScoreBaseLayer(
                 widthMeasurer = widthMeasurer
             )
 
+            val tier = tl.tier
+            val bandRightDp = band.originX + band.bandContentWidth
+            val domStart = max(band.startT, if (tier.xmin.isFinite()) tier.xmin else band.startT)
+            val domEnd = min(band.endT, if (tier.xmax.isFinite()) tier.xmax else band.endT)
+            val domStartXDp = when {
+                domStart <= band.startT -> band.originX
+                domStart >= band.endT -> bandRightDp
+                else -> band.elasticXForTime(domStart)
+            }
+            val domEndXDp = when {
+                domEnd >= band.endT -> bandRightDp
+                domEnd <= band.startT -> band.originX
+                else -> band.elasticXForTime(domEnd)
+            }
+
+            if (domStartXDp > band.originX + 0.5f) {
+                drawRect(
+                    color = palette.oodBg.copy(alpha = 0.72f),
+                    topLeft = Offset(dp(band.originX), dp(tl.y)),
+                    size = Size(dp(domStartXDp - band.originX), dp(tl.height))
+                )
+            }
+            if (domEndXDp < bandRightDp - 0.5f) {
+                drawRect(
+                    color = palette.oodBg.copy(alpha = 0.72f),
+                    topLeft = Offset(dp(domEndXDp), dp(tl.y)),
+                    size = Size(dp(bandRightDp - domEndXDp), dp(tl.height))
+                )
+            }
+
             when (tl.meta) {
                 is TierLayoutMeta.IntervalMeta -> drawIntervalTier(
                     tl = tl,
                     band = band,
+                    layout = layout,
                     accent = accent,
                     palette = palette,
                     selection = selection,
                     styles = styles,
-                    textMeasurer = textMeasurer
+                    textMeasurer = textMeasurer,
+                    widthMeasurer = widthMeasurer
                 )
                 is TierLayoutMeta.TextMeta -> drawTextTier(
                     tl = tl,
                     band = band,
+                    domStartXDp = domStartXDp,
+                    domEndXDp = domEndXDp,
                     accent = accent,
                     palette = palette,
                     selection = selection,
@@ -379,6 +425,15 @@ private fun DrawScope.drawScoreBaseLayer(
                     textMeasurer = textMeasurer
                 )
             }
+
+            drawTierDomainBrackets(
+                doc = doc,
+                tl = tl,
+                band = band,
+                domStart = domStart,
+                domEnd = domEnd,
+                palette = palette
+            )
         }
     }
 }
@@ -698,22 +753,150 @@ private fun DrawScope.drawTierGutterHeader(
     }
 }
 
-private fun DrawScope.drawIntervalTier(
-    tl: TierLayout,
-    band: BandLayout,
-    accent: Color,
-    palette: TextGridScorePalette,
-    selection: TextGridSelection?,
+private fun DrawScope.drawRichTextBlock(
+    rich: RichTextLayout,
+    centerXPx: Float,
+    topYPx: Float,
+    baseTextStyle: TextStyle,
     styles: ScoreCanvasTextStyles,
     textMeasurer: TextMeasurer
 ) {
     fun dp(v: Float): Float = TextGridSafeMath.safeFinite(v, 0f) * density
+
+    val effectiveGlossLines = if (rich.glossLines.isNotEmpty()) rich.glossLines else listOfNotNull(rich.gloss)
+    val glossLineHPx = dp(
+        if (rich.glossLineHeight > 0f) rich.glossLineHeight else if (rich.glossIsRaw) 14f else 15f
+    )
+    val glossGapPx = dp(
+        if (rich.glossGap > 0f) rich.glossGap else if (rich.glossIsRaw) 2f else 3f
+    )
+    val lineHPx = dp(rich.lineHeight)
+    var curTop = topYPx
+
+    // IPA gloss rendered above raw main text (edit / raw-primary modes)
+    if (effectiveGlossLines.isNotEmpty() && !rich.glossIsRaw) {
+        for (gl in effectiveGlossLines) {
+            val glossRes = textMeasurer.measure(AnnotatedString(gl), styles.glossIpa, maxLines = 1)
+            drawText(
+                textLayoutResult = glossRes,
+                topLeft = Offset(
+                    centerXPx - glossRes.size.width * 0.5f,
+                    curTop + (glossLineHPx - glossRes.size.height) * 0.5f
+                )
+            )
+            curTop += glossLineHPx
+        }
+        curTop += glossGapPx
+    }
+
+    // Main rich-text lines with semantic token styling
+    for (line in rich.lines) {
+        val lineWPx = dp(line.width)
+        var curX = centerXPx - lineWPx * 0.5f
+        for (tok in line.tokens) {
+            val tokStyle = when (tok.kind) {
+                RichTokenKind.TEXT -> baseTextStyle
+                RichTokenKind.CTRL -> styles.ctrlTag
+                else -> styles.metaSymbol
+            }
+            val res = textMeasurer.measure(AnnotatedString(tok.str), tokStyle, maxLines = 1)
+            val textY = curTop + (lineHPx - res.size.height) * 0.5f
+            drawText(res, topLeft = Offset(curX, textY))
+            curX += res.size.width + if (tok.kind == RichTokenKind.TEXT) 0f else dp(1.5f)
+        }
+        curTop += lineHPx
+    }
+
+    // Raw Praat trigraph gloss rendered below decoded IPA main text (read / dual modes)
+    if (effectiveGlossLines.isNotEmpty() && rich.glossIsRaw) {
+        curTop += glossGapPx
+        for (gl in effectiveGlossLines) {
+            val glossRes = textMeasurer.measure(AnnotatedString(gl), styles.glossRaw, maxLines = 1)
+            drawText(
+                textLayoutResult = glossRes,
+                topLeft = Offset(
+                    centerXPx - glossRes.size.width * 0.5f,
+                    curTop + (glossLineHPx - glossRes.size.height) * 0.5f
+                )
+            )
+            curTop += glossLineHPx
+        }
+    }
+}
+
+private fun DrawScope.drawTierDomainBrackets(
+    doc: TextGridDocument,
+    tl: TierLayout,
+    band: BandLayout,
+    domStart: Double,
+    domEnd: Double,
+    palette: TextGridScorePalette
+) {
+    fun dp(v: Float): Float = TextGridSafeMath.safeFinite(v, 0f) * density
+    val tier = tl.tier
+    val tierHasValidSpanInBand = domEnd > domStart + 1e-12
+    val isZeroSpanTier = tier.xmin.isFinite() && tier.xmax.isFinite() && abs(tier.xmax - tier.xmin) <= 1e-12
+
+    val showStartBracket = tier.xmin.isFinite() &&
+        doc.xmin.isFinite() &&
+        abs(tier.xmin - doc.xmin) > 1e-12 &&
+        ((tierHasValidSpanInBand && tier.xmin >= band.startT && tier.xmin < band.endT) ||
+            (isZeroSpanTier && (if (band.bandIndex == 0) tier.xmin >= band.startT else tier.xmin > band.startT) && tier.xmin <= band.endT))
+
+    val showEndBracket = tier.xmax.isFinite() &&
+        doc.xmax.isFinite() &&
+        abs(tier.xmax - doc.xmax) > 1e-12 &&
+        ((tierHasValidSpanInBand && tier.xmax > band.startT && tier.xmax <= band.endT) ||
+            (isZeroSpanTier && (if (band.bandIndex == 0) tier.xmax >= band.startT else tier.xmax > band.startT) && tier.xmax <= band.endT))
+
+    val bracketColor = if (palette.isBw) palette.ink else palette.gapStroke
+    val yTop = dp(tl.y)
+    val yBot = dp(tl.y + tl.height)
+    val arm = dp(5f)
+    val stroke = Stroke(width = dp(2f))
+
+    if (showStartBracket) {
+        val cx = dp(band.elasticXForTime(tier.xmin))
+        val path = Path().apply {
+            moveTo(cx + arm, yTop)
+            lineTo(cx, yTop)
+            lineTo(cx, yBot)
+            lineTo(cx + arm, yBot)
+        }
+        drawPath(path = path, color = bracketColor, style = stroke)
+    }
+    if (showEndBracket) {
+        val cx = dp(band.elasticXForTime(tier.xmax))
+        val path = Path().apply {
+            moveTo(cx - arm, yTop)
+            lineTo(cx, yTop)
+            lineTo(cx, yBot)
+            lineTo(cx - arm, yBot)
+        }
+        drawPath(path = path, color = bracketColor, style = stroke)
+    }
+}
+
+private fun DrawScope.drawIntervalTier(
+    tl: TierLayout,
+    band: BandLayout,
+    layout: ScoreLayout,
+    accent: Color,
+    palette: TextGridScorePalette,
+    selection: TextGridSelection?,
+    styles: ScoreCanvasTextStyles,
+    textMeasurer: TextMeasurer,
+    widthMeasurer: TextWidthMeasurer
+) {
+    fun dp(v: Float): Float = TextGridSafeMath.safeFinite(v, 0f) * density
     val meta = tl.meta as TierLayoutMeta.IntervalMeta
+    val isLinearMode = layout.scaleMode == TextGridScaleMode.LINEAR
 
     val originPx = dp(band.originX)
     val tierTopPx = dp(tl.y)
     val tierWPx = dp(band.bandContentWidth)
     val tierHPx = dp(tl.height)
+    val bandRightDp = band.originX + band.bandContentWidth
 
     drawRoundRect(
         color = palette.emptyCell,
@@ -723,6 +906,7 @@ private fun DrawScope.drawIntervalTier(
     )
 
     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(dp(3.5f), dp(2.5f)))
+    val railDashEffect = PathEffect.dashPathEffect(floatArrayOf(dp(2f), dp(2f)))
     for (gap in meta.gaps) {
         val gx0 = dp(band.elasticXForTime(max(gap.xmin, band.startT)))
         val gx1 = dp(band.elasticXForTime(min(gap.xmax, band.endT)))
@@ -742,6 +926,7 @@ private fun DrawScope.drawIntervalTier(
         val laneY = tl.y + (tl.laneOffsets.getOrNull(viv.positioned.lane) ?: 0f)
         val laneH = tl.laneHeights.getOrNull(viv.positioned.lane) ?: tl.height
         val x0 = dp(viv.x0)
+        val x1 = dp(viv.x1)
         val y0 = dp(laneY)
         val w = max(dp(1.5f), dp(viv.width))
         val h = dp(laneH)
@@ -767,46 +952,159 @@ private fun DrawScope.drawIntervalTier(
             )
         }
 
-        drawRect(
-            color = if (isSelected) palette.selectionAccent else palette.border.copy(alpha = if (isEmpty) 0.45f else 0.72f),
-            topLeft = Offset(x0, y0),
-            size = Size(w, h),
-            style = Stroke(width = dp(if (isSelected) 1.5f else 0.8f))
-        )
+        val borderStrokeColor = if (isSelected) {
+            palette.selectionAccent
+        } else {
+            palette.border.copy(alpha = if (isEmpty) 0.45f else 0.72f)
+        }
+        val borderStrokeW = dp(if (isSelected) 1.5f else 0.8f)
+
+        // Top & bottom borders always drawn
+        drawLine(borderStrokeColor, Offset(x0, y0), Offset(x0 + w, y0), strokeWidth = borderStrokeW)
+        drawLine(borderStrokeColor, Offset(x0, y0 + h), Offset(x0 + w, y0 + h), strokeWidth = borderStrokeW)
+
+        // Collapsed silence `//` cues inside empty intervals
+        if (isEmpty) {
+            val iv = viv.positioned.interval
+            for (c in band.startIdx until band.endIdx) {
+                if (!layout.colCollapsed[c]) continue
+                val ct0 = layout.spineT[c]
+                val ct1 = layout.spineT[c + 1]
+                if (iv.xmin <= ct0 && iv.xmax >= ct1) {
+                    val mx = dp((band.elasticXForTime(ct0) + band.elasticXForTime(ct1)) * 0.5f)
+                    val my = y0 + h * 0.5f
+                    drawLine(
+                        color = palette.muted.copy(alpha = 0.72f),
+                        start = Offset(mx - dp(4f), my + dp(4.5f)),
+                        end = Offset(mx - dp(0.5f), my - dp(4.5f)),
+                        strokeWidth = dp(1f)
+                    )
+                    drawLine(
+                        color = palette.muted.copy(alpha = 0.72f),
+                        start = Offset(mx + dp(1.5f), my + dp(4.5f)),
+                        end = Offset(mx + dp(5f), my - dp(4.5f)),
+                        strokeWidth = dp(1f)
+                    )
+                }
+            }
+        }
+
+        // Left vertical edge or cross-band continuation arrow + ghost ellipsis
+        if (!viv.clippedLeft) {
+            drawLine(borderStrokeColor, Offset(x0, y0), Offset(x0, y0 + h), strokeWidth = borderStrokeW)
+        } else {
+            val tieY = y0 + h * 0.5f
+            val arrow = Path().apply {
+                moveTo(x0, tieY - dp(3.5f))
+                lineTo(x0 + dp(5f), tieY)
+                lineTo(x0, tieY + dp(3.5f))
+                close()
+            }
+            drawPath(arrow, color = palette.muted)
+
+            var renderedGhost = false
+            if (!isEmpty && viv.width >= 34f) {
+                val availGhostDp = viv.width - (if (viv.clippedRight) 22f else 16f)
+                val ghostStr = DualScaleLayoutEngine.buildContinuationGhostText(
+                    rawText = viv.positioned.interval.text,
+                    availWidthDp = availGhostDp,
+                    measurer = widthMeasurer,
+                    fontScale = layout.fontScale,
+                    options = layout.richOptions
+                )
+                if (ghostStr != null) {
+                    val ghostRes = textMeasurer.measure(AnnotatedString(ghostStr), styles.continuationGhost, maxLines = 1)
+                    val ghostLeftPx = x0 + dp(8.5f)
+                    val clipR = min(x1 - dp(4f), ghostLeftPx + dp(availGhostDp + 2f))
+                    if (clipR > ghostLeftPx) {
+                        clipRect(left = ghostLeftPx, top = y0 + dp(1f), right = clipR, bottom = y0 + h - dp(1f)) {
+                            drawText(
+                                textLayoutResult = ghostRes,
+                                topLeft = Offset(ghostLeftPx, tieY - ghostRes.size.height * 0.5f)
+                            )
+                        }
+                    }
+                    val railStart = ghostLeftPx + ghostRes.size.width + dp(6f)
+                    val railEnd = x1 - dp(if (viv.clippedRight) 9f else 6f)
+                    if (railEnd - railStart >= dp(10f)) {
+                        drawLine(
+                            color = palette.rule,
+                            start = Offset(railStart, tieY),
+                            end = Offset(railEnd, tieY),
+                            strokeWidth = dp(0.85f),
+                            pathEffect = railDashEffect
+                        )
+                    }
+                    renderedGhost = true
+                }
+            }
+            if (!renderedGhost && w > dp(10f)) {
+                drawLine(
+                    color = palette.faint,
+                    start = Offset(x0 + dp(2f), tieY - dp(1.5f)),
+                    end = Offset(x1 - dp(6f), tieY - dp(1.5f)),
+                    strokeWidth = dp(0.85f)
+                )
+                drawLine(
+                    color = palette.faint,
+                    start = Offset(x0 + dp(2f), tieY + dp(1.5f)),
+                    end = Offset(x1 - dp(6f), tieY + dp(1.5f)),
+                    strokeWidth = dp(0.85f)
+                )
+            }
+        }
+
+        // Right vertical edge or cross-band continuation arrow
+        if (!viv.clippedRight) {
+            drawLine(borderStrokeColor, Offset(x0 + w, y0), Offset(x0 + w, y0 + h), strokeWidth = borderStrokeW)
+        } else {
+            val tieY = y0 + h * 0.5f
+            val arrow = Path().apply {
+                moveTo(x0 + w - dp(5f), tieY - dp(3.5f))
+                lineTo(x0 + w, tieY)
+                lineTo(x0 + w - dp(5f), tieY + dp(3.5f))
+                close()
+            }
+            drawPath(arrow, color = palette.muted)
+        }
 
         val rich = viv.rich
-        if (rich != null && w >= dp(8f)) {
-            clipRect(left = x0 + dp(2f), top = y0 + dp(1f), right = x0 + w - dp(2f), bottom = y0 + h - dp(1f)) {
-                val totalTextH = dp(rich.height)
-                var curTop = y0 + (h - totalTextH) * 0.5f
+        if (rich != null && w >= dp(6f)) {
+            val placement = DualScaleLayoutEngine.computeIntervalTextPlacement(viv, tl.visibleZeros, isLinearMode)
+            val clipLeftPx = dp(viv.x0 + max(1f, placement.leftInset + placement.padL - 0.5f))
+            val clipRightPx = min(x0 + w - dp(1f), clipLeftPx + dp(placement.innerAvailW + 1f))
+            if (clipRightPx > clipLeftPx + 0.5f) {
+                val centerXPx = dp(placement.textCenterX)
+                val centerYPx = y0 + h * 0.5f
+                val totalTextHPx = dp(rich.height)
+                val unscaledTopPx = centerYPx - totalTextHPx * 0.5f
 
-                for (line in rich.lines) {
-                    val lineWPx = dp(line.width)
-                    var curX = x0 + (w - lineWPx) * 0.5f
-                    for (tok in line.tokens) {
-                        val tokStyle = when (tok.kind) {
-                            RichTokenKind.TEXT -> styles.intervalText
-                            RichTokenKind.CTRL -> styles.ctrlTag
-                            else -> styles.metaSymbol
+                clipRect(left = clipLeftPx, top = y0 + dp(1f), right = clipRightPx, bottom = y0 + h - dp(1f)) {
+                    if (placement.fitScale < 0.999f) {
+                        scale(
+                            scaleX = placement.fitScale,
+                            scaleY = placement.fitScale,
+                            pivot = Offset(centerXPx, centerYPx)
+                        ) {
+                            drawRichTextBlock(
+                                rich = rich,
+                                centerXPx = centerXPx,
+                                topYPx = unscaledTopPx,
+                                baseTextStyle = styles.intervalText,
+                                styles = styles,
+                                textMeasurer = textMeasurer
+                            )
                         }
-                        val res = textMeasurer.measure(AnnotatedString(tok.str), tokStyle, maxLines = 1)
-                        val textY = curTop + (dp(rich.lineHeight) - res.size.height) * 0.5f
-                        drawText(res, topLeft = Offset(curX, textY))
-                        curX += res.size.width + if (tok.kind == RichTokenKind.TEXT) 0f else dp(1.5f)
-                    }
-                    curTop += dp(rich.lineHeight)
-                }
-
-                if (rich.gloss != null) {
-                    val glossStyle = if (rich.glossIsRaw) styles.glossRaw else styles.glossIpa
-                    val glossRes = textMeasurer.measure(AnnotatedString(rich.gloss), glossStyle, maxLines = 1)
-                    drawText(
-                        textLayoutResult = glossRes,
-                        topLeft = Offset(
-                            x0 + (w - glossRes.size.width) * 0.5f,
-                            curTop + (dp(rich.glossHeight) - glossRes.size.height) * 0.5f
+                    } else {
+                        drawRichTextBlock(
+                            rich = rich,
+                            centerXPx = centerXPx,
+                            topYPx = unscaledTopPx,
+                            baseTextStyle = styles.intervalText,
+                            styles = styles,
+                            textMeasurer = textMeasurer
                         )
-                    )
+                    }
                 }
             }
         }
@@ -825,25 +1123,65 @@ private fun DrawScope.drawIntervalTier(
         }
     }
 
+    // Zero-duration interval vertical diamonds & badges
     for (vz in tl.visibleZeros) {
         val zx = dp(vz.x)
         val zy = dp(tl.midY)
-        val d = dp(4f)
+        val tierBotPx = dp(tl.y + tl.height)
+        val dxDiamond = dp(5f)
         val diamond = Path().apply {
-            moveTo(zx, zy - d)
-            lineTo(zx + d, zy)
-            lineTo(zx, zy + d)
-            lineTo(zx - d, zy)
+            moveTo(zx, tierTopPx)
+            lineTo(zx + dxDiamond, zy)
+            lineTo(zx, tierBotPx)
+            lineTo(zx - dxDiamond, zy)
             close()
         }
-        drawPath(diamond, color = palette.zeroBg)
-        drawPath(diamond, color = palette.gapStroke, style = Stroke(width = dp(1f)))
+        drawPath(diamond, color = palette.cellFill)
+        drawPath(diamond, color = palette.gapStroke, style = Stroke(width = dp(1.25f)))
+
+        val zRich = vz.rich
+        if (zRich != null) {
+            val bwDp = zRich.width + 8f
+            val bhDp = zRich.height + 4f
+            val maxBxDp = max(band.originX, bandRightDp - bwDp)
+            val bxDp = TextGridSafeMath.safeCoerceIn(vz.x - bwDp * 0.5f, band.originX, maxBxDp, band.originX)
+            val bxPx = dp(bxDp)
+            val bwPx = dp(bwDp)
+            val bhPx = dp(bhDp)
+            val byPx = zy - bhPx * 0.5f
+
+            drawRoundRect(
+                color = palette.zeroBg,
+                topLeft = Offset(bxPx, byPx),
+                size = Size(bwPx, bhPx),
+                cornerRadius = CornerRadius(dp(2.5f), dp(2.5f))
+            )
+            drawRoundRect(
+                color = palette.gapStroke,
+                topLeft = Offset(bxPx, byPx),
+                size = Size(bwPx, bhPx),
+                cornerRadius = CornerRadius(dp(2.5f), dp(2.5f)),
+                style = Stroke(width = dp(0.95f))
+            )
+            clipRect(left = bxPx + dp(2f), top = byPx + dp(1f), right = bxPx + bwPx - dp(2f), bottom = byPx + bhPx - dp(1f)) {
+                drawRichTextBlock(
+                    rich = zRich,
+                    centerXPx = bxPx + bwPx * 0.5f,
+                    topYPx = zy - dp(zRich.height) * 0.5f,
+                    baseTextStyle = styles.pointText,
+                    styles = styles,
+                    textMeasurer = textMeasurer
+                )
+            }
+        }
     }
 }
 
 private fun DrawScope.drawTextTier(
     tl: TierLayout,
     band: BandLayout,
+    domStartXDp: Float,
+    domEndXDp: Float,
     accent: Color,
     palette: TextGridScorePalette,
     selection: TextGridSelection?,
@@ -853,35 +1191,48 @@ private fun DrawScope.drawTextTier(
     fun dp(v: Float): Float = TextGridSafeMath.safeFinite(v, 0f) * density
 
     val wy = dp(tl.wireY ?: tl.midY)
-    val leftPx = dp(band.originX)
-    val rightPx = dp(band.originX + band.bandContentWidth)
+    val tier = tl.tier
 
-    drawLine(
-        color = palette.wire.copy(alpha = 0.55f),
-        start = Offset(leftPx, wy),
-        end = Offset(rightPx, wy),
-        strokeWidth = dp(1f)
-    )
+    if (domEndXDp > domStartXDp) {
+        drawLine(
+            color = palette.wire.copy(alpha = 0.55f),
+            start = Offset(dp(domStartXDp), wy),
+            end = Offset(dp(domEndXDp), wy),
+            strokeWidth = dp(1f)
+        )
+    }
 
     val sortedPts = tl.visiblePoints.sortedByDescending { it.level }
     for (vp in sortedPts) {
         val px = dp(vp.x)
+        val ptNum = vp.positioned.point.number
+        val isOob = (tier.xmin.isFinite() && ptNum < tier.xmin) ||
+            (tier.xmax.isFinite() && ptNum > tier.xmax)
         val isSelected = selection is TextGridSelection.Point &&
             selection.tierIndex == tl.tierIndex &&
             selection.itemIndex == vp.positioned.origIndex
-        val strokeColor = if (isSelected) palette.selectionAccent else accent.copy(alpha = 0.85f)
+        val strokeColor = when {
+            isSelected -> palette.selectionAccent
+            isOob -> palette.gapStroke
+            else -> accent.copy(alpha = 0.85f)
+        }
 
         if (vp.rich != null && vp.level >= 0) {
             val boxTop = dp(tl.y + (tl.levelOffsetsY.getOrNull(vp.level) ?: 22f))
             val boxLeft = dp(vp.boxX)
             val boxW = dp(vp.boxWidth)
             val boxH = dp(vp.boxHeight)
+            val stemTargetPx = dp(vp.stemTargetX)
 
             drawLine(
-                color = if (isSelected) palette.selectionAccent else palette.rule,
-                start = Offset(px, wy),
-                end = Offset(px, boxTop),
-                strokeWidth = dp(0.9f)
+                color = when {
+                    isSelected -> palette.selectionAccent
+                    isOob -> palette.gapStroke
+                    else -> palette.rule
+                },
+                start = Offset(px, wy + dp(3.5f)),
+                end = Offset(stemTargetPx, boxTop),
+                strokeWidth = dp(0.95f)
             )
             drawRoundRect(
                 color = if (isSelected) palette.selectionFill else palette.cellFill,
@@ -890,22 +1241,25 @@ private fun DrawScope.drawTextTier(
                 cornerRadius = CornerRadius(dp(4f), dp(4f))
             )
             drawRoundRect(
-                color = if (isSelected) palette.selectionAccent else palette.border.copy(alpha = 0.72f),
+                color = when {
+                    isSelected -> palette.selectionAccent
+                    isOob -> palette.gapStroke
+                    else -> palette.border.copy(alpha = 0.72f)
+                },
                 topLeft = Offset(boxLeft, boxTop),
                 size = Size(boxW, boxH),
                 cornerRadius = CornerRadius(dp(4f), dp(4f)),
                 style = Stroke(width = dp(if (isSelected) 1.3f else 0.8f))
             )
 
-            val labelText = vp.rich.lines.joinToString(" ") { l -> l.tokens.joinToString("") { it.str } }
-            val res = textMeasurer.measure(AnnotatedString(labelText), styles.pointText, maxLines = 1)
-            clipRect(left = boxLeft + dp(3f), top = boxTop, right = boxLeft + boxW - dp(3f), bottom = boxTop + boxH) {
-                drawText(
-                    textLayoutResult = res,
-                    topLeft = Offset(
-                        boxLeft + (boxW - res.size.width) * 0.5f,
-                        boxTop + (boxH - res.size.height) * 0.5f
-                    )
+            clipRect(left = boxLeft + dp(2f), top = boxTop + dp(1f), right = boxLeft + boxW - dp(2f), bottom = boxTop + boxH - dp(1f)) {
+                drawRichTextBlock(
+                    rich = vp.rich,
+                    centerXPx = boxLeft + boxW * 0.5f,
+                    topYPx = boxTop + (boxH - dp(vp.rich.height)) * 0.5f,
+                    baseTextStyle = styles.pointText,
+                    styles = styles,
+                    textMeasurer = textMeasurer
                 )
             }
         }

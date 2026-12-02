@@ -1286,7 +1286,17 @@ data class QualityStrings(
     val coachNoiseSpeaker: String,
     val coachNoiseController: String,
     val coachCreakyController: String,
-    val statusSimpleCreakyDisplay: String = "嗓音略沙哑"
+    val statusSimpleCreakyDisplay: String = "嗓音略沙哑",
+    val coachTransientBumpSpeaker: String = "刚才好像有一声磕碰或轻咳，顺手再读一遍就好",
+    val coachTransientBumpController: String = "录音间隙有突发杂音（碰麦或咳嗽），建议重录",
+    val coachAmbientNoiseSpeaker: String = "周围有点吵，离话筒稍近一点或等安静些再读一遍",
+    val coachAmbientNoiseController: String = "环境持续底噪偏大，建议靠近话筒或避开噪声重录",
+    val coachOnsetFricativeSpeakerSelf: String = "开头轻音没录全，按下后稍等半拍再开口",
+    val coachOnsetFricativeSpeakerRemote: String = "开头轻音没录全，字卡出现后稍停半拍再开口",
+    val coachOnsetFricativeController: String = "开头轻辅音被切，请按稳后再示意开口",
+    val coachOffsetFricativeSpeakerSelf: String = "末尾轻音没收完，读完请稍停半拍再松手",
+    val coachOffsetFricativeSpeakerRemote: String = "末尾轻音没收完，读完请稍微停稳再结束",
+    val coachOffsetFricativeController: String = "末尾轻辅音未收全，请等读完稍停再结束"
 ) {
     fun displayStatus(canonical: String?, simpleMode: Boolean = false, isPitchCalibrated: Boolean = false): String {
         val st = canonical ?: "正常"
@@ -1744,6 +1754,10 @@ data class WirelessSessionStrings(
     val chipStoragePrefix: String,
     val chipMonitorOn: String,
     val chipMonitorOff: String,
+    val chipClearMonitor: String = "清晰降噪监听",
+    val chipClearMonitorEn: String = "Clear Monitor",
+    val clearMonitorHint: String = "仅监听辅助，原声无损保存",
+    val clearMonitorHintEn: String = "Monitor aid only; original audio saved losslessly",
     val chipResumePrompt: String,
     val chipIntermission: String,
     val switchProjectDesc: String,
@@ -2039,6 +2053,10 @@ data class WirelessStrings(
     val chipStoragePrefix: String get() = session.chipStoragePrefix
     val chipMonitorOn: String get() = session.chipMonitorOn
     val chipMonitorOff: String get() = session.chipMonitorOff
+    val chipClearMonitor: String get() = session.chipClearMonitor
+    val chipClearMonitorEn: String get() = session.chipClearMonitorEn
+    val clearMonitorHint: String get() = session.clearMonitorHint
+    val clearMonitorHintEn: String get() = session.clearMonitorHintEn
     val chipResumePrompt: String get() = session.chipResumePrompt
     val chipIntermission: String get() = session.chipIntermission
     val switchProjectDesc: String get() = session.switchProjectDesc
@@ -3992,7 +4010,17 @@ private fun buildZhCnQuality(): QualityStrings = QualityStrings(
         coachEmptyController = "未录到有效语音，请重录",
         coachNoiseSpeaker = "周围有点吵，等安静一点再读一遍",
         coachNoiseController = "环境杂音较大，建议避开杂音重录",
-        coachCreakyController = "有紧喉/沙哑特征，请试听确认是否需重录"
+        coachCreakyController = "有紧喉/沙哑特征，请试听确认是否需重录",
+        coachTransientBumpSpeaker = "刚才好像有一声磕碰或轻咳，顺手再读一遍就好",
+        coachTransientBumpController = "录音间隙有突发杂音（碰麦或咳嗽），建议重录",
+        coachAmbientNoiseSpeaker = "周围有点吵，离话筒稍近一点或等安静些再读一遍",
+        coachAmbientNoiseController = "环境持续底噪偏大，建议靠近话筒或避开噪声重录",
+        coachOnsetFricativeSpeakerSelf = "开头轻音没录全，按下后稍等半拍再开口",
+        coachOnsetFricativeSpeakerRemote = "开头轻音没录全，字卡出现后稍停半拍再开口",
+        coachOnsetFricativeController = "开头轻辅音被切，请按稳后再示意开口",
+        coachOffsetFricativeSpeakerSelf = "末尾轻音没收完，读完请稍停半拍再松手",
+        coachOffsetFricativeSpeakerRemote = "末尾轻音没收完，读完请稍微停稳再结束",
+        coachOffsetFricativeController = "末尾轻辅音未收全，请等读完稍停再结束"
     )
 
 private fun buildZhCnExport(): ExportStrings = ExportStrings(
@@ -4413,6 +4441,10 @@ private fun buildZhCnWireless(): WirelessStrings = WirelessStrings(
         chipStoragePrefix = "保存：{badge}",
         chipMonitorOn = "监听：开启",
         chipMonitorOff = "耳机监听",
+        chipClearMonitor = "清晰降噪监听",
+        chipClearMonitorEn = "Clear Monitor",
+        clearMonitorHint = "仅监听辅助，原声无损保存",
+        clearMonitorHintEn = "Monitor aid only; original audio saved losslessly",
         chipResumePrompt = "恢复看读",
         chipIntermission = "中场休息",
         switchProjectDesc = "切换字表",

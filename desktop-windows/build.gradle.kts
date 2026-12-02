@@ -42,7 +42,7 @@ val rawAppVersion: String = (project.findProperty("appVersion") as? String)
     ?.removePrefix("v")
     ?.removePrefix("V")
     ?.takeIf { it.isNotEmpty() }
-    ?: "2.0.3"
+    ?: "2.0.4"
 
 // WiX (.msi) and macOS jpackage (.dmg) strictly require X.Y.Z numeric format with X >= 1
 val nativePkgVersion: String = run {
@@ -81,6 +81,14 @@ sourceSets {
             "**/utils/SmartImportPlatformBridge.kt",
             "**/utils/AppUpdatePlatformBridge.kt"
         )
+        // Exclude only the Android-side AcousticAlignPlatformBridge.kt so desktop-windows'
+        // own src/main/kotlin/com/example/audio/AcousticAlignPlatformBridge.kt remains included.
+        val excludedAndroidAcousticBridge = project.file(
+            "../app/src/main/java/com/example/audio/AcousticAlignPlatformBridge.kt"
+        ).toPath().normalize()
+        kotlin.exclude { element ->
+            element.file.toPath().normalize() == excludedAndroidAcousticBridge
+        }
     }
 }
 

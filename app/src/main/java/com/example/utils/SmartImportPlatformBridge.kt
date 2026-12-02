@@ -321,7 +321,9 @@ object SmartImportPlatformBridge {
                     val v = bb.getFloat((f * chCount + c) * 4)
                     if (v.isFinite()) sum += v
                 }
-                val s16 = ((sum / chCount).coerceIn(-1f, 1f) * 32767f).roundToInt().coerceIn(-32768, 32767)
+                val avg = if (chCount > 0) sum / chCount else 0f
+                val safeAvg = if (avg.isFinite()) avg.coerceIn(-1f, 1f) else 0f
+                val s16 = (safeAvg * 32767f).roundToInt().coerceIn(-32768, 32767)
                 monoBytes[wp++] = (s16 and 0xFF).toByte()
                 monoBytes[wp++] = ((s16 ushr 8) and 0xFF).toByte()
             }

@@ -36,7 +36,15 @@ data class RichTextLayout(
     val lineHeight: Float,
     val gloss: String?,
     val glossHeight: Float,
-    val glossIsRaw: Boolean
+    val glossIsRaw: Boolean,
+    val glossLines: List<String> = emptyList(),
+    val glossLineHeight: Float = 15f,
+    val glossGap: Float = 0f
+)
+
+data class GlossWrapResult(
+    val lines: List<String>,
+    val maxLineWidth: Float
 )
 
 enum class TrigraphDisplayMode {
@@ -189,6 +197,14 @@ object PraatTrigraphDecoder {
     private const val NO_CHANGE_SENTINEL = "\u0000__NO_CHANGE__"
 
     /**
+     * Returns `true` if [input] at [index] begins a dictionary-verified Praat `\xx` trigraph.
+     */
+    fun isValidTrigraphAt(input: String, index: Int): Boolean {
+        if (index < 0 || index + 2 >= input.length || input[index] != '\\') return false
+        return table.containsKey(input.substring(index + 1, index + 3))
+    }
+
+    /**
      * Decodes valid Praat `\xx` trigraphs in [input].
      * Returns the decoded IPA string if at least one valid trigraph was found, or `null` otherwise.
      */
@@ -330,6 +346,39 @@ object TextGridRichText {
     }
 
     /**
+     * Splits text into atomic units, preserving dictionary-verified Praat `\xx` trigraphs
+     * and grapheme clusters so escapes are never torn across wrapped lines.
+     */
+    fun splitTextAtoms(str: String, preservePraatTrigraphs: Boolean = true): List<String> {
+        if (str.isEmpty()) return emptyList()
+        if (!preservePraatTrigraphs || !str.contains('\\')) {
+            return splitGraphemes(str)
+        }
+        val out = ArrayList<String>(str.length)
+        val plain = StringBuilder()
+        fun flushPlain() {
+            if (plain.isNotEmpty()) {
+                out.addAll(splitGraphemes(plain.toString()))
+                plain.setLength(0)
+            }
+        }
+        var i = 0
+        val n = str.length
+        while (i < n) {
+            if (PraatTrigraphDecoder.isValidTrigraphAt(str, i)) {
+                flushPlain()
+                out.add(str.substring(i, i + 3))
+                i += 3
+            } else {
+                plain.append(str[i])
+                i++
+            }
+        }
+        flushPlain()
+        return out
+    }
+
+    /**
      * Middle-ellipsis truncation for long tier names (VIZ §3.2 / §3.3), keeping distinguishing
      * prefix and suffix characters (e.g. `说话…甲`, `说话…乙`).
      */
@@ -458,8 +507,208 @@ object TextGridRichText {
     }
 
     /**
+     * Measures a sequence of [RichToken]s by coalescing adjacent [RichTokenKind.TEXT] runs
+     * into whole-string measurements, avoiding per-token kerning/rounding drift.
+     */
+    fun measureTokensWidthPx(
+        tokens: List<RichToken>,
+        role: ScoreFontRole,
+        fontScale: Float,
+        measurer: TextWidthMeasurer
+    ): Float {
+        return measureTokensWidthInternal(tokens, extraToken = null, role = role, fontScale = fontScale, measurer = measurer)
+    }
+
+    private fun measureTokensWidthInternal(
+        tokens: List<RichToken>,
+        extraToken: RichToken?,
+        role: ScoreFontRole,
+        fontScale: Float,
+        measurer: TextWidthMeasurer
+    ): Float {
+        if (tokens.isEmpty() && extraToken == null) return 0f
+        val safeScale = TextGridSafeMath.safeCoerceIn(fontScale, 0.5f, 3f, 1f)
+        var total = 0f
+        val textBuf = StringBuilder()
+
+        fun flushText() {
+            if (textBuf.isNotEmpty()) {
+                val raw = measurer.measurePx(textBuf.toString(), role, safeScale) * 1.04f
+                total += TextGridSafeMath.safeCoerceIn(raw, 0f, 8192f, 0f)
+                textBuf.setLength(0)
+            }
+        }
+
+        fun visit(tok: RichToken) {
+            if (tok.kind == RichTokenKind.TEXT) {
+                textBuf.append(tok.str)
+            } else {
+                flushText()
+                total += tokenWidthPx(tok, role, safeScale, measurer)
+            }
+        }
+
+        for (tok in tokens) visit(tok)
+        if (extraToken != null) visit(extraToken)
+        flushText()
+        return TextGridSafeMath.safeCoerceIn(total, 0f, 8192f, 0f)
+    }
+
+    private fun measureGlossPx(
+        text: String,
+        glossRole: ScoreFontRole,
+        fontScale: Float,
+        measurer: TextWidthMeasurer
+    ): Float {
+        if (text.isEmpty()) return 0f
+        val safeScale = TextGridSafeMath.safeCoerceIn(fontScale, 0.5f, 3f, 1f)
+        val raw = measurer.measurePx(text, glossRole, safeScale) * 1.04f
+        return TextGridSafeMath.safeCoerceIn(raw, 0f, 8192f, 0f)
+    }
+
+    private fun splitPreservingSpaceRuns(text: String): List<String> {
+        if (text.isEmpty()) return emptyList()
+        val parts = ArrayList<String>()
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            val isSpace = text[i] == ' '
+            var j = i + 1
+            while (j < n && (text[j] == ' ') == isSpace) {
+                j++
+            }
+            parts.add(text.substring(i, j))
+            i = j
+        }
+        return parts
+    }
+
+    /**
+     * Truncates a single gloss line to fit [maxWidthPx] on Praat trigraph / grapheme boundaries,
+     * appending an ellipsis (`…`).
+     */
+    fun truncateGlossLine(
+        text: String,
+        maxWidthPx: Float,
+        glossRole: ScoreFontRole,
+        fontScale: Float,
+        measurer: TextWidthMeasurer,
+        isRaw: Boolean
+    ): String {
+        if (!maxWidthPx.isFinite() || maxWidthPx <= 0f) return text
+        if (measureGlossPx(text, glossRole, fontScale, measurer) <= maxWidthPx) return text
+        val atoms = splitTextAtoms(text, isRaw).toMutableList()
+        val ell = "…"
+        while (atoms.size > 1 && measureGlossPx(atoms.joinToString("") + ell, glossRole, fontScale, measurer) > maxWidthPx) {
+            atoms.removeAt(atoms.lastIndex)
+        }
+        if (atoms.isEmpty()) return ell
+        val cand = atoms.joinToString("") + ell
+        return if (measureGlossPx(cand, glossRole, fontScale, measurer) <= maxWidthPx) cand else ell
+    }
+
+    /**
+     * Wraps a gloss string into up to [maxLines] lines within [maxWidthPx], preferring space
+     * boundaries first and splitting over-wide tokens on Praat trigraph / grapheme boundaries.
+     */
+    fun wrapGlossText(
+        text: String,
+        maxWidthPx: Float,
+        glossRole: ScoreFontRole,
+        fontScale: Float,
+        measurer: TextWidthMeasurer,
+        isRaw: Boolean,
+        maxLines: Int
+    ): GlossWrapResult {
+        val fullW = measureGlossPx(text, glossRole, fontScale, measurer)
+        if (!maxWidthPx.isFinite() || maxWidthPx <= 0f || fullW <= maxWidthPx || maxLines <= 0) {
+            return GlossWrapResult(lines = listOf(text), maxLineWidth = fullW)
+        }
+
+        val parts = splitPreservingSpaceRuns(text)
+        val lines = ArrayList<String>(maxLines)
+        var cur = ""
+
+        fun flushCur() {
+            val trimmed = cur.trimEnd()
+            if (trimmed.isNotEmpty()) lines.add(trimmed)
+            cur = ""
+        }
+
+        var pi = 0
+        while (pi < parts.size) {
+            val part = parts[pi]
+            val isSpace = part[0] == ' '
+            if (isSpace && cur.isEmpty()) {
+                pi++
+                continue
+            }
+
+            val candidate = cur + part
+            if (cur.isNotEmpty() && measureGlossPx(candidate.trimEnd(), glossRole, fontScale, measurer) > maxWidthPx) {
+                if (lines.size + 1 >= maxLines) {
+                    val rest = parts.subList(pi, parts.size).joinToString("").trimStart()
+                    val combined = if (rest.isNotEmpty()) "${cur.trimEnd()} $rest" else cur.trimEnd()
+                    lines.add(truncateGlossLine(combined, maxWidthPx, glossRole, fontScale, measurer, isRaw))
+                    cur = ""
+                    break
+                }
+                flushCur()
+                if (isSpace) {
+                    pi++
+                    continue
+                }
+            }
+
+            if (cur.isEmpty() && measureGlossPx(part, glossRole, fontScale, measurer) > maxWidthPx) {
+                val atoms = splitTextAtoms(part, isRaw)
+                var chunk = ""
+                var stopAll = false
+                for (ai in atoms.indices) {
+                    val a = atoms[ai]
+                    if (chunk.isNotEmpty() && measureGlossPx(chunk + a, glossRole, fontScale, measurer) > maxWidthPx) {
+                        if (lines.size + 1 >= maxLines) {
+                            val tail = chunk +
+                                atoms.subList(ai, atoms.size).joinToString("") +
+                                parts.subList(pi + 1, parts.size).joinToString("")
+                            lines.add(truncateGlossLine(tail, maxWidthPx, glossRole, fontScale, measurer, isRaw))
+                            chunk = ""
+                            stopAll = true
+                            break
+                        }
+                        lines.add(chunk)
+                        chunk = a
+                    } else {
+                        chunk += a
+                    }
+                }
+                cur = chunk
+                if (stopAll) break
+            } else {
+                cur += part
+            }
+            pi++
+        }
+
+        val remaining = cur.trimEnd()
+        if (remaining.isNotEmpty() && lines.size < maxLines) {
+            lines.add(remaining)
+        }
+        if (lines.isEmpty()) {
+            lines.add(truncateGlossLine(text, maxWidthPx, glossRole, fontScale, measurer, isRaw))
+        }
+
+        var maxLineW = 0f
+        for (line in lines) {
+            val lw = measureGlossPx(line, glossRole, fontScale, measurer)
+            if (lw > maxLineW) maxLineW = lw
+        }
+        return GlossWrapResult(lines = lines, maxLineWidth = maxLineW)
+    }
+
+    /**
      * Performs lossless rich-text layout with soft-wrapping (`↪`), trailing-space upgrade (` ` -> `␣`)
-     * with pre-reserved width delta, and optional Praat trigraph IPA glosses.
+     * with pre-reserved width delta, Praat trigraph atom protection, and multi-line IPA/raw gloss wrapping.
      */
     fun layoutRichText(
         str: String,
@@ -472,6 +721,7 @@ object TextGridRichText {
         val fontScale = TextGridSafeMath.safeCoerceIn(options.fontScale, 0.6f, 2.5f, 1f)
         val safeMaxWidthPx = if (maxWidthPx.isFinite()) maxWidthPx else 0f
         val lineH = TextGridSafeMath.safeRoundToInt(17f * fontScale, 17).toFloat()
+        val defaultGlossLineH = TextGridSafeMath.safeRoundToInt(15f * fontScale, 15).toFloat()
         if (str.isEmpty()) {
             return RichTextLayout(
                 lines = emptyList(),
@@ -480,7 +730,10 @@ object TextGridRichText {
                 lineHeight = lineH,
                 gloss = null,
                 glossHeight = 0f,
-                glossIsRaw = false
+                glossIsRaw = false,
+                glossLines = emptyList(),
+                glossLineHeight = defaultGlossLineH,
+                glossGap = 0f
             )
         }
 
@@ -545,29 +798,29 @@ object TextGridRichText {
             if (li == rawLines.lastIndex && rawLines[li].isEmpty() && rawLines.size > 1) break
             val tokens = tokenizeLine(rawLines[li], hasNl, hideMeta)
             if (safeMaxWidthPx <= 0f) {
-                var lineW = 0f
-                for (t in tokens) lineW += tokenWidthPx(t, role, fontScale, measurer)
-                visualLines.add(RichLine(tokens, lineW))
+                visualLines.add(RichLine(tokens, measureTokensWidthPx(tokens, role, fontScale, measurer)))
                 continue
             }
 
             var curTokens = ArrayList<RichToken>()
-            var curW = 0f
 
             fun pushCurrentLine() {
                 if (!hideMeta && curTokens.isNotEmpty()) {
                     val last = curTokens[curTokens.lastIndex]
                     if (last.kind == RichTokenKind.TEXT && last.str == " ") {
-                        val oldW = tokenWidthPx(last, role, fontScale, measurer)
                         curTokens[curTokens.lastIndex] = spaceMetaToken
-                        curW = max(0f, curW - oldW + tokenWidthPx(spaceMetaToken, role, fontScale, measurer))
                     }
                 }
-                visualLines.add(RichLine(curTokens, TextGridSafeMath.safeAtLeast(curW, 0f)))
+                visualLines.add(
+                    RichLine(
+                        tokens = curTokens,
+                        width = measureTokensWidthPx(curTokens, role, fontScale, measurer)
+                    )
+                )
             }
 
             for (tok in tokens) {
-                val tw = tokenWidthPx(tok, role, fontScale, measurer)
+                val candW = measureTokensWidthInternal(curTokens, tok, role, fontScale, measurer)
                 val tailExtra = if (
                     !hideMeta &&
                     curTokens.isNotEmpty() &&
@@ -579,53 +832,114 @@ object TextGridRichText {
                     0f
                 }
 
-                if (curTokens.isNotEmpty() && curW + tw + tailExtra > safeMaxWidthPx) {
-                    if (tok.kind == RichTokenKind.TEXT && tok.str.length > 1 && tw > safeMaxWidthPx - wrapPrefixW) {
-                        val piece = StringBuilder()
-                        for (ch in splitGraphemes(tok.str)) {
-                            val cw = TextGridSafeMath.safeCoerceIn(measurer.measurePx(ch, role, fontScale) * 1.04f, 0f, 4096f, 0f)
-                            if (curW + cw > safeMaxWidthPx && (curTokens.isNotEmpty() || piece.isNotEmpty())) {
-                                if (piece.isNotEmpty()) {
-                                    curTokens.add(RichToken(RichTokenKind.TEXT, piece.toString()))
-                                    piece.setLength(0)
+                if (candW + tailExtra > safeMaxWidthPx) {
+                    val tokW = tokenWidthPx(tok, role, fontScale, measurer)
+                    if (
+                        tok.kind == RichTokenKind.TEXT &&
+                        tok.str.length > 1 &&
+                        (curTokens.isEmpty() || tokW > safeMaxWidthPx - wrapPrefixW)
+                    ) {
+                        val atoms = splitTextAtoms(tok.str, preservePraatTrigraphs = true)
+                        if (atoms.size > 1) {
+                            val piece = StringBuilder()
+                            for (atom in atoms) {
+                                val nextPiece = piece.toString() + atom
+                                val testW = measureTokensWidthInternal(
+                                    curTokens,
+                                    RichToken(RichTokenKind.TEXT, nextPiece),
+                                    role,
+                                    fontScale,
+                                    measurer
+                                )
+                                val pieceTailExtra = if (
+                                    piece.isEmpty() &&
+                                    !hideMeta &&
+                                    curTokens.isNotEmpty() &&
+                                    curTokens[curTokens.lastIndex].kind == RichTokenKind.TEXT &&
+                                    curTokens[curTokens.lastIndex].str == " "
+                                ) {
+                                    spaceUpgradeExtra
+                                } else {
+                                    0f
                                 }
-                                pushCurrentLine()
-                                curTokens = ArrayList()
-                                if (!hideMeta) curTokens.add(wrapToken)
-                                curW = wrapPrefixW
+                                if (testW + pieceTailExtra > safeMaxWidthPx && (curTokens.isNotEmpty() || piece.isNotEmpty())) {
+                                    if (piece.isNotEmpty()) {
+                                        curTokens.add(RichToken(RichTokenKind.TEXT, piece.toString()))
+                                        piece.setLength(0)
+                                    }
+                                    pushCurrentLine()
+                                    curTokens = ArrayList()
+                                    if (!hideMeta) curTokens.add(wrapToken)
+                                }
+                                piece.append(atom)
                             }
-                            piece.append(ch)
-                            curW += cw
+                            if (piece.isNotEmpty()) {
+                                curTokens.add(RichToken(RichTokenKind.TEXT, piece.toString()))
+                            }
+                            continue
                         }
-                        if (piece.isNotEmpty()) {
-                            curTokens.add(RichToken(RichTokenKind.TEXT, piece.toString()))
-                        }
-                        continue
                     }
-                    pushCurrentLine()
-                    curTokens = ArrayList()
-                    if (!hideMeta) curTokens.add(wrapToken)
-                    curTokens.add(tok)
-                    curW = wrapPrefixW + tw
+                    if (curTokens.isNotEmpty()) {
+                        pushCurrentLine()
+                        curTokens = ArrayList()
+                        if (!hideMeta) curTokens.add(wrapToken)
+                        curTokens.add(tok)
+                    } else {
+                        curTokens.add(tok)
+                    }
                 } else {
                     curTokens.add(tok)
-                    curW += tw
                 }
             }
             if (curTokens.isNotEmpty()) {
-                visualLines.add(RichLine(curTokens, TextGridSafeMath.safeAtLeast(curW, 0f)))
+                visualLines.add(
+                    RichLine(
+                        tokens = curTokens,
+                        width = measureTokensWidthPx(curTokens, role, fontScale, measurer)
+                    )
+                )
             }
         }
 
-        val glossH = if (gloss != null) TextGridSafeMath.safeRoundToInt(13f * fontScale, 13).toFloat() else 0f
+        val glossLineH = TextGridSafeMath.safeRoundToInt(
+            (if (glossIsRaw) 14f else 15f) * fontScale,
+            if (glossIsRaw) 14 else 15
+        ).toFloat()
         val glossRole = if (glossIsRaw) ScoreFontRole.GLOSS_RAW else ScoreFontRole.GLOSS_IPA
+        val maxGlossLines = if (safeMaxWidthPx > 0f && safeMaxWidthPx < 56f) 2 else 3
+        val glossWrap = if (gloss != null) {
+            wrapGlossText(
+                text = gloss,
+                maxWidthPx = safeMaxWidthPx,
+                glossRole = glossRole,
+                fontScale = fontScale,
+                measurer = measurer,
+                isRaw = glossIsRaw,
+                maxLines = maxGlossLines
+            )
+        } else {
+            GlossWrapResult(lines = emptyList(), maxLineWidth = 0f)
+        }
+        val glossGap = if (glossWrap.lines.isNotEmpty()) {
+            TextGridSafeMath.safeRoundToInt(
+                (if (glossIsRaw) 2f else 3f) * fontScale,
+                if (glossIsRaw) 2 else 3
+            ).toFloat()
+        } else {
+            0f
+        }
+        val glossH = if (glossWrap.lines.isNotEmpty()) {
+            glossWrap.lines.size * glossLineH + glossGap
+        } else {
+            0f
+        }
+
         var maxW = 0f
         for (line in visualLines) {
             if (line.width.isFinite() && line.width > maxW) maxW = line.width
         }
-        if (gloss != null) {
-            val gw = TextGridSafeMath.safeCoerceIn(measurer.measurePx(gloss, glossRole, fontScale), 0f, 4096f, 0f)
-            if (gw > maxW) maxW = gw
+        if (glossWrap.maxLineWidth.isFinite() && glossWrap.maxLineWidth > maxW) {
+            maxW = glossWrap.maxLineWidth
         }
 
         return RichTextLayout(
@@ -635,7 +949,10 @@ object TextGridRichText {
             lineHeight = lineH,
             gloss = gloss,
             glossHeight = glossH,
-            glossIsRaw = glossIsRaw
+            glossIsRaw = glossIsRaw,
+            glossLines = glossWrap.lines,
+            glossLineHeight = glossLineH,
+            glossGap = glossGap
         )
     }
 }

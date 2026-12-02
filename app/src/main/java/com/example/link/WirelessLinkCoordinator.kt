@@ -11,6 +11,7 @@ import com.example.i18n.withArgs
 import com.example.utils.WordImageManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
@@ -91,6 +92,17 @@ class WirelessLinkCoordinator(
     private val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
 
     val earMonitor = LiveEarMonitorPlayer(context)
+
+    val monitorDenoiseEnabled: StateFlow<Boolean> = earMonitor.isDenoiseEnabled
+
+    val isMonitorDenoiserAvailable: Boolean
+        get() = earMonitor.isDenoiserAvailable()
+
+    fun setMonitorDenoiseEnabled(enabled: Boolean): Boolean =
+        earMonitor.setDenoiseEnabled(enabled)
+
+    fun toggleMonitorDenoise(): Boolean =
+        earMonitor.setDenoiseEnabled(!earMonitor.isDenoiseEnabled.value)
 
     private val _activeRole = MutableStateFlow(LinkRole.STANDALONE)
     val activeRole = _activeRole.asStateFlow()
@@ -1746,5 +1758,10 @@ class WirelessLinkCoordinator(
 
     fun clearBanner() {
         _statusBanner.value = null
+    }
+
+    fun release() {
+        cancelOrDisconnect()
+        earMonitor.release()
     }
 }

@@ -385,7 +385,7 @@ object AudioWavNormalizer {
         }
         if (expon == 0 && hiMant == 0L) return 44100
         val value = hiMant.toDouble() * 2.0.pow((expon - 16383 - 31).toDouble())
-        return value.roundToInt().coerceIn(4000, 192000)
+        return if (value.isFinite()) value.coerceIn(4000.0, 192000.0).roundToInt() else 44100
     }
 
     fun resampleIfOutOfBounds(samples: FloatArray, srcRate: Int): Pair<FloatArray, Int> {
@@ -394,7 +394,8 @@ object AudioWavNormalizer {
         }
         val targetRate = DEFAULT_TARGET_RATE
         val ratio = srcRate.toDouble() / targetRate.toDouble()
-        val outLen = max(1, (samples.size / ratio).roundToInt())
+        val rawLen = if (ratio.isFinite() && ratio > 0.0) samples.size / ratio else samples.size.toDouble()
+        val outLen = max(1, if (rawLen.isFinite()) rawLen.coerceIn(1.0, 1e9).roundToInt() else samples.size)
         val out = FloatArray(outLen)
         val lastIdx = samples.lastIndex
         for (i in 0 until outLen) {
@@ -418,7 +419,8 @@ object AudioWavNormalizer {
                 val chunk = ByteArray(8192)
                 var bytePos = 0
                 for (s in samples) {
-                    val clamped = (s.coerceIn(-1f, 1f) * 32767f).roundToInt().coerceIn(-32768, 32767)
+                    val safeS = if (s.isFinite()) s.coerceIn(-1f, 1f) else 0f
+                    val clamped = (safeS * 32767f).roundToInt().coerceIn(-32768, 32767)
                     chunk[bytePos++] = (clamped and 0xFF).toByte()
                     chunk[bytePos++] = ((clamped ushr 8) and 0xFF).toByte()
                     if (bytePos >= chunk.size) {

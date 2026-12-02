@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.AcousticEngineMode
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.textgrid.codec.TextGridCodec
@@ -159,6 +160,45 @@ fun TextGridSettingsSection(
                     }
                 }
 
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                // Auto Segmentation Mode (Simple Mode)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tgVis.prefAutoSplitMode,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioFilterChip(
+                            selected = config.acousticEngineMode == AcousticEngineMode.AUTO,
+                            onClick = { onUpdateConfig(config.copy(acousticEngineMode = AcousticEngineMode.AUTO)) },
+                            labelText = tgVis.optAutoSplitSmart,
+                            modifier = Modifier.testTag("tg_simple_engine_auto_chip")
+                        )
+                        StudioFilterChip(
+                            selected = config.acousticEngineMode == AcousticEngineMode.CLASSIC,
+                            onClick = { onUpdateConfig(config.copy(acousticEngineMode = AcousticEngineMode.CLASSIC)) },
+                            labelText = tgVis.optAutoSplitClassic,
+                            modifier = Modifier.testTag("tg_simple_engine_classic_chip")
+                        )
+                    }
+                    Text(
+                        text = if (config.acousticEngineMode == AcousticEngineMode.AUTO) {
+                            tgVis.prefAutoSplitSmartHint
+                        } else {
+                            tgVis.prefAutoSplitClassicHint
+                        },
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -269,6 +309,45 @@ fun TextGridSettingsSection(
                         }
                     }
                 }
+            }
+
+            HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            // 1.15 Auto Segmentation Mode (Smart Acoustic / Classic Energy)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = tgVis.prefAutoSplitMode,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioFilterChip(
+                        selected = config.acousticEngineMode == AcousticEngineMode.AUTO,
+                        onClick = { onUpdateConfig(config.copy(acousticEngineMode = AcousticEngineMode.AUTO)) },
+                        labelText = tgVis.optAutoSplitSmart,
+                        modifier = Modifier.testTag("tg_engine_auto_chip")
+                    )
+                    StudioFilterChip(
+                        selected = config.acousticEngineMode == AcousticEngineMode.CLASSIC,
+                        onClick = { onUpdateConfig(config.copy(acousticEngineMode = AcousticEngineMode.CLASSIC)) },
+                        labelText = tgVis.optAutoSplitClassic,
+                        modifier = Modifier.testTag("tg_engine_classic_chip")
+                    )
+                }
+                Text(
+                    text = if (config.acousticEngineMode == AcousticEngineMode.AUTO) {
+                        tgVis.prefAutoSplitSmartHint
+                    } else {
+                        tgVis.prefAutoSplitClassicHint
+                    },
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = colorScheme.onSurfaceVariant
+                )
             }
 
             HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))

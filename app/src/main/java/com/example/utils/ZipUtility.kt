@@ -1,8 +1,11 @@
 package com.example.utils
 
 import android.content.Context
+import com.example.audio.AcousticAlignPlatformBridge
 import com.example.audio.AcousticAnalyzer
+import com.example.audio.AcousticEngineMode
 import com.example.audio.CorpusPhonologyAnalyzer
+import com.example.audio.SmartSplitPriors
 import com.example.audio.SpeechQualityEvaluator
 import com.example.audio.VowelGlideType
 import com.example.data.ParsedWord
@@ -85,7 +88,8 @@ object ZipUtility {
         val endSec: Double,
         val charIntervals: List<Triple<Double, Double, String>>,
         val charsBounds: List<Pair<Double, Double>>,
-        val innerSplits: List<Double>
+        val innerSplits: List<Double>,
+        val phoneIntervals: List<Triple<Double, Double, String>> = emptyList()
     )
 
     data class ExportedWordAudioRecord(
@@ -481,6 +485,13 @@ object ZipUtility {
                     val exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(file)
                     val exactDurationMs = (exactDurationSec * 1000.0).toLong().coerceAtLeast(1L)
 
+                    val effectiveTgConfig = if (options.exportAsTeproj) {
+                        TextGridFormatConfig.fromPreset(TextGridPreset.PHONTRACER_COMPAT)
+                            .copy(acousticEngineMode = options.textGridConfig.acousticEngineMode)
+                    } else {
+                        options.textGridConfig
+                    }
+
                     val analysisResult = if (shouldRunAnalysis) {
                         AcousticAnalyzer.analyzeByGender(
                             file = file,
@@ -488,13 +499,20 @@ object ZipUtility {
                             segmentCount = segCount,
                             pitchRange = effectivePitchRange,
                             segmentLabels = parts,
-                            speakerMedianVoicedMs = medianVoicedMs
+                            speakerMedianVoicedMs = medianVoicedMs,
+                            engineMode = effectiveTgConfig.acousticEngineMode
                         )
                     } else {
                         null
                     }
 
-                    val segmentation = resolveWordSegmentation(word, analysisResult, exactDurationSec)
+                    val segmentation = resolveWordSegmentation(
+                        word = word,
+                        analysis = analysisResult,
+                        exactDurationSec = exactDurationSec,
+                        wavFile = file,
+                        config = effectiveTgConfig
+                    )
 
                     // Allocate the exact WAV entry path first so .TextGrid, CSV, and project.json all reference the identical stem
                     val actualWavZipPath = if (shouldWriteAudio) {
@@ -540,17 +558,13 @@ object ZipUtility {
                     }
 
                     if (options.includePraatTextGrid) {
-                        val effectiveTgConfig = if (options.exportAsTeproj) {
-                            TextGridFormatConfig.fromPreset(TextGridPreset.PHONTRACER_COMPAT)
-                        } else {
-                            options.textGridConfig
-                        }
                         val tgContent = buildPraatTextGrid(
                             word = word,
                             analysis = analysisResult,
                             exactDurationSec = exactDurationSec,
                             includeAcousticTags = options.includeAcousticTagsInTextGrid,
-                            config = effectiveTgConfig
+                            config = effectiveTgConfig,
+                            wavFile = file
                         )
                         putUniqueEntry("$actualStemPath.TextGrid")
                         zipOut.write(tgContent.toByteArray(Charsets.UTF_8))
@@ -945,14 +959,16 @@ object ZipUtility {
                             speakerGender = speakerGender,
                             segmentCount = segCount,
                             pitchRange = pitchRange,
-                            segmentLabels = parts
+                            segmentLabels = parts,
+                            engineMode = options.textGridConfig.acousticEngineMode
                         )
                         val tgContent = buildPraatTextGrid(
                             word = word,
                             analysis = analysisResult,
                             exactDurationSec = exactDurationSec,
                             includeAcousticTags = false,
-                            config = options.textGridConfig
+                            config = options.textGridConfig,
+                            wavFile = file
                         )
                         val actualStemPath = actualWavZipPath.substringBeforeLast('.')
                         putUniqueEntry("$actualStemPath.TextGrid")
@@ -1512,15 +1528,19 @@ object ZipUtility {
         return AcousticAnalyzer.extractSyllableUnits(text)
     }
 
+    private const val MAX_SMART_ALIGN_SPAN_SEC = 25.0
+
     /**
-     * Computes clean, snapped word and syllable boundaries shared between Praat `.TextGrid`
-     * and PhonTracer `project.json` (`start`, `end`, `chars_bounds`, `inner_splits`).
+     * Computes clean, snapped word, syllable, and optional phone/onset-rime boundaries shared between
+     * Praat `.TextGrid` and PhonTracer `project.json` (`start`, `end`, `chars_bounds`, `inner_splits`).
      */
     fun resolveWordSegmentation(
         word: Word,
         analysis: AcousticAnalyzer.AnalysisResult?,
         exactDurationSec: Double,
-        decimals: Int = 4
+        decimals: Int = 4,
+        wavFile: File? = null,
+        config: TextGridFormatConfig? = null
     ): ResolvedWordSegmentation {
         fun roundN(v: Double): Double = TextGridFormatConfig.roundToDecimals(v, decimals)
 
@@ -1532,6 +1552,9 @@ object ZipUtility {
         }
         val totalSec = roundN(rawTotalSec.coerceAtLeast(0.0500))
         val segs = analysis?.segments ?: emptyList()
+        val engineMode = config?.acousticEngineMode ?: AcousticAnalyzer.defaultEngineMode
+        val canUseSmartAudio = AcousticAnalyzer.isSmartEngineActive(engineMode) &&
+            wavFile != null && wavFile.exists() && wavFile.length() > 44L
 
         var speechStart = if (segs.isNotEmpty() && segs.first().startSec.isFinite()) {
             roundN(segs.first().startSec.coerceIn(0.0, totalSec))
@@ -1542,6 +1565,18 @@ object ZipUtility {
             roundN(segs.last().endSec.coerceIn(speechStart, totalSec))
         } else {
             totalSec
+        }
+
+        if (segs.isEmpty() && canUseSmartAudio && totalSec <= MAX_SMART_ALIGN_SPAN_SEC) {
+            val vad = runCatching { AcousticAlignPlatformBridge.detectSpeechVadV2(wavFile!!) }.getOrNull()
+            if (vad != null && vad.segments.isNotEmpty()) {
+                val nStart = roundN(vad.segments.first().startSec.coerceIn(0.0, totalSec))
+                val nEnd = roundN(vad.segments.last().endSec.coerceIn(nStart, totalSec))
+                if (nEnd - nStart >= 0.04) {
+                    speechStart = nStart
+                    speechEnd = nEnd
+                }
+            }
         }
 
         // Snap near-edge boundaries to 0.0 or totalSec so we never create micro-intervals < 15ms
@@ -1591,22 +1626,90 @@ object ZipUtility {
             }
         } else {
             val span = (speechEnd - speechStart).coerceAtLeast(0.0200)
-            val step = span / parts.size.coerceAtLeast(1)
-            var cursor = speechStart
-            parts.forEachIndexed { idx, partLabel ->
-                val nextCursor = if (idx == parts.lastIndex) {
-                    speechEnd
-                } else {
-                    roundN(speechStart + (idx + 1) * step)
-                }
-                if (nextCursor > cursor) {
-                    charIntervals.add(Triple(cursor, nextCursor, partLabel))
-                    cursor = nextCursor
+            var alignedBySmart = false
+            if (parts.size >= 2 && canUseSmartAudio && span in 0.08..MAX_SMART_ALIGN_SPAN_SEC) {
+                val prior = runCatching {
+                    SmartSplitPriors.analyze(
+                        text = parts.joinToString(" "),
+                        expectedCount = parts.size,
+                        preferredGranularity = "syllable"
+                    )
+                }.getOrNull()
+                val align = runCatching {
+                    AcousticAlignPlatformBridge.alignSplitSegV2(
+                        wavFile = wavFile!!,
+                        startSec = speechStart,
+                        endSec = speechEnd,
+                        unitCount = parts.size,
+                        durationWeights = prior?.durationWeights?.takeIf { it.size == parts.size },
+                        acousticClasses = prior?.acousticClasses?.takeIf { it.size == parts.size },
+                        granularity = "syllable"
+                    )
+                }.getOrNull()
+                if (align != null && align.unitBoundsSec.size == parts.size) {
+                    var cursor = speechStart
+                    val candidate = mutableListOf<Triple<Double, Double, String>>()
+                    var valid = true
+                    parts.forEachIndexed { idx, partLabel ->
+                        val uEnd = align.unitBoundsSec[idx].second
+                        if (!uEnd.isFinite()) {
+                            valid = false
+                            return@forEachIndexed
+                        }
+                        val nextCursor = if (idx == parts.lastIndex) {
+                            speechEnd
+                        } else {
+                            roundN(uEnd.coerceIn(cursor + 0.0100, speechEnd))
+                        }
+                        if (nextCursor > cursor) {
+                            candidate.add(Triple(cursor, nextCursor, partLabel))
+                            cursor = nextCursor
+                        } else {
+                            valid = false
+                        }
+                    }
+                    if (valid && candidate.size == parts.size) {
+                        val last = candidate.last()
+                        if (last.second != speechEnd) {
+                            candidate[candidate.lastIndex] = Triple(last.first, speechEnd, last.third)
+                        }
+                        charIntervals.addAll(candidate)
+                        alignedBySmart = true
+                    }
                 }
             }
-            if (charIntervals.isEmpty()) {
-                charIntervals.add(Triple(speechStart, speechEnd, word.text.trim().ifBlank { "token" }))
+            if (!alignedBySmart) {
+                val step = span / parts.size.coerceAtLeast(1)
+                var cursor = speechStart
+                parts.forEachIndexed { idx, partLabel ->
+                    val nextCursor = if (idx == parts.lastIndex) {
+                        speechEnd
+                    } else {
+                        roundN(speechStart + (idx + 1) * step)
+                    }
+                    if (nextCursor > cursor) {
+                        charIntervals.add(Triple(cursor, nextCursor, partLabel))
+                        cursor = nextCursor
+                    }
+                }
+                if (charIntervals.isEmpty()) {
+                    charIntervals.add(Triple(speechStart, speechEnd, word.text.trim().ifBlank { "token" }))
+                }
             }
+        }
+
+        val phoneIntervals = if (canUseSmartAudio && config != null && config.includeIpaTier) {
+            resolvePhoneIntervalsSmart(
+                word = word,
+                wavFile = wavFile!!,
+                config = config,
+                speechStart = speechStart,
+                speechEnd = speechEnd,
+                charIntervals = charIntervals,
+                decimals = decimals
+            )
+        } else {
+            emptyList()
         }
 
         val charsBounds = charIntervals.map { it.first to it.second }
@@ -1622,8 +1725,120 @@ object ZipUtility {
             endSec = speechEnd,
             charIntervals = charIntervals,
             charsBounds = charsBounds,
-            innerSplits = innerSplits
+            innerSplits = innerSplits,
+            phoneIntervals = phoneIntervals
         )
+    }
+
+    private fun resolvePhoneIntervalsSmart(
+        word: Word,
+        wavFile: File,
+        config: TextGridFormatConfig,
+        speechStart: Double,
+        speechEnd: Double,
+        charIntervals: List<Triple<Double, Double, String>>,
+        decimals: Int
+    ): List<Triple<Double, Double, String>> {
+        val totalSpan = speechEnd - speechStart
+        if (totalSpan < 0.04 || totalSpan > MAX_SMART_ALIGN_SPAN_SEC) return emptyList()
+        fun roundN(v: Double): Double = TextGridFormatConfig.roundToDecimals(v, decimals)
+        val minStep = if (decimals == 4) 0.0010 else 0.0005
+
+        fun alignTokenInWindow(
+            tokenText: String,
+            winStart: Double,
+            winEnd: Double
+        ): List<Triple<Double, Double, String>>? {
+            val clean = TextGridFormatConfig.unwrapOuterPhoneticDelimiters(tokenText).trim()
+            val span = winEnd - winStart
+            if (clean.isEmpty() || span < 0.03 || span > MAX_SMART_ALIGN_SPAN_SEC) return null
+            val plan = runCatching {
+                SmartSplitPriors.analyze(
+                    text = clean,
+                    expectedCount = null,
+                    preferredGranularity = "phone"
+                )
+            }.getOrNull() ?: return null
+            val unitCount = plan.units.size
+            if (unitCount < 2) return null
+
+            val align = runCatching {
+                AcousticAlignPlatformBridge.alignSplitSegV2(
+                    wavFile = wavFile,
+                    startSec = winStart,
+                    endSec = winEnd,
+                    unitCount = unitCount,
+                    durationWeights = plan.durationWeights.takeIf { it.size == unitCount },
+                    acousticClasses = plan.acousticClasses.takeIf { it.size == unitCount },
+                    granularity = "phone"
+                )
+            }.getOrNull() ?: return null
+            if (align.unitBoundsSec.size != unitCount) return null
+
+            val out = ArrayList<Triple<Double, Double, String>>(unitCount)
+            var cursor = winStart
+            for (idx in 0 until unitCount) {
+                val uEnd = align.unitBoundsSec[idx].second
+                if (!uEnd.isFinite()) return null
+                val nextEnd = if (idx == unitCount - 1) {
+                    winEnd
+                } else {
+                    val remaining = unitCount - 1 - idx
+                    val maxAllowed = (winEnd - minStep * remaining).coerceAtLeast(cursor + minStep)
+                    roundN(uEnd).coerceIn((cursor + minStep).coerceAtMost(maxAllowed), maxAllowed)
+                }
+                if (nextEnd <= cursor) return null
+                out.add(Triple(cursor, nextEnd, plan.units[idx]))
+                cursor = nextEnd
+            }
+            if (out.isEmpty()) return null
+            val last = out.last()
+            if (last.second != winEnd) {
+                out[out.lastIndex] = Triple(last.first, winEnd, last.third)
+            }
+            return out
+        }
+
+        val cleanNote = TextGridFormatConfig.extractCleanNoteOrIpa(word)
+        val unwrappedNote = TextGridFormatConfig.unwrapOuterPhoneticDelimiters(cleanNote)
+        val noteTokens = if (unwrappedNote.isNotEmpty()) {
+            unwrappedNote.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+
+        // Per-syllable phone alignment when IPA tokens map 1-to-1 with syllables (or single syllable with IPA)
+        if (charIntervals.isNotEmpty() &&
+            ((charIntervals.size == 1 && unwrappedNote.isNotEmpty()) ||
+                (noteTokens.size == charIntervals.size && noteTokens.isNotEmpty()))
+        ) {
+            val combined = mutableListOf<Triple<Double, Double, String>>()
+            var anyMultiPhoneAligned = false
+            charIntervals.forEachIndexed { idx, (sStart, sEnd, _) ->
+                val rawTok = if (charIntervals.size == 1) {
+                    unwrappedNote
+                } else {
+                    TextGridFormatConfig.unwrapOuterPhoneticDelimiters(noteTokens[idx])
+                }
+                val subPhones = alignTokenInWindow(rawTok, sStart, sEnd)
+                if (subPhones != null && subPhones.size >= 2) {
+                    combined.addAll(subPhones)
+                    anyMultiPhoneAligned = true
+                } else {
+                    combined.add(Triple(sStart, sEnd, rawTok))
+                }
+            }
+            return if (anyMultiPhoneAligned) combined else emptyList()
+        }
+
+        // Whole-word phone alignment (unspaced IPA string, or single/multi-syllable fallback when enabled)
+        val fallbackTarget = when {
+            unwrappedNote.isNotEmpty() -> unwrappedNote
+            config.ipaFallbackToSyllable -> word.text.trim()
+            else -> ""
+        }
+        if (fallbackTarget.isEmpty()) return emptyList()
+        return alignTokenInWindow(fallbackTarget, speechStart, speechEnd).orEmpty()
     }
 
     /**
@@ -1642,14 +1857,17 @@ object ZipUtility {
         analysis: AcousticAnalyzer.AnalysisResult?,
         exactDurationSec: Double,
         includeAcousticTags: Boolean = false,
-        config: TextGridFormatConfig = TextGridFormatConfig()
+        config: TextGridFormatConfig = TextGridFormatConfig(),
+        wavFile: File? = null
     ): String {
         val decimals = config.effectiveTimeDecimals()
         val segInfo = resolveWordSegmentation(
             word = word,
             analysis = analysis,
             exactDurationSec = exactDurationSec,
-            decimals = decimals
+            decimals = decimals,
+            wavFile = wavFile,
+            config = config
         )
         val tiers = TextGridFormatConfig.buildConfiguredTiers(
             config = config,
@@ -1660,7 +1878,8 @@ object ZipUtility {
             speechEndRaw = segInfo.endSec,
             rawCharIntervals = segInfo.charIntervals,
             includeAcousticTags = includeAcousticTags,
-            quantizeDecimals = decimals
+            quantizeDecimals = decimals,
+            rawPhoneIntervals = segInfo.phoneIntervals
         )
         return TextGridFormatConfig.renderPraatTextGridText(
             config = config,

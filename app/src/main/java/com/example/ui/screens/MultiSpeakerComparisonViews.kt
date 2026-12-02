@@ -1927,9 +1927,10 @@ fun MultiSpeakerVowelWorkbenchCard(
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         focusedCategory.shiftVectors.forEach { vec ->
+                            fun safeHz(v: Float): Int = if (v.isFinite()) v.roundToInt() else 0
                             Text(
                                 text = "• ${vec.fromCohortLabel} → ${vec.toCohortLabel}：${vec.directionSummary} " +
-                                    "(${vec.fromF1Hz.roundToInt()}/${vec.fromF2Hz.roundToInt()}Hz → ${vec.toF1Hz.roundToInt()}/${vec.toF2Hz.roundToInt()}Hz)",
+                                    "(${safeHz(vec.fromF1Hz)}/${safeHz(vec.fromF2Hz)}Hz → ${safeHz(vec.toF1Hz)}/${safeHz(vec.toF2Hz)}Hz)",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

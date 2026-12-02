@@ -4182,7 +4182,7 @@ namespace PhonAcqSetup
                 }
             }
 
-            string ver = BUILD_APP_VERSION.StartsWith("__") ? "2.0.2" : BUILD_APP_VERSION;
+            string ver = BUILD_APP_VERSION.StartsWith("__") ? "2.0.4" : BUILD_APP_VERSION;
             PayloadDescriptor payload = isUninstall ? null : InstallerEngine.ReadPayloadDescriptor(selfExe, ver);
 
             if (isSilent)

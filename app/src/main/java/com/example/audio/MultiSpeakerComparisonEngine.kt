@@ -475,25 +475,50 @@ object MultiSpeakerComparisonEngine {
             }
             val f1Pool = ArrayList<Float>(tokens.size * 2)
             val f2Pool = ArrayList<Float>(tokens.size * 2)
+            val wPool = ArrayList<Float>(tokens.size * 2)
             for (t in tokens) {
-                f1Pool.add(t.nucleusF1Hz.toFloat())
-                f2Pool.add(t.nucleusF2Hz.toFloat())
-                if (t.vowelType != VowelGlideType.MONOPHTHONG) {
-                    f1Pool.add(t.onsetF1Hz.toFloat())
-                    f1Pool.add(t.targetF1Hz.toFloat())
-                    f2Pool.add(t.onsetF2Hz.toFloat())
-                    f2Pool.add(t.targetF2Hz.toFloat())
+                if (t.vowelType == VowelGlideType.MONOPHTHONG) {
+                    f1Pool.add(t.nucleusF1Hz.toFloat()); f2Pool.add(t.nucleusF2Hz.toFloat()); wPool.add(1.0f)
+                } else {
+                    f1Pool.add(t.nucleusF1Hz.toFloat()); f2Pool.add(t.nucleusF2Hz.toFloat()); wPool.add(0.50f)
+                    f1Pool.add(t.onsetF1Hz.toFloat());   f2Pool.add(t.onsetF2Hz.toFloat());   wPool.add(0.25f)
+                    f1Pool.add(t.targetF1Hz.toFloat());  f2Pool.add(t.targetF2Hz.toFloat());  wPool.add(0.25f)
                 }
             }
-            val m1 = f1Pool.average().toFloat()
-            val m2 = f2Pool.average().toFloat()
-            val s1 = sqrt(f1Pool.map { (it - m1) * (it - m1) }.average()).toFloat()
-            val s2 = sqrt(f2Pool.map { (it - m2) * (it - m2) }.average()).toFloat()
+            val nPool = f1Pool.size
+            val a1 = FloatArray(nPool) { f1Pool[it] }
+            val a2 = FloatArray(nPool) { f2Pool[it] }
+            if (nPool >= 10) {
+                val s1Arr = a1.sortedArray(); val s2Arr = a2.sortedArray()
+                val loI = (nPool * 0.08).toInt().coerceIn(0, nPool - 1)
+                val hiI = (nPool * 0.92).toInt().coerceIn(loI, nPool - 1)
+                for (i in 0 until nPool) {
+                    a1[i] = a1[i].coerceIn(s1Arr[loI], s1Arr[hiI])
+                    a2[i] = a2[i].coerceIn(s2Arr[loI], s2Arr[hiI])
+                }
+            }
+            var wSum = 0.0; var sum1 = 0.0; var sum2 = 0.0
+            for (i in 0 until nPool) {
+                val w = wPool[i].toDouble(); wSum += w; sum1 += w * a1[i]; sum2 += w * a2[i]
+            }
+            val m1 = (sum1 / wSum.coerceAtLeast(1e-6)).toFloat()
+            val m2 = (sum2 / wSum.coerceAtLeast(1e-6)).toFloat()
+            var v1 = 0.0; var v2 = 0.0
+            for (i in 0 until nPool) {
+                val w = wPool[i].toDouble()
+                v1 += w * (a1[i] - m1) * (a1[i] - m1)
+                v2 += w * (a2[i] - m2) * (a2[i] - m2)
+            }
+            val s1 = sqrt(v1 / wSum.coerceAtLeast(1e-6)).toFloat()
+            val s2 = sqrt(v2 / wSum.coerceAtLeast(1e-6)).toFloat()
 
-            // Check articulatory coverage across 3 classic corners: Front-High, Back-High/Mid, Low
-            val hasFrontHigh = f1Pool.indices.any { f1Pool[it] < 460f && f2Pool[it] > 1720f }
-            val hasBack = f1Pool.indices.any { f2Pool[it] < 1180f }
-            val hasLow = f1Pool.indices.any { f1Pool[it] > 610f }
+            // Vocal-tract-adaptive articulatory corner coverage (works equally for deep male & high female speakers)
+            val lowThresh = minOf(610f, m1 + maxOf(65f, 0.60f * s1))
+            val frontThresh = minOf(1720f, m2 + maxOf(180f, 0.55f * s2))
+            val backThresh = maxOf(1180f, m2 - maxOf(180f, 0.55f * s2))
+            val hasFrontHigh = f1Pool.indices.any { f1Pool[it] < minOf(460f, m1 - 0.25f * s1) && f2Pool[it] > frontThresh }
+            val hasBack = f1Pool.indices.any { f2Pool[it] < backThresh }
+            val hasLow = f1Pool.indices.any { f1Pool[it] > lowThresh }
             val qCount = (if (hasFrontHigh) 1 else 0) + (if (hasBack) 1 else 0) + (if (hasLow) 1 else 0)
             val broad = tokens.size >= 6 && s1 >= 55f && s2 >= 180f && qCount >= 2
             return RawStats(
@@ -655,10 +680,15 @@ object MultiSpeakerComparisonEngine {
         val checkedCnt = clusters.count { it.isCheckedCategory }
 
         val ranges = reports.mapNotNull { it.calibratedPitchRangeHz }
+            .filter { it.first.isFinite() && it.second.isFinite() }
         val pitchRangeStr = if (ranges.isNotEmpty()) {
-            val minHz = ranges.map { it.first }.average().roundToInt()
-            val maxHz = ranges.map { it.second }.average().roundToInt()
-            "${minHz}–${maxHz} Hz"
+            val minAvg = ranges.map { it.first }.average()
+            val maxAvg = ranges.map { it.second }.average()
+            if (minAvg.isFinite() && maxAvg.isFinite()) {
+                "${minAvg.roundToInt()}–${maxAvg.roundToInt()} Hz"
+            } else {
+                "自适应音域"
+            }
         } else {
             "自适应音域"
         }
@@ -1138,7 +1168,10 @@ object MultiSpeakerComparisonEngine {
 
     private fun contourToChaoString(pts: List<Float>, isChecked: Boolean): String {
         if (pts.isEmpty()) return "--"
-        fun toDeg(v: Float): Int = (1f + v.coerceIn(0f, 1f) * 4f).roundToInt().coerceIn(1, 5)
+        fun toDeg(v: Float): Int {
+            val safeV = if (v.isFinite()) v.coerceIn(0f, 1f) else 0.5f
+            return (1f + safeV * 4f).roundToInt().coerceIn(1, 5)
+        }
         val d0 = toDeg(pts.first())
         val d2 = toDeg(pts[pts.size / 2])
         val d4 = toDeg(pts.last())
@@ -1239,21 +1272,55 @@ object MultiSpeakerComparisonEngine {
         minAxis: Float,
         maxAxis: Float
     ): Triple<Float, Float, Float> {
-        if (pts.size < 2) return Triple(minAxis * 1.25f, minAxis, 0f)
-        var sxx = 0.0
-        var syy = 0.0
-        var sxy = 0.0
-        for ((x, y) in pts) {
-            val dx = (x - cx).toDouble()
-            val dy = (y - cy).toDouble()
-            sxx += dx * dx
-            syy += dy * dy
-            sxy += dx * dy
+        val n = pts.size
+        if (n < 2) return Triple(minAxis * 1.25f, minAxis, 0f)
+        val xs = DoubleArray(n) { pts[it].first.toDouble() }
+        val ys = DoubleArray(n) { pts[it].second.toDouble() }
+        var curCx = cx.toDouble()
+        var curCy = cy.toDouble()
+        var vxx: Double
+        var vyy: Double
+        var vxy: Double
+
+        if (n < 4) {
+            var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+            for (i in 0 until n) {
+                val dx = xs[i] - curCx; val dy = ys[i] - curCy
+                sxx += dx * dx; syy += dy * dy; sxy += dx * dy
+            }
+            val den = (n - 1).coerceAtLeast(1).toDouble()
+            vxx = sxx / den; vyy = syy / den; vxy = sxy / den
+        } else {
+            val sxs = xs.sortedArray(); val sys = ys.sortedArray()
+            curCx = sxs[n / 2]; curCy = sys[n / 2]
+            val sx0 = maxOf(0.08, xs.map { abs(it - curCx) }.sorted()[n / 2] * 1.4826)
+            val sy0 = maxOf(0.08, ys.map { abs(it - curCy) }.sorted()[n / 2] * 1.4826)
+            vxx = sx0 * sx0; vyy = sy0 * sy0; vxy = 0.0
+            val cHuber = 1.8
+            val w = DoubleArray(n) { 1.0 }
+            for (iter in 0 until 4) {
+                val det = maxOf(1e-8, vxx * vyy - vxy * vxy)
+                val invXX = vyy / det; val invYY = vxx / det; val invXY = -vxy / det
+                var wSum = 0.0; var wSqSum = 0.0; var nCx = 0.0; var nCy = 0.0
+                for (i in 0 until n) {
+                    val dx = xs[i] - curCx; val dy = ys[i] - curCy
+                    val dm = sqrt(maxOf(0.0, invXX * dx * dx + 2.0 * invXY * dx * dy + invYY * dy * dy))
+                    val wi = if (dm <= cHuber) 1.0 else (cHuber / maxOf(dm, 1e-6)).pow(2)
+                    w[i] = wi; wSum += wi; wSqSum += wi * wi
+                    nCx += wi * xs[i]; nCy += wi * ys[i]
+                }
+                if (wSum <= 1e-6) break
+                curCx = nCx / wSum; curCy = nCy / wSum
+                val effN = maxOf(1.5, (wSum * wSum) / maxOf(1e-6, wSqSum) - 1.0)
+                val scaleDen = maxOf(1e-6, wSum * (effN / (effN + 1.0)))
+                var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+                for (i in 0 until n) {
+                    val dx = xs[i] - curCx; val dy = ys[i] - curCy
+                    sxx += w[i] * dx * dx; syy += w[i] * dy * dy; sxy += w[i] * dx * dy
+                }
+                vxx = sxx / scaleDen; vyy = syy / scaleDen; vxy = sxy / scaleDen
+            }
         }
-        val denom = (pts.size - 1).coerceAtLeast(1).toDouble()
-        val vxx = sxx / denom
-        val vyy = syy / denom
-        val vxy = sxy / denom
         val trace = vxx + vyy
         val diff = vxx - vyy
         val disc = sqrt((diff * diff + 4.0 * vxy * vxy).coerceAtLeast(0.0))

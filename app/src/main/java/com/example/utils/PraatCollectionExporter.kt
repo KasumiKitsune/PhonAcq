@@ -649,7 +649,8 @@ object PraatCollectionExporter {
                             segmentCount = parts.size.coerceAtLeast(1),
                             pitchRange = effectivePitchRange,
                             segmentLabels = parts,
-                            speakerMedianVoicedMs = medianVoicedMs
+                            speakerMedianVoicedMs = medianVoicedMs,
+                            engineMode = options.textGridConfig.acousticEngineMode
                         )
                     } else null
 
@@ -660,7 +661,8 @@ object PraatCollectionExporter {
                             analysis = analysis,
                             exactDomainXmax = exactDurationSec,
                             includeAcousticTags = options.includeAcousticTagsInTextGrid,
-                            textGridConfig = options.textGridConfig
+                            textGridConfig = options.textGridConfig,
+                            wavFile = wavFile
                         )
                     } else null
 
@@ -829,7 +831,8 @@ object PraatCollectionExporter {
             analysis = analysis,
             exactDomainXmax = wavSpec.xmax,
             includeAcousticTags = includeAcousticTags,
-            textGridConfig = textGridConfig
+            textGridConfig = textGridConfig,
+            wavFile = wavFile
         )
         val planned = listOf(
             PlannedCollectionWord(
@@ -867,10 +870,17 @@ object PraatCollectionExporter {
         analysis: AcousticAnalyzer.AnalysisResult?,
         exactDomainXmax: Double,
         includeAcousticTags: Boolean = false,
-        textGridConfig: TextGridFormatConfig = TextGridFormatConfig()
+        textGridConfig: TextGridFormatConfig = TextGridFormatConfig(),
+        wavFile: File? = null
     ): PraatTextGridObject {
         val safeXmax = if (exactDomainXmax.isFinite() && exactDomainXmax > 0.002) exactDomainXmax else 0.5
-        val segInfo = ZipUtility.resolveWordSegmentation(word, analysis, safeXmax)
+        val segInfo = ZipUtility.resolveWordSegmentation(
+            word = word,
+            analysis = analysis,
+            exactDurationSec = safeXmax,
+            wavFile = wavFile,
+            config = textGridConfig
+        )
         val speechStart = segInfo.startSec.coerceIn(0.0, safeXmax).let {
             if (it < 0.015 || safeXmax - it < 0.002) 0.0 else it
         }
@@ -887,7 +897,8 @@ object PraatCollectionExporter {
             speechEndRaw = speechEnd,
             rawCharIntervals = segInfo.charIntervals,
             includeAcousticTags = includeAcousticTags,
-            quantizeDecimals = null
+            quantizeDecimals = null,
+            rawPhoneIntervals = segInfo.phoneIntervals
         )
 
         val praatTiers = configuredTiers.map { built ->

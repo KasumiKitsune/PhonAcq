@@ -13,6 +13,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AcousticAnalyzer
+import com.example.audio.AcousticEngineMode
 import com.example.audio.AudioRecorder
 import com.example.audio.SpeechQualityEvaluator
 import com.example.data.*
@@ -202,9 +203,23 @@ class RecordingViewModel(
     val exportAppendNoteToFileName = _exportAppendNoteToFileName.asStateFlow()
 
     private val _textGridFormatConfig = MutableStateFlow(
-        TextGridFormatConfig.fromJsonString(sharedPrefs.getString("textgrid_format_config_v1", null))
+        run {
+            val rawCfg = sharedPrefs.getString("textgrid_format_config_v1", null)
+            val parsed = TextGridFormatConfig.fromJsonString(rawCfg)
+            val persistedMode = sharedPrefs.getString("acoustic_engine_mode", null)
+            val resolved = if (persistedMode != null && (rawCfg == null || !rawCfg.contains("\"acousticEngineMode\""))) {
+                parsed.copy(acousticEngineMode = AcousticEngineMode.fromKey(persistedMode))
+            } else {
+                parsed
+            }
+            AcousticAnalyzer.defaultEngineMode = resolved.acousticEngineMode
+            resolved
+        }
     )
     val textGridFormatConfig = _textGridFormatConfig.asStateFlow()
+
+    private val _acousticEngineMode = MutableStateFlow(_textGridFormatConfig.value.acousticEngineMode)
+    val acousticEngineMode = _acousticEngineMode.asStateFlow()
 
     private val _textGridVisualConfig = MutableStateFlow(
         TextGridVisualConfig.fromJsonString(sharedPrefs.getString(TextGridVisualConfig.PREFS_KEY, null))
@@ -405,8 +420,21 @@ class RecordingViewModel(
     }
 
     fun setTextGridFormatConfig(config: TextGridFormatConfig) {
+        val engineChanged = _textGridFormatConfig.value.acousticEngineMode != config.acousticEngineMode
         _textGridFormatConfig.value = config
-        sharedPrefs.edit().putString("textgrid_format_config_v1", config.toJsonString()).apply()
+        _acousticEngineMode.value = config.acousticEngineMode
+        AcousticAnalyzer.defaultEngineMode = config.acousticEngineMode
+        sharedPrefs.edit()
+            .putString("textgrid_format_config_v1", config.toJsonString())
+            .putString("acoustic_engine_mode", config.acousticEngineMode.key)
+            .apply()
+        if (engineChanged) {
+            _textGridRefreshTrigger.value++
+        }
+    }
+
+    fun setAcousticEngineMode(mode: AcousticEngineMode) {
+        setTextGridFormatConfig(_textGridFormatConfig.value.copy(acousticEngineMode = mode))
     }
 
     fun selectTextGridPreset(preset: TextGridPreset) {
@@ -414,7 +442,7 @@ class RecordingViewModel(
         val next = if (preset == TextGridPreset.CUSTOM) {
             current.copy(preset = TextGridPreset.CUSTOM)
         } else {
-            TextGridFormatConfig.fromPreset(preset)
+            TextGridFormatConfig.fromPreset(preset).copy(acousticEngineMode = current.acousticEngineMode)
         }
         setTextGridFormatConfig(next)
     }
@@ -2113,7 +2141,11 @@ class RecordingViewModel(
 
         stopPlayback()
         viewModelScope.launch(Dispatchers.IO) {
-            val report = SpeechQualityEvaluator.evaluate(takeFile, _lowVolumeThreshold.value)
+            val report = SpeechQualityEvaluator.evaluate(
+                wavFile = takeFile,
+                lowVolumeRmsThreshold = _lowVolumeThreshold.value,
+                engineMode = _acousticEngineMode.value
+            )
             val exactDurMs = report.totalDurationMs.toLong().coerceAtLeast(100L)
             val estPeak = report.peakAmplitude.coerceIn(0, 32767)
             val estRms = report.avgSpeechRms.coerceAtLeast(0f)
@@ -2286,7 +2318,8 @@ class RecordingViewModel(
         speakerGender: String
     ): String {
         // 1. Evaluate waveform boundary truncation, clipping/flat-top, empty/short, low volume, and SNR first
-        val eval = SpeechQualityEvaluator.evaluate(file, _lowVolumeThreshold.value)
+        val engineMode = _acousticEngineMode.value
+        val eval = SpeechQualityEvaluator.evaluate(file, _lowVolumeThreshold.value, engineMode = engineMode)
         if (eval.primaryStatus != "正常") {
             return eval.primaryStatus
         }
@@ -2297,7 +2330,7 @@ class RecordingViewModel(
         // 2. Only when primary capture boundaries & levels are healthy, check optional F0 creaky phonation
         if (_creakySensitivity.value != "关闭") {
             try {
-                val analysis = AcousticAnalyzer.analyzeByGender(file, speakerGender)
+                val analysis = AcousticAnalyzer.analyzeByGender(file, speakerGender, engineMode = engineMode)
                 if (analysis != null) {
                     if (!analysis.isValidVoiced && eval.avgSpeechRms < _lowVolumeThreshold.value * 1.15f) {
                         return "音量过低"
@@ -2570,7 +2603,7 @@ class RecordingViewModel(
             try {
                 val skipSilence = _skipSilenceOnPlayback.value
                 val speechBounds = if (skipSilence) {
-                    AcousticAnalyzer.detectPlaybackSpeechBoundsMs(audioFile)
+                    AcousticAnalyzer.detectPlaybackSpeechBoundsMs(audioFile, engineMode = _acousticEngineMode.value)
                 } else {
                     null
                 }
@@ -2677,7 +2710,7 @@ class RecordingViewModel(
             try {
                 val skipSilence = _skipSilenceOnPlayback.value
                 val speechBounds = if (skipSilence) {
-                    AcousticAnalyzer.detectPlaybackSpeechBoundsMs(audioFile)
+                    AcousticAnalyzer.detectPlaybackSpeechBoundsMs(audioFile, engineMode = _acousticEngineMode.value)
                 } else {
                     null
                 }
@@ -3106,7 +3139,8 @@ class RecordingViewModel(
                 speakerGender = speaker?.gender,
                 segmentCount = parts.size.coerceAtLeast(1),
                 pitchRange = pRange,
-                segmentLabels = parts
+                segmentLabels = parts,
+                engineMode = formatConfig.acousticEngineMode
             )
         } else {
             null
@@ -3115,7 +3149,8 @@ class RecordingViewModel(
             word = word,
             analysis = rawResult,
             exactDurationSec = exactDur,
-            config = formatConfig
+            config = formatConfig,
+            wavFile = audioFile
         )
         val parsedGenerated = TextGridCodec.parseText(generatedText, defaultName = word.text)
         val safeDoc = parsedGenerated.document ?: TextGridDocument.empty(
@@ -3610,7 +3645,8 @@ class RecordingViewModel(
                 includeExperimentProfile = false,
                 includePraatTextGrid = includePraatTextGrid,
                 exportAllSpeakers = exportAllSpeakers,
-                exportAsTeproj = true
+                exportAsTeproj = true,
+                textGridConfig = _textGridFormatConfig.value
             ),
             outputStream = outputStream,
             onFinished = onFinished

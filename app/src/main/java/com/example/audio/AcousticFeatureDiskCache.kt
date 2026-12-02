@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object AcousticFeatureDiskCache {
 
     private const val MAGIC = 0x50414348 // "PACH"
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 5
     private const val CACHE_FILE_NAME = ".phonacq_acoustic_cache_v1.bin"
     private const val MAX_ANALYSIS_ENTRIES_PER_PROJECT = 5000
     private const val MAX_QUICK_PITCH_ENTRIES_PER_PROJECT = 5000
@@ -331,6 +331,7 @@ object AcousticFeatureDiskCache {
         writeBoolList(out, r.syllableCheckedFlags)
         writeBoolList(out, r.syllableNeutralFlags)
         writeIntList(out, r.syllableVoicedMs)
+        out.writeBoolean(r.usedAuxDenoiseForF0)
     }
 
     private fun readAnalysisResult(inp: DataInputStream): AcousticAnalyzer.AnalysisResult {
@@ -406,6 +407,7 @@ object AcousticFeatureDiskCache {
         val syllableCheckedFlags = readBoolList(inp)
         val syllableNeutralFlags = readBoolList(inp)
         val syllableVoicedMs = readIntList(inp)
+        val usedAuxDenoiseForF0 = inp.readBoolean()
 
         return AcousticAnalyzer.AnalysisResult(
             isValidVoiced = isValidVoiced,
@@ -439,7 +441,8 @@ object AcousticFeatureDiskCache {
             checkedToneRatio = checkedToneRatio,
             syllableCheckedFlags = syllableCheckedFlags,
             syllableNeutralFlags = syllableNeutralFlags,
-            syllableVoicedMs = syllableVoicedMs
+            syllableVoicedMs = syllableVoicedMs,
+            usedAuxDenoiseForF0 = usedAuxDenoiseForF0
         )
     }
 }

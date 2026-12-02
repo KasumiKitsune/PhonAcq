@@ -23,7 +23,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -67,6 +66,7 @@ import com.example.ui.components.KeycapBadge
 import com.example.ui.components.LocalAppWindowMetrics
 import com.example.ui.components.StudioModalDialog
 import com.example.ui.components.StudioMotion
+import com.example.ui.components.rememberSafeDesktopScrollbarAdapter
 import com.example.ui.components.rememberStudioInteraction
 import com.example.ui.components.studioAnimateSize
 import com.example.ui.components.studioRotateOn
@@ -544,7 +544,7 @@ fun main(args: Array<String>) = application {
                 val cs = MaterialTheme.colorScheme
                 Box(modifier = Modifier.matchParentSize()) {
                     VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(listState),
+                        adapter = rememberSafeDesktopScrollbarAdapter(listState),
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
@@ -563,7 +563,7 @@ fun main(args: Array<String>) = application {
                 val cs = MaterialTheme.colorScheme
                 Box(modifier = Modifier.matchParentSize()) {
                     VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(gridState),
+                        adapter = rememberSafeDesktopScrollbarAdapter(gridState),
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
@@ -582,7 +582,7 @@ fun main(args: Array<String>) = application {
                 val cs = MaterialTheme.colorScheme
                 Box(modifier = Modifier.matchParentSize()) {
                     VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(scrollState),
+                        adapter = rememberSafeDesktopScrollbarAdapter(scrollState),
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,

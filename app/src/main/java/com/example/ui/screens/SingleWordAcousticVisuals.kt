@@ -1622,8 +1622,10 @@ fun DrawScope.drawDirectedArrowHead(
     val dx = to.x - from.x
     val dy = to.y - from.y
     val len = hypot(dx, dy)
-    if (len < 1f) {
-        drawCircle(color = color, radius = headHalfWidthPx, center = to)
+    if (!len.isFinite() || len < 1f) {
+        if (to.x.isFinite() && to.y.isFinite()) {
+            drawCircle(color = color, radius = headHalfWidthPx, center = to)
+        }
         return
     }
     val ux = dx / len

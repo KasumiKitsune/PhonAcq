@@ -23,3 +23,10 @@ debug.keystore
 /public/
 desktop-windows/.gradle/
 desktop-windows/build/
+
+# Rust JNI native build outputs & prebuilt shared libraries (source + Cargo.lock stay tracked)
+native/**/target/
+app/src/main/jniLibs/**/*.so
+desktop-windows/src/main/resources/native/**/*.dll
+desktop-windows/src/main/resources/native/**/*.dylib
+desktop-windows/src/main/resources/native/**/*.so

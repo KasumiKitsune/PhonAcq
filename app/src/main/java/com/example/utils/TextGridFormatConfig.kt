@@ -1,6 +1,7 @@
 package com.example.utils
 
 import com.example.audio.AcousticAnalyzer
+import com.example.audio.AcousticEngineMode
 import com.example.audio.VowelGlideType
 import com.example.data.Word
 import com.example.i18n.S
@@ -82,7 +83,8 @@ data class TextGridFormatConfig(
     val tonesTierName: String = "tones",
     val includeSegmentsTier: Boolean = false,
     val segmentsTierName: String = "segments",
-    val ipaFallbackToSyllable: Boolean = false
+    val ipaFallbackToSyllable: Boolean = false,
+    val acousticEngineMode: AcousticEngineMode = AcousticEngineMode.AUTO
 ) {
     data class BuiltTier(
         val name: String,
@@ -162,7 +164,8 @@ data class TextGridFormatConfig(
             append("\"tonesTierName\":").append(esc(tonesTierName)).append(',')
             append("\"includeSegmentsTier\":").append(includeSegmentsTier).append(',')
             append("\"segmentsTierName\":").append(esc(segmentsTierName)).append(',')
-            append("\"ipaFallbackToSyllable\":").append(ipaFallbackToSyllable)
+            append("\"ipaFallbackToSyllable\":").append(ipaFallbackToSyllable).append(',')
+            append("\"acousticEngineMode\":").append(esc(acousticEngineMode.key))
             append('}')
         }
     }
@@ -341,7 +344,7 @@ data class TextGridFormatConfig(
             return map
         }
 
-        private fun unwrapOuterPhoneticDelimiters(raw: String): String {
+        internal fun unwrapOuterPhoneticDelimiters(raw: String): String {
             val s = raw.trim()
             return when {
                 s.length >= 2 && s.startsWith("[") && s.endsWith("]") && !s.substring(1, s.length - 1).contains(']') ->
@@ -384,7 +387,8 @@ data class TextGridFormatConfig(
                     tonesTierName = str("tonesTierName", base.tonesTierName),
                     includeSegmentsTier = bool("includeSegmentsTier", base.includeSegmentsTier),
                     segmentsTierName = str("segmentsTierName", base.segmentsTierName),
-                    ipaFallbackToSyllable = bool("ipaFallbackToSyllable", base.ipaFallbackToSyllable)
+                    ipaFallbackToSyllable = bool("ipaFallbackToSyllable", base.ipaFallbackToSyllable),
+                    acousticEngineMode = map["acousticEngineMode"]?.let { AcousticEngineMode.fromKey(it) } ?: base.acousticEngineMode
                 )
             } catch (_: Exception) {
                 TextGridFormatConfig()
@@ -407,7 +411,8 @@ data class TextGridFormatConfig(
             speechEndRaw: Double,
             rawCharIntervals: List<Triple<Double, Double, String>>,
             includeAcousticTags: Boolean = false,
-            quantizeDecimals: Int? = null
+            quantizeDecimals: Int? = null,
+            rawPhoneIntervals: List<Triple<Double, Double, String>> = emptyList()
         ): List<BuiltTier> {
             val safeXmax = if (quantizeDecimals != null) {
                 roundToDecimals(domainXmax.coerceAtLeast(0.01), quantizeDecimals).coerceAtLeast(
@@ -593,44 +598,85 @@ data class TextGridFormatConfig(
             }
 
             if (config.includeIpaTier) {
-                val cleanNote = extractCleanNoteOrIpa(word)
-                val unwrappedNote = unwrapOuterPhoneticDelimiters(cleanNote)
-                val noteTokens = if (unwrappedNote.isNotEmpty()) {
-                    unwrappedNote.split(WHITESPACE_SPLIT).filter { it.isNotEmpty() }
+                val alignedPhones: List<Triple<Double, Double, String>> = if (rawPhoneIntervals.isNotEmpty()) {
+                    val list = mutableListOf<Triple<Double, Double, String>>()
+                    var cursor = sStart
+                    rawPhoneIntervals.forEachIndexed { idx, (_, rawE, lbl) ->
+                        val end = if (idx == rawPhoneIntervals.lastIndex) {
+                            sEnd
+                        } else {
+                            val maxAllowed = (sEnd - minStep * (rawPhoneIntervals.lastIndex - idx)).coerceAtLeast(cursor + minStep)
+                            quantize(rawE).coerceIn((cursor + minStep).coerceAtMost(maxAllowed), maxAllowed)
+                        }
+                        if (end > cursor) {
+                            val cleanLbl = unwrapOuterPhoneticDelimiters(lbl)
+                            val withTag = if (acousticTagCarrier == "IPA" && idx == 0) {
+                                val suffix = formatSyllableAcousticSuffix(0, includeToneInTag = true)
+                                when {
+                                    suffix.isEmpty() -> cleanLbl
+                                    cleanLbl.isEmpty() -> suffix
+                                    else -> "$cleanLbl $suffix"
+                                }
+                            } else {
+                                cleanLbl
+                            }
+                            list.add(Triple(cursor, end, withTag))
+                            cursor = end
+                        }
+                    }
+                    if (list.isNotEmpty()) {
+                        val last = list.last()
+                        if (last.second != sEnd) {
+                            list[list.lastIndex] = Triple(last.first, sEnd, last.third)
+                        }
+                    }
+                    list
                 } else {
                     emptyList()
                 }
 
-                val ipaIntervals = if (cleanNote.isNotEmpty() && alignedSyllables.size > 1 && noteTokens.size != alignedSyllables.size) {
-                    // Whole-word note that cannot be split 1-to-1 per syllable: preserve cleanly across speech span
-                    val wholeNote = if (acousticTagCarrier == "IPA") {
-                        val suffix = formatSyllableAcousticSuffix(0, includeToneInTag = true)
-                        if (suffix.isNotEmpty()) "$unwrappedNote $suffix" else unwrappedNote
-                    } else {
-                        unwrappedNote
-                    }
-                    buildSingleSpan(wholeNote)
+                val ipaIntervals = if (alignedPhones.isNotEmpty()) {
+                    wrapSyllableIntervals(alignedPhones)
                 } else {
-                    val perSylIpa = alignedSyllables.mapIndexed { idx, (s, e, sylLbl) ->
-                        val baseToken = when {
-                            alignedSyllables.size == 1 && unwrappedNote.isNotEmpty() -> unwrappedNote
-                            noteTokens.size == alignedSyllables.size -> unwrapOuterPhoneticDelimiters(noteTokens[idx])
-                            config.ipaFallbackToSyllable -> sylLbl
-                            else -> ""
-                        }
-                        val withTag = if (acousticTagCarrier == "IPA") {
-                            val suffix = formatSyllableAcousticSuffix(idx, includeToneInTag = true)
-                            when {
-                                suffix.isEmpty() -> baseToken
-                                baseToken.isEmpty() -> suffix
-                                else -> "$baseToken $suffix"
-                            }
-                        } else {
-                            baseToken
-                        }
-                        Triple(s, e, withTag)
+                    val cleanNote = extractCleanNoteOrIpa(word)
+                    val unwrappedNote = unwrapOuterPhoneticDelimiters(cleanNote)
+                    val noteTokens = if (unwrappedNote.isNotEmpty()) {
+                        unwrappedNote.split(WHITESPACE_SPLIT).filter { it.isNotEmpty() }
+                    } else {
+                        emptyList()
                     }
-                    wrapSyllableIntervals(perSylIpa)
+
+                    if (cleanNote.isNotEmpty() && alignedSyllables.size > 1 && noteTokens.size != alignedSyllables.size) {
+                        // Whole-word note that cannot be split 1-to-1 per syllable: preserve cleanly across speech span
+                        val wholeNote = if (acousticTagCarrier == "IPA") {
+                            val suffix = formatSyllableAcousticSuffix(0, includeToneInTag = true)
+                            if (suffix.isNotEmpty()) "$unwrappedNote $suffix" else unwrappedNote
+                        } else {
+                            unwrappedNote
+                        }
+                        buildSingleSpan(wholeNote)
+                    } else {
+                        val perSylIpa = alignedSyllables.mapIndexed { idx, (s, e, sylLbl) ->
+                            val baseToken = when {
+                                alignedSyllables.size == 1 && unwrappedNote.isNotEmpty() -> unwrappedNote
+                                noteTokens.size == alignedSyllables.size -> unwrapOuterPhoneticDelimiters(noteTokens[idx])
+                                config.ipaFallbackToSyllable -> sylLbl
+                                else -> ""
+                            }
+                            val withTag = if (acousticTagCarrier == "IPA") {
+                                val suffix = formatSyllableAcousticSuffix(idx, includeToneInTag = true)
+                                when {
+                                    suffix.isEmpty() -> baseToken
+                                    baseToken.isEmpty() -> suffix
+                                    else -> "$baseToken $suffix"
+                                }
+                            } else {
+                                baseToken
+                            }
+                            Triple(s, e, withTag)
+                        }
+                        wrapSyllableIntervals(perSylIpa)
+                    }
                 }
 
                 tiers.add(
@@ -872,7 +918,7 @@ data class TextGridFormatConfig(
             )
         }
 
-        private fun extractCleanNoteOrIpa(word: Word): String {
+        internal fun extractCleanNoteOrIpa(word: Word): String {
             val spkNote = word.speakerNote.trim()
             if (spkNote.isNotEmpty()) {
                 return spkNote
@@ -918,7 +964,11 @@ data class TextGridFormatConfig(
         fun roundToDecimals(value: Double, decimals: Int): Double {
             if (!value.isFinite()) return 0.0
             val factor = 10.0.pow(decimals.coerceIn(1, 8))
-            return (value * factor).roundToLong() / factor
+            val scaled = value * factor
+            if (!scaled.isFinite() || kotlin.math.abs(scaled) > Long.MAX_VALUE.toDouble() * 0.5) {
+                return value
+            }
+            return scaled.roundToLong() / factor
         }
     }
 }

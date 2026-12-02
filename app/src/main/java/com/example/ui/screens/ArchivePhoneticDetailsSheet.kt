@@ -948,7 +948,8 @@ fun PhoneticDetailsContent(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 for (s in 0 until analysis.segmentCount) {
-                                    val wWeight = syllableWeights.getOrElse(s) { 1f / analysis.segmentCount }
+                                    val rawWeight = syllableWeights.getOrElse(s) { 1f / analysis.segmentCount.coerceAtLeast(1) }
+                                    val wWeight = if (rawWeight.isFinite() && rawWeight > 0.01f) rawWeight else (1f / analysis.segmentCount.coerceAtLeast(1))
                                     val lbl = analysis.segments.getOrNull(s)?.label?.ifBlank { null }
                                         ?: S.common.syllableFallback.withArgs("index" to s + 1)
                                     val tVal = analysis.syllableToneNumbers.getOrNull(s) ?: "--"
@@ -1810,14 +1811,16 @@ fun PhoneticDetailsContent(
                                     speakerGender = speaker?.gender,
                                     segmentCount = parts.size.coerceAtLeast(1),
                                     pitchRange = pRange,
-                                    segmentLabels = parts
+                                    segmentLabels = parts,
+                                    engineMode = singleWordTgConfig.acousticEngineMode
                                 )
                             } else null
                             val rawText = ZipUtility.buildPraatTextGrid(
                                 word = word,
                                 analysis = rawResult,
                                 exactDurationSec = exactDur,
-                                config = singleWordTgConfig
+                                config = singleWordTgConfig,
+                                wavFile = activeAudioFile
                             )
                             val parsed = TextGridCodec.parseText(rawText, defaultName = word.text)
                             val doc = parsed.document ?: TextGridDocument.empty(xmax = exactDur.coerceAtLeast(0.5), name = word.text)

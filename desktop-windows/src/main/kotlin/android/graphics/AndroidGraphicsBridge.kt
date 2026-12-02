@@ -222,7 +222,8 @@ class Bitmap private constructor(
                 cg.dispose()
             }
 
-            val deg = ((m?.rotationDegrees ?: 0f).roundToInt() % 360 + 360) % 360
+            val rawRot = m?.rotationDegrees ?: 0f
+            val deg = ((if (rawRot.isFinite()) rawRot.roundToInt() else 0) % 360 + 360) % 360
             if (deg == 0) {
                 val out = IntArray(cropW * cropH)
                 cropped.getRGB(0, 0, cropW, cropH, out, 0, cropW)

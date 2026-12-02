@@ -201,16 +201,38 @@ object CorpusPhonologyAnalyzer {
             return emptyReport
         }
 
-        // For tone system discovery, focus primarily on monosyllabic tokens (or initial syllable when all tokens are polysyllabic)
+        // For tone system discovery, focus primarily on monosyllabic tokens (or cleanly sliced initial syllable when all tokens are polysyllabic)
         val monosyllabicTokens = analyzedTokens.filter { it.result.segmentCount == 1 && it.result.contourPoints.size >= 5 }
         val toneSourceTokens = monosyllabicTokens.ifEmpty {
             analyzedTokens.filter { it.result.contourPoints.size >= 5 }
         }
 
         val tokenContourPairs = toneSourceTokens.map { tok ->
-            tok.word to tok.result.copy(
-                contourPoints = tok.result.contourPoints.take(5)
-            )
+            val first5 = tok.result.contourPoints.take(5)
+            if (tok.result.segmentCount > 1) {
+                val syl1Dur = tok.result.syllableVoicedMs.firstOrNull()?.takeIf { it > 0 }
+                    ?: (tok.result.voicedDurationMs / tok.result.segmentCount.coerceAtLeast(1))
+                val syl1Chao = tok.result.syllableToneNumbers.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: tok.result.chaoToneNumbers
+                val syl1Checked = tok.result.syllableCheckedFlags.firstOrNull() ?: false
+                val syl1MeanHz = if (effectivePitchRange != null && effectivePitchRange.second > effectivePitchRange.first + 10f) {
+                    val lMin = log10(effectivePitchRange.first.toDouble().coerceAtLeast(40.0))
+                    val lSpan = (log10(effectivePitchRange.second.toDouble()) - lMin).coerceAtLeast(0.08)
+                    val avgNorm = first5.average()
+                    10.0.pow(lMin + avgNorm * lSpan).toFloat()
+                } else {
+                    tok.result.pitchMean
+                }
+                tok.word to tok.result.copy(
+                    contourPoints = first5,
+                    voicedDurationMs = syl1Dur,
+                    pitchMean = syl1MeanHz,
+                    chaoToneNumbers = syl1Chao,
+                    isCheckedTone = syl1Checked
+                )
+            } else {
+                tok.word to tok.result.copy(contourPoints = first5)
+            }
         }
 
         // 1. Unsupervised Acoustic Phonological Clustering (3..8 canonical tone classes, Smooth vs Checked separated)
@@ -461,9 +483,9 @@ object CorpusPhonologyAnalyzer {
         res: AcousticAnalyzer.AnalysisResult
     ): ToneFeatureVec {
         val p = FloatArray(5) { idx -> res.contourPoints[idx.coerceAtMost(res.contourPoints.lastIndex)] }
-        val meanLvl = 0.18f * p[0] + 0.26f * p[1] + 0.30f * p[2] + 0.20f * p[3] + 0.06f * p[4]
-        val slope = ((-2f * p[0]) - p[1] + p[3] + (2f * p[4])) / 10f * 4f
-        val curv = ((2f * p[0]) - p[1] - 2f * p[2] - p[3] + (2f * p[4])) / 14f * 4f
+        val meanLvl = 0.12f * p[0] + 0.28f * p[1] + 0.30f * p[2] + 0.22f * p[3] + 0.08f * p[4]
+        val slope = ((-2f * p[0]) - p[1] + p[3] + (2f * p[4])) / 10f * 2f
+        val curv = ((2f * p[0]) - p[1] - 2f * p[2] - p[3] + (2f * p[4])) / 14f * 2f
         return ToneFeatureVec(
             word = word,
             res = res,
@@ -475,22 +497,21 @@ object CorpusPhonologyAnalyzer {
         )
     }
 
+    private fun toneFeatureArray(f: ToneFeatureVec): FloatArray = floatArrayOf(
+        f.pts[0], f.pts[1], f.pts[2], f.pts[3], f.pts[4],
+        0.85f * f.slope,
+        0.55f * f.curvature
+    )
+
     private fun toneFeatureDistance(a: ToneFeatureVec, b: ToneFeatureVec): Float {
-        var sqPts = 0f
-        for (i in 0..4) {
-            val d = a.pts[i] - b.pts[i]
-            sqPts += d * d
+        val va = toneFeatureArray(a)
+        val vb = toneFeatureArray(b)
+        var sq = 0f
+        for (i in va.indices) {
+            val d = va[i] - vb[i]
+            sq += d * d
         }
-        val rmse = sqrt(sqPts / 5f)
-        val dSlope = abs(a.slope - b.slope)
-        val dCurv = abs(a.curvature - b.curvature)
-        val dMean = abs(a.meanLevel - b.meanLevel)
-        return sqrt(
-            0.42f * rmse * rmse +
-                0.34f * dSlope * dSlope +
-                0.18f * dCurv * dCurv +
-                0.24f * dMean * dMean
-        )
+        return sqrt(sq)
     }
 
     private fun clusterToneContoursUnsupervised(
@@ -506,12 +527,12 @@ object CorpusPhonologyAnalyzer {
 
         val smoothPartition = runAgglomerativePartition(
             items = smoothFeats,
-            baseMergeDist = 0.215f,
+            baseMergeDist = 0.42f,
             maxClusters = 6
         )
         val checkedPartition = runAgglomerativePartition(
             items = checkedFeats,
-            baseMergeDist = 0.24f,
+            baseMergeDist = 0.46f,
             maxClusters = 3
         )
 
@@ -566,53 +587,145 @@ object CorpusPhonologyAnalyzer {
         )
     }
 
+    /**
+     * Ward's Minimum-Variance Agglomerative Clustering with Penalized Silhouette Auto-K selection.
+     * Naturally discovers the true number of tone categories (e.g. 4 in Mandarin, 6 in Cantonese)
+     * without fragmenting coarticulated allophones into noisy singleton clusters.
+     */
     private fun runAgglomerativePartition(
         items: List<ToneFeatureVec>,
         baseMergeDist: Float,
         maxClusters: Int
     ): List<List<ToneFeatureVec>> {
-        if (items.isEmpty()) return emptyList()
-        if (items.size == 1) return listOf(items)
+        val n = items.size
+        if (n == 0) return emptyList()
+        if (n == 1) return listOf(items)
 
-        val clusters = items.map { mutableListOf(it) }.toMutableList()
-
-        fun clusterDistance(c1: List<ToneFeatureVec>, c2: List<ToneFeatureVec>): Float {
-            var sum = 0f
-            for (a in c1) {
-                for (b in c2) {
-                    sum += toneFeatureDistance(a, b)
+        val vecs = Array(n) { toneFeatureArray(items[it]) }
+        val dim = vecs[0].size
+        val distMat = Array(n) { i ->
+            FloatArray(n) { j ->
+                if (i == j) 0f else {
+                    var sq = 0f
+                    for (d in 0 until dim) {
+                        val diff = vecs[i][d] - vecs[j][d]
+                        sq += diff * diff
+                    }
+                    sqrt(sq)
                 }
             }
-            return sum / (c1.size * c2.size).coerceAtLeast(1)
         }
 
-        while (clusters.size > 1) {
+        // For very small corpora (n < 6), use simple centroid-threshold merging
+        if (n < 6) {
+            val clusters = MutableList(n) { mutableListOf(it) }
+            while (clusters.size > 1) {
+                var bestI = -1
+                var bestJ = -1
+                var minD = Float.MAX_VALUE
+                for (i in 0 until clusters.size) {
+                    for (j in i + 1 until clusters.size) {
+                        var sum = 0f
+                        for (a in clusters[i]) for (b in clusters[j]) sum += distMat[a][b]
+                        val avg = sum / (clusters[i].size * clusters[j].size)
+                        if (avg < minD) {
+                            minD = avg; bestI = i; bestJ = j
+                        }
+                    }
+                }
+                if (bestI >= 0 && (minD <= baseMergeDist || clusters.size > maxClusters)) {
+                    clusters[bestI].addAll(clusters[bestJ])
+                    clusters.removeAt(bestJ)
+                } else {
+                    break
+                }
+            }
+            return clusters.map { idxs -> idxs.map { items[it] } }
+        }
+
+        val upperK = minOf(maxClusters, maxOf(2, n / 2))
+        val active = MutableList(n) { mutableListOf(it) }
+        val candidatePartitions = LinkedHashMap<Int, List<List<Int>>>()
+
+        while (active.size > 1) {
+            if (active.size in 2..upperK) {
+                candidatePartitions[active.size] = active.map { it.toList() }
+            }
+            val centroids = Array(active.size) { ci ->
+                val members = active[ci]
+                FloatArray(dim) { d ->
+                    var s = 0f
+                    for (idx in members) s += vecs[idx][d]
+                    s / members.size
+                }
+            }
             var bestI = -1
             var bestJ = -1
-            var minDist = Float.MAX_VALUE
-            for (i in 0 until clusters.size) {
-                for (j in i + 1 until clusters.size) {
-                    val d = clusterDistance(clusters[i], clusters[j])
-                    if (d < minDist) {
-                        minDist = d
-                        bestI = i
-                        bestJ = j
+            var bestInc = Float.MAX_VALUE
+            for (i in 0 until active.size) {
+                val ni = active[i].size.toFloat()
+                for (j in i + 1 until active.size) {
+                    val nj = active[j].size.toFloat()
+                    var d2 = 0f
+                    for (d in 0 until dim) {
+                        val diff = centroids[i][d] - centroids[j][d]
+                        d2 += diff * diff
+                    }
+                    val inc = (ni * nj / (ni + nj)) * d2
+                    if (inc < bestInc) {
+                        bestInc = inc; bestI = i; bestJ = j
                     }
                 }
             }
             if (bestI < 0 || bestJ < 0) break
+            active[bestI].addAll(active[bestJ])
+            active.removeAt(bestJ)
+        }
 
-            // Merge if within natural phonetic allotone threshold OR if cluster count still exceeds maxClusters
-            val allowSingletonAbsorb = (clusters[bestI].size == 1 || clusters[bestJ].size == 1) &&
-                items.size >= 8 && minDist <= baseMergeDist * 1.28f
-            if (minDist <= baseMergeDist || clusters.size > maxClusters || allowSingletonAbsorb) {
-                clusters[bestI].addAll(clusters[bestJ])
-                clusters.removeAt(bestJ)
-            } else {
-                break
+        // Check if all tokens form a single homogeneous tone class (e.g. a 1-tone practice list)
+        var maxPairwiseDist = 0f
+        for (i in 0 until n) {
+            for (j in i + 1 until n) {
+                if (distMat[i][j] > maxPairwiseDist) maxPairwiseDist = distMat[i][j]
             }
         }
-        return clusters
+        if (maxPairwiseDist <= baseMergeDist * 1.15f) {
+            return listOf(items)
+        }
+
+        fun penalizedSilhouette(part: List<List<Int>>): Float {
+            if (part.size < 2) return -1f
+            var sSum = 0f
+            for (ci in part.indices) {
+                val c = part[ci]
+                for (idx in c) {
+                    val a = if (c.size > 1) {
+                        var sumA = 0f
+                        for (other in c) if (other != idx) sumA += distMat[idx][other]
+                        sumA / (c.size - 1)
+                    } else {
+                        0f
+                    }
+                    var b = Float.MAX_VALUE
+                    for (cj in part.indices) {
+                        if (cj == ci) continue
+                        val otherC = part[cj]
+                        var sumB = 0f
+                        for (other in otherC) sumB += distMat[idx][other]
+                        val avgB = sumB / otherC.size
+                        if (avgB < b) b = avgB
+                    }
+                    val denom = maxOf(a, b, 1e-6f)
+                    sSum += (b - a) / denom
+                }
+            }
+            val tinyCount = part.count { c -> (n >= 12 && c.size <= 2) || (n >= 8 && c.size == 1) }
+            return (sSum / n) - 0.06f * tinyCount
+        }
+
+        val bestPart = candidatePartitions.values.maxByOrNull { penalizedSilhouette(it) }
+            ?: listOf(items.indices.toList())
+        return bestPart.map { idxs -> idxs.map { items[it] } }
     }
 
     private fun buildGroupToneClusters(
@@ -898,31 +1011,28 @@ object CorpusPhonologyAnalyzer {
             }
         }
 
-        // Compute speaker intrinsic F1/F2 mean & SD for Lobanov Z-score normalization
-        val f1Pool = ArrayList<Float>(resolvedEntries.size * 2)
-        val f2Pool = ArrayList<Float>(resolvedEntries.size * 2)
+        // Compute equal-syllable-weighted, 8%-Winsorized speaker Lobanov F1/F2 mean & SD
+        // (eliminates 3x diphthong overweighting & protects against single-token LPC outliers without clipping multimodal corners)
+        val f1Vals = ArrayList<Float>(resolvedEntries.size * 2)
+        val f2Vals = ArrayList<Float>(resolvedEntries.size * 2)
+        val wVals = ArrayList<Float>(resolvedEntries.size * 2)
         for (e in resolvedEntries) {
             if (e.isNeutralSyllable && resolvedEntries.size >= 4) continue
-            f1Pool.add(e.traj.nucleusF1.toFloat())
-            f2Pool.add(e.traj.nucleusF2.toFloat())
-            if (e.traj.vowelType != VowelGlideType.MONOPHTHONG) {
-                f1Pool.add(e.traj.onsetF1.toFloat())
-                f1Pool.add(e.traj.targetF1.toFloat())
-                f2Pool.add(e.traj.onsetF2.toFloat())
-                f2Pool.add(e.traj.targetF2.toFloat())
+            if (e.traj.vowelType == VowelGlideType.MONOPHTHONG) {
+                f1Vals.add(e.traj.nucleusF1.toFloat()); f2Vals.add(e.traj.nucleusF2.toFloat()); wVals.add(1.0f)
+            } else {
+                f1Vals.add(e.traj.nucleusF1.toFloat()); f2Vals.add(e.traj.nucleusF2.toFloat()); wVals.add(0.50f)
+                f1Vals.add(e.traj.onsetF1.toFloat());   f2Vals.add(e.traj.onsetF2.toFloat());   wVals.add(0.25f)
+                f1Vals.add(e.traj.targetF1.toFloat());  f2Vals.add(e.traj.targetF2.toFloat());  wVals.add(0.25f)
             }
         }
-        if (f1Pool.isEmpty()) {
+        if (f1Vals.isEmpty()) {
             for (e in resolvedEntries) {
-                f1Pool.add(e.traj.nucleusF1.toFloat())
-                f2Pool.add(e.traj.nucleusF2.toFloat())
+                f1Vals.add(e.traj.nucleusF1.toFloat()); f2Vals.add(e.traj.nucleusF2.toFloat()); wVals.add(1.0f)
             }
         }
 
-        val meanF1 = f1Pool.average().toFloat()
-        val meanF2 = f2Pool.average().toFloat()
-        val rawSdF1 = sqrt(f1Pool.map { (it - meanF1) * (it - meanF1) }.average()).toFloat()
-        val rawSdF2 = sqrt(f2Pool.map { (it - meanF2) * (it - meanF2) }.average()).toFloat()
+        val (meanF1, rawSdF1, meanF2, rawSdF2) = computeWinsorizedWeightedLobanov(f1Vals, f2Vals, wVals)
 
         val lobanovValid = resolvedEntries.size >= 6 && rawSdF1 >= 45f && rawSdF2 >= 140f
         val sdF1 = if (lobanovValid) rawSdF1 else maxOf(rawSdF1, 130f)
@@ -931,11 +1041,19 @@ object CorpusPhonologyAnalyzer {
         fun toZ1(f1: Int): Float = ((f1 - meanF1) / sdF1).coerceIn(-2.8f, 2.8f)
         fun toZ2(f2: Int): Float = ((f2 - meanF2) / sdF2).coerceIn(-2.8f, 2.8f)
 
+        // Check broad articulatory coverage (>= 2 corners) before using Lobanov-equivalent Hz for zone assignment
+        val hasFrontHighCorner = resolvedEntries.any { toZ1(it.traj.nucleusF1) < -0.35f && toZ2(it.traj.nucleusF2) > 0.35f }
+        val hasBackCorner = resolvedEntries.any { toZ2(it.traj.nucleusF2) < -0.45f }
+        val hasLowCorner = resolvedEntries.any { toZ1(it.traj.nucleusF1) > 0.45f }
+        val useLobanovZones = lobanovValid && ((if (hasFrontHighCorner) 1 else 0) + (if (hasBackCorner) 1 else 0) + (if (hasLowCorner) 1 else 0) >= 2)
+
         val normalizedTokens = resolvedEntries.map { e ->
             val t = e.traj
             val (grpKey, grpLabel) = if (useWordGroupsForVowels) {
                 val g = e.word.groupName.trim().ifEmpty { S.acoustics.defaultRimeGroupFallback }
                 "wg_$g" to g
+            } else if (useLobanovZones) {
+                assignArticulatoryVowelGroup(t, toZ1(t.nucleusF1), toZ2(t.nucleusF2), toZ1(t.onsetF1), toZ2(t.onsetF2))
             } else {
                 assignArticulatoryVowelGroup(t)
             }
@@ -1007,12 +1125,10 @@ object CorpusPhonologyAnalyzer {
                 PhoneticScaleUtils.hzToBark(it.nucleusF2Hz.toFloat()) to
                     PhoneticScaleUtils.hzToBark(it.nucleusF1Hz.toFloat())
             }
-            val (cB2, cB1) = barkPts.map { it.first }.average().toFloat() to barkPts.map { it.second }.average().toFloat()
-            val (majBark, minBark, angBark) = compute2DEllipseAxes(barkPts, cB2, cB1, minAxis = 0.22f, maxAxis = 1.65f)
+            val (cB2, cB1, majBark, minBark, angBark) = computeRobust2DEllipse(barkPts, minAxis = 0.22f, maxAxis = 1.65f)
 
             val lobPts = list.map { it.z2Nucleus to it.z1Nucleus }
-            val (cZ2, cZ1) = lobPts.map { it.first }.average().toFloat() to lobPts.map { it.second }.average().toFloat()
-            val (majLob, minLob, angLob) = compute2DEllipseAxes(lobPts, cZ2, cZ1, minAxis = 0.16f, maxAxis = 1.15f)
+            val (cZ2, cZ1, majLob, minLob, angLob) = computeRobust2DEllipse(lobPts, minAxis = 0.16f, maxAxis = 1.15f)
 
             // Representative word closest to centroid in Bark space
             val repWord = list.minByOrNull { tok ->
@@ -1046,23 +1162,89 @@ object CorpusPhonologyAnalyzer {
         return Triple(normalizedTokens, ellipses, lobanovValid)
     }
 
-    private fun assignArticulatoryVowelGroup(traj: SyllableFormantTrajectory): Pair<String, String> {
+    private data class LobanovStats4(val meanF1: Float, val sdF1: Float, val meanF2: Float, val sdF2: Float)
+    private data class RobustEllipse5(val cx: Float, val cy: Float, val major: Float, val minor: Float, val angleRad: Float)
+
+    private fun computeWinsorizedWeightedLobanov(
+        f1Vals: List<Float>,
+        f2Vals: List<Float>,
+        weights: List<Float>
+    ): LobanovStats4 {
+        val n = f1Vals.size
+        if (n == 0) return LobanovStats4(500f, 130f, 1520f, 420f)
+        val a1 = FloatArray(n) { f1Vals[it] }
+        val a2 = FloatArray(n) { f2Vals[it] }
+        if (n >= 10) {
+            val s1 = a1.sortedArray()
+            val s2 = a2.sortedArray()
+            val loIdx = (n * 0.08).toInt().coerceIn(0, n - 1)
+            val hiIdx = (n * 0.92).toInt().coerceIn(loIdx, n - 1)
+            val lo1 = s1[loIdx]; val hi1 = s1[hiIdx]
+            val lo2 = s2[loIdx]; val hi2 = s2[hiIdx]
+            for (i in 0 until n) {
+                a1[i] = a1[i].coerceIn(lo1, hi1)
+                a2[i] = a2[i].coerceIn(lo2, hi2)
+            }
+        }
+        var wSum = 0.0
+        var sum1 = 0.0
+        var sum2 = 0.0
+        for (i in 0 until n) {
+            val w = weights[i].toDouble().coerceAtLeast(1e-6)
+            wSum += w
+            sum1 += w * a1[i]
+            sum2 += w * a2[i]
+        }
+        val m1 = if (wSum > 0.0 && sum1.isFinite()) (sum1 / wSum).toFloat() else 500f
+        val m2 = if (wSum > 0.0 && sum2.isFinite()) (sum2 / wSum).toFloat() else 1520f
+        var var1 = 0.0
+        var var2 = 0.0
+        for (i in 0 until n) {
+            val w = weights[i].toDouble().coerceAtLeast(1e-6)
+            val d1 = a1[i] - m1
+            val d2 = a2[i] - m2
+            var1 += w * d1 * d1
+            var2 += w * d2 * d2
+        }
+        val sd1 = if (wSum > 0.0 && var1.isFinite() && var1 >= 0.0) sqrt(var1 / wSum).toFloat() else 130f
+        val sd2 = if (wSum > 0.0 && var2.isFinite() && var2 >= 0.0) sqrt(var2 / wSum).toFloat() else 420f
+        return LobanovStats4(
+            if (m1.isFinite()) m1 else 500f,
+            if (sd1.isFinite()) sd1 else 130f,
+            if (m2.isFinite()) m2 else 1520f,
+            if (sd2.isFinite()) sd2 else 420f
+        )
+    }
+
+    private fun assignArticulatoryVowelGroup(
+        traj: SyllableFormantTrajectory,
+        z1Nucleus: Float? = null,
+        z2Nucleus: Float? = null,
+        z1Onset: Float? = null,
+        z2Onset: Float? = null
+    ): Pair<String, String> {
         if (traj.vowelType == VowelGlideType.TRIPHTHONG) {
             return "auto_tri" to S.acoustics.vowelAutoTri
         }
+        // Vocal-tract-invariant Equivalent Hz when calibrated Lobanov Z-scores are available
+        val f1 = if (z1Nucleus != null && z1Nucleus.isFinite()) (500f + z1Nucleus * 175f).coerceIn(200f, 980f).roundToInt() else traj.nucleusF1
+        val f2 = if (z2Nucleus != null && z2Nucleus.isFinite()) (1520f + z2Nucleus * 480f).coerceIn(580f, 2700f).roundToInt() else traj.nucleusF2
+        val onF1 = if (z1Onset != null && z1Onset.isFinite()) (500f + z1Onset * 175f).coerceIn(200f, 980f).roundToInt() else traj.onsetF1
+        val onF2 = if (z2Onset != null && z2Onset.isFinite()) (1520f + z2Onset * 480f).coerceIn(580f, 2700f).roundToInt() else traj.onsetF2
+
         if (traj.vowelType == VowelGlideType.DIPHTHONG) {
-            val endFront = traj.targetF2 >= traj.onsetF2 + 180
-            val endHigh = traj.targetF1 <= traj.onsetF1 - 90
+            val dB2 = PhoneticScaleUtils.hzToBark(traj.targetF2.toFloat()) - PhoneticScaleUtils.hzToBark(traj.onsetF2.toFloat())
+            val dB1 = PhoneticScaleUtils.hzToBark(traj.targetF1.toFloat()) - PhoneticScaleUtils.hzToBark(traj.onsetF1.toFloat())
+            val endFront = dB2 >= 0.65f || traj.targetF2 >= traj.onsetF2 + 180
+            val endHigh = dB1 <= -0.50f || traj.targetF1 <= traj.onsetF1 - 90
             return when {
                 endHigh && endFront -> "auto_diph_front_up" to S.acoustics.vowelAutoDiphFrontUp
                 endHigh && !endFront -> "auto_diph_back_up" to S.acoustics.vowelAutoDiphBackUp
-                traj.onsetF1 < 420 && traj.onsetF2 >= 1750 -> "auto_diph_ia" to S.acoustics.vowelAutoDiphFrontRising
-                traj.onsetF1 < 440 && traj.onsetF2 <= 1180 -> "auto_diph_ua" to S.acoustics.vowelAutoDiphBackRising
+                onF1 < 420 && onF2 >= 1750 -> "auto_diph_ia" to S.acoustics.vowelAutoDiphFrontRising
+                onF1 < 440 && onF2 <= 1180 -> "auto_diph_ua" to S.acoustics.vowelAutoDiphBackRising
                 else -> "auto_diph_other" to S.acoustics.vowelAutoDiphOther
             }
         }
-        val f1 = traj.nucleusF1
-        val f2 = traj.nucleusF2
         return when {
             f1 < 410 && f2 >= 1780 -> "auto_mono_i" to S.acoustics.vowelAutoMonoI
             f1 < 430 && f2 <= 1160 -> "auto_mono_u" to S.acoustics.vowelAutoMonoU
@@ -1075,33 +1257,86 @@ object CorpusPhonologyAnalyzer {
     }
 
     /**
-     * Exact 2x2 symmetric covariance eigendecomposition in (x, y) data coordinates.
-     * Note: x = F2 (or Z2), y = F1 (or Z1); caller transforms orientation when rendering on screen.
+     * Huber Iteratively Reweighted (IRLS) robust 2D centroid & 1-sigma covariance ellipse.
+     * Prevents single formant-tracking outliers from dragging the cluster centroid or exploding the ellipse area,
+     * while remaining identical to classical 2D eigendecomposition on clean clusters.
      */
-    private fun compute2DEllipseAxes(
+    private fun computeRobust2DEllipse(
         pts: List<Pair<Float, Float>>,
-        cx: Float,
-        cy: Float,
         minAxis: Float,
         maxAxis: Float
-    ): Triple<Float, Float, Float> {
-        if (pts.size < 2) {
-            return Triple(minAxis * 1.25f, minAxis, 0f)
+    ): RobustEllipse5 {
+        val n = pts.size
+        if (n == 0) return RobustEllipse5(0f, 0f, minAxis * 1.25f, minAxis, 0f)
+        if (n == 1) return RobustEllipse5(pts[0].first, pts[0].second, minAxis * 1.25f, minAxis, 0f)
+
+        val xs = DoubleArray(n) { pts[it].first.toDouble() }
+        val ys = DoubleArray(n) { pts[it].second.toDouble() }
+        var cx: Double
+        var cy: Double
+        var vxx: Double
+        var vyy: Double
+        var vxy: Double
+
+        if (n < 4) {
+            cx = xs.average()
+            cy = ys.average()
+            var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+            for (i in 0 until n) {
+                val dx = xs[i] - cx; val dy = ys[i] - cy
+                sxx += dx * dx; syy += dy * dy; sxy += dx * dy
+            }
+            val den = (n - 1).coerceAtLeast(1).toDouble()
+            vxx = sxx / den; vyy = syy / den; vxy = sxy / den
+        } else {
+            val sxs = xs.sortedArray(); val sys = ys.sortedArray()
+            cx = sxs[n / 2]; cy = sys[n / 2]
+            val madX = xs.map { abs(it - cx) }.sorted()[n / 2] * 1.4826
+            val madY = ys.map { abs(it - cy) }.sorted()[n / 2] * 1.4826
+            val sx0 = maxOf(0.08, madX)
+            val sy0 = maxOf(0.08, madY)
+            vxx = sx0 * sx0; vyy = sy0 * sy0; vxy = 0.0
+            val cHuber = 1.8
+            val w = DoubleArray(n) { 1.0 }
+
+            for (iter in 0 until 4) {
+                val det = maxOf(1e-8, vxx * vyy - vxy * vxy)
+                val invXX = vyy / det
+                val invYY = vxx / det
+                val invXY = -vxy / det
+                var wSum = 0.0
+                var wSqSum = 0.0
+                var newCx = 0.0
+                var newCy = 0.0
+                for (i in 0 until n) {
+                    val dx = xs[i] - cx
+                    val dy = ys[i] - cy
+                    val dm = sqrt(maxOf(0.0, invXX * dx * dx + 2.0 * invXY * dx * dy + invYY * dy * dy))
+                    val wi = if (dm <= cHuber) 1.0 else (cHuber / maxOf(dm, 1e-6)).pow(2)
+                    w[i] = wi
+                    wSum += wi
+                    wSqSum += wi * wi
+                    newCx += wi * xs[i]
+                    newCy += wi * ys[i]
+                }
+                if (wSum <= 1e-6) break
+                cx = newCx / wSum
+                cy = newCy / wSum
+                val effN = maxOf(1.5, (wSum * wSum) / maxOf(1e-6, wSqSum) - 1.0)
+                val scaleDen = maxOf(1e-6, wSum * (effN / (effN + 1.0)))
+                var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+                for (i in 0 until n) {
+                    val dx = xs[i] - cx
+                    val dy = ys[i] - cy
+                    sxx += w[i] * dx * dx
+                    syy += w[i] * dy * dy
+                    sxy += w[i] * dx * dy
+                }
+                vxx = sxx / scaleDen
+                vyy = syy / scaleDen
+                vxy = sxy / scaleDen
+            }
         }
-        var sxx = 0.0
-        var syy = 0.0
-        var sxy = 0.0
-        for ((x, y) in pts) {
-            val dx = (x - cx).toDouble()
-            val dy = (y - cy).toDouble()
-            sxx += dx * dx
-            syy += dy * dy
-            sxy += dx * dy
-        }
-        val denom = (pts.size - 1).coerceAtLeast(1).toDouble()
-        val vxx = sxx / denom
-        val vyy = syy / denom
-        val vxy = sxy / denom
 
         val trace = vxx + vyy
         val diff = vxx - vyy
@@ -1113,6 +1348,6 @@ object CorpusPhonologyAnalyzer {
         val major = (sqrt(lambda1).toFloat() * 1.18f).coerceIn(minAxis, maxAxis)
         val minor = (sqrt(lambda2).toFloat() * 1.18f).coerceIn(minAxis * 0.85f, major)
         val angle = (0.5 * atan2(2.0 * vxy, diff)).toFloat()
-        return Triple(major, minor, if (angle.isFinite()) angle else 0f)
+        return RobustEllipse5(cx.toFloat(), cy.toFloat(), major, minor, if (angle.isFinite()) angle else 0f)
     }
 }

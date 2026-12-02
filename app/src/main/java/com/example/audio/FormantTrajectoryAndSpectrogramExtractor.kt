@@ -29,9 +29,104 @@ object FormantTrajectoryAndSpectrogramExtractor {
     }
 
     /**
-     * Extracts a 7-anchor Praat-grade LPC + Viterbi Formant Trajectory for a single syllable
+     * Evaluates neural syllable confidence C_nn in [0, 1] over [startSec, endSec].
+     * Returns 0f when [profile] is null, does not overlap the interval, or lacks >= 3 sonorant vowel frames.
+     */
+    internal fun computeNeuralSyllableConfidence(
+        profile: SegAcousticProfile?,
+        startSec: Double,
+        endSec: Double
+    ): Float {
+        if (profile == null || profile.numFrames <= 0 || !startSec.isFinite() || !endSec.isFinite() || endSec <= startSec) {
+            return 0f
+        }
+        val hopSec = profile.hopMs.coerceAtLeast(1) / 1000.0
+        val rawF0 = floor((startSec - profile.originSec) / hopSec).toInt()
+        val rawF1 = ceil((endSec - profile.originSec) / hopSec).toInt()
+        if (rawF1 < 0 || rawF0 >= profile.numFrames) return 0f
+
+        val f0 = rawF0.coerceIn(0, profile.numFrames - 1)
+        val f1 = rawF1.coerceIn(f0, profile.numFrames - 1)
+        var vMax = 0f
+        var validVowelFrames = 0
+        for (f in f0..f1) {
+            val pVowel = profile.frameProb(f, SegAcousticProfile.CH_VOWEL)
+            val sonority = profile.frameProb(f, SegAcousticProfile.CH_SONORITY)
+            if (pVowel > vMax) vMax = pVowel
+            if (pVowel >= 0.35f && sonority >= 0.40f) {
+                validVowelFrames++
+            }
+        }
+        if (validVowelFrames < 3) return 0f
+        return ((vMax - 0.35f) / 0.35f).coerceIn(0f, 1f)
+    }
+
+    private fun smooth3Tap(src: FloatArray): FloatArray {
+        val n = src.size
+        if (n < 2) return src.copyOf()
+        val out = FloatArray(n)
+        out[0] = 0.75f * src[0] + 0.25f * src[1]
+        for (i in 1 until n - 1) {
+            out[i] = 0.25f * src[i - 1] + 0.50f * src[i] + 0.25f * src[i + 1]
+        }
+        out[n - 1] = 0.25f * src[n - 2] + 0.75f * src[n - 1]
+        return out
+    }
+
+    private fun safeRoundToInt(value: Double, fallback: Int = 0): Int =
+        if (value.isFinite()) value.coerceIn(-1e9, 1e9).roundToInt() else fallback
+
+    private fun safeRoundToInt(value: Float, fallback: Int = 0): Int =
+        if (value.isFinite()) value.coerceIn(-1e9f, 1e9f).roundToInt() else fallback
+
+    private fun quantileInRange(arr: FloatArray, from: Int, toInclusive: Int, q: Double): Float {
+        if (from > toInclusive || arr.isEmpty()) return 0f
+        val lo = from.coerceIn(0, arr.lastIndex)
+        val hi = toInclusive.coerceIn(lo, arr.lastIndex)
+        val len = hi - lo + 1
+        val copy = FloatArray(len) { arr[lo + it] }
+        copy.sort()
+        val safeQ = if (q.isFinite()) q.coerceIn(0.0, 1.0) else 0.5
+        val idx = safeRoundToInt((len - 1) * safeQ, 0).coerceIn(0, len - 1)
+        return copy[idx]
+    }
+
+    /**
+     * Type-safe entry point enforcing the zero-destruction archive invariant:
+     * formant trajectories (F1-F3) strictly consume [RawFieldPcm] and can never
+     * accidentally accept [AuxDenoisedPcm].
+     */
+    fun extractSyllableFormantTrajectory(
+        pcm: RawFieldPcm,
+        segStart: Int,
+        segEnd: Int,
+        sampleRate: Int,
+        syllableIndex: Int,
+        syllableLabel: String,
+        syllableMeanF0: Float,
+        isHighRegister: Boolean,
+        isMidRegister: Boolean,
+        acousticProfile: SegAcousticProfile? = null
+    ): SyllableFormantTrajectory {
+        return extractSyllableFormantTrajectoryImpl(
+            pcm = pcm.samples,
+            segStart = segStart,
+            segEnd = segEnd,
+            sampleRate = sampleRate,
+            syllableIndex = syllableIndex,
+            syllableLabel = syllableLabel,
+            syllableMeanF0 = syllableMeanF0,
+            isHighRegister = isHighRegister,
+            isMidRegister = isMidRegister,
+            acousticProfile = acousticProfile
+        )
+    }
+
+    /**
+     * Extracts a 9-anchor Praat-grade LPC + Viterbi Formant Trajectory for a single syllable
      * within [segStart..segEnd], automatically classifying steady Monophthongs vs Diphthongs vs Triphthongs
-     * in perceptual Bark space while rejecting consonant locus transitions.
+     * in perceptual Bark space while rejecting consonant locus transitions and (when [acousticProfile] is
+     * available with sufficient confidence) dynamically de-nasalizing nasal codas (`-n/-ŋ`).
      */
     fun extractSyllableFormantTrajectory(
         pcm: FloatArray,
@@ -42,7 +137,34 @@ object FormantTrajectoryAndSpectrogramExtractor {
         syllableLabel: String,
         syllableMeanF0: Float,
         isHighRegister: Boolean,
-        isMidRegister: Boolean
+        isMidRegister: Boolean,
+        acousticProfile: SegAcousticProfile? = null
+    ): SyllableFormantTrajectory {
+        return extractSyllableFormantTrajectory(
+            pcm = RawFieldPcm(pcm),
+            segStart = segStart,
+            segEnd = segEnd,
+            sampleRate = sampleRate,
+            syllableIndex = syllableIndex,
+            syllableLabel = syllableLabel,
+            syllableMeanF0 = syllableMeanF0,
+            isHighRegister = isHighRegister,
+            isMidRegister = isMidRegister,
+            acousticProfile = acousticProfile
+        )
+    }
+
+    private fun extractSyllableFormantTrajectoryImpl(
+        pcm: FloatArray,
+        segStart: Int,
+        segEnd: Int,
+        sampleRate: Int,
+        syllableIndex: Int,
+        syllableLabel: String,
+        syllableMeanF0: Float,
+        isHighRegister: Boolean,
+        isMidRegister: Boolean,
+        acousticProfile: SegAcousticProfile? = null
     ): SyllableFormantTrajectory {
         val emptyFallback = SyllableFormantTrajectory(
             syllableIndex = syllableIndex,
@@ -64,218 +186,417 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val segLen = segEnd - segStart
         if (segLen < 1024 || sampleRate < 8000) return emptyFallback
 
-        // 1. Anti-aliased 4:1 decimation to ~11,025 Hz (Nyquist ~5.5 kHz)
-        val decimation = (sampleRate / 11025).coerceIn(1, 8)
-        val fsLpc = sampleRate / decimation
+        // 1. Anti-aliased Blackman-windowed sinc decimation to ~11,025 Hz (female) / ~10,000 Hz (male)
+        val targetFs = if (isHighRegister) 11025.0 else 10000.0
+        val decimation = (sampleRate / targetFs).roundToInt().coerceIn(1, 8)
+        val fsLpc = (sampleRate / decimation).coerceAtLeast(8000)
         val decLen = segLen / decimation
-        val winLen = (fsLpc * 0.025).roundToInt().coerceIn(128, 512) // 25ms Praat Gaussian/Hamming LPC window
-        if (decLen < winLen + 8) return emptyFallback
+        // Praat canonical physical Gaussian window is 2 * 25ms = 50ms for high F1/F2 resolution!
+        val scanWinLen = (fsLpc * 0.025).roundToInt().coerceIn(128, 384)
+        val winLen = (fsLpc * 0.050).roundToInt().coerceIn(256, 768).coerceAtMost((decLen - 4).coerceAtLeast(128))
+        if (decLen < scanWinLen + 8 || decLen < winLen + 4) return emptyFallback
 
-        val fir = doubleArrayOf(0.025, 0.065, 0.125, 0.185, 0.200, 0.185, 0.125, 0.065, 0.025)
         val decimated = DoubleArray(decLen)
-        for (i in 0 until decLen) {
-            val center = segStart + i * decimation
-            var acc = 0.0
-            if (decimation >= 2) {
-                for (t in -4..4) {
+        if (decimation >= 2) {
+            val firTaps = 21
+            val firHalf = firTaps / 2
+            val fir = designBlackmanSincLowpass(decimation, firTaps)
+            for (i in 0 until decLen) {
+                val center = segStart + i * decimation
+                var acc = 0.0
+                for (t in -firHalf..firHalf) {
                     val idx = (center + t).coerceIn(0, pcm.size - 1)
-                    acc += pcm[idx] * fir[t + 4]
+                    acc += pcm[idx] * fir[t + firHalf]
                 }
-            } else {
-                acc = pcm[center.coerceIn(0, pcm.size - 1)].toDouble()
+                decimated[i] = acc
             }
-            decimated[i] = acc
+        } else {
+            for (i in 0 until decLen) {
+                decimated[i] = pcm[(segStart + i).coerceIn(0, pcm.size - 1)].toDouble()
+            }
         }
 
-        // 2. Scan 5ms hops for RMS, ZCR, and harmonic periodicity to isolate the true voiced vowel rime
-        //    (excluding aspirated/fricative consonant bursts, stop release loci, and unvoiced tails).
+        // 2. Scan 5ms hops with dual-band oral/nasal energy ratios + fricative rejection
+        //    to isolate the true oral vowel core (trimming m-/n- nasal onsets and -n/-ng nasal codas
+        //    while preserving close [i]/[u] offglides).
         val scanHop = (fsLpc * 0.005).roundToInt().coerceAtLeast(16)
+        var scanNfft = 1
+        while (scanNfft < scanWinLen) scanNfft = scanNfft shl 1
+        val scanHann = DoubleArray(scanWinLen) { i ->
+            0.5 - 0.5 * cos(2.0 * Math.PI * i / (scanWinLen - 1).coerceAtLeast(1))
+        }
+        val fftRe = DoubleArray(scanNfft)
+        val fftIm = DoubleArray(scanNfft)
+        val binHz = fsLpc.toDouble() / scanNfft
+
         data class ScanFrame(
+            val centerIdx: Int,
             val startIdx: Int,
             val rms: Double,
-            val zcr: Double,
-            val acfPeak: Double,
+            val zcrHz: Double,
+            val midRatio: Double,
+            val hiOralRatio: Double,
+            val fricRatio: Double,
             val localF0Hz: Float
         )
         val scanFrames = ArrayList<ScanFrame>()
-        var maxScanRms = 1e-6
         var maxVoicedScanRms = 1e-6
-        val minF0Lag = (fsLpc / 460.0).roundToInt().coerceAtLeast(12)
-        val maxF0Lag = (fsLpc / 68.0).roundToInt().coerceAtMost((winLen * 3) / 4)
 
         var p = 0
-        while (p <= decLen - winLen) {
+        while (p <= decLen - scanWinLen) {
+            var meanSum = 0.0
+            for (i in 0 until scanWinLen) meanSum += decimated[p + i]
+            val fMean = meanSum / scanWinLen
+
             var sumSq = 0.0
             var zc = 0
-            for (i in 0 until winLen) {
-                val v = decimated[p + i]
-                sumSq += v * v
-                if (i > 0 && (v >= 0.0) != (decimated[p + i - 1] >= 0.0)) zc++
+            var prevSign = (decimated[p] - fMean) >= 0.0
+            for (i in 0 until scanWinLen) {
+                val d = decimated[p + i] - fMean
+                sumSq += d * d
+                val currSign = d >= 0.0
+                if (i > 0 && currSign != prevSign) zc++
+                prevSign = currSign
+                fftRe[i] = d * scanHann[i]
+                fftIm[i] = 0.0
             }
-            val rms = sqrt(sumSq / winLen)
-            val zcr = zc.toDouble() / winLen
-            if (rms > maxScanRms) maxScanRms = rms
+            for (i in scanWinLen until scanNfft) {
+                fftRe[i] = 0.0
+                fftIm[i] = 0.0
+            }
+            fftRadix2(fftRe, fftIm, scanNfft)
 
-            var acfPeak = 0.0
-            var estF0 = 0f
-            if (rms > 1e-5 && zcr <= 0.26) {
-                val corrLen = (winLen - maxF0Lag).coerceAtLeast(32)
-                var eLeft = 0.0
-                var k = 0
-                while (k < corrLen) {
-                    val v = decimated[p + k]
-                    eLeft += v * v
-                    k += 2
-                }
-                if (eLeft > 1e-10) {
-                    var bestLag = -1
-                    for (lag in minF0Lag..maxF0Lag step 2) {
-                        var num = 0.0
-                        var eRight = 0.0
-                        var j = 0
-                        while (j < corrLen) {
-                            val a = decimated[p + j]
-                            val b = decimated[p + j + lag]
-                            num += a * b
-                            eRight += b * b
-                            j += 2
-                        }
-                        val den = sqrt(eLeft * eRight)
-                        val r = if (den > 1e-10) num / den else 0.0
-                        if (r > acfPeak) {
-                            acfPeak = r
-                            bestLag = lag
-                        }
-                    }
-                    if (bestLag > 0 && acfPeak >= 0.36) {
-                        estF0 = (fsLpc.toFloat() / bestLag.toFloat()).coerceIn(65f, 460f)
-                    }
+            var eLow = 1e-12
+            var eMid = 1e-12
+            var eHiOral = 1e-12
+            var eFric = 1e-12
+            val halfBins = scanNfft / 2
+            for (b in 1..halfBins) {
+                val hz = b * binHz
+                val pwr = fftRe[b] * fftRe[b] + fftIm[b] * fftIm[b]
+                when {
+                    hz in 80.0..480.0 -> eLow += pwr
+                    hz in 480.0..1900.0 -> eMid += pwr
+                    hz in 1900.0..3500.0 -> eHiOral += pwr
+                    hz > 3500.0 -> eFric += pwr
                 }
             }
-            if (acfPeak >= 0.40 && zcr <= 0.22 && rms > maxVoicedScanRms) {
+
+            val rms = sqrt(sumSq / scanWinLen)
+            val zcrHz = zc.toDouble() * fsLpc / (2.0 * scanWinLen)
+            // RMS amplitude ratios (sqrt of band power ratios) so the 0.12 / 0.035 pure-nasal-murmur
+            // thresholds operate on amplitude scale (-18 dB / -29 dB) and preserve close [i]/[u]/[ei]/[ou] offglides.
+            val midRatio = sqrt(eMid / eLow)
+            val hiOralRatio = sqrt(eHiOral / eLow)
+            val fricRatio = eFric / (eLow + eMid + eHiOral + eFric)
+
+            if (fricRatio < 0.35 && zcrHz < 3200.0 && rms > maxVoicedScanRms) {
                 maxVoicedScanRms = rms
             }
-            scanFrames.add(ScanFrame(p, rms, zcr, acfPeak, estF0))
+            scanFrames.add(
+                ScanFrame(
+                    centerIdx = p + scanWinLen / 2,
+                    startIdx = p,
+                    rms = rms,
+                    zcrHz = zcrHz,
+                    midRatio = midRatio,
+                    hiOralRatio = hiOralRatio,
+                    fricRatio = fricRatio,
+                    localF0Hz = syllableMeanF0
+                )
+            )
             p += scanHop
         }
         if (scanFrames.isEmpty()) return emptyFallback
 
-        val refRms = if (maxVoicedScanRms > maxScanRms * 0.25) maxVoicedScanRms else maxScanRms
-        val isFrameVoicedVowel = BooleanArray(scanFrames.size) { idx ->
-            val sf = scanFrames[idx]
-            sf.rms >= refRms * 0.24 && sf.zcr <= 0.22 && (sf.acfPeak >= 0.38 || (sf.zcr <= 0.14 && sf.rms >= refRms * 0.34))
-        }
+        val refRms = maxVoicedScanRms.coerceAtLeast(1e-6)
+        val segStartSec = segStart.toDouble() / sampleRate.toDouble()
+        val segEndSec = segEnd.toDouble() / sampleRate.toDouble()
+        val neuralConf = computeNeuralSyllableConfidence(acousticProfile, segStartSec, segEndSec)
+        val activeProfile = if (neuralConf >= 0.25f) acousticProfile else null
 
-        // Find the dominant contiguous voiced vowel core (bridging 1-2 frame creaky micro-dips)
         var bestRunStart = -1
         var bestRunEnd = -1
-        var bestRunEnergy = -1.0
-        var idxScan = 0
-        while (idxScan < scanFrames.size) {
-            if (!isFrameVoicedVowel[idxScan]) {
-                idxScan++
-                continue
+        var neuralApplied = false
+        var hasNasalCoda = false
+
+        if (activeProfile != null) {
+            val nScan = scanFrames.size
+            val rawPVowel = FloatArray(nScan)
+            val rawPNasal = FloatArray(nScan)
+            val rawPObs = FloatArray(nScan)
+            val rawPStop = FloatArray(nScan)
+            val rawPGlide = FloatArray(nScan)
+            val rawVoicing = FloatArray(nScan)
+            val rawNasality = FloatArray(nScan)
+            val rawSonority = FloatArray(nScan)
+            for (i in 0 until nScan) {
+                val tSec = (segStart + scanFrames[i].centerIdx * decimation).toDouble() / sampleRate.toDouble()
+                rawPVowel[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_VOWEL)
+                rawPNasal[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_NASAL)
+                rawPObs[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_OBSTRUENT)
+                rawPStop[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_STOP_CL)
+                rawPGlide[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_LIQUID_GLIDE)
+                rawVoicing[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_VOICING)
+                rawNasality[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_NASALITY)
+                rawSonority[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_SONORITY)
             }
-            val rStart = idxScan
-            var rEnd = idxScan
-            var rEnergy = 0.0
-            while (idxScan < scanFrames.size) {
-                if (isFrameVoicedVowel[idxScan]) {
-                    rEnd = idxScan
-                    rEnergy += scanFrames[idxScan].rms
-                    idxScan++
-                } else if (idxScan + 1 < scanFrames.size && isFrameVoicedVowel[idxScan + 1] &&
-                    scanFrames[idxScan].rms >= refRms * 0.16 && scanFrames[idxScan].zcr <= 0.18
-                ) {
-                    rEnd = idxScan + 1
-                    rEnergy += scanFrames[idxScan].rms
-                    idxScan++
-                } else {
-                    break
+            val pVowel = smooth3Tap(rawPVowel)
+            val pNasal = smooth3Tap(rawPNasal)
+            val pObs = smooth3Tap(rawPObs)
+            val pStop = smooth3Tap(rawPStop)
+            val pGlide = smooth3Tap(rawPGlide)
+            val voicing = smooth3Tap(rawVoicing)
+            val nasality = smooth3Tap(rawNasality)
+            val sonority = smooth3Tap(rawSonority)
+            val nScore = FloatArray(nScan) { i -> 0.60f * pNasal[i] + 0.40f * nasality[i] }
+
+            // 1. Neural + energy dual-locked main vowel core (0.55*p_glide protects diphthongs/triphthongs)
+            val isNeuralCore = BooleanArray(nScan) { i ->
+                scanFrames[i].rms >= refRms * 0.16 &&
+                    (pVowel[i] + 0.55f * pGlide[i] >= 0.35f) &&
+                    (pObs[i] + pStop[i] < 0.45f) &&
+                    voicing[i] >= 0.45f &&
+                    sonority[i] >= 0.42f
+            }
+            var nRunStart = -1
+            var nRunEnd = -1
+            var nBestWeight = -1.0
+            var cur = 0
+            while (cur < nScan) {
+                if (!isNeuralCore[cur]) {
+                    cur++
+                    continue
+                }
+                val rStart = cur
+                var rEnd = cur
+                var rWeight = 0.0
+                while (cur < nScan) {
+                    if (isNeuralCore[cur]) {
+                        rEnd = cur
+                        rWeight += scanFrames[cur].rms * (0.4 + 0.6 * pVowel[cur])
+                        cur++
+                    } else if (cur + 1 < nScan && isNeuralCore[cur + 1] &&
+                        scanFrames[cur].rms >= refRms * 0.12 &&
+                        (pObs[cur] + pStop[cur] < 0.55f)
+                    ) {
+                        rEnd = cur + 1
+                        rWeight += scanFrames[cur].rms * (0.4 + 0.6 * pVowel[cur])
+                        cur++
+                    } else {
+                        break
+                    }
+                }
+                if (rWeight > nBestWeight) {
+                    nBestWeight = rWeight
+                    nRunStart = rStart
+                    nRunEnd = rEnd
                 }
             }
-            if (rEnergy > bestRunEnergy) {
-                bestRunEnergy = rEnergy
-                bestRunStart = rStart
-                bestRunEnd = rEnd
+
+            if (nRunStart >= 0 && nRunEnd - nRunStart + 1 >= 3) {
+                neuralApplied = true
+                val origL = nRunStart
+                val origR = nRunEnd
+                val hopMs = (scanHop * 1000.0 / fsLpc).coerceAtLeast(1.0)
+                val origSpanFrames = (origR - origL + 1).coerceAtLeast(1)
+                val minCoreMs = maxOf(45.0, minOf(65.0, 0.38 * (origSpanFrames * hopMs)))
+                val minCoreFrames = ceil(minCoreMs / hopMs).toInt().coerceIn(1, origSpanFrames)
+
+                val suffixMaxVowel = FloatArray(origSpanFrames)
+                var runMaxV = 0f
+                for (k in origR downTo origL) {
+                    if (pVowel[k] > runMaxV) runMaxV = pVowel[k]
+                    suffixMaxVowel[k - origL] = runMaxV
+                }
+
+                // 2. Left boundary: trim m-/n-/l- & obstruent/aspiration onsets (capped at 40% core)
+                var trimL = origL
+                val maxLeftL = minOf(origL + ((origR - origL) * 0.40).toInt(), origR - minCoreFrames + 1)
+                while (trimL < maxLeftL) {
+                    val isInitNasal = pNasal[trimL] >= 0.35f ||
+                        (nScore[trimL] >= 0.42f && pNasal[trimL] >= 0.55f * pVowel[trimL])
+                    val isInitObs = (pObs[trimL] + pStop[trimL] >= 0.30f) ||
+                        (pVowel[trimL] < 0.35f && sonority[trimL] < 0.55f)
+                    val hasStrongVowelRight = (trimL + 1 <= origR) && suffixMaxVowel[trimL + 1 - origL] >= 0.55f
+                    val isInitLateral = pGlide[trimL] > 0.55f && pVowel[trimL] < 0.30f && hasStrongVowelRight
+                    if (isInitNasal || isInitObs || isInitLateral) {
+                        trimL++
+                    } else {
+                        break
+                    }
+                }
+
+                // 3. Gradient nasal-coda activation (distinguishes true -n/-ng codas from ma/na progressive nasalization)
+                var trimR = origR
+                val midIdx = (trimL + ((trimR - trimL) * 0.45).roundToInt()).coerceIn(trimL, trimR)
+                val extFrames = (40.0 / hopMs).roundToInt().coerceAtLeast(1)
+                val extEndIdx = (trimR + extFrames).coerceAtMost(nScan - 1)
+                var pNasTail = 0f
+                var nTail = 0f
+                for (k in midIdx..extEndIdx) {
+                    if (pNasal[k] > pNasTail) pNasTail = pNasal[k]
+                    if (nScore[k] > nTail) nTail = nScore[k]
+                }
+                val tTrimR = (segStart + scanFrames[trimR].centerIdx * decimation).toDouble() / sampleRate.toDouble()
+                val coveredPastRMs = (extEndIdx - trimR) * hopMs
+                if (coveredPastRMs < 40.0) {
+                    var dtMs = maxOf(5.0, coveredPastRMs + 5.0)
+                    while (dtMs <= 40.0 + 1e-6) {
+                        val tProbe = tTrimR + dtMs / 1000.0
+                        val pn = activeProfile.sample(tProbe, SegAcousticProfile.CH_NASAL)
+                        val nas = activeProfile.sample(tProbe, SegAcousticProfile.CH_NASALITY)
+                        val ns = 0.60f * pn + 0.40f * nas
+                        if (pn > pNasTail) pNasTail = pn
+                        if (ns > nTail) nTail = ns
+                        dtMs += 5.0
+                    }
+                }
+                val aEarly = quantileInRange(nasality, trimL, midIdx, 0.50)
+                hasNasalCoda = (pNasTail >= 0.32f || nTail >= 0.44f) &&
+                    (nTail - 0.40f * aEarly >= 0.18f || pNasTail >= 0.48f)
+
+                // 4. Two-stage right-boundary de-nasalization (only when hasNasalCoda == true)
+                val minAllowedR = (trimL + minCoreFrames - 1).coerceAtMost(trimR)
+                if (hasNasalCoda) {
+                    // Stage 1: Hard trim pure nasal coda (-n / -ng)
+                    var rOral = trimR
+                    while (rOral > minAllowedR &&
+                        (pNasal[rOral] >= 0.30f || pNasal[rOral] >= 0.55f * pVowel[rOral] || nScore[rOral] >= 0.46f)
+                    ) {
+                        rOral--
+                    }
+                    // Stage 2: Soft trim anticipatory nasalized vowel transition + 10ms Gaussian-wing pullback
+                    val aBase = quantileInRange(nasality, trimL, rOral, 0.25)
+                    val softNasThresh = maxOf(0.42f, aBase + 0.18f)
+                    var rSoft = rOral
+                    while (rSoft > minAllowedR) {
+                        val pVowelDeclining = (rSoft > trimL && pVowel[rSoft] < pVowel[rSoft - 1] - 0.01f) ||
+                            (rSoft > trimL + 1 && pVowel[rSoft] < pVowel[rSoft - 2] - 0.02f)
+                        if (nasality[rSoft] >= softNasThresh && (pNasal[rSoft] >= 0.15f || pVowelDeclining)) {
+                            rSoft--
+                        } else {
+                            break
+                        }
+                    }
+                    val pullbackFrames = (10.0 / hopMs).roundToInt().coerceAtLeast(1)
+                    trimR = (rSoft - pullbackFrames).coerceAtLeast(minAllowedR)
+                } else {
+                    // Protect diphthongs/triphthongs: strip only trailing obstruents or non-vowels
+                    while (trimR > minAllowedR &&
+                        (pObs[trimR] + pStop[trimR] >= 0.40f || pVowel[trimR] + pGlide[trimR] < 0.25f)
+                    ) {
+                        trimR--
+                    }
+                }
+                bestRunStart = trimL
+                bestRunEnd = trimR
             }
         }
 
-        val voicedStartDec: Int
-        val voicedEndDec: Int
+        if (!neuralApplied) {
+            var isFrameVoicedVowel = BooleanArray(scanFrames.size) { idx ->
+                val sf = scanFrames[idx]
+                sf.rms >= refRms * 0.22 && sf.fricRatio < 0.38 && sf.zcrHz < 3200.0
+            }
+            if (isFrameVoicedVowel.count { it } < 5) {
+                isFrameVoicedVowel = BooleanArray(scanFrames.size) { idx ->
+                    val sf = scanFrames[idx]
+                    sf.rms >= refRms * 0.16 && sf.fricRatio < 0.45
+                }
+            }
+
+            // Find the dominant contiguous voiced vowel core (bridging 1-frame micro-dips)
+            var bestRunEnergy = -1.0
+            var idxScan = 0
+            while (idxScan < scanFrames.size) {
+                if (!isFrameVoicedVowel[idxScan]) {
+                    idxScan++
+                    continue
+                }
+                val rStart = idxScan
+                var rEnd = idxScan
+                var rEnergy = 0.0
+                while (idxScan < scanFrames.size) {
+                    if (isFrameVoicedVowel[idxScan]) {
+                        rEnd = idxScan
+                        rEnergy += scanFrames[idxScan].rms
+                        idxScan++
+                    } else if (idxScan + 1 < scanFrames.size && isFrameVoicedVowel[idxScan + 1] &&
+                        scanFrames[idxScan].rms >= refRms * 0.14
+                    ) {
+                        rEnd = idxScan + 1
+                        rEnergy += scanFrames[idxScan].rms
+                        idxScan++
+                    } else {
+                        break
+                    }
+                }
+                if (rEnergy > bestRunEnergy) {
+                    bestRunEnergy = rEnergy
+                    bestRunStart = rStart
+                    bestRunEnd = rEnd
+                }
+            }
+
+            // Strictly trim ONLY pure nasal murmur at onset (m-/n-) and coda (-n/-ng):
+            // collapsed mid-oral energy (midRatio < 0.12) AND collapsed high-oral energy (hiOralRatio < 0.035),
+            // preserving close [i] (high hiOralRatio) and close [u] (high midRatio)!
+            if (bestRunStart >= 0 && bestRunEnd > bestRunStart + 8) {
+                val maxTrimStart = bestRunStart + ((bestRunEnd - bestRunStart) * 0.35).toInt()
+                while (bestRunStart < maxTrimStart &&
+                    scanFrames[bestRunStart].midRatio < 0.12 &&
+                    scanFrames[bestRunStart].hiOralRatio < 0.035
+                ) {
+                    bestRunStart++
+                }
+                val minTrimEnd = bestRunStart + maxOf(6, ((bestRunEnd - bestRunStart) * 0.45).toInt())
+                while (bestRunEnd > minTrimEnd &&
+                    scanFrames[bestRunEnd].midRatio < 0.12 &&
+                    scanFrames[bestRunEnd].hiOralRatio < 0.035
+                ) {
+                    bestRunEnd--
+                }
+            }
+        }
+
+        val voicedCenterStart: Int
+        val voicedCenterEnd: Int
         if (bestRunStart >= 0 && bestRunEnd >= bestRunStart) {
-            voicedStartDec = scanFrames[bestRunStart].startIdx
-            voicedEndDec = scanFrames[bestRunEnd].startIdx
+            voicedCenterStart = scanFrames[bestRunStart].centerIdx
+            voicedCenterEnd = scanFrames[bestRunEnd].centerIdx
         } else {
-            voicedStartDec = (decLen * 0.20).toInt().coerceIn(0, decLen - winLen)
-            voicedEndDec = (decLen * 0.80).toInt().coerceIn(voicedStartDec, decLen - winLen)
+            voicedCenterStart = (decLen * 0.20).toInt()
+            voicedCenterEnd = (decLen * 0.80).toInt().coerceAtLeast(voicedCenterStart)
         }
 
-        val voicedSpanSamples = (voicedEndDec + winLen - voicedStartDec).coerceAtLeast(winLen)
+        val voicedSpanSamples = (voicedCenterEnd - voicedCenterStart + scanWinLen).coerceAtLeast(scanWinLen)
         val voicedDurMs = ((voicedSpanSamples * 1000L) / fsLpc.coerceAtLeast(1)).toInt()
-        val usableVoicedTravel = (voicedEndDec - voicedStartDec).coerceAtLeast(0)
+        val usableVoicedTravel = (voicedCenterEnd - voicedCenterStart).coerceAtLeast(0)
 
-        // Adaptive boundary trim:
-        // - If the earliest voiced frames already have clean harmonic periodicity (acfPeak >= 0.45 && zcr <= 0.17),
-        //   consonant burst/frication (e.g. [ɕ] in 些, [t] release in 爹) is ALREADY behind us; use a gentle ~11ms / 8%
-        //   margin so short vocalic medials ([i, u, y] in ie/ia/uo/ua/üe) are preserved intact!
-        // - Otherwise (noisy stop/affricate transition), keep the ~22ms / 15% consonant-locus trim.
-        val earlyCleanHarmonic = bestRunStart >= 0 && run {
-            val f0 = scanFrames[bestRunStart]
-            val f1 = scanFrames[(bestRunStart + 1).coerceAtMost(bestRunEnd)]
-            ((f0.acfPeak + f1.acfPeak) * 0.5 >= 0.45) && ((f0.zcr + f1.zcr) * 0.5 <= 0.17)
-        }
-        val lateCleanHarmonic = bestRunEnd >= 0 && run {
-            val fLast = scanFrames[bestRunEnd]
-            val fPrev = scanFrames[(bestRunEnd - 1).coerceAtLeast(bestRunStart)]
-            ((fLast.acfPeak + fPrev.acfPeak) * 0.5 >= 0.45) && ((fLast.zcr + fPrev.zcr) * 0.5 <= 0.17)
-        }
+        val onsetLocusTrim = minOf((fsLpc * 0.012).roundToInt(), (usableVoicedTravel * 0.06).roundToInt())
+        val offsetRelaxTrim = minOf((fsLpc * 0.012).roundToInt(), (usableVoicedTravel * 0.06).roundToInt())
+        val coreCenterStart = voicedCenterStart + onsetLocusTrim
+        val coreCenterEnd = (voicedCenterEnd - offsetRelaxTrim).coerceAtLeast(coreCenterStart)
 
-        val onsetLocusTrim = if (earlyCleanHarmonic) {
-            minOf(
-                maxOf((fsLpc * 0.011).roundToInt(), (usableVoicedTravel * 0.075).roundToInt()),
-                (usableVoicedTravel * 0.115).roundToInt()
-            )
-        } else {
-            minOf(
-                maxOf((fsLpc * 0.022).roundToInt(), (usableVoicedTravel * 0.145).roundToInt()),
-                (usableVoicedTravel * 0.195).roundToInt()
-            )
-        }
-        val offsetRelaxTrim = if (lateCleanHarmonic) {
-            minOf(
-                maxOf((fsLpc * 0.012).roundToInt(), (usableVoicedTravel * 0.085).roundToInt()),
-                (usableVoicedTravel * 0.130).roundToInt()
-            )
-        } else {
-            minOf(
-                maxOf((fsLpc * 0.018).roundToInt(), (usableVoicedTravel * 0.130).roundToInt()),
-                (usableVoicedTravel * 0.180).roundToInt()
-            )
-        }
-
-        val coreStartDec = (voicedStartDec + onsetLocusTrim).coerceIn(0, decLen - winLen)
-        val coreEndDec = (voicedEndDec - offsetRelaxTrim).coerceIn(coreStartDec, decLen - winLen)
-
-        // Sample 9 time-normalized anchors across the pure voiced vowel rime core
+        // Sample 9 time-normalized anchors across the pure oral vowel core (centered on 50ms Gaussian LPC window)
         val anchorCount = 9
+        val halfLpc = winLen / 2
         val anchorStarts = IntArray(anchorCount) { idx ->
-            if (coreEndDec <= coreStartDec) {
-                coreStartDec
+            val cPos = if (coreCenterEnd <= coreCenterStart) {
+                coreCenterStart
             } else {
-                (coreStartDec + (coreEndDec - coreStartDec) * idx.toDouble() / (anchorCount - 1.0))
-                    .roundToInt()
-                    .coerceIn(0, decLen - winLen)
+                (coreCenterStart + (coreCenterEnd - coreCenterStart) * idx.toDouble() / (anchorCount - 1.0)).roundToInt()
             }
+            (cPos - halfLpc).coerceIn(0, decLen - winLen)
         }
 
         val preEmphAlpha = exp(-2.0 * Math.PI * 50.0 / fsLpc)
-        // Odd LPC order 11 (or 12 for low male register) lets 1 real-axis root absorb steep back-vowel [u/o]
-        // spectral tilt while preserving all 5 complex-conjugate formant pairs below 5.5 kHz.
         val lpcOrder = if (isHighRegister) 11 else 12
 
         val anchorCandidatesList = ArrayList<List<AnchorTupleCand>>(anchorCount)
         val anchorConfidences = FloatArray(anchorCount)
+        val anchorNScore = FloatArray(anchorCount)
         val anchorLocalF0 = FloatArray(anchorCount)
 
         for (aIdx in 0 until anchorCount) {
@@ -286,7 +607,17 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 rawSumSq += s * s
             }
             val localRms = sqrt(rawSumSq / winLen)
-            anchorConfidences[aIdx] = (localRms / refRms).toFloat().coerceIn(0.15f, 1.0f)
+            var conf = (localRms / refRms).toFloat().coerceIn(0.15f, 1.0f)
+            if (neuralApplied && activeProfile != null) {
+                val anchorCenterSec = (segStart + (fStart + winLen / 2) * decimation).toDouble() / sampleRate.toDouble()
+                val aNasal = activeProfile.sample(anchorCenterSec, SegAcousticProfile.CH_NASAL)
+                val aNasality = activeProfile.sample(anchorCenterSec, SegAcousticProfile.CH_NASALITY)
+                val aNs = (0.60f * aNasal + 0.40f * aNasality).coerceIn(0f, 1f)
+                anchorNScore[aIdx] = aNs
+                val oralPurity = (1f - 0.65f * aNs).coerceIn(0.15f, 1.0f)
+                conf = (conf * oralPurity).coerceIn(0.10f, 1.0f)
+            }
+            anchorConfidences[aIdx] = conf
 
             val nearestScan = scanFrames.minByOrNull { abs(it.startIdx - fStart) }
             val localF0 = if (nearestScan != null && nearestScan.localF0Hz > 60f) {
@@ -363,37 +694,14 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val b1Arr = FloatArray(anchorCount) { PhoneticScaleUtils.hzToBark(smoothF1[it].toFloat()) }
         val b2Arr = FloatArray(anchorCount) { PhoneticScaleUtils.hzToBark(smoothF2[it].toFloat()) }
 
-        // Edge-spike guard:
-        // Distinguish an isolated 1-frame consonant locus spike (which stalls or reverses on the next step)
-        // from a genuine rapid rising/falling vocalic glide (e.g. [i -> ɛ] in 爹/些, [u -> a] in 瓜) where
-        // consecutive steps continue moving coherently in the same direction!
-        val sb01_1 = b1Arr[1] - b1Arr[0]
-        val sb01_2 = b2Arr[1] - b2Arr[0]
-        val sb12_1 = b1Arr[2] - b1Arr[1]
-        val sb12_2 = b2Arr[2] - b2Arr[1]
-        val onsetEdgeJumpBark = hypot(sb01_1, sb01_2)
-        val secondStepBark = hypot(sb12_1, sb12_2)
-        val onsetCosSim = if (onsetEdgeJumpBark > 1e-4f && secondStepBark > 1e-4f) {
-            (sb01_1 * sb12_1 + sb01_2 * sb12_2) / (onsetEdgeJumpBark * secondStepBark)
-        } else 0f
-        val isCoherentOnsetGlide = onsetEdgeJumpBark <= 1.58f && secondStepBark >= 0.16f && onsetCosSim >= 0.45f
-
         val lastIdx = anchorCount - 1
-        val sb78_1 = b1Arr[lastIdx] - b1Arr[lastIdx - 1]
-        val sb78_2 = b2Arr[lastIdx] - b2Arr[lastIdx - 1]
-        val sb67_1 = b1Arr[lastIdx - 1] - b1Arr[lastIdx - 2]
-        val sb67_2 = b2Arr[lastIdx - 1] - b2Arr[lastIdx - 2]
-        val offsetEdgeJumpBark = hypot(sb78_1, sb78_2)
-        val penultStepBark = hypot(sb67_1, sb67_2)
-        val offsetCosSim = if (offsetEdgeJumpBark > 1e-4f && penultStepBark > 1e-4f) {
-            (sb78_1 * sb67_1 + sb78_2 * sb67_2) / (offsetEdgeJumpBark * penultStepBark)
-        } else 0f
-        val isCoherentOffsetGlide = offsetEdgeJumpBark <= 1.58f && penultStepBark >= 0.16f && offsetCosSim >= 0.45f
+        val stepDists = FloatArray(anchorCount - 1)
+        for (i in 0 until anchorCount - 1) {
+            stepDists[i] = hypot(b1Arr[i + 1] - b1Arr[i], b2Arr[i + 1] - b2Arr[i])
+        }
 
-        val useCleanStart = onsetEdgeJumpBark <= 0.58f || isCoherentOnsetGlide
-        val useCleanEnd = offsetEdgeJumpBark <= 0.58f || isCoherentOffsetGlide
-        val effStartIdx = if (useCleanStart) 0 else 1
-        val effEndIdx = (if (useCleanEnd) lastIdx else lastIdx - 1).coerceAtLeast(effStartIdx + 1)
+        val effStartIdx = if (stepDists[0] <= 0.85f) 0 else 1
+        val effEndIdx = (if (stepDists[lastIdx - 1] <= 0.85f) lastIdx else lastIdx - 1).coerceAtLeast(effStartIdx + 1)
 
         val b1Start = b1Arr[effStartIdx]
         val b2Start = b2Arr[effStartIdx]
@@ -403,188 +711,145 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val rawDb1 = b1End - b1Start
         val rawDb2 = b2End - b2Start
         val rawNetSpanBark = hypot(rawDb1, rawDb2)
+        val effectiveNetSpanBark = rawNetSpanBark
 
-        // Compensate sympathetic F1 harmonic pull during steep tone glides (e.g. [51] / [35] / [214]):
-        // physically, F0 drift can only pull F1 in the SAME sign as ΔF0 and when F2 is stationary (|ΔB2| < 0.38 Bark).
-        val f0StartValid = listOf(anchorLocalF0[0], anchorLocalF0[1]).filter { it > 60f }
-        val f0EndValid = listOf(anchorLocalF0[anchorCount - 2], anchorLocalF0[anchorCount - 1]).filter { it > 60f }
-        val f0SignedDeltaHz = if (f0StartValid.isNotEmpty() && f0EndValid.isNotEmpty()) {
-            f0EndValid.average().toFloat() - f0StartValid.average().toFloat()
-        } else 0f
-        val f0ExcursionHz = abs(f0SignedDeltaHz)
-        val sameSignAsF0 = (rawDb1 * f0SignedDeltaHz) > 0f
-        val f1HarmonicPullDiscountBark = if (sameSignAsF0 && f0ExcursionHz >= 30f && abs(rawDb2) < 0.38f) {
-            ((f0ExcursionHz - 26f) * 0.0042f).coerceIn(0f, 0.46f)
-        } else 0f
-        val adjDb1Mag = (abs(rawDb1) - f1HarmonicPullDiscountBark).coerceAtLeast(0f)
-        val effectiveNetSpanBark = hypot(adjDb1Mag, abs(rawDb2))
-
-        // Interior core movement across [1 -> 7] (~central 52%) and [2 -> 6] (~central 35%)
+        // Interior core movement across [1 -> 7], [2 -> 6], and second half [3 -> 8]
         val coreSpan17Bark = hypot(b1Arr[7] - b1Arr[1], b2Arr[7] - b2Arr[1])
         val coreSpanBark = hypot(b1Arr[6] - b1Arr[2], b2Arr[6] - b2Arr[2])
-
-        val dirNorm = rawNetSpanBark.coerceAtLeast(1e-4f)
-        val unitB1 = rawDb1 / dirNorm
-        val unitB2 = rawDb2 / dirNorm
+        val lateSpan38Bark = hypot(b1Arr[lastIdx] - b1Arr[3], b2Arr[lastIdx] - b2Arr[3])
+        val earlySpan04Bark = hypot(b1Arr[4] - b1Start, b2Arr[4] - b2Start)
 
         var pathLenBark = 0f
-        var steadyStepCount = 0
-        var forwardStepCount = 0
         var maxSingleStepBark = 0f
         var maxStepIdx = effStartIdx
-        val stepDists = FloatArray(anchorCount - 1)
-        for (i in 0 until anchorCount - 1) {
-            val sb1 = b1Arr[i + 1] - b1Arr[i]
-            val sb2 = b2Arr[i + 1] - b2Arr[i]
-            stepDists[i] = hypot(sb1, sb2)
-        }
-        val activeStepCount = (effEndIdx - effStartIdx).coerceAtLeast(1)
         for (i in effStartIdx until effEndIdx) {
-            val sb1 = b1Arr[i + 1] - b1Arr[i]
-            val sb2 = b2Arr[i + 1] - b2Arr[i]
             val stepDist = stepDists[i]
             pathLenBark += stepDist
             if (stepDist > maxSingleStepBark) {
                 maxSingleStepBark = stepDist
                 maxStepIdx = i
             }
-            if (stepDist < 0.145f) steadyStepCount++
-            val forwardProj = sb1 * unitB1 + sb2 * unitB2
-            if (forwardProj >= 0.035f) forwardStepCount++
         }
-        val steadyStepRatio = steadyStepCount.toFloat() / activeStepCount.toFloat()
         val prevNeighborStep = if (maxStepIdx > effStartIdx) stepDists[maxStepIdx - 1] else 0f
         val nextNeighborStep = if (maxStepIdx < effEndIdx - 1) stepDists[maxStepIdx + 1] else 0f
-        // Reject unphysiological 1-frame LPC pole flips where a single isolated step accounts for >= 54% of motion
-        // while its immediate neighbors are flat (< 0.14 Bark); do NOT penalize genuine 2-4 step medial glides!
-        val isStepArtifact = steadyStepRatio >= 0.50f &&
-            pathLenBark > 0.5f &&
-            maxSingleStepBark >= 0.50f &&
-            (maxSingleStepBark / pathLenBark) >= 0.54f &&
-            prevNeighborStep < 0.14f &&
-            nextNeighborStep < 0.14f
+        val isStepArtifact = pathLenBark > 0.60f &&
+            maxSingleStepBark >= 0.85f &&
+            (maxSingleStepBark / pathLenBark) >= 0.60f &&
+            prevNeighborStep < 0.18f &&
+            nextNeighborStep < 0.18f
 
-        var maxInflectionBark = 0f
-        var inflectIdx = anchorCount / 2
-        for (i in (effStartIdx + 1)..(effEndIdx - 1)) {
-            val dist = pointToSegmentDistanceBark(
-                px = b2Arr[i], py = b1Arr[i],
-                x1 = b2Start, y1 = b1Start,
-                x2 = b2End, y2 = b1End
-            )
-            if (dist > maxInflectionBark) {
-                maxInflectionBark = dist
-                inflectIdx = i
-            }
-        }
-
-        val leg1ChordBark = hypot(b1Arr[inflectIdx] - b1Start, b2Arr[inflectIdx] - b2Start)
-        val leg2ChordBark = hypot(b1End - b1Arr[inflectIdx], b2End - b2Arr[inflectIdx])
-        var leg1Path = 0f
-        for (i in effStartIdx until inflectIdx) {
-            leg1Path += stepDists[i]
-        }
-        var leg2Path = 0f
-        for (i in inflectIdx until effEndIdx) {
-            leg2Path += stepDists[i]
-        }
-        val leg1Directness = if (leg1Path > 0.05f) leg1ChordBark / leg1Path else 1f
-        val leg2Directness = if (leg2Path > 0.05f) leg2ChordBark / leg2Path else 1f
-
-        val fullChordBark = hypot(b1End - b1Start, b2End - b2Start)
-        val directnessRatio = if (pathLenBark > 0.05f) (fullChordBark / pathLenBark).coerceIn(0f, 1f) else 1f
+        // Reject pure CV consonant-release transitions followed by a dead-flat monophthong body (e.g. ba/du/ge/shan)
+        val isCvReleaseOnly = lateSpan38Bark < 0.36f && coreSpanBark < 0.55f
 
         val robustOnsetF1 = smoothF1[effStartIdx]
         val robustOnsetF2 = smoothF2[effStartIdx]
         val robustTargetF1 = smoothF1[effEndIdx]
         val robustTargetF2 = smoothF2[effEndIdx]
-
         val deltaF1Hz = abs(robustTargetF1 - robustOnsetF1)
         val deltaF2Hz = abs(robustTargetF2 - robustOnsetF2)
-        val hasWideArticulatoryShift = deltaF1Hz >= 100 || deltaF2Hz >= 210 || (deltaF1Hz >= 70 && deltaF2Hz >= 150)
+        val f2TotalSweepBark = abs(b2End - b2Start)
 
-        val isGenuineTriphthong = voicedDurMs >= 130 &&
-            pathLenBark >= 2.05f &&
-            maxInflectionBark >= 0.80f &&
-            leg1ChordBark >= 0.88f &&
-            leg2ChordBark >= 0.88f &&
-            leg1Directness >= 0.62f &&
-            leg2Directness >= 0.62f
+        // Reject monophthong + nasal coda drop:
+        // - Classic rule: steady vowel across [0..4], then F1 drops into nasal murmur <= 355Hz
+        // - Neural-enhanced guard: catches residual nasalization on short nasal rimes (an/ang/en/eng)
+        //   without requiring f2TotalSweepBark < 0.90f or robustTargetF1 <= 355Hz, while preserving medial glides
+        val classicNasalCodaDrop = earlySpan04Bark < 0.80f &&
+            robustTargetF1 <= 355 &&
+            (smoothF1[4] - robustTargetF1) >= 140 &&
+            f2TotalSweepBark < 0.90f
+        val tailNScoreRising = (anchorNScore[lastIdx] > anchorNScore[lastIdx - 2] + 0.04f &&
+            anchorNScore[lastIdx] >= 0.25f) ||
+            (maxOf(anchorNScore[6], anchorNScore[7], anchorNScore[8]) >= 0.38f &&
+                (anchorNScore[6] + anchorNScore[7] + anchorNScore[8]) / 3f >
+                (anchorNScore[1] + anchorNScore[2] + anchorNScore[3]) / 3f + 0.08f)
+        val neuralNasalCodaDrop = neuralApplied &&
+            hasNasalCoda &&
+            tailNScoreRising &&
+            earlySpan04Bark < 0.85f &&
+            (smoothF1[4] - robustTargetF1) >= 90
+        val isNasalCodaDrop = classicNasalCodaDrop || neuralNasalCodaDrop
 
-        val isStandardOrWideDiphthong = voicedDurMs >= 80 &&
+        // Linguistically grounded Close-Open-Close Arch Triphthong detection (iao, iou, uai, uei):
+        // Prevents curved monotonic diphthongs (ai, ei, ou, ua) and nasal codas from falsely triggering TRIPHTHONG!
+        val intStart = maxOf(2, effStartIdx + 1)
+        val intEnd = minOf(6, effEndIdx - 1)
+        var inflectIdx = anchorCount / 2
+        if (intStart <= intEnd) {
+            var bestF1 = -1
+            for (i in intStart..intEnd) {
+                if (smoothF1[i] > bestF1) {
+                    bestF1 = smoothF1[i]
+                    inflectIdx = i
+                }
+            }
+        }
+        val f1RiseIn = smoothF1[inflectIdx] - robustOnsetF1
+        val f1FallOut = smoothF1[inflectIdx] - robustTargetF1
+        val b1RiseIn = b1Arr[inflectIdx] - b1Start
+        val b1FallOut = b1Arr[inflectIdx] - b1End
+        val leg1ChordBark = hypot(b1Arr[inflectIdx] - b1Start, b2Arr[inflectIdx] - b2Start)
+        val leg2ChordBark = hypot(b1End - b1Arr[inflectIdx], b2End - b2Arr[inflectIdx])
+        val maxInflectionBark = pointToSegmentDistanceBark(
+            px = b2Arr[inflectIdx], py = b1Arr[inflectIdx],
+            x1 = b2Start, y1 = b1Start,
+            x2 = b2End, y2 = b1End
+        )
+        val archSymmetry = minOf(f1RiseIn, f1FallOut).toFloat() / maxOf(1, maxOf(f1RiseIn, f1FallOut)).toFloat()
+
+        val isWideArchTriphthong = f1RiseIn >= 115 &&
+            f1FallOut >= 115 &&
+            archSymmetry >= 0.30f &&
+            b1RiseIn >= 0.55f &&
+            b1FallOut >= 0.55f &&
+            leg1ChordBark >= 1.15f &&
+            leg2ChordBark >= 1.15f &&
+            maxInflectionBark >= 0.72f &&
+            pathLenBark >= 2.80f &&
+            f2TotalSweepBark >= 2.00f
+
+        val isSweepArchTriphthong = f2TotalSweepBark >= 3.00f &&
+            f1RiseIn >= 40 &&
+            f1FallOut >= 40 &&
+            archSymmetry >= 0.25f &&
+            leg1ChordBark >= 1.25f &&
+            leg2ChordBark >= 1.25f &&
+            pathLenBark >= 3.60f
+
+        val isGenuineTriphthong = voicedDurMs >= 115 &&
             !isStepArtifact &&
-            hasWideArticulatoryShift &&
-            effectiveNetSpanBark >= 1.18f &&
-            coreSpan17Bark >= 0.68f &&
-            coreSpanBark >= 0.48f &&
-            directnessRatio >= 0.64f
+            !isCvReleaseOnly &&
+            !isNasalCodaDrop &&
+            (isWideArchTriphthong || isSweepArchTriphthong)
 
-        // Rising diphthongs (后响复韵母: ie [iɛ], ia [ia], ua [ua], uo [uɔ], üe [yɛ] such as 爹 [tiɛ], 些 [ɕiɛ], 多 [tuɔ]):
-        // The high vocalic medial ([i/y/u]) glides rapidly during the early 30-45% (anchors [0..4]) and then settles
-        // into a long steady main vowel ([ɛ/a/ɔ]) across [4..8], causing central [2..6] span to look small despite a
-        // clear multi-step early articulatory opening glide!
-        val earlySpan04Bark = hypot(b1Arr[4] - b1Start, b2Arr[4] - b2Start)
-        val earlySpanNext4Bark = hypot(b1Arr[4] - b1Arr[(effStartIdx + 1).coerceAtMost(4)], b2Arr[4] - b2Arr[(effStartIdx + 1).coerceAtMost(4)])
-        val earlySpan03Bark = hypot(b1Arr[3] - b1Start, b2Arr[3] - b2Start)
-        val earlySpanNext3Bark = hypot(b1Arr[3] - b1Arr[(effStartIdx + 1).coerceAtMost(3)], b2Arr[3] - b2Arr[(effStartIdx + 1).coerceAtMost(3)])
-        val startsInHighMedialZone = robustOnsetF1 <= 450 && (robustOnsetF2 >= 1750 || robustOnsetF2 <= 1170)
-        val opensIntoLowerOrShiftedNucleus = (robustTargetF1 - robustOnsetF1) >= 70 ||
-            ((robustTargetF1 - robustOnsetF1) >= 46 && deltaF2Hz >= 170) ||
-            deltaF2Hz >= 235
-        val hasMultiStepEarlyGlide = (earlySpan04Bark >= 0.74f && earlySpanNext4Bark >= 0.34f) ||
-            (earlySpan03Bark >= 0.70f && earlySpanNext3Bark >= 0.32f && stepDists[effStartIdx] >= 0.15f && stepDists[(effStartIdx + 1).coerceAtMost(lastIdx - 1)] >= 0.14f)
+        val directnessRatio = if (pathLenBark > 0.05f) (rawNetSpanBark / pathLenBark).coerceIn(0f, 1f) else 1f
+        // Coherent narrow front closing diphthong ([ei]/[eɪ]): F1 closes while F2 fronts monotonically into high-front [i]
+        val isCoherentNarrowFrontClosingDiphthong = rawDb1 <= -0.40f &&
+            rawDb2 >= 0.40f &&
+            effectiveNetSpanBark >= 0.70f &&
+            coreSpan17Bark >= 0.52f &&
+            coreSpanBark >= 0.40f &&
+            directnessRatio >= 0.82f &&
+            deltaF1Hz >= 50 &&
+            deltaF2Hz >= 150 &&
+            robustTargetF2 >= 1950
 
-        val isRisingMedialDiphthong = voicedDurMs >= 80 &&
+        val isGenuineDiphthong = voicedDurMs >= 75 &&
             !isStepArtifact &&
-            startsInHighMedialZone &&
-            opensIntoLowerOrShiftedNucleus &&
-            hasMultiStepEarlyGlide &&
-            effectiveNetSpanBark >= 0.78f &&
-            directnessRatio >= 0.65f
-
-        // Symmetrically, falling diphthongs with a prolonged initial nucleus ([0..4]) and rapid closing offglide ([4..8])
-        val lateSpan48Bark = hypot(b1End - b1Arr[4], b2End - b2Arr[4])
-        val lateSpan4PrevBark = hypot(b1Arr[(effEndIdx - 1).coerceAtLeast(4)] - b1Arr[4], b2Arr[(effEndIdx - 1).coerceAtLeast(4)] - b2Arr[4])
-        val endsInHighOffglideZone = robustTargetF1 <= 460 && (robustTargetF2 >= 1750 || robustTargetF2 <= 1170)
-        val closesIntoHighOffglide = (robustOnsetF1 - robustTargetF1) >= 70 ||
-            ((robustOnsetF1 - robustTargetF1) >= 46 && deltaF2Hz >= 170)
-        val isLateOffglideDiphthong = voicedDurMs >= 85 &&
-            !isStepArtifact &&
-            endsInHighOffglideZone &&
-            closesIntoHighOffglide &&
-            lateSpan48Bark >= 0.74f &&
-            lateSpan4PrevBark >= 0.34f &&
-            effectiveNetSpanBark >= 0.78f &&
-            directnessRatio >= 0.65f
-
-        // Narrow closing diphthongs ([ou], [ei]) move 1 height tier continuously across the entire vowel core:
-        // require unidirectional forward steps, high linearity (>= 0.78), and sustained interior motion.
-        val hasOpposingArticulatoryGlide = (rawDb1 * rawDb2 < 0f) &&
-            abs(rawDb1) >= 0.36f &&
-            abs(rawDb2) >= 0.38f &&
-            deltaF1Hz >= 52 &&
-            deltaF2Hz >= 158
-
-        val isCoherentNarrowDiphthong = voicedDurMs >= 90 &&
-            !isStepArtifact &&
-            directnessRatio >= 0.76f &&
+            !isCvReleaseOnly &&
+            !isNasalCodaDrop &&
             (
-                (effectiveNetSpanBark >= 0.94f &&
-                    coreSpan17Bark >= 0.68f &&
+                (effectiveNetSpanBark >= 1.32f &&
+                    coreSpan17Bark >= 0.75f &&
                     coreSpanBark >= 0.42f &&
-                    forwardStepCount >= 6 &&
-                    (deltaF2Hz >= 160 || (adjDb1Mag >= 0.72f && deltaF1Hz >= 90))) ||
-                (hasOpposingArticulatoryGlide &&
-                    effectiveNetSpanBark >= 0.60f &&
-                    coreSpan17Bark >= 0.45f &&
-                    coreSpanBark >= 0.30f &&
-                    forwardStepCount >= 6)
+                    directnessRatio >= 0.45f &&
+                    (deltaF1Hz >= 100 || deltaF2Hz >= 230)) ||
+                (effectiveNetSpanBark >= 1.05f &&
+                    coreSpan17Bark >= 0.65f &&
+                    coreSpanBark >= 0.45f &&
+                    directnessRatio >= 0.68f &&
+                    (deltaF1Hz >= 90 || deltaF2Hz >= 180)) ||
+                isCoherentNarrowFrontClosingDiphthong
             )
-
-        val isGenuineDiphthong = isStandardOrWideDiphthong ||
-            isRisingMedialDiphthong ||
-            isLateOffglideDiphthong ||
-            isCoherentNarrowDiphthong
 
         val vowelType = when {
             isGenuineTriphthong -> VowelGlideType.TRIPHTHONG
@@ -592,8 +857,8 @@ object FormantTrajectoryAndSpectrogramExtractor {
             else -> VowelGlideType.MONOPHTHONG
         }
 
-        // Steady-state median of central 5 anchors [2..6] for monophthongs vs Onset/Nucleus/Target for glides
-        val midIndices = listOf(2, 3, 4, 5, 6)
+        // Steady-state median of central 5 anchors ([1..5] de-nasalized front-mid when nasal coda detected, else [2..6])
+        val midIndices = if (neuralApplied && hasNasalCoda) listOf(1, 2, 3, 4, 5) else listOf(2, 3, 4, 5, 6)
         val medF1 = midIndices.map { smoothF1[it] }.sorted()[2]
         val medF2 = midIndices.map { smoothF2[it] }.sorted()[2]
         val medF3 = midIndices.map { smoothF3[it] }.sorted()[2]
@@ -693,6 +958,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
     /**
      * Lazy-evaluated Praat-style Wideband Spectrogram (0..5000 Hz, ~6ms Gaussian window, 512-pt FFT)
      * paired with time-aligned F0 track and dense Formant (F1/F2/F3) track for single-word verification.
+     * Strictly loads unmodified raw PCM wrapped as [RawFieldPcm].
      */
     fun extractWidebandSpectrogram(
         file: File?,
@@ -705,7 +971,46 @@ object FormantTrajectoryAndSpectrogramExtractor {
 
         val fmt = AcousticAnalyzer.readWavHeaderFormat(file)
         val sampleRate = fmt.sampleRate.coerceIn(8000, 192000)
-        val pcm = readMonoPcmFromWav(file, fmt) ?: return null
+        val rawSamples = readMonoPcmFromWav(file, fmt) ?: return null
+        val specData = extractWidebandSpectrogram(
+            pcm = RawFieldPcm(rawSamples),
+            sampleRate = sampleRate,
+            speakerGender = speakerGender,
+            pitchRange = pitchRange
+        ) ?: return null
+
+        if (spectrogramCache.size > 16) spectrogramCache.clear()
+        spectrogramCache[cacheKey] = specData
+        return specData
+    }
+
+    /**
+     * Type-safe in-memory Wideband Spectrogram extractor locked to [RawFieldPcm] so
+     * [AuxDenoisedPcm] can never contaminate broadband spectral or formant overlays.
+     */
+    fun extractWidebandSpectrogram(
+        pcm: RawFieldPcm,
+        sampleRate: Int,
+        speakerGender: String?,
+        pitchRange: Pair<Float, Float>? = null
+    ): WidebandSpectrogramData? {
+        val rawSamples = pcm.samples
+        val safeRate = sampleRate.coerceIn(8000, 192000)
+        if (rawSamples.size < 512) return null
+        return extractWidebandSpectrogramImpl(
+            pcm = rawSamples,
+            sampleRate = safeRate,
+            speakerGender = speakerGender,
+            pitchRange = pitchRange
+        )
+    }
+
+    private fun extractWidebandSpectrogramImpl(
+        pcm: FloatArray,
+        sampleRate: Int,
+        speakerGender: String?,
+        pitchRange: Pair<Float, Float>? = null
+    ): WidebandSpectrogramData? {
         if (pcm.size < 512) return null
 
         val totalSec = pcm.size.toFloat() / sampleRate.toFloat()
@@ -719,13 +1024,17 @@ object FormantTrajectoryAndSpectrogramExtractor {
             val s0 = b * blockSize
             val s1 = ((b + 1) * blockSize).coerceAtMost(pcm.size)
             var sq = 0.0
-            for (i in s0 until s1) sq += pcm[i] * pcm[i]
+            for (i in s0 until s1) {
+                val sample = pcm[i]
+                if (sample.isFinite()) sq += sample * sample
+            }
             val r = sqrt(sq / (s1 - s0).coerceAtLeast(1)).toFloat()
-            blockRms[b] = r
-            if (r > maxRms) maxRms = r
+            blockRms[b] = if (r.isFinite()) r else 0f
+            if (blockRms[b] > maxRms) maxRms = blockRms[b]
         }
-        val physBlocks = blockRms.filter { it > 1.5e-4f }.ifEmpty { blockRms.toList() }.sorted()
-        val floorRms = physBlocks.take((physBlocks.size * 0.2).toInt().coerceAtLeast(1)).average().toFloat()
+        val physBlocks = blockRms.filter { it.isFinite() && it > 1.5e-4f }.ifEmpty { blockRms.toList() }.sorted()
+        val floorRmsRaw = physBlocks.take((physBlocks.size * 0.2).toInt().coerceAtLeast(1)).average().toFloat()
+        val floorRms = if (floorRmsRaw.isFinite()) floorRmsRaw else 0f
         val vadThresh = maxOf(floorRms * 2.4f, maxRms * 0.09f, 0.0025f)
 
         val firstBlk = blockRms.indexOfFirst { it >= vadThresh }.takeIf { it >= 0 } ?: 0
@@ -887,7 +1196,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val coreStartSec = ((speechStartSample + (speechEndSample - speechStartSample) * 0.16f) / sampleRate.toFloat())
         val coreEndSec = ((speechStartSample + (speechEndSample - speechStartSample) * 0.82f) / sampleRate.toFloat())
 
-        val specData = WidebandSpectrogramData(
+        return WidebandSpectrogramData(
             durationSec = totalSec,
             windowStartSec = viewStartSample.toFloat() / sampleRate.toFloat(),
             windowEndSec = viewEndSample.toFloat() / sampleRate.toFloat(),
@@ -901,10 +1210,6 @@ object FormantTrajectoryAndSpectrogramExtractor {
             pitchTrackHz = cleanPitchTrack,
             formantTrackPoints = denseFormants
         )
-
-        if (spectrogramCache.size > 16) spectrogramCache.clear()
-        spectrogramCache[cacheKey] = specData
-        return specData
     }
 
     private fun extractDenseFormantOverlay(
@@ -1077,7 +1382,8 @@ object FormantTrajectoryAndSpectrogramExtractor {
             if (radius !in 0.52..0.9995) continue
 
             val theta = atan2(im, re)
-            val freqHz = (theta * fsLpc / (2.0 * Math.PI)).roundToInt()
+            if (!theta.isFinite()) continue
+            val freqHz = safeRoundToInt(theta * fsLpc / (2.0 * Math.PI), 0)
             if (freqHz !in 185..4350) continue
             val bandwidthHz = (-ln(radius) * fsLpc / Math.PI).coerceAtLeast(28.0)
             if (bandwidthHz > 740.0) continue
@@ -1097,6 +1403,71 @@ object FormantTrajectoryAndSpectrogramExtractor {
         return poles.sortedBy { it.freqHz }
     }
 
+    private fun designBlackmanSincLowpass(decimation: Int, numTaps: Int): DoubleArray {
+        val fc = 0.45 / decimation.coerceAtLeast(1)
+        val half = numTaps / 2
+        val h = DoubleArray(numTaps)
+        var sum = 0.0
+        for (i in 0 until numTaps) {
+            val n = i - half
+            val sinc = if (n == 0) 2.0 * fc else sin(2.0 * Math.PI * fc * n) / (Math.PI * n)
+            val w = 0.42 - 0.5 * cos(2.0 * Math.PI * i / (numTaps - 1).coerceAtLeast(1)) +
+                0.08 * cos(4.0 * Math.PI * i / (numTaps - 1).coerceAtLeast(1))
+            h[i] = sinc * w
+            sum += h[i]
+        }
+        if (abs(sum) > 1e-12) {
+            for (i in 0 until numTaps) h[i] /= sum
+        }
+        return h
+    }
+
+    /**
+     * Exact Burg LPC algorithm (matching Praat's Sound: To Formant (burg)...).
+     * Returns prediction coefficients a[1..order] in P(z) = z^p - a[1]*z^{p-1} - ... - a[p] convention.
+     */
+    private fun computeBurgLpcPredictionCoeffs(sig: DoubleArray, order: Int): Pair<DoubleArray, Int> {
+        val n = sig.size
+        val ef = sig.copyOf()
+        val eb = sig.copyOf()
+        val aBurg = DoubleArray(order + 1)
+        val aPrev = DoubleArray(order + 1)
+        aBurg[0] = 1.0
+        var effOrder = 0
+
+        for (m in 1..order) {
+            var num = 0.0
+            var den = 0.0
+            for (i in m until n) {
+                val f = ef[i]
+                val b = eb[i - m]
+                num += f * b
+                den += f * f + b * b
+            }
+            if (!den.isFinite() || den <= 1e-12 || !num.isFinite()) break
+            val rawK = -2.0 * num / den
+            if (!rawK.isFinite()) break
+            val k = rawK.coerceIn(-0.9995, 0.9995)
+            for (j in 0 until m) aPrev[j] = aBurg[j]
+            aBurg[m] = k
+            for (j in 1 until m) {
+                aBurg[j] = aPrev[j] + k * aPrev[m - j]
+            }
+            for (i in n - 1 downTo m) {
+                val f = ef[i]
+                val b = eb[i - m]
+                ef[i] = f + k * b
+                eb[i - m] = b + k * f
+            }
+            effOrder = m
+        }
+
+        // Convert to P(z) = z^p - a[1]*z^{p-1} - ... - a[p] for Durand-Kerner & envelope evaluation
+        val aPred = DoubleArray(order + 1)
+        for (j in 1..effOrder) aPred[j] = -aBurg[j]
+        return aPred to effOrder
+    }
+
     private fun extractFrameFormantTuples(
         decimated: DoubleArray,
         frameStart: Int,
@@ -1108,47 +1479,34 @@ object FormantTrajectoryAndSpectrogramExtractor {
         isHighRegister: Boolean,
         isMidRegister: Boolean
     ): List<AnchorTupleCand> {
-        // Praat-style Gaussian-like window + 50 Hz pre-emphasis
-        val sig = DoubleArray(winLen)
-        val half = (winLen - 1) * 0.5
+        // 50 Hz pre-emphasis + DC removal + Praat canonical Gaussian window exp(-12 * ((i - mid) / N)^2)
+        val preBuf = DoubleArray(winLen)
+        var meanSum = 0.0
         for (i in 0 until winLen) {
             val curr = decimated[frameStart + i]
             val prev = decimated[(frameStart + i - 1).coerceAtLeast(0)]
             val pre = curr - preEmphAlpha * prev
-            val x = (i - half) / half.coerceAtLeast(1.0)
-            val gaussWin = exp(-0.5 * (2.35 * x) * (2.35 * x))
-            sig[i] = pre * gaussWin
+            preBuf[i] = pre
+            meanSum += pre
         }
+        val preMean = meanSum / winLen
+        val sig = DoubleArray(winLen)
+        val mid = (winLen - 1) * 0.5
+        var energySq = 0.0
+        for (i in 0 until winLen) {
+            val x = (i - mid) / winLen.toDouble()
+            val v = (preBuf[i] - preMean) * exp(-12.0 * x * x)
+            sig[i] = v
+            energySq += v * v
+        }
+        if (!energySq.isFinite() || energySq <= 1e-11) return emptyList()
 
-        val r = DoubleArray(order + 1)
-        for (lag in 0..order) {
-            var sum = 0.0
-            for (i in 0 until winLen - lag) {
-                sum += sig[i] * sig[i + lag]
-            }
-            r[lag] = sum * (0.997).pow(lag.toDouble())
-        }
-        if (r[0] <= 1e-10) return emptyList()
-
-        val a = DoubleArray(order + 1)
-        val aPrev = DoubleArray(order + 1)
-        var error = r[0]
-        var effectiveOrder = 0
-        for (i in 1..order) {
-            var lambda = 0.0
-            for (j in 1 until i) lambda += aPrev[j] * r[i - j]
-            val k = ((r[i] - lambda) / error).coerceIn(-0.999, 0.999)
-            a[i] = k
-            for (j in 1 until i) a[j] = aPrev[j] - k * aPrev[i - j]
-            for (j in 1..i) aPrev[j] = a[j]
-            error *= (1.0 - k * k)
-            effectiveOrder = i
-            if (error <= 1e-12) break
-        }
+        val (a, effectiveOrder) = computeBurgLpcPredictionCoeffs(sig, order)
+        if (effectiveOrder < 4) return emptyList()
 
         val minFreq = 180
         val maxFreq = 4200
-        val freqStep = 12
+        val freqStep = 16
         val numBins = (maxFreq - minFreq) / freqStep + 1
         val envPowerDb = DoubleArray(numBins)
         for (b in 0 until numBins) {
@@ -1164,125 +1522,108 @@ object FormantTrajectoryAndSpectrogramExtractor {
             envPowerDb[b] = 10.0 * log10(1.0 / magSq)
         }
 
-        // Combine exact complex polynomial poles (Durand-Kerner) with any distinct spectral peaks
-        val rootPoles = solveLpcComplexPolesDurandKerner(a, effectiveOrder, fsLpc)
-        val specPeaks = extractSpectralPeaks(envPowerDb, minFreq, freqStep, numBins)
-        val mergedPoles = ArrayList<FormantPeakCand>(rootPoles.size + specPeaks.size)
-        mergedPoles.addAll(rootPoles)
-        for (sp in specPeaks) {
-            if (rootPoles.none { abs(it.freqHz - sp.freqHz) <= 85 }) {
-                mergedPoles.add(sp)
-            }
+        // Exact complex roots of the Burg LPC polynomial
+        val peaks = solveLpcComplexPolesDurandKerner(a, effectiveOrder, fsLpc)
+
+        // Praat Formant: Track-style monotonic pole-triple scoring (smooth Bark prior + bandwidth + skip penalty)
+        val refF1 = if (isHighRegister) 560f else if (isMidRegister) 520f else 480f
+        val refF2 = if (isHighRegister) 1700f else if (isMidRegister) 1580f else 1450f
+        val refF3 = if (isHighRegister) 2880f else if (isMidRegister) 2680f else 2500f
+        val rb1 = PhoneticScaleUtils.hzToBark(refF1).toDouble()
+        val rb2 = PhoneticScaleUtils.hzToBark(refF2).toDouble()
+        val rb3 = PhoneticScaleUtils.hzToBark(refF3).toDouble()
+
+        val f1Min = if (isHighRegister) 205 else 185
+        val f1Max = if (isHighRegister) 1080 else if (isMidRegister) 1000 else 960
+        val f3MinBase = if (isHighRegister) 2000 else 1800
+        val f3Max = if (isHighRegister) 4350 else 3850
+
+        val f0Guard = if (syllableMeanF0.isFinite() && syllableMeanF0 > 90f) {
+            safeRoundToInt(syllableMeanF0 * 0.88f, 160).coerceAtMost(245)
+        } else {
+            160
         }
-        val peaks = mergedPoles.sortedBy { it.freqHz }
+        val cleanPoles = peaks.filter { it.freqHz >= f0Guard && it.bandwidthHz <= 720.0 }
+            .ifEmpty { peaks }
 
-        val f1Floor = if (isHighRegister) 235 else if (isMidRegister) 220 else 210
-        val f1Ceil = if (isHighRegister) 1040 else if (isMidRegister) 980 else 920
-        val f0VoiceBarLimit = (syllableMeanF0 * 1.15f).roundToInt().coerceIn(180, 285)
-
-        // Check low-vs-open vowel DFT energy ratio (with 1/f^2 compensation for pre-emphasis +6 dB/oct tilt)
-        // so strong H1 doesn't pull [a/ɛ/ɔ] F1 down to F0, while back-vowel [u/o] F2 (650..980 Hz) doesn't masquerade as open F1.
-        var closePower = 1e-12
-        var closeCnt = 0
-        var openPower = 1e-12
-        var openCnt = 0
-        var fTest = 210
-        while (fTest <= 910) {
-            val omega = 2.0 * Math.PI * fTest / fsLpc
-            var re = 0.0
-            var im = 0.0
-            var n = 0
-            while (n < winLen) {
-                re += sig[n] * cos(omega * n)
-                im -= sig[n] * sin(omega * n)
-                n += 2
-            }
-            val tiltComp = (400.0 * 400.0) / (fTest.toDouble() * fTest.toDouble())
-            val p = (re * re + im * im) * tiltComp
-            if (fTest <= 395) {
-                closePower += p * (if (fTest <= f0VoiceBarLimit) 0.30 else 1.0)
-                closeCnt++
-            } else if (fTest >= 440) {
-                openPower += p
-                openCnt++
-            }
-            fTest += 35
-        }
-        val rawMidOrOpen = (openPower / openCnt.coerceAtLeast(1)) > (closePower / closeCnt.coerceAtLeast(1)) * 0.85
-
-        // Physical two-pole disambiguation: if a genuine vocal-tract resonance pole already exists in
-        // (f0VoiceBarLimit + 20)..430 Hz alongside a second pole >= +250 Hz higher (e.g. [u/o/ou] with F1 ~320 Hz, F2 ~760 Hz),
-        // the lower pole is F1 and any pole >= lowerPole + 250 Hz is F2 (cannot be F1).
-        val lowResonantPole = peaks.firstOrNull { p ->
-            p.freqHz in (f0VoiceBarLimit + 20)..430 &&
-                p.bandwidthHz <= 360.0 &&
-                p.prominenceDb >= 1.2
-        }
-        val hasBackTwoPoleSignature = lowResonantPole != null && peaks.any { p2 ->
-            p2.freqHz in (lowResonantPole.freqHz + 240)..1120 &&
-                p2.bandwidthHz <= 560.0 &&
-                lowResonantPole.powerDb >= p2.powerDb - 8.5
-        }
-        val isMidOrOpen = rawMidOrOpen && !hasBackTwoPoleSignature
-
-        fun higherFormantAsF1Penalty(cand: FormantPeakCand): Double {
-            val hasValidLowerF1 = peaks.any { lower ->
-                lower.freqHz in (f0VoiceBarLimit + 20)..580 &&
-                    cand.freqHz >= lower.freqHz + 250 &&
-                    lower.bandwidthHz <= 360.0 &&
-                    lower.prominenceDb >= 1.4 &&
-                    lower.powerDb >= cand.powerDb - 8.5
-            }
-            return if (hasValidLowerF1) -7.0 else 0.0
-        }
-
-        val f1Pool = peaks.filter { it.freqHz in f1Floor..f1Ceil && it.bandwidthHz <= 500.0 }
-            .ifEmpty { peaks.filter { it.freqHz in f1Floor..f1Ceil && it.bandwidthHz <= 720.0 } }
-            .sortedByDescending { p ->
-                val openBonus = if (isMidOrOpen && p.freqHz >= 395) 4.2 else if (!isMidOrOpen && p.freqHz <= 430) 3.8 else 0.0
-                val voiceBarPenalty = if (isMidOrOpen && p.freqHz <= f0VoiceBarLimit) -5.5 else 0.0
-                p.powerDb * 0.55 + p.prominenceDb * 1.25 - 0.020 * p.bandwidthHz + openBonus + voiceBarPenalty + higherFormantAsF1Penalty(p)
-            }
-            .take(3)
-            .ifEmpty {
-                val fallbackF1 = if (isMidOrOpen) 560 else 310
-                listOf(FormantPeakCand(fallbackF1, 160.0, 0.0, 2.0))
-            }
-
-        val tuples = ArrayList<AnchorTupleCand>(9)
-        for (f1Cand in f1Pool) {
+        val tuples = ArrayList<AnchorTupleCand>(12)
+        val m = cleanPoles.size
+        for (i in 0 until m) {
+            val f1Cand = cleanPoles[i]
             val f1 = f1Cand.freqHz
-            // Back close rounded vowels [u, o] routinely have F2 in 560..850 Hz even in female voices!
-            val f2Min = maxOf(560, f1 + 180)
-            val f2Max = (2880 - ((f1 - 260).coerceAtLeast(0) * 1.20).toInt())
-                .coerceIn(1550, if (isHighRegister) 2950 else 2700)
+            if (f1 !in f1Min..f1Max) continue
+            // Physical vowel-triangle F2 ceiling: open vowels (high F1) cannot jump to F3 (~2800 Hz)!
+            val f2MaxPhys = ((if (isHighRegister) 3080 else 2800) - ((f1 - 300).coerceAtLeast(0) * 1.20).toInt())
+                .coerceIn(1800, if (isHighRegister) 3050 else 2750)
+            val f2Min = maxOf(540, f1 + 135)
 
-            val f2Pool = peaks.filter { it.freqHz in f2Min..f2Max && it.bandwidthHz <= 720.0 }
-                .sortedByDescending { it.powerDb * 0.55 + it.prominenceDb * 1.30 - 0.016 * it.bandwidthHz }
-                .take(3)
-                .ifEmpty {
-                    // Locate actual spectral maximum/shoulder in [f2Min..f2Max] — NEVER jump to a hardcoded 1650 Hz!
-                    val envBestF2 = findShoulderFreq(envPowerDb, minFreq, freqStep, numBins, f2Min, f2Max)
-                    listOf(FormantPeakCand(envBestF2, 240.0, -3.0, 1.0))
+            val f2Indices = (i + 1 until m).filter { j -> cleanPoles[j].freqHz in f2Min..f2MaxPhys }
+            if (f2Indices.isEmpty()) {
+                val f2Sh = findShoulderFreq(envPowerDb, minFreq, freqStep, numBins, maxOf(560, f1 + 160), f2MaxPhys)
+                val f3Best = (i + 1 until m)
+                    .map { cleanPoles[it] }
+                    .filter { it.freqHz in maxOf(f3MinBase, f2Sh + 280)..f3Max }
+                    .minByOrNull { p ->
+                        val db3 = PhoneticScaleUtils.hzToBark(p.freqHz.toFloat()) - rb3
+                        0.25 * db3 * db3 + 0.002 * p.bandwidthHz
+                    }?.freqHz ?: maxOf(f2Sh + 500, refF3.roundToInt())
+                val b1 = PhoneticScaleUtils.hzToBark(f1.toFloat()).toDouble()
+                val b2 = PhoneticScaleUtils.hzToBark(f2Sh.toFloat()).toDouble()
+                val b3 = PhoneticScaleUtils.hzToBark(f3Best.toFloat()).toDouble()
+                var skipLow = 0.0
+                for (s in 0 until i) {
+                    if (cleanPoles[s].freqHz >= maxOf(215, f0Guard + 15) && cleanPoles[s].bandwidthHz < 650.0) {
+                        skipLow += if (cleanPoles[s].bandwidthHz < 380.0) 2.5 else 1.5
+                    }
+                }
+                val emit = -(0.20 * (b1 - rb1).pow(2) + 0.16 * (b2 - rb2).pow(2) + 0.20 * (b3 - rb3).pow(2) +
+                    0.003 * f1Cand.bandwidthHz + 5.0 + skipLow)
+                tuples.add(AnchorTupleCand(f1 = f1, f2 = f2Sh, f3 = f3Best, emitScore = emit))
+                continue
+            }
+
+            for (j in f2Indices) {
+                val f2Cand = cleanPoles[j]
+                val f2 = f2Cand.freqHz
+                val f3Cands = (j + 1 until m)
+                    .map { cleanPoles[it] }
+                    .filter { it.freqHz in maxOf(f3MinBase, f2 + 280)..f3Max }
+                    .sortedBy { p ->
+                        val db3 = PhoneticScaleUtils.hzToBark(p.freqHz.toFloat()) - rb3
+                        0.30 * db3 * db3 + 0.0025 * p.bandwidthHz
+                    }
+                    .take(2)
+                    .ifEmpty { listOf(FormantPeakCand(maxOf(f2 + 500, refF3.roundToInt()), 320.0, 0.0, 1.0)) }
+
+                var skipCost = 0.0
+                for (s in i + 1 until j) {
+                    if (cleanPoles[s].bandwidthHz < 350.0) skipCost += 3.2
+                    else if (cleanPoles[s].bandwidthHz < 600.0) skipCost += 1.6
+                }
+                for (s in 0 until i) {
+                    if (cleanPoles[s].freqHz >= maxOf(215, f0Guard + 15)) {
+                        if (cleanPoles[s].bandwidthHz < 380.0) skipCost += 3.2
+                        else if (cleanPoles[s].bandwidthHz < 650.0) skipCost += 2.0
+                    }
                 }
 
-            for (f2Cand in f2Pool) {
-                val f2 = f2Cand.freqHz
-                val f3Min = maxOf(f2 + 300, if (isHighRegister) 2100 else 1880)
-                val f3Max = if (isHighRegister) 4150 else 3800
-                val f3Best = peaks.filter { it.freqHz in f3Min..f3Max }
-                    .maxByOrNull { it.powerDb * 0.5 + it.prominenceDb * 1.1 - 0.014 * it.bandwidthHz }
-                    ?.freqHz ?: (if (isHighRegister) 2950 else 2620).coerceAtLeast(f2 + 360)
-
-                val openBonus = if (isMidOrOpen && f1 >= 395) 3.8 else if (!isMidOrOpen && f1 <= 430) 3.4 else -1.2
-                val voiceBarPenalty = if (isMidOrOpen && f1 <= f0VoiceBarLimit) -5.0 else 0.0
-                val emitScore = (f1Cand.powerDb * 0.42 + f1Cand.prominenceDb * 1.25 - 0.016 * f1Cand.bandwidthHz + openBonus + voiceBarPenalty + higherFormantAsF1Penalty(f1Cand)) +
-                    (f2Cand.powerDb * 0.42 + f2Cand.prominenceDb * 1.30 - 0.014 * f2Cand.bandwidthHz)
-                tuples.add(AnchorTupleCand(f1 = f1, f2 = f2, f3 = f3Best, emitScore = emitScore))
+                for (f3Cand in f3Cands) {
+                    val f3 = f3Cand.freqHz
+                    val b1 = PhoneticScaleUtils.hzToBark(f1.toFloat()).toDouble()
+                    val b2 = PhoneticScaleUtils.hzToBark(f2.toFloat()).toDouble()
+                    val b3 = PhoneticScaleUtils.hzToBark(f3.toFloat()).toDouble()
+                    val refCost = 0.20 * (b1 - rb1).pow(2) + 0.16 * (b2 - rb2).pow(2) + 0.22 * (b3 - rb3).pow(2)
+                    val bwCost = 0.0028 * f1Cand.bandwidthHz + 0.0028 * f2Cand.bandwidthHz + 0.0018 * f3Cand.bandwidthHz
+                    val emit = -(refCost + bwCost + skipCost)
+                    tuples.add(AnchorTupleCand(f1 = f1, f2 = f2, f3 = f3, emitScore = emit))
+                }
             }
         }
 
-        return tuples.sortedByDescending { it.emitScore }.take(8)
+        if (tuples.isEmpty()) {
+            return listOf(AnchorTupleCand(refF1.roundToInt(), refF2.roundToInt(), refF3.roundToInt(), -12.0))
+        }
+        return tuples.sortedByDescending { it.emitScore }.take(10)
     }
 
     private fun solveViterbiFormantTrack(candLists: List<List<AnchorTupleCand>>): List<AnchorTupleCand> {
@@ -1312,9 +1653,8 @@ object FormantTrajectoryAndSpectrogramExtractor {
                     val db1 = abs(b1Curr - PhoneticScaleUtils.hzToBark(prev.f1.toFloat()))
                     val db2 = abs(b2Curr - PhoneticScaleUtils.hzToBark(prev.f2.toFloat()))
                     val db3 = abs(b3Curr - PhoneticScaleUtils.hzToBark(prev.f3.toFloat()))
-                    // Strong quadratic jump penalty eliminates abrupt pole-hopping (> 0.6 Bark/step)
-                    // while allowing continuous diphthong glides (~0.20..0.42 Bark/step across 9 anchors).
-                    val jumpCost = 4.6 * db1 * db1 + 3.8 * db2 * db2 + 0.9 * db3 * db3 + 1.8 * (db1 + db2)
+                    // Calibrated Bark continuity cost: suppresses pole-hopping without freezing rapid [a->u]/[a->i] glides
+                    val jumpCost = 0.45 * db1 * db1 + 0.38 * db2 * db2 + 0.18 * db3 * db3 + 0.15 * (db1 + db2)
                     val total = dp[t - 1][i] + curr.emitScore - jumpCost
                     if (total > bestPrevScore) {
                         bestPrevScore = total
@@ -1358,8 +1698,9 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 val y2 = envPowerDb[b]
                 val y3 = envPowerDb[b + 1]
                 val denom = 2.0 * (2.0 * y2 - y1 - y3)
-                val delta = if (abs(denom) > 1e-6) ((y1 - y3) / denom).coerceIn(-0.5, 0.5) else 0.0
-                val exactFreq = (minFreq + (b + delta) * freqStep).roundToInt()
+                val rawDelta = if (denom.isFinite() && abs(denom) > 1e-6) (y1 - y3) / denom else 0.0
+                val delta = if (rawDelta.isFinite()) rawDelta.coerceIn(-0.5, 0.5) else 0.0
+                val exactFreq = safeRoundToInt(minFreq + (b + delta) * freqStep, minFreq + b * freqStep)
 
                 var leftBin = b
                 var leftMinDb = y2

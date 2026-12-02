@@ -115,6 +115,8 @@ fun RemoteControllerLinkScreen(
     val remoteIsClipping by wireless.remoteIsClipping.collectAsState()
     val remoteWaveform by wireless.remoteWaveform.collectAsState()
     val isMonitoring by wireless.earMonitor.isMonitoringEnabled.collectAsState()
+    val isMonitorDenoiseEnabled by wireless.monitorDenoiseEnabled.collectAsState()
+    val isDenoiserAvailable = remember { wireless.isMonitorDenoiserAvailable }
     val autoMutedOnDisconnectCount by wireless.earMonitor.autoMutedOnDisconnectCount.collectAsState()
     val isAuditionPlaying by wireless.isRemoteAuditionPlaying.collectAsState()
     val statusBanner by wireless.statusBanner.collectAsState()
@@ -361,6 +363,9 @@ fun RemoteControllerLinkScreen(
                                 dbfs = remoteDbfs,
                                 isClipping = remoteIsClipping,
                                 waveform = remoteWaveform,
+                                isDenoiserAvailable = isDenoiserAvailable,
+                                isMonitorDenoiseEnabled = isMonitorDenoiseEnabled,
+                                onToggleMonitorDenoise = { wireless.toggleMonitorDenoise() },
                                 isAuditionPlaying = isAuditionPlaying,
                                 strictPushToTalk = isPushToTalk,
                                 autoAdvanceOnHoldRelease = policy.autoAdvanceOnHoldRelease,
@@ -447,6 +452,9 @@ fun RemoteControllerLinkScreen(
                             dbfs = remoteDbfs,
                             isClipping = remoteIsClipping,
                             waveform = remoteWaveform,
+                            isDenoiserAvailable = isDenoiserAvailable,
+                            isMonitorDenoiseEnabled = isMonitorDenoiseEnabled,
+                            onToggleMonitorDenoise = { wireless.toggleMonitorDenoise() },
                             isAuditionPlaying = isAuditionPlaying,
                             strictPushToTalk = isPushToTalk,
                             autoAdvanceOnHoldRelease = policy.autoAdvanceOnHoldRelease,
@@ -847,6 +855,9 @@ private fun ControllerCenterStageCard(
     dbfs: Float,
     isClipping: Boolean,
     waveform: List<Float>,
+    isDenoiserAvailable: Boolean = false,
+    isMonitorDenoiseEnabled: Boolean = false,
+    onToggleMonitorDenoise: () -> Unit = {},
     isAuditionPlaying: Boolean,
     strictPushToTalk: Boolean,
     autoAdvanceOnHoldRelease: Boolean = true,
@@ -1460,7 +1471,10 @@ private fun ControllerCenterStageCard(
                 isThisDeviceActiveMic = isThisDeviceActiveMic,
                 dbfs = dbfs,
                 isClipping = isClipping,
-                waveform = waveform
+                waveform = waveform,
+                isDenoiserAvailable = isDenoiserAvailable,
+                isMonitorDenoiseEnabled = isMonitorDenoiseEnabled,
+                onToggleMonitorDenoise = onToggleMonitorDenoise
             )
 
             // Sculpted Studio Transport Stage (Flanking Nav Capsules + Tactile Studio Record Orb)
@@ -2285,13 +2299,17 @@ private fun RemoteSpeakerOptionItem(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ControllerLiveMeterBox(
     isRecording: Boolean,
     isThisDeviceActiveMic: Boolean = false,
     dbfs: Float,
     isClipping: Boolean,
-    waveform: List<Float>
+    waveform: List<Float>,
+    isDenoiserAvailable: Boolean = false,
+    isMonitorDenoiseEnabled: Boolean = false,
+    onToggleMonitorDenoise: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val levelFraction = ((dbfs + 60f) / 60f).coerceIn(0f, 1f)
@@ -2382,6 +2400,40 @@ private fun ControllerLiveMeterBox(
                         topLeft = Offset(x, y),
                         size = Size(barW, h),
                         cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+            }
+
+            if (isDenoiserAvailable) {
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioFilterChip(
+                        selected = isMonitorDenoiseEnabled,
+                        onClick = onToggleMonitorDenoise,
+                        labelText = S.wireless.chipClearMonitor,
+                        showCheckmark = false,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .testTag("controller_clear_monitor_chip")
+                    )
+                    Text(
+                        text = S.wireless.clearMonitorHint,
+                        fontSize = 11.sp,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .testTag("controller_clear_monitor_hint")
                     )
                 }
             }
