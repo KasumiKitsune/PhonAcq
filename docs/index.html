@@ -3,28 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PhonAcq — 田野语音与方言字表采录软件（支持 Windows / macOS / Android）</title>
-  <meta name="description" content="PhonAcq 是一款面向汉语方言调查、民族语记音与语音学课堂训练的田野语音与方言字表采录软件。支持看图诱导、双机无线联动、基频五度调值与元音格局参考，以及 Praat .Collection 与 PhonTracer 一键导出。" />
-  <meta name="keywords" content="PhonAcq, 田野语音采录, 方言字表采录, 方言调查软件, 语音学软件, 民族语记音, Praat TextGrid 导出, PhonTracer, 五度标调, 元音共振峰" />
+  <title>PhonAcq 方言采录软件 — 田野语音与方言字表采录系统（微软商店 / Win / macOS / Android）</title>
+  <meta name="description" content="PhonAcq 是由 KasumiKitsune 开源维护的跨平台田野语音与汉语方言字表采录软件，已上架 Microsoft Store（微软应用商店，搜 PhonAcq 免费安装），同步支持 Windows / macOS / Android。支持多人建档、四栏 IPA 国际音标记音、看图诱导、局域网双机无线联动、基频五度调值与元音格局参考，以及 Praat .TextGrid / .Collection、T·Grid (TGrid) 与 PhonTracer 一键导出。" />
+  <meta name="keywords" content="PhonAcq, PhonAcq 方言, PhonAcq 采录, PhonAcq 微软商店, Microsoft Store, 田野语音采录, 方言字表采录, 方言调查软件, 语音学软件, 民族语记音, 国际音标, IPA, Praat TextGrid 导出, TGrid, T·Grid, PhonTracer, 五度标调, 元音共振峰, KasumiKitsune" />
   <meta name="author" content="KasumiKitsune" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <meta name="theme-color" content="#F1F5F9" />
   <link rel="canonical" href="https://kasumikitsune.github.io/PhonAcq/" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://kasumikitsune.github.io/PhonAcq/llms.txt" />
 
   <!-- Open Graph / 社交分享预览 -->
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:site_name" content="PhonAcq" />
-  <meta property="og:title" content="PhonAcq — 田野语音与方言字表采录软件" />
-  <meta property="og:description" content="面向汉语方言调查与民族语记音的跨平台田野语音采录软件，支持 Windows / macOS / Android 三端与 Praat / PhonTracer 规范导出。" />
+  <meta property="og:site_name" content="PhonAcq 方言采录软件" />
+  <meta property="og:title" content="PhonAcq 方言采录软件 — 田野语音与方言字表采录系统（微软商店 / Win / macOS / Android）" />
+  <meta property="og:description" content="面向汉语方言调查与民族语记音的跨平台田野语音采录软件，支持 Microsoft Store 微软商店一键安装，兼容 Windows / macOS / Android 与 Praat / T·Grid / PhonTracer 规范导出。" />
   <meta property="og:url" content="https://kasumikitsune.github.io/PhonAcq/" />
   <meta property="og:image" content="https://kasumikitsune.github.io/PhonAcq/images/hero-desktop-studio.png" />
   <meta property="og:image:alt" content="PhonAcq 桌面端主录音台全景界面" />
 
   <!-- Twitter / X 卡片 -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="PhonAcq — 田野语音与方言字表采录软件" />
-  <meta name="twitter:description" content="面向方言调查与实验语音学的跨平台采录工具：看图诱导、双机无线遥控、声学质检与 Praat / PhonTracer 归档导出。" />
+  <meta name="twitter:title" content="PhonAcq 方言采录软件 — 田野语音与方言字表采录系统" />
+  <meta name="twitter:description" content="面向汉语方言调查与实验语音学的跨平台采录工具（已上架 Microsoft Store）：看图诱导、双机无线遥控、声学质检与 Praat / T·Grid / PhonTracer 归档导出。" />
   <meta name="twitter:image" content="https://kasumikitsune.github.io/PhonAcq/images/hero-desktop-studio.png" />
 
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20108%20108'%3E%3Cpath%20d='M54%204.32C89.27%204.32%20103.68%2018.73%20103.68%2054C103.68%2089.27%2089.27%20103.68%2054%20103.68C18.73%20103.68%204.32%2089.27%204.32%2054C4.32%2018.73%2018.73%204.32%2054%204.32Z'%20fill='%23FFFFFF'%20stroke='%23CBD5E1'%20stroke-width='2.4'/%3E%3Cg%20transform='translate%2814.15,14.15%29%20scale%280.074%29%20translate%28-1661,-699%29'%3E%3Cpath%20d='M2232.85%201072.89C2238.46%201053.67%202258.59%201042.63%202277.81%201048.24C2297.04%201053.84%202308.07%201073.97%202302.47%201093.2L2195.77%201458.95C2190.17%201478.18%202170.04%201489.21%202150.81%201483.61C2131.59%201478%202120.55%201457.87%202126.16%201438.64Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M2221.49%201172.62C2215.37%201153.15%202226.2%201132.41%202245.67%201126.29C2265.14%201120.17%202285.89%201131%202292.01%201150.47L2357.6%201359.22C2363.72%201378.69%202352.89%201399.44%202333.42%201405.55C2313.95%201411.67%202293.2%201400.85%202287.08%201381.38Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M2437%201193%20l290%2043%20l-263.09%2061%20Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M2367.78%201187.87C2355.61%201171.48%202359.03%201148.33%202375.42%201136.16C2391.81%201123.99%202414.95%201127.41%202427.12%201143.8L2499.19%201240.84C2511.36%201257.23%202507.94%201280.38%202491.55%201292.55C2475.17%201304.72%202452.02%201301.3%202439.85%201284.91Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M2356.18%201149.5C2362.09%201129.97%202382.72%201118.92%202402.25%201124.83C2421.79%201130.74%202432.83%201151.37%202426.92%201170.91L2359.8%201392.72C2353.89%201412.26%202333.26%201423.31%202313.73%201417.39C2294.19%201411.48%202283.15%201390.85%202289.06%201371.32Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M2095.06%201089.57C2100.65%201070.4%202120.72%201059.39%202139.89%201064.98C2159.06%201070.58%202170.07%201090.65%202164.48%201109.82L2099.08%201334.02C2093.49%201353.19%202073.41%201364.2%202054.24%201358.6C2035.07%201353.01%202024.07%201332.94%202029.66%201313.77Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M1938.48%201191.69C1950.53%201175.47%201973.44%201172.09%201989.66%201184.14C2005.89%201196.18%202009.27%201219.1%201997.22%201235.32L1958.39%201287.6C1946.34%201303.82%201923.42%201307.2%201907.2%201295.16C1890.98%201283.11%201887.6%201260.19%201899.65%201243.97Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cpath%20d='M1944.59%201230.24C1932.13%201214.33%201934.92%201191.34%201950.83%201178.87C1966.73%201166.41%201989.73%201169.2%202002.19%201185.11L2093.48%201301.61C2105.94%201317.51%202103.15%201340.51%202087.24%201352.97C2071.34%201365.43%202048.34%201362.64%202035.88%201346.74Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3Cg%20transform='translate%281962,1186%29%20scale%28-1,1%29'%3E%3Cpath%20d='M0%200%20L290%2054.747%20L26.907%20108%20Z'%20fill='%23F59E0B'%20fill-rule='evenodd'/%3E%3C/g%3E%3Cpath%20d='M1663.2%201278.4%20l216.2%2052.69%20l1.47%205.71%20C1923.18%201472.74%202050.07%201571.43%202200.02%201571.43%20C2349.98%201571.43%202476.86%201472.74%202519.17%201336.8%20L2520.42%201331.97%20L2736.8%201279.23%20L2736.13%201292.56%20C2708.53%201564.1%202479.04%201776%202200.02%201776%20C1921%201776%201691.51%201564.1%201663.92%201292.56%20Z%20M2200.02%20699%20C2479.04%20699%202708.53%20910.899%202736.13%201182.44%20L2737%201199.72%20L2521.38%201146.77%20L2519.17%201138.2%20C2476.86%201002.26%202349.98%20903.565%202200.02%20903.565%20C2050.07%20903.565%201923.18%201002.26%201880.87%201138.2%20L1878.44%201147.66%20L1663%201200.56%20L1663.92%201182.44%20C1691.51%20910.899%201921%20699%202200.02%20699%20Z'%20fill='%2300ACC1'%20fill-rule='evenodd'/%3E%3C/g%3E%3C/svg%3E" />
@@ -39,18 +40,28 @@
         "@id": "https://kasumikitsune.github.io/PhonAcq/#website",
         "url": "https://kasumikitsune.github.io/PhonAcq/",
         "name": "PhonAcq",
-        "alternateName": "PhonAcq 田野语音与方言字表采录软件",
+        "alternateName": [
+          "PhonAcq 方言采录软件",
+          "PhonAcq 田野语音与方言字表采录软件",
+          "PhonAcq 方言调查"
+        ],
         "inLanguage": "zh-CN"
       },
       {
         "@type": "SoftwareApplication",
         "@id": "https://kasumikitsune.github.io/PhonAcq/#software",
         "name": "PhonAcq",
-        "alternateName": "PhonAcq 田野语音与方言字表采录系统",
+        "alternateName": [
+          "PhonAcq 方言采录",
+          "PhonAcq 田野语音与方言字表采录系统",
+          "PhonAcq 方言调查软件"
+        ],
         "url": "https://kasumikitsune.github.io/PhonAcq/",
+        "installUrl": "https://apps.microsoft.com/detail/9NPPZL2QCMQ7",
         "downloadUrl": "https://github.com/KasumiKitsune/PhonAcq/releases/latest",
+        "codeRepository": "https://github.com/KasumiKitsune/PhonAcq",
         "softwareVersion": "2.0.4",
-        "applicationCategory": "MultimediaApplication",
+        "applicationCategory": "EducationalApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS (Apple Silicon & Intel), Android 7.0+",
         "inLanguage": "zh-CN",
         "isAccessibleForFree": true,
@@ -65,7 +76,8 @@
           "url": "https://github.com/KasumiKitsune"
         },
         "sameAs": [
-          "https://github.com/KasumiKitsune/PhonAcq"
+          "https://github.com/KasumiKitsune/PhonAcq",
+          "https://apps.microsoft.com/detail/9NPPZL2QCMQ7"
         ],
         "screenshot": [
           "https://kasumikitsune.github.io/PhonAcq/images/hero-desktop-studio.png",
@@ -1900,7 +1912,7 @@
 
     .companion-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 20px;
     }
 
@@ -1908,7 +1920,7 @@
       background-color: var(--bg-card);
       border: 1px solid var(--border-line);
       border-radius: 4px;
-      padding: 26px 28px;
+      padding: 22px 24px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -1924,14 +1936,15 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 8px;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
     }
 
     .companion-name {
       font-family: var(--font-serif);
       font-weight: 700;
-      font-size: 20px;
+      font-size: 18px;
       color: var(--ink-primary);
     }
 
@@ -1942,6 +1955,7 @@
       background-color: var(--bg-subtle);
       padding: 2px 8px;
       border-radius: 2px;
+      white-space: nowrap;
     }
 
     .companion-desc {
@@ -2430,7 +2444,7 @@
             </div>
 
             <p class="hero-subtitle">
-              面向汉语方言调查、民族语记音与语音学课堂训练。从字表准备、长辈看图引导、现场收音把关到自动重命名归档，把繁琐的录音整理工作留在现场完成。
+              <strong>PhonAcq</strong> 面向汉语方言调查、民族语记音与语音学课堂训练。从字表准备、长辈看图引导、现场收音把关到自动重命名归档，把繁琐的录音整理工作留在现场完成。
             </p>
 
             <!-- 纯线条「声波与五度声调」微互动插画 -->
@@ -2545,6 +2559,8 @@
             </div>
 
             <div class="hero-helper-links">
+              <a href="https://apps.microsoft.com/detail/9NPPZL2QCMQ7" target="_blank" rel="noopener"><strong>Microsoft Store 微软商店免费安装 ↗</strong></a>
+              <span>·</span>
               <a href="https://github.com/KasumiKitsune/PhonAcq/releases" target="_blank" rel="noopener">查看全部历史版本与校验信息</a>
               <span>·</span>
               <a href="https://github.com/KasumiKitsune/PhonAcq/releases/download/v2.0.4/PhonAcq-v2.0.4-macos-x64.dmg" class="js-dl-mac-intel">macOS Intel 芯片版 (.dmg)</a>
@@ -5318,13 +5334,30 @@
               <span>现场采录：PhonAcq</span>
             </span>
             <span class="pipeline-arrow">────▶</span>
-            <span class="pipeline-node">边界精修与批量提取：PhonTracer</span>
+            <span class="pipeline-node">边界精修与批量提取：PhonTracer / T·Grid</span>
             <span class="pipeline-arrow">────▶</span>
-            <span class="pipeline-node">精细审校与制图：Praat 简体中文汉化版</span>
+            <span class="pipeline-node">精细审校与制图：Praat 汉化版 / T·Grid</span>
           </div>
 
           <div class="companion-grid">
-            <!-- 配套工具 1：PhonTracer -->
+            <!-- 配套工具 1：T·Grid (TGrid) -->
+            <article class="companion-card">
+              <div>
+                <div class="companion-head">
+                  <h3 class="companion-name">T·Grid (TGrid)</h3>
+                  <span class="companion-role">标注编辑与期刊出图</span>
+                </div>
+                <p class="companion-desc">
+                  MIT 开源的 Praat <code class="mono">.TextGrid</code> / <code class="mono">.Collection</code> 可视化标注编辑器与矢量出图工具（支持 Win / macOS / Web）。支持双尺折行排版、内置离线声学定界模型与字表批量标注，可直接打开 PhonAcq 导出的录音与标注文件。
+                </p>
+              </div>
+              <div class="companion-links">
+                <a href="https://kasumikitsune.github.io/tgrid/" target="_blank" rel="noopener">打开 T·Grid 在线版 →</a>
+                <a href="https://kasumikitsune.github.io/tgrid/guide.html" target="_blank" rel="noopener">使用指南 →</a>
+              </div>
+            </article>
+
+            <!-- 配套工具 2：PhonTracer -->
             <article class="companion-card">
               <div>
                 <div class="companion-head">
@@ -5340,11 +5373,11 @@
               </div>
             </article>
 
-            <!-- 配套工具 2：Praat 简体中文汉化版 -->
+            <!-- 配套工具 3：Praat 汉化版 -->
             <article class="companion-card">
               <div>
                 <div class="companion-head">
-                  <h3 class="companion-name">Praat 简体中文汉化版</h3>
+                  <h3 class="companion-name">Praat 汉化版</h3>
                   <span class="companion-role">审校与声学制图</span>
                 </div>
                 <p class="companion-desc">
@@ -5403,13 +5436,18 @@
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
-                适用于 Windows 10 / 11（64 位），简体中文图形化 <code class="mono">.exe</code> 安装程序，支持同版本/跨版本覆盖升级、电脑端采录、双机遥控与归档整理。
+                适用于 Windows 10 / 11（64 位），推荐在系统自带 <strong>Microsoft Store（微软应用商店）</strong>搜 PhonAcq 一键免费安装（免浏览器拦截），也提供简体中文 <code class="mono">.exe</code> 独立安装包。
               </p>
             </div>
             <div class="bottom-dl-actions">
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="btn btn-primary js-bottom-dl-btn js-dl-win" data-os="win">
-                下载 Windows 安装包 (.exe)
-              </a>
+              <div class="dl-arch-pair">
+                <a href="https://apps.microsoft.com/detail/9NPPZL2QCMQ7" target="_blank" rel="noopener" class="btn btn-primary js-bottom-dl-btn" data-os="win">
+                  微软商店安装 ↗
+                </a>
+                <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="btn js-dl-win" data-os="win">
+                  独立安装包 (.exe)
+                </a>
+              </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iDemf4gfjfdi" target="_blank" rel="noopener" class="dl-mirror-link">
                   <span>蓝奏云下载 →</span>
@@ -5501,11 +5539,15 @@
         <span> · 由 KasumiKitsune 开发维护</span>
       </div>
       <div class="footer-links">
+        <a href="https://apps.microsoft.com/detail/9NPPZL2QCMQ7" target="_blank" rel="noopener">Microsoft Store</a>
+        <span>|</span>
         <a href="https://github.com/KasumiKitsune/PhonAcq" target="_blank" rel="noopener">GitHub 仓库</a>
         <span>|</span>
         <a href="https://github.com/KasumiKitsune/PhonAcq/issues" target="_blank" rel="noopener">问题反馈与建议</a>
         <span>|</span>
         <a href="https://github.com/KasumiKitsune/PhonAcq/releases" target="_blank" rel="noopener">历史版本发布</a>
+        <span>|</span>
+        <a href="llms.txt">llms.txt</a>
       </div>
     </div>
   </footer>

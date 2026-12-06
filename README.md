@@ -1,7 +1,13 @@
 <div align="center">
   <img src="docs/images/phonacq-icon.svg" width="128" alt="PhonAcq Logo" />
-  <h1>PhonAcq</h1>
-  <p>田野语音与方言字表采录系统 · 面向方言调查、民族语记音与语音学实验</p>
+  <h1>PhonAcq — 田野语音与方言字表采录软件</h1>
+  <p>面向汉语方言调查、民族语记音与实验语音学的跨平台采录系统（支持 Microsoft Store / Windows / macOS / Android）</p>
+
+  <p>
+    <strong><a href="https://apps.microsoft.com/detail/9NPPZL2QCMQ7">Microsoft Store 微软商店免费安装（Windows 10/11 推荐，免拦截）</a></strong>
+    &nbsp;·&nbsp;
+    <strong><a href="https://kasumikitsune.github.io/PhonAcq/">官方中文主页与交互导览（含国内网盘分流）</a></strong>
+  </p>
 
   <p>
     <a href="https://github.com/KasumiKitsune/PhonAcq/releases/download/v2.0.4/PhonAcq-v2.0.4-windows-x64-setup.exe" title="下载 PhonAcq Windows 桌面版 (64 位 .exe)"><img src="docs/images/download-windows.svg" alt="Windows 桌面版" height="40" /></a>
@@ -17,9 +23,10 @@
 > [!NOTE]
 > **PhonAcq 相关链接与运行规格**
 >
-> - **官方主页与交互导览 (GitHub Pages)**：[https://kasumikitsune.github.io/PhonAcq/](https://kasumikitsune.github.io/PhonAcq/)
+> - **官方主页与交互导览 (GitHub Pages)**：[https://kasumikitsune.github.io/PhonAcq/](https://kasumikitsune.github.io/PhonAcq/)（[llms.txt](https://kasumikitsune.github.io/PhonAcq/llms.txt)）
+> - **Microsoft Store（微软应用商店，Win 10/11 推荐）**：[https://apps.microsoft.com/detail/9NPPZL2QCMQ7](https://apps.microsoft.com/detail/9NPPZL2QCMQ7)（商店直接搜 `PhonAcq` 免费安装）
 > - **全部历史版本与校验文件 (Releases)**：[https://github.com/KasumiKitsune/PhonAcq/releases](https://github.com/KasumiKitsune/PhonAcq/releases)
-> - **音频与导出规格**：44.1 / 48 kHz 16-bit 无损 PCM WAV · 标准 ZIP / TextGrid / Excel 归档 · 原生衔接 [PhonTracer](https://github.com/KasumiKitsune/PhonTracer) 与 [Praat](https://github.com/KasumiKitsune/praat-simplified-chinese)
+> - **音频与导出规格**：44.1 / 48 kHz 16-bit 无损 PCM WAV · 标准 ZIP / TextGrid / Excel 归档 · 原生衔接 [T·Grid (TGrid)](https://kasumikitsune.github.io/tgrid/)、[PhonTracer](https://github.com/KasumiKitsune/PhonTracer) 与 [Praat 汉化版](https://kasumikitsune.github.io/praat-simplified-chinese/)
 
 | 桌面端三栏主录音台界面 |
 | :---: |
@@ -76,7 +83,10 @@
 
 ## 相关项目与工具链联动
 
-PhonAcq 由 [KasumiKitsune](https://github.com/KasumiKitsune) 开发维护，可与以下两个同系列配套工具无缝接力，组成**「现场规范采录 → 声谱精修与批量提参 → 出版制图与深度审校」**的完整语音实验工具链：
+PhonAcq 由 [KasumiKitsune](https://github.com/KasumiKitsune) 开发维护，可与以下同系列配套工具无缝接力，组成**「现场规范采录 → 声谱精修与批量提参 → 出版制图与深度审校」**的完整语音实验工具链：
+
+- **[T·Grid (TGrid) — Praat TextGrid 可视化标注编辑器与矢量出图工具](https://kasumikitsune.github.io/tgrid/)**（[GitHub 仓库](https://github.com/KasumiKitsune/tgrid) · [使用指南](https://kasumikitsune.github.io/tgrid/guide.html)）  
+  MIT 开源的 Praat `.TextGrid` / `.Collection` 现代标注编辑器（支持 Windows / macOS / Web），采用双尺折行排版，内置不到 1 MB 的离线定界模型 `TGrid-AcouSeg 2.0` 与端点检测模型 `TGrid-VAD 1.0`，支持字表批量标注与期刊级矢量 SVG 出图，可直接载入 PhonAcq 导出的音频与标注文件。
 
 - **[PhonTracer — 语音学标注与声学分析桌面套件](https://github.com/KasumiKitsune/PhonTracer)**（[安装包下载](https://github.com/KasumiKitsune/PhonTracer/releases)）  
   基于 Python 与 Praat (Parselmouth) 构建的下游声学精修与制图套件（含 `PhonTracer` 主程序、`Toolkit` 独立工具箱与 `PhonTracerCLI` 命令行工作台），支持声调 `F0` 与元音共振峰 `F1/F2` 双模式分析、声谱图红线边界拖拽与橡皮擦异常散点剔除、多发音人参数隔离、`.ptwl` 高级字表多维重组上色、出版级声学图表（五度图、连读变调全景网、Lobanov 元音空间、Pillai 合并度矩阵等）及研究方法报告导出。**PhonAcq 导出的 `.teproj` 工程包或标准 `.zip` 归档包可直接载入 PhonTracer 接力分析**。
@@ -88,9 +98,10 @@ PhonAcq 由 [KasumiKitsune](https://github.com/KasumiKitsune) 开发维护，可
 
 ## 安装与编译运行
 
-普通用户可直接点击页面顶部的平台下载卡片，或前往本仓库 **[Releases](https://github.com/KasumiKitsune/PhonAcq/releases)** 页面下载对应平台安装包：
+普通用户可直接通过 **[Microsoft Store（微软应用商店）](https://apps.microsoft.com/detail/9NPPZL2QCMQ7)** 免费安装（Windows 10/11 推荐），或点击页面顶部的平台下载卡片 / 前往本仓库 **[Releases](https://github.com/KasumiKitsune/PhonAcq/releases)** 页面下载对应平台安装包：
 
-- **Windows（64 位）**：`PhonAcq-v2.0.4-windows-x64-setup.exe`（Windows 10 / 11 简体中文安装程序，支持同版本/跨版本直接覆盖更新）
+- **Windows（Microsoft Store 推荐）**：打开系统自带微软应用商店搜索 **`PhonAcq`** 免费安装，或直达 [apps.microsoft.com/detail/9NPPZL2QCMQ7](https://apps.microsoft.com/detail/9NPPZL2QCMQ7)
+- **Windows（64 位独立安装包）**：`PhonAcq-v2.0.4-windows-x64-setup.exe`（Windows 10 / 11 简体中文安装程序，支持同版本/跨版本直接覆盖更新）
 - **macOS（Apple Silicon）**：`PhonAcq-v2.0.4-macos-arm64.dmg`（适用于 M1 / M2 / M3 / M4 系列芯片 Mac）
 - **macOS（Intel 芯片）**：`PhonAcq-v2.0.4-macos-x64.dmg`（适用于 Intel 处理器款 Mac）
 - **Android（手机 / 平板）**：`PhonAcq-v2.0.4-android.apk`（Android 7.0+ 通用）
