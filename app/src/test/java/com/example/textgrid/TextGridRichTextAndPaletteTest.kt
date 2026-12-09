@@ -286,4 +286,58 @@ class TextGridRichTextAndPaletteTest {
         assertTrue("FOLLOW_APP dark faint contrast >= 4.5", contrastRatio(followDark.faint, followDark.surfaceBg) >= 4.5f)
         assertTrue("FOLLOW_APP dark faintTick contrast >= 4.5", contrastRatio(followDark.faintTick, followDark.surfaceBg) >= 4.5f)
     }
+
+    @Test
+    fun tgBug08_graphemesAndPraatCombiningAtomsNeverTearAndEmptyLinesPreservedWhenMetaHidden() {
+        // 1. Non-normalized IPA affricate (tie bar before combining diacritic)
+        assertEquals(listOf("t\u0361\u0325s"), TextGridRichText.splitGraphemes("t\u0361\u0325s"))
+        assertEquals(listOf("t\u0361\u0325s", "a"), TextGridRichText.splitGraphemes("t\u0361\u0325sa"))
+        assertEquals(listOf("k\u035C\u032Ap"), TextGridRichText.splitGraphemes("k\u035C\u032Ap"))
+
+        // 2. ZWJ Emoji, skin-tone modifier, variation selector, regional indicator pairs
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        assertEquals(listOf(family), TextGridRichText.splitGraphemes(family))
+        assertEquals(listOf("\uD83D\uDC4D\uD83C\uDFFD"), TextGridRichText.splitGraphemes("\uD83D\uDC4D\uD83C\uDFFD"))
+        assertEquals(listOf("\u2764\uFE0F"), TextGridRichText.splitGraphemes("\u2764\uFE0F"))
+        assertEquals(
+            listOf("\uD83C\uDDFA\uD83C\uDDF8", "\uD83C\uDDE8\uD83C\uDDF3"),
+            TextGridRichText.splitGraphemes("\uD83C\uDDFA\uD83C\uDDF8\uD83C\uDDE8\uD83C\uDDF3")
+        )
+
+        // 3. Praat combining-mark trigraphs & Unicode combining marks on trigraphs & \li/\LI tie bars
+        assertEquals(listOf("a\\~^"), TextGridRichText.splitTextAtoms("a\\~^", preservePraatTrigraphs = true))
+        assertEquals(listOf("\\sw\u0303"), TextGridRichText.splitTextAtoms("\\sw\u0303", preservePraatTrigraphs = true))
+        assertEquals(listOf("t\\li\\0vs"), TextGridRichText.splitTextAtoms("t\\li\\0vs", preservePraatTrigraphs = true))
+        assertEquals(listOf("t\u0361\\sh"), TextGridRichText.splitTextAtoms("t\u0361\\sh", preservePraatTrigraphs = true))
+
+        // Narrow wrapping must not split any of these atomic clusters across lines
+        val fixedCharMeasurer = TextWidthMeasurer { text, _, _ -> text.length * 7f }
+        val narrowCombo = "t\u0361\u0325s" + family + "a\\~^" + "\\sw\u0303"
+        val wrapped = TextGridRichText.layoutRichText(
+            str = narrowCombo,
+            maxWidthPx = 20f,
+            role = ScoreFontRole.INTERVAL_TEXT,
+            measurer = fixedCharMeasurer,
+            isEditMode = true,
+            options = RichLayoutOptions(hideMetaSymbols = true, trigraphMode = TrigraphDisplayMode.RAW_ONLY)
+        )
+        val wrappedLines = wrapped.lines.map { l -> l.tokens.joinToString("") { it.str } }
+        assertTrue("Non-normalized IPA affricate must not be torn: $wrappedLines", wrappedLines.any { it.contains("t\u0361\u0325s") })
+        assertTrue("ZWJ family emoji must not be torn: $wrappedLines", wrappedLines.any { it.contains(family) })
+        assertTrue("Praat combining trigraph a\\~^ must not be torn: $wrappedLines", wrappedLines.any { it.contains("a\\~^") })
+        assertTrue("Praat trigraph + combining mark \\sw\u0303 must not be torn: $wrappedLines", wrappedLines.any { it.contains("\\sw\u0303") })
+
+        // 4. Empty lines in multiline text are preserved when hideMetaSymbols == true and maxWidthPx > 0
+        val multilineHidden = TextGridRichText.layoutRichText(
+            str = "line1\n\nline3",
+            maxWidthPx = 120f,
+            role = ScoreFontRole.INTERVAL_TEXT,
+            measurer = HeuristicTextWidthMeasurer,
+            isEditMode = false,
+            options = RichLayoutOptions(hideMetaSymbols = true)
+        )
+        assertEquals(3, multilineHidden.lines.size)
+        assertTrue(multilineHidden.lines[1].tokens.isEmpty())
+        assertEquals(0f, multilineHidden.lines[1].width, 0.001f)
+    }
 }

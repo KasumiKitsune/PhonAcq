@@ -407,4 +407,295 @@ class TextGridCoreTest {
             tempDir.deleteRecursively()
         }
     }
+
+    // =========================================================================
+    // 4. Batch 2 Regressions (TG-BUG-05, 09, 10, 12, 14 & TG-PERF-06)
+    // =========================================================================
+
+    @Test
+    fun tgBug05_binaryCollectionSoundOverflowReturnsBinaryError() {
+        val baos = ByteArrayOutputStream()
+        fun writeU16(v: Int) = baos.write(ByteBuffer.allocate(2).order(ByteOrder.BIG_ENDIAN).putShort(v.toShort()).array())
+        fun writeI32(v: Int) = baos.write(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(v).array())
+        fun writeR64(v: Double) = baos.write(ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putDouble(v).array())
+        fun writeW8(s: String) {
+            baos.write(s.length)
+            baos.write(s.toByteArray(Charsets.US_ASCII))
+        }
+        fun writeW16(s: String) {
+            writeU16(s.length)
+            baos.write(s.toByteArray(Charsets.US_ASCII))
+        }
+
+        baos.write("ooBinaryFile".toByteArray(Charsets.US_ASCII))
+        writeW8("Collection")
+        writeI32(1)
+        writeW8("Sound")
+        writeW16("overflow.wav")
+        // nx = 2_000_000_000, ny = 2_000_000_000 -> nx * ny * 4 overflows signed Long
+        writeR64(0.0); writeR64(1.0); writeI32(2_000_000_000); writeR64(0.1); writeR64(0.05)
+        writeR64(1.0); writeR64(1.0); writeI32(2_000_000_000); writeR64(1.0); writeR64(1.0)
+
+        val res = TextGridCodec.parseBytes(baos.toByteArray())
+        assertFalse("Overflowing Sound payload must fail", res.isSuccess)
+        assertTrue(
+            "Expected BINARY_ERROR fatal diagnostic, got ${res.fatalDiagnostics}",
+            res.fatalDiagnostics.any { it.code == DiagnosticCode.BINARY_ERROR && it.severity == DiagnosticSeverity.FATAL_SYNTAX }
+        )
+    }
+
+    @Test
+    fun tgBug09_detectAnomaliesCoverageMaxAndOutOfDomainIntervals() {
+        val nestedDoc = TextGridDocument(
+            name = "nested_overlap",
+            xmin = 0.0,
+            xmax = 2.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "t1",
+                    xmin = 0.0,
+                    xmax = 2.0,
+                    intervals = listOf(
+                        TextGridInterval(0.0, 2.0, "big"),
+                        TextGridInterval(0.2, 0.5, "sub1"),
+                        TextGridInterval(0.8, 1.2, "sub2")
+                    )
+                )
+            )
+        )
+        val nestedAnoms = TextGridCodec.detectAnomalies(nestedDoc)
+        assertEquals(0, nestedAnoms.count { it.kind == TextGridAnomalyKind.GAP })
+        assertEquals(2, nestedAnoms.count { it.kind == TextGridAnomalyKind.OVERLAP })
+
+        val oobDoc = TextGridDocument(
+            name = "oob_intervals",
+            xmin = 0.5,
+            xmax = 2.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "t1",
+                    xmin = 0.5,
+                    xmax = 2.0,
+                    intervals = listOf(
+                        TextGridInterval(0.0, 0.3, "before_domain"),
+                        TextGridInterval(1.8, 2.5, "after_domain")
+                    )
+                )
+            )
+        )
+        val oobAnoms = TextGridCodec.detectAnomalies(oobDoc)
+        assertEquals(2, oobAnoms.count { it.kind == TextGridAnomalyKind.OUT_OF_DOMAIN && it.itemIndex != null })
+        assertTrue(oobAnoms.none { it.kind == TextGridAnomalyKind.GAP && it.startTime < 0.5 - 1e-9 })
+    }
+
+    @Test
+    fun tgBug10_negativeZeroNormalizedInTextAndBinaryParsing() {
+        val textTg = """
+            File type = "ooTextFile"
+            Object class = "TextGrid"
+
+            xmin = -0.0
+            xmax = 1.0
+            tiers? <exists>
+            size = 2
+            item []:
+                item [1]:
+                    class = "IntervalTier"
+                    name = "w"
+                    xmin = -0x0.0p0
+                    xmax = 1.0
+                    intervals: size = 1
+                    intervals [1]:
+                        xmin = -0.0/2
+                        xmax = 1.0
+                        text = "a"
+                item [2]:
+                    class = "TextTier"
+                    name = "p"
+                    xmin = -0.0
+                    xmax = 1.0
+                    points: size = 1
+                    points [1]:
+                        number = -0.0
+                        mark = "m"
+        """.trimIndent()
+        val parsedText = TextGridCodec.parseText(textTg)
+        assertTrue("Text parse failed: ${parsedText.diagnostics}", parsedText.isSuccess)
+        val doc = parsedText.document!!
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(doc.xmin))
+        val ivTier = doc.tiers[0] as TextGridTier.IntervalTier
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(ivTier.xmin))
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(ivTier.intervals[0].xmin))
+        val ptTier = doc.tiers[1] as TextGridTier.TextTier
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(ptTier.xmin))
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(ptTier.points[0].number))
+
+        val negZeroDoc = TextGridDocument(
+            name = "neg_zero_bin",
+            xmin = -0.0,
+            xmax = 1.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "w",
+                    xmin = -0.0,
+                    xmax = 1.0,
+                    intervals = listOf(TextGridInterval(-0.0, 1.0, "a"))
+                )
+            )
+        )
+        val binBytes = TextGridCodec.serializeToBytes(negZeroDoc, TextGridFormatVariant.BINARY)
+        val parsedBin = TextGridCodec.parseBytes(binBytes)
+        assertTrue("Binary parse failed: ${parsedBin.diagnostics}", parsedBin.isSuccess)
+        val binDoc = parsedBin.document!!
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(binDoc.xmin))
+        val binIv = (binDoc.tiers[0] as TextGridTier.IntervalTier).intervals[0]
+        assertEquals(0L, java.lang.Double.doubleToRawLongBits(binIv.xmin))
+    }
+
+    @Test
+    fun tgBug12_scannerLineNumbersChronologicalMarkTierAndCrNormalization() {
+        val chron = """
+            "Praat chronological TextGrid text file"
+            0 1   ! Time domain.
+            2   ! Number of tiers.
+            "IntervalTier 0" "words" 0 1
+            "MarkTier" "tones" 0 1
+            1 0 1
+            "hello"
+            2 0.5
+            "H*"
+        """.trimIndent()
+        val parsed = TextGridCodec.parseText(chron)
+        assertTrue("Chronological parse with version & MarkTier failed: ${parsed.diagnostics}", parsed.isSuccess)
+        val doc = parsed.document!!
+        assertEquals(2, doc.tiers.size)
+        assertTrue(doc.tiers[0] is TextGridTier.IntervalTier)
+        assertTrue(doc.tiers[1] is TextGridTier.TextTier)
+        // Line 4 is tier 0 header, Line 5 is tier 1 header (readNumericWord must not advance endLine to line 5)
+        val tier0Span = parsed.spanMap.spanForTier(0)
+        val tier1Span = parsed.spanMap.spanForTier(1)
+        assertNotNull(tier0Span)
+        assertNotNull(tier1Span)
+        assertEquals(4, tier0Span!!.startLine)
+        assertEquals(4, tier0Span.endLine)
+        assertEquals(5, tier1Span!!.startLine)
+        assertEquals(5, tier1Span.endLine)
+        assertEquals(TextGridSelection.Tier(0), parsed.spanMap.selectionForLine(4, doc))
+        assertEquals(TextGridSelection.Tier(1), parsed.spanMap.selectionForLine(5, doc))
+
+        // Multi-line tier name & CR normalization in serialization
+        val multiLineDoc = TextGridDocument(
+            name = "cr_test",
+            xmin = 0.0,
+            xmax = 1.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "line1\r\nline2",
+                    xmin = 0.0,
+                    xmax = 1.0,
+                    intervals = listOf(TextGridInterval(0.0, 1.0, "a\rb\r\nc"))
+                )
+            )
+        )
+        val (longText, longSpanMap) = TextGridCodec.serializeWithSpanMap(multiLineDoc, TextGridFormatVariant.LONG_TEXT)
+        assertFalse("Serialized text must not contain raw CR", longText.contains('\r'))
+        assertEquals(longText.count { it == '\n' }, longSpanMap.lineCount)
+
+        val (chronText, chronSpanMap) = TextGridCodec.serializeWithSpanMap(multiLineDoc, TextGridFormatVariant.CHRONOLOGICAL)
+        assertFalse("Serialized chronological text must not contain raw CR", chronText.contains('\r'))
+        val chronHeader = chronSpanMap.spanForTier(0)!!
+        assertEquals(chronHeader.startLine + 1, chronHeader.endLine)
+        assertEquals(TextGridSelection.Tier(0), chronSpanMap.selectionForLine(chronHeader.endLine, multiLineDoc))
+    }
+
+    @Test
+    fun tgPerf06_pairedAudioSinglePassAndCollectionLazyLineCount() {
+        val tempDir = Files.createTempDirectory("tg_perf06_test").toFile()
+        try {
+            for (i in 0 until 1000) {
+                File(tempDir, "noise_$i.txt").writeText("")
+            }
+            // Directory with matching stem must be ignored
+            File(tempDir, "sample.wav").mkdir()
+            val flacFile = File(tempDir, "sample.FLAC")
+            flacFile.writeBytes(ByteArray(16))
+            val tgFile = File(tempDir, "sample.TextGrid")
+            tgFile.writeText("")
+
+            val paired = WordTextGridStore.findPairedAudioForTextGrid(tgFile)
+            assertNotNull(paired)
+            assertEquals(flacFile.canonicalPath, paired!!.canonicalPath)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+
+        val multiTierCollection = """
+            File type = "ooTextFile"
+            Object class = "Collection"
+
+            size = 2
+            item []:
+                item [1]:
+                    class = "IntervalTier"
+                    name = "t1"
+                    xmin = 0
+                    xmax = 1
+                    intervals: size = 1
+                    intervals [1]:
+                        xmin = 0
+                        xmax = 1
+                        text = "a"
+                item [2]:
+                    class = "TextTier"
+                    name = "t2"
+                    xmin = 0
+                    xmax = 1
+                    points: size = 1
+                    points [1]:
+                        number = 0.5
+                        mark = "p"
+        """.trimIndent()
+        val parsed = TextGridCodec.parseText(multiTierCollection)
+        assertTrue("Multi-tier Collection parse failed: ${parsed.diagnostics}", parsed.isSuccess)
+        assertEquals(2, parsed.collectionDocuments.size)
+        assertTrue(parsed.spanMap.lineCount > 0)
+    }
+
+    @Test
+    fun tgBug14_visualConfigNestedJsonAndOpsFromBuiltTiersSanitization() {
+        val cfg = TextGridVisualConfig.fromJsonString(
+            """{"legacyObj":{"k":1,"brace":"}"},"legacyArr":[1,{"x":"[}"}],"scaleMode":"LINEAR","scoreTheme":"ACADEMIC_BW"}"""
+        )
+        assertEquals(TextGridScaleMode.LINEAR, cfg.scaleMode)
+        assertEquals(TextGridScoreTheme.ACADEMIC_BW, cfg.scoreTheme)
+
+        val doc = TextGridOps.fromBuiltTiers(
+            name = "sanitized",
+            xmin = 0.0,
+            xmax = 1.0,
+            builtTiers = listOf(
+                TextGridFormatConfig.BuiltTier(
+                    name = "w",
+                    intervals = listOf(
+                        Triple(Double.NaN, 0.5, "nan_start"),
+                        Triple(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, "inf_both"),
+                        Triple(0.8, 0.3, "inverted")
+                    )
+                )
+            )
+        )
+        val ivs = (doc.tiers.single() as TextGridTier.IntervalTier).intervals
+        assertEquals(3, ivs.size)
+        for (iv in ivs) {
+            assertTrue("xmin must be finite: ${iv.xmin}", iv.xmin.isFinite())
+            assertTrue("xmax must be finite: ${iv.xmax}", iv.xmax.isFinite())
+            assertTrue("xmin <= xmax required: ${iv.xmin}..${iv.xmax}", iv.xmin <= iv.xmax)
+            assertTrue("xmin within domain", iv.xmin >= doc.xmin && iv.xmin <= doc.xmax)
+            assertTrue("xmax within domain", iv.xmax >= doc.xmin && iv.xmax <= doc.xmax)
+        }
+        assertEquals(0.0, ivs[0].xmin, 1e-12)
+        assertEquals(0.5, ivs[0].xmax, 1e-12)
+        assertEquals(0.8, ivs[2].xmin, 1e-12)
+        assertEquals(0.8, ivs[2].xmax, 1e-12)
+    }
 }

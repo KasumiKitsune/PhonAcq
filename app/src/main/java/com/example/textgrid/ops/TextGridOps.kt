@@ -3,6 +3,7 @@ package com.example.textgrid.ops
 import com.example.audio.AcousticAnalyzer
 import com.example.data.Word
 import com.example.i18n.S
+import com.example.textgrid.layout.TextGridSafeMath
 import com.example.textgrid.model.TextGridDocument
 import com.example.textgrid.model.TextGridInterval
 import com.example.textgrid.model.TextGridPoint
@@ -30,7 +31,11 @@ object TextGridOps {
             val ivs = if (bt.intervals.isEmpty()) {
                 listOf(TextGridInterval(safeXmin, safeXmax, ""))
             } else {
-                bt.intervals.map { (s, e, t) -> TextGridInterval(s, e, t) }
+                bt.intervals.map { (s, e, t) ->
+                    val ns = TextGridSafeMath.safeCoerceIn(s, safeXmin, safeXmax, safeXmin)
+                    val ne = TextGridSafeMath.safeCoerceIn(e, ns, safeXmax, ns)
+                    TextGridInterval(ns, ne, t)
+                }
             }
             TextGridTier.IntervalTier(
                 name = bt.name,

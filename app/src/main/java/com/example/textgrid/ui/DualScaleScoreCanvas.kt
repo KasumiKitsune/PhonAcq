@@ -1677,8 +1677,14 @@ private fun DrawScope.drawIntervalTier(
         path.lineTo(zx, tierBotPx)
         path.lineTo(zx - dxDiamond, zy)
         path.close()
-        drawPath(path, color = palette.cellFill)
-        drawPath(path, color = palette.gapStroke, style = res.strokeZero125)
+        val isZeroSelected = selection is TextGridSelection.Interval &&
+            selection.tierIndex == tl.tierIndex &&
+            selection.itemIndex == vz.positioned.origIndex
+        val zeroStrokeColor = if (isZeroSelected) palette.selectionAccent else palette.gapStroke
+        val zeroBadgeBg = if (isZeroSelected) palette.selectionFill else palette.zeroBg
+
+        drawPath(path, color = if (isZeroSelected) palette.selectionFill else palette.cellFill)
+        drawPath(path, color = zeroStrokeColor, style = res.strokeZero125)
 
         val zRich = vz.rich
         if (zRich != null) {
@@ -1692,13 +1698,13 @@ private fun DrawScope.drawIntervalTier(
             val byPx = zy - bhPx * 0.5f
 
             drawRoundRect(
-                color = palette.zeroBg,
+                color = zeroBadgeBg,
                 topLeft = Offset(bxPx, byPx),
                 size = Size(bwPx, bhPx),
                 cornerRadius = CornerRadius(dp(2.5f), dp(2.5f))
             )
             drawRoundRect(
-                color = palette.gapStroke,
+                color = zeroStrokeColor,
                 topLeft = Offset(bxPx, byPx),
                 size = Size(bwPx, bhPx),
                 cornerRadius = CornerRadius(dp(2.5f), dp(2.5f)),
@@ -1929,7 +1935,7 @@ private fun findBandAtY(layout: ScoreLayout, dpY: Float): BandLayout? {
     return null
 }
 
-private fun handleReadOnlyTap(
+internal fun handleReadOnlyTap(
     dpX: Float,
     dpY: Float,
     layout: ScoreLayout,
@@ -1960,6 +1966,46 @@ private fun handleReadOnlyTap(
 
         when (val meta = tl.meta) {
             is TierLayoutMeta.IntervalMeta -> {
+                // Prioritize zero-duration interval badges & diamonds drawn above regular intervals
+                if (tl.visibleZeros.isNotEmpty()) {
+                    val bandRightDp = band.originX + band.bandContentWidth
+                    val startZIdx = firstVisibleZeroAtOrAfterX(tl.visibleZeros, dpX - 200f)
+                    var endZIdx = startZIdx
+                    while (endZIdx < tl.visibleZeros.size && tl.visibleZeros[endZIdx].x <= dpX + 200f) {
+                        endZIdx++
+                    }
+                    // Check badges in reverse draw order so topmost overlapping badge wins
+                    for (zIdx in endZIdx - 1 downTo startZIdx) {
+                        val vz = tl.visibleZeros[zIdx]
+                        val zRich = vz.rich ?: continue
+                        val bwDp = zRich.width + 8f
+                        val bhDp = zRich.height + 4f
+                        val maxBxDp = max(band.originX, bandRightDp - bwDp)
+                        val bxDp = TextGridSafeMath.safeCoerceIn(vz.x - bwDp * 0.5f, band.originX, maxBxDp, band.originX)
+                        val byDp = tl.midY - bhDp * 0.5f
+                        if (dpX >= bxDp - 2f && dpX <= bxDp + bwDp + 2f &&
+                            dpY >= byDp - 2f && dpY <= byDp + bhDp + 2f
+                        ) {
+                            onSelect(TextGridSelection.Interval(ti, vz.positioned.origIndex))
+                            return
+                        }
+                    }
+                    var bestZeroIdx = -1
+                    var bestZeroDist = Float.POSITIVE_INFINITY
+                    for (zIdx in startZIdx until endZIdx) {
+                        val vz = tl.visibleZeros[zIdx]
+                        val dist = abs(dpX - vz.x)
+                        if (dist <= 10f && dist < bestZeroDist) {
+                            bestZeroDist = dist
+                            bestZeroIdx = vz.positioned.origIndex
+                        }
+                    }
+                    if (bestZeroIdx >= 0) {
+                        onSelect(TextGridSelection.Interval(ti, bestZeroIdx))
+                        return
+                    }
+                }
+
                 val startIvIdx = if (meta.laneCount <= 1) {
                     firstVisibleIntervalAtOrAfterX(tl.visibleIntervals, dpX)
                 } else 0

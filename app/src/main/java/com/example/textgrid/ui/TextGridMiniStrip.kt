@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
@@ -187,12 +188,15 @@ fun TextGridMiniStrip(
                     }
                     val useWindowedHScroll = shouldUseWindowedScoreViewport(layout, density.density)
                     val needsHScroll = !useWindowedHScroll && layout.widthDp > containerW + 2f
+                    val needsVScroll = maxHeight.isSpecified && layout.heightDp > maxHeight.value + 2f
                     val hScroll = rememberScrollState()
+                    val vScroll = rememberScrollState()
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = maxHeight)
+                            .let { m -> if (maxHeight.isSpecified) m.heightIn(max = maxHeight) else m }
+                            .let { m -> if (needsVScroll) m.verticalScroll(vScroll) else m }
                             .let { m -> if (needsHScroll) m.horizontalScroll(hScroll) else m }
                     ) {
                         DualScaleScoreCanvas(

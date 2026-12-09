@@ -200,8 +200,16 @@ object PraatTrigraphDecoder {
      * Returns `true` if [input] at [index] begins a dictionary-verified Praat `\xx` trigraph.
      */
     fun isValidTrigraphAt(input: String, index: Int): Boolean {
-        if (index < 0 || index + 2 >= input.length || input[index] != '\\') return false
-        return table.containsKey(input.substring(index + 1, index + 3))
+        return decodedCharAt(input, index) != null
+    }
+
+    /**
+     * Returns the decoded Unicode character if [input] at [index] begins a dictionary-verified
+     * Praat `\xx` trigraph, or `null` otherwise.
+     */
+    fun decodedCharAt(input: String, index: Int): Char? {
+        if (index < 0 || index + 2 >= input.length || input[index] != '\\') return null
+        return table[input.substring(index + 1, index + 3)]
     }
 
     /**
@@ -305,9 +313,39 @@ object TextGridRichText {
         return labels
     }
 
+    private fun isExtendCodePoint(cp: Int): Boolean {
+        val cat = Character.getType(cp)
+        return cat == Character.NON_SPACING_MARK.toInt() ||
+            cat == Character.ENCLOSING_MARK.toInt() ||
+            cat == Character.COMBINING_SPACING_MARK.toInt() ||
+            cp in 0xFE00..0xFE0F ||
+            cp == 0x200D ||
+            cp in 0x1F3FB..0x1F3FF ||
+            cp in 0xE0020..0xE007F ||
+            cp in 0xE0100..0xE01EF
+    }
+
     /**
-     * Splits a string into user-perceived grapheme clusters, preserving combining diacritics
-     * and IPA affricate tie bars (`U+0361`, `U+035C`) attached to their adjacent base glyph.
+     * Returns `true` if [s] ends with a ZWJ (`U+200D`) or contains an IPA tie bar
+     * (`U+0361`, `U+035C`) that has not yet been followed by a second non-mark base glyph.
+     */
+    private fun hasUnresolvedJoin(s: String): Boolean {
+        if (s.isEmpty()) return false
+        if (s.endsWith('\u200D')) return true
+        var i = s.length
+        while (i > 0) {
+            val cp = s.codePointBefore(i)
+            i -= Character.charCount(cp)
+            if (cp == 0x0361 || cp == 0x035C) return true
+            if (!isExtendCodePoint(cp)) return false
+        }
+        return false
+    }
+
+    /**
+     * Splits a string into user-perceived grapheme clusters, preserving combining diacritics,
+     * variation selectors, Emoji skin-tone modifiers, ZWJ sequences, regional indicator flag pairs,
+     * and IPA affricate tie bars (`U+0361`, `U+035C`) even with non-normalized combining order.
      */
     fun splitGraphemes(str: String): List<String> {
         if (str.isEmpty()) return emptyList()
@@ -318,14 +356,15 @@ object TextGridRichText {
             val start = i
             val cp = str.codePointAt(i)
             i += Character.charCount(cp)
+            if (cp in 0x1F1E6..0x1F1FF && i < n) {
+                val nextCp = str.codePointAt(i)
+                if (nextCp in 0x1F1E6..0x1F1FF) {
+                    i += Character.charCount(nextCp)
+                }
+            }
             while (i < n) {
                 val nextCp = str.codePointAt(i)
-                val cat = Character.getType(nextCp)
-                val isMark = cat == Character.NON_SPACING_MARK.toInt() ||
-                    cat == Character.ENCLOSING_MARK.toInt() ||
-                    cat == Character.COMBINING_SPACING_MARK.toInt() ||
-                    nextCp == 0xFE00 || nextCp == 0xFE0F || nextCp == 0x200D
-                if (isMark) {
+                if (isExtendCodePoint(nextCp)) {
                     i += Character.charCount(nextCp)
                 } else {
                     break
@@ -337,9 +376,11 @@ object TextGridRichText {
         var idx = 0
         while (idx < raw.size) {
             var g = raw[idx]
-            while ((g.endsWith('\u0361') || g.endsWith('\u035C')) && idx + 1 < raw.size) {
+            var lastRaw = g
+            while (hasUnresolvedJoin(lastRaw) && idx + 1 < raw.size) {
                 idx++
-                g += raw[idx]
+                lastRaw = raw[idx]
+                g += lastRaw
             }
             merged.add(g)
             idx++
@@ -349,7 +390,9 @@ object TextGridRichText {
 
     /**
      * Splits text into atomic units, preserving dictionary-verified Praat `\xx` trigraphs
-     * and grapheme clusters so escapes are never torn across wrapped lines.
+     * (merging combining-mark trigraphs and trailing Unicode combining marks onto their base atom,
+     * and binding `\li`/`\LI` tie bars to the following base atom) and grapheme clusters so escapes
+     * and diacritics are never torn across wrapped lines.
      */
     fun splitTextAtoms(str: String, preservePraatTrigraphs: Boolean = true): List<String> {
         if (str.isEmpty()) return emptyList()
@@ -357,19 +400,42 @@ object TextGridRichText {
             return splitGraphemes(str)
         }
         val out = ArrayList<String>(str.length)
+        var pendingJoin = false
         val plain = StringBuilder()
+
+        fun appendAtom(atom: String, isCombiningMark: Boolean, triggersJoin: Boolean) {
+            if (out.isNotEmpty() && (isCombiningMark || pendingJoin)) {
+                out[out.lastIndex] = out[out.lastIndex] + atom
+                pendingJoin = if (isCombiningMark) (pendingJoin || triggersJoin) else triggersJoin
+            } else {
+                out.add(atom)
+                pendingJoin = triggersJoin
+            }
+        }
+
         fun flushPlain() {
             if (plain.isNotEmpty()) {
-                out.addAll(splitGraphemes(plain.toString()))
+                val graphemes = splitGraphemes(plain.toString())
+                for (g in graphemes) {
+                    val firstCp = g.codePointAt(0)
+                    val isMark = isExtendCodePoint(firstCp)
+                    val triggersJoin = hasUnresolvedJoin(g)
+                    appendAtom(g, isCombiningMark = isMark, triggersJoin = triggersJoin)
+                }
                 plain.setLength(0)
             }
         }
+
         var i = 0
         val n = str.length
         while (i < n) {
-            if (PraatTrigraphDecoder.isValidTrigraphAt(str, i)) {
+            val decoded = PraatTrigraphDecoder.decodedCharAt(str, i)
+            if (decoded != null) {
                 flushPlain()
-                out.add(str.substring(i, i + 3))
+                val cp = decoded.code
+                val isMark = isExtendCodePoint(cp)
+                val triggersJoin = cp == 0x0361 || cp == 0x035C || cp == 0x200D
+                appendAtom(str.substring(i, i + 3), isCombiningMark = isMark, triggersJoin = triggersJoin)
                 i += 3
             } else {
                 plain.append(str[i])
@@ -423,7 +489,10 @@ object TextGridRichText {
         return code < 0x20 ||
             (code in 0x7F..0x9F) ||
             code == 0x00A0 ||
-            (code in 0x200B..0x200F) ||
+            code == 0x200B ||
+            code == 0x200C ||
+            code == 0x200E ||
+            code == 0x200F ||
             code == 0xFEFF
     }
 
@@ -856,6 +925,10 @@ object TextGridRichText {
             val tokens = tokenizeLine(rawLines[li], hasNl, hideMeta)
             if (safeMaxWidthPx <= 0f) {
                 visualLines.add(RichLine(tokens, measureTokensWidthPx(tokens, role, fontScale, measurer)))
+                continue
+            }
+            if (tokens.isEmpty()) {
+                visualLines.add(RichLine(emptyList(), 0f))
                 continue
             }
 

@@ -403,10 +403,12 @@ object DualScaleLayoutEngine {
         val vMin = viewDomain?.start ?: Double.NEGATIVE_INFINITY
         val vMax = viewDomain?.end ?: Double.POSITIVE_INFINITY
 
+        fun normT(t: Double): Double = if (t == 0.0) 0.0 else t
+
         // 1. Collect sorted finite spine timestamps
         val tsSet = LinkedHashSet<Double>()
         fun addTs(t: Double) {
-            if (t.isFinite() && t >= vMin && t <= vMax) tsSet.add(t)
+            if (t.isFinite() && t >= vMin && t <= vMax) tsSet.add(normT(t))
         }
         if (viewDomain != null) {
             addTs(vMin)
@@ -435,7 +437,7 @@ object DualScaleLayoutEngine {
                 if (tier is TextGridTier.TextTier) {
                     for (pt in tier.points) {
                         if (pt.number.isFinite() && pt.number >= vMin && pt.number <= vMax) {
-                            ptTimes.add(pt.number)
+                            ptTimes.add(normT(pt.number))
                         }
                     }
                 }
@@ -453,24 +455,25 @@ object DualScaleLayoutEngine {
         val spineT = if (tsSet.isEmpty()) doubleArrayOf(0.0) else tsSet.toDoubleArray().also { it.sort() }
         val tToIdx = HashMap<Double, Int>(spineT.size * 2)
         for (i in spineT.indices) tToIdx[spineT[i]] = i
+        fun spineIdx(t: Double): Int? = tToIdx[normT(t)]
 
         val spineUsage = IntArray(spineT.size)
         for (ti in doc.tiers.indices) {
             if (!isTierVisible(ti)) continue
             val tier = doc.tiers[ti]
             val used = HashSet<Int>()
-            if (tier.xmin.isFinite() && tier.xmin != doc.xmin) tToIdx[tier.xmin]?.let { used.add(it) }
-            if (tier.xmax.isFinite() && tier.xmax != doc.xmax) tToIdx[tier.xmax]?.let { used.add(it) }
+            if (tier.xmin.isFinite() && tier.xmin != doc.xmin) spineIdx(tier.xmin)?.let { used.add(it) }
+            if (tier.xmax.isFinite() && tier.xmax != doc.xmax) spineIdx(tier.xmax)?.let { used.add(it) }
             when (tier) {
                 is TextGridTier.IntervalTier -> {
                     for (iv in tier.intervals) {
-                        tToIdx[iv.xmin]?.let { used.add(it) }
-                        tToIdx[iv.xmax]?.let { used.add(it) }
+                        spineIdx(iv.xmin)?.let { used.add(it) }
+                        spineIdx(iv.xmax)?.let { used.add(it) }
                     }
                 }
                 is TextGridTier.TextTier -> {
                     for (pt in tier.points) {
-                        tToIdx[pt.number]?.let { used.add(it) }
+                        spineIdx(pt.number)?.let { used.add(it) }
                     }
                 }
             }
@@ -543,6 +546,7 @@ object DualScaleLayoutEngine {
         val colExactAtom = BooleanArray(numCols)
         val colInteriorPt = BooleanArray(numCols)
         val dx = FloatArray(numCols) { minColW }
+        val linearDx = DoubleArray(numCols)
         val colFloor = FloatArray(numCols) { minColW }
         val maxBandContentW = TextGridSafeMath.safeAtLeast(targetW - padX * 2f - gutterFull - rightOverhang, 120f)
         var hasAnyActiveTextAll = false
@@ -592,8 +596,8 @@ object DualScaleLayoutEngine {
                                 k++
                             }
                             if (iv.text.isNotEmpty()) {
-                                val aIdx = tToIdx[iv.xmin] ?: lowerBoundDouble(spineT, iv.xmin)
-                                val bIdx = tToIdx[iv.xmax] ?: (upperBoundDouble(spineT, iv.xmax) - 1)
+                                val aIdx = spineIdx(iv.xmin) ?: lowerBoundDouble(spineT, iv.xmin)
+                                val bIdx = spineIdx(iv.xmax) ?: (upperBoundDouble(spineT, iv.xmax) - 1)
                                 val startCol = aIdx.coerceIn(0, numCols)
                                 val endCol = bIdx.coerceIn(0, numCols)
                                 if (startCol < endCol) {
@@ -677,7 +681,9 @@ object DualScaleLayoutEngine {
             }
             for (i in 0 until numCols) {
                 val dt = TextGridSafeMath.safeAtLeast(spineT[i + 1] - spineT[i], 0.0)
-                dx[i] = TextGridSafeMath.safeCoerceIn((dt * linearPxPerSec).toFloat(), 0.5f, 4096f, minColW)
+                val rawW = TextGridSafeMath.safeCoerceIn(dt * linearPxPerSec, 0.0, MAX_LOGICAL_DIMENSION_DP.toDouble(), 0.0)
+                linearDx[i] = rawW
+                dx[i] = TextGridSafeMath.safeCoerceIn(rawW.toFloat(), 0f, MAX_LOGICAL_DIMENSION_DP, 0f)
                 colFloor[i] = dx[i]
             }
         } else {
@@ -747,8 +753,8 @@ object DualScaleLayoutEngine {
                 for (piv in tm.normalIntervals) {
                     val iv = piv.interval
                     if (iv.text.isEmpty()) continue
-                    val aIdx = tToIdx[max(vMin, iv.xmin)] ?: continue
-                    val bIdx = tToIdx[min(vMax, iv.xmax)] ?: continue
+                    val aIdx = spineIdx(max(vMin, iv.xmin)) ?: continue
+                    val bIdx = spineIdx(min(vMax, iv.xmax)) ?: continue
                     if (bIdx <= aIdx) continue
 
                     var curSpanW = 0f
@@ -832,7 +838,7 @@ object DualScaleLayoutEngine {
 
                     for (zIv in tm.zeroIntervals) {
                         if (zIv.interval.text.isEmpty()) continue
-                        val zIdx = tToIdx[zIv.interval.xmin] ?: continue
+                        val zIdx = spineIdx(zIv.interval.xmin) ?: continue
                         val zRich = TextGridRichText.layoutRichText(
                             str = zIv.interval.text,
                             maxWidthPx = 120f,
@@ -986,8 +992,8 @@ object DualScaleLayoutEngine {
                 for (piv in tm.normalIntervals) {
                     val iv = piv.interval
                     if (iv.xmax <= vMin || iv.xmin >= vMax) continue
-                    val aIdx = if (iv.xmin < vMin) 0 else (tToIdx[max(vMin, iv.xmin)] ?: continue)
-                    val bIdx = if (iv.xmax > vMax) numCols else (tToIdx[min(vMax, iv.xmax)] ?: continue)
+                    val aIdx = if (iv.xmin < vMin) 0 else (spineIdx(max(vMin, iv.xmin)) ?: continue)
+                    val bIdx = if (iv.xmax > vMax) numCols else (spineIdx(min(vMax, iv.xmax)) ?: continue)
                     if (bIdx - aIdx >= 2) {
                         val w = if (iv.text.isNotEmpty()) 120.0 else 18.0
                         diff[aIdx + 1] += w
@@ -1162,18 +1168,18 @@ object DualScaleLayoutEngine {
 
             if (bandCols > 0) {
                 if (isLinear) {
-                    var cxLin = originX
+                    var cxLin = originX.toDouble()
                     for (k in 0 until bandCols) {
                         val gi = startIdx + k
-                        val w = dx[gi]
-                        colW[k] = w.toDouble()
+                        val w = linearDx[gi]
+                        colW[k] = w
                         linearSegs.add(
                             BandLinearSegment(
                                 globalIndex = gi,
                                 t0 = spineT[gi],
                                 t1 = spineT[gi + 1],
-                                x0 = cxLin,
-                                x1 = cxLin + w,
+                                x0 = TextGridSafeMath.safeFinite(cxLin.toFloat(), originX),
+                                x1 = TextGridSafeMath.safeFinite((cxLin + w).toFloat(), originX),
                                 collapsed = false,
                                 isStretched = false,
                                 hasActiveContent = colHasActive[gi]
@@ -1181,7 +1187,7 @@ object DualScaleLayoutEngine {
                         )
                         cxLin += w
                     }
-                    bandContentW = max(40f, TextGridSafeMath.safeFinite(cxLin - originX, bandContentW))
+                    bandContentW = max(40f, TextGridSafeMath.safeFinite((cxLin - originX.toDouble()).toFloat(), bandContentW))
                 } else {
                     var activeTime = 0.0
                     var collapsedCount = 0
@@ -1210,6 +1216,10 @@ object DualScaleLayoutEngine {
                     } else {
                         max(20.0, bandContentW.toDouble() - breakLinearW * collapsedCount)
                     }
+                    val effectiveTargetBandW = max(
+                        bandContentW.toDouble(),
+                        breakLinearW * collapsedCount + availLinearW
+                    )
                     val linW = DoubleArray(bandCols)
                     val fl = DoubleArray(bandCols)
                     var totalActiveFloor = 0.0
@@ -1258,7 +1268,7 @@ object DualScaleLayoutEngine {
                             prefLin[k + 1] = prefLin[k] + targetColW
                             prefFl[k + 1] = prefFl[k] + fl[k]
                         }
-                        val totalSlack = max(0.0, bandContentW.toDouble() - prefFl[bandCols])
+                        val totalSlack = max(0.0, effectiveTargetBandW - prefFl[bandCols])
 
                         // Build super-nodes merging consecutive boundaries across collapsed columns
                         val nodeGroup = IntArray(numNodes)
@@ -1529,8 +1539,9 @@ object DualScaleLayoutEngine {
                 while (ptIdx < pts.size) {
                     val t = pts[ptIdx].point.number
                     if (if (deferEndBoundary) t >= endT else t > endT) break
-                    if (!tToIdx.containsKey(t)) {
-                        isoTimeSet.add(t)
+                    val cleanT = normT(t)
+                    if (!tToIdx.containsKey(cleanT)) {
+                        isoTimeSet.add(cleanT)
                     }
                     ptIdx++
                 }
@@ -1631,8 +1642,8 @@ object DualScaleLayoutEngine {
                             val iv = piv.interval
                             val clippedLeft = iv.xmin < startT
                             val clippedRight = iv.xmax > endT
-                            val x0 = if (clippedLeft) originX else tToIdx[iv.xmin]?.let(::xForGlobalIdx) ?: elasticXLocal(iv.xmin)
-                            val x1 = if (clippedRight) bandRightX else tToIdx[iv.xmax]?.let(::xForGlobalIdx) ?: elasticXLocal(iv.xmax)
+                            val x0 = if (clippedLeft) originX else spineIdx(iv.xmin)?.let(::xForGlobalIdx) ?: elasticXLocal(iv.xmin)
+                            val x1 = if (clippedRight) bandRightX else spineIdx(iv.xmax)?.let(::xForGlobalIdx) ?: elasticXLocal(iv.xmax)
                             val w = max(1.5f, TextGridSafeMath.safeFinite(x1 - x0, 1.5f))
                             val showText = !clippedLeft && iv.text.isNotEmpty()
                             val horizMargin = if (isLinear) {
@@ -1684,12 +1695,12 @@ object DualScaleLayoutEngine {
                             val segStartIdx = if (segT0 == startT) {
                                 startIdx
                             } else {
-                                tToIdx[segT0]?.coerceIn(startIdx, endIdx) ?: lowerBoundDouble(spineT, segT0, startIdx, endIdx)
+                                spineIdx(segT0)?.coerceIn(startIdx, endIdx) ?: lowerBoundDouble(spineT, segT0, startIdx, endIdx)
                             }
                             val segEndIdx = if (segT1 == endT) {
                                 endIdx
                             } else {
-                                tToIdx[segT1]?.coerceIn(startIdx, endIdx)
+                                spineIdx(segT1)?.coerceIn(startIdx, endIdx)
                                     ?: (upperBoundDouble(spineT, segT1, startIdx, endIdx + 1) - 1).coerceIn(startIdx, endIdx)
                             }
                             val hasCollapsedCol = segStartIdx < segEndIdx &&
@@ -1724,7 +1735,7 @@ object DualScaleLayoutEngine {
                             val piv = zeros[zIdx]
                             val t = piv.interval.xmin
                             if (if (deferEndBoundary) t >= endT else t > endT) break
-                            val x = tToIdx[t]?.let(::xForGlobalIdx) ?: elasticXLocal(t)
+                            val x = spineIdx(t)?.let(::xForGlobalIdx) ?: elasticXLocal(t)
                             val rich = if (piv.interval.text.isNotEmpty()) {
                                 zeroRichCache[richCacheKey(ti, piv.origIndex)] ?: TextGridRichText.layoutRichText(
                                     str = piv.interval.text,
@@ -2037,7 +2048,8 @@ object DualScaleLayoutEngine {
                 }
                 curT = nextT
             }
-            if (curT < tier.xmax && active == 0) gaps.add(AnomalySpan(curT, tier.xmax))
+            val tailStart = max(curT, tier.xmin)
+            if (tailStart < tier.xmax && active == 0) gaps.add(AnomalySpan(tailStart, tier.xmax))
         }
 
         return TierLayoutMeta.IntervalMeta(
@@ -2167,11 +2179,23 @@ object DualScaleLayoutEngine {
         layout: ScoreLayout,
         isBw: Boolean = false
     ): String {
-        fun esc(s: String): String = s
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
+        fun esc(s: String): String = buildString(s.length) {
+            var i = 0
+            while (i < s.length) {
+                val cp = Character.codePointAt(s, i)
+                val charCount = Character.charCount(cp)
+                when {
+                    cp == '&'.code -> append("&amp;")
+                    cp == '<'.code -> append("&lt;")
+                    cp == '>'.code -> append("&gt;")
+                    cp == '"'.code -> append("&quot;")
+                    cp == 0x09 || cp == 0x0A || cp == 0x0D ||
+                        (cp in 0x20..0xD7FF) || (cp in 0xE000..0xFFFD) -> append(cp.toChar())
+                    cp in 0x10000..0x10FFFF -> appendCodePoint(cp)
+                }
+                i += charCount
+            }
+        }
 
         val bg = "#FFFFFF"
         val ink = if (isBw) "#111111" else "#1C1B19"

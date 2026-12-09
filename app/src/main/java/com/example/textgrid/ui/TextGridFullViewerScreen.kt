@@ -142,6 +142,9 @@ fun TextGridFullViewerScreen(
     }
     var activeCollectionIdx by remember(docs) { mutableIntStateOf(0) }
     val activeDoc = docs.getOrElse(activeCollectionIdx) { document }
+    val activeAnomalies = remember(activeDoc, activeCollectionIdx, anomalies) {
+        if (activeCollectionIdx == 0) anomalies else TextGridCodec.detectAnomalies(activeDoc)
+    }
 
     var showSource by remember(visualConfig.defaultOpenMode) {
         mutableStateOf(visualConfig.defaultOpenMode == TextGridOpenMode.SOURCE)
@@ -350,7 +353,7 @@ fun TextGridFullViewerScreen(
             HorizontalDivider(thickness = 0.75.dp, color = palette.cardBorder)
 
             // 2. Optional Tier Filter / Collection Object Strip (only shown when useful)
-            if (docs.size > 1 || activeDoc.tiers.size > 1 || anomalies.isNotEmpty()) {
+            if (docs.size > 1 || activeDoc.tiers.size > 1 || activeAnomalies.isNotEmpty()) {
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -386,7 +389,7 @@ fun TextGridFullViewerScreen(
                         }
                     }
 
-                    if (anomalies.isNotEmpty()) {
+                    if (activeAnomalies.isNotEmpty()) {
                         item {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
@@ -394,7 +397,7 @@ fun TextGridFullViewerScreen(
                                 border = BorderStroke(0.75.dp, palette.gapStroke.copy(alpha = 0.6f))
                             ) {
                                 Text(
-                                    text = str.anomaliesCountBadge(anomalies.size),
+                                    text = str.anomaliesCountBadge(activeAnomalies.size),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.gapStroke,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)

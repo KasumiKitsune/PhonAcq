@@ -40,14 +40,17 @@ object WordTextGridStore {
         if (directWav.isFile) return directWav
 
         val siblings = parent.listFiles() ?: return null
-        for (ext in AUDIO_EXTENSIONS_PRIORITY) {
-            val match = siblings.firstOrNull { candidate ->
-                candidate.isFile &&
-                    candidate.extension.equals(ext, ignoreCase = true) &&
-                    candidate.nameWithoutExtension.equals(stem, ignoreCase = true)
+        var bestMatch: File? = null
+        var bestPrio = Int.MAX_VALUE
+        for (candidate in siblings) {
+            if (!candidate.nameWithoutExtension.equals(stem, ignoreCase = true)) continue
+            val prio = AUDIO_EXTENSIONS_PRIORITY.indexOfFirst { candidate.extension.equals(it, ignoreCase = true) }
+            if (prio in 0 until bestPrio && candidate.isFile) {
+                bestPrio = prio
+                bestMatch = candidate
+                if (prio == 0) break
             }
-            if (match != null) return match
         }
-        return null
+        return bestMatch
     }
 }

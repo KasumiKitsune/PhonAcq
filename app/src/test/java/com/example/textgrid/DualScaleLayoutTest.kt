@@ -10,8 +10,14 @@ import com.example.textgrid.layout.ScoreFontRole
 import com.example.textgrid.layout.ScoreLayout
 import com.example.textgrid.layout.TextGridRichText
 import com.example.textgrid.layout.TextGridSafeMath
+import com.example.textgrid.layout.AnomalySpan
 import com.example.textgrid.layout.TextWidthMeasurer
+import com.example.textgrid.layout.TierLayoutMeta
 import com.example.textgrid.layout.TrigraphDisplayMode
+import org.xml.sax.InputSource
+import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.abs
 import com.example.textgrid.model.TextGridDocument
 import com.example.textgrid.model.TextGridInterval
 import com.example.textgrid.model.TextGridPoint
@@ -416,5 +422,197 @@ class DualScaleLayoutTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun tgBug09_buildIntervalTierMetaClipsTailGapToTierXminWhenIntervalPrecedesDomain() {
+        val doc = TextGridDocument(
+            name = "ood_before_xmin",
+            xmin = 0.0,
+            xmax = 2.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "words",
+                    xmin = 0.5,
+                    xmax = 2.0,
+                    intervals = listOf(TextGridInterval(0.0, 0.3, "early"))
+                )
+            )
+        )
+        val layout = DualScaleLayoutEngine.computeLayout(
+            doc = doc,
+            options = DualScaleLayoutOptions(wrapMode = TextGridWrapMode.SINGLE, targetWidthDp = 380f)
+        )
+        val meta = layout.bands.first().tiersLayout[0]!!.meta as TierLayoutMeta.IntervalMeta
+        assertEquals(listOf(AnomalySpan(0.5, 2.0)), meta.gaps)
+        assertLayoutStrictlyFinite(layout)
+    }
+
+    @Test
+    fun tgBug10_negZeroNormalizedLinearPreservesRatioAndNarrowMultiCollapsePavaAligns() {
+        // 1. -0.0 vs +0.0 normalization: no duplicate 0.0 ghost column
+        val negZeroDoc = TextGridDocument(
+            name = "neg_zero",
+            xmin = -0.0,
+            xmax = 1.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "words",
+                    xmin = 0.0,
+                    xmax = 1.0,
+                    intervals = listOf(TextGridInterval(-0.0, 1.0, "ok"))
+                )
+            )
+        )
+        val negZeroLayout = DualScaleLayoutEngine.computeLayout(
+            doc = negZeroDoc,
+            options = DualScaleLayoutOptions(wrapMode = TextGridWrapMode.SINGLE, targetWidthDp = 360f)
+        )
+        assertEquals(2, negZeroLayout.spineT.size)
+        assertEquals(0.0, negZeroLayout.spineT[0], 0.0)
+        assertEquals(1.0, negZeroLayout.spineT[1], 0.0)
+        assertLayoutStrictlyFinite(negZeroLayout)
+
+        // 2a. LINEAR mode: 600s single-row recording with 100ms phone preserves sub-pixel 1:1 ratio (not clamped to 0.5f)
+        val longDoc = TextGridDocument(
+            name = "linear_long",
+            xmin = 0.0,
+            xmax = 600.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "phones",
+                    xmin = 0.0,
+                    xmax = 600.0,
+                    intervals = listOf(
+                        TextGridInterval(0.0, 0.1, "p"),
+                        TextGridInterval(0.1, 600.0, "rest")
+                    )
+                )
+            )
+        )
+        val linearLong = DualScaleLayoutEngine.computeLayout(
+            doc = longDoc,
+            options = DualScaleLayoutOptions(
+                wrapMode = TextGridWrapMode.SINGLE,
+                targetWidthDp = 380f,
+                scaleMode = TextGridScaleMode.LINEAR
+            )
+        )
+        val longBand = linearLong.bands.first()
+        val seg0W = longBand.linearSegs[0].x1 - longBand.linearSegs[0].x0
+        val seg1W = longBand.linearSegs[1].x1 - longBand.linearSegs[1].x0
+        assertTrue("100ms segment in 600s linear single row should be < 0.25dp, got $seg0W", seg0W < 0.25f)
+        assertEquals(0.1 / 599.9, seg0W.toDouble() / seg1W.toDouble(), 1e-4)
+
+        // 2b. LINEAR mode: 30s silence in wrapped mode (>4096dp) is not truncated at 4096f
+        val bigSilenceDoc = TextGridDocument(
+            name = "linear_big_silence",
+            xmin = 0.0,
+            xmax = 31.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "phones",
+                    xmin = 0.0,
+                    xmax = 31.0,
+                    intervals = listOf(
+                        TextGridInterval(0.0, 30.0, ""),
+                        TextGridInterval(30.0, 31.0, "a")
+                    )
+                )
+            )
+        )
+        val linearBig = DualScaleLayoutEngine.computeLayout(
+            doc = bigSilenceDoc,
+            options = DualScaleLayoutOptions(
+                wrapMode = TextGridWrapMode.AUTO,
+                targetWidthDp = 380f,
+                scaleMode = TextGridScaleMode.LINEAR
+            )
+        )
+        val firstSeg = linearBig.bands.first().linearSegs.first()
+        assertTrue("30s linear segment should exceed 4096dp when pxPerSec >= 200, got ${firstSeg.x1 - firstSeg.x0}", (firstSeg.x1 - firstSeg.x0) > 4096f)
+
+        // 3. Narrow band with 4+ collapsed silences and 1 short phoneme: linear and elastic right edges match
+        val multiCollapseDoc = TextGridDocument(
+            name = "multi_collapse",
+            xmin = 0.0,
+            xmax = 12.05,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "phones",
+                    xmin = 0.0,
+                    xmax = 12.05,
+                    intervals = listOf(
+                        TextGridInterval(0.0, 3.0, ""),
+                        TextGridInterval(3.0, 6.0, ""),
+                        TextGridInterval(6.0, 9.0, ""),
+                        TextGridInterval(9.0, 12.0, ""),
+                        TextGridInterval(12.0, 12.05, "a")
+                    )
+                )
+            )
+        )
+        val narrowLayout = DualScaleLayoutEngine.computeLayout(
+            doc = multiCollapseDoc,
+            options = DualScaleLayoutOptions(
+                wrapMode = TextGridWrapMode.SINGLE,
+                targetWidthDp = 220f,
+                scaleMode = TextGridScaleMode.ELASTIC
+            )
+        )
+        val band = narrowLayout.bands.first()
+        assertEquals(4, narrowLayout.colCollapsed.count { it })
+        assertTrue(
+            "Linear right edge (${band.linearSegs.last().x1}) and elastic right edge (${band.spineCols.last().x}) must match",
+            abs(band.linearSegs.last().x1 - band.spineCols.last().x) <= 0.1f
+        )
+        assertLayoutStrictlyFinite(narrowLayout)
+    }
+
+    @Test
+    fun tgBug11_exportStaticSvgStripsIllegalXml10ControlsAndLoneSurrogatesWhilePreservingEmoji() {
+        val loneHigh = "\uD83D"
+        val loneLow = "\uDE00"
+        val validEmoji = "\uD83D\uDE00"
+        val doc = TextGridDocument(
+            name = "svg_xml_safety",
+            xmin = 0.0,
+            xmax = 2.0,
+            tiers = listOf(
+                TextGridTier.IntervalTier(
+                    name = "tier\u0007\u000B${loneHigh}name${validEmoji}",
+                    xmin = 0.0,
+                    xmax = 2.0,
+                    intervals = listOf(
+                        TextGridInterval(0.0, 1.0, "\\sh\u0007\u000B\u0000\u001F${loneLow}${validEmoji} long_text_for_wrap"),
+                        TextGridInterval(1.0, 2.0, "ok & <tag>")
+                    )
+                )
+            )
+        )
+        val layout = DualScaleLayoutEngine.computeLayout(
+            doc = doc,
+            options = DualScaleLayoutOptions(
+                wrapMode = TextGridWrapMode.AUTO,
+                targetWidthDp = 240f,
+                richOptions = RichLayoutOptions(
+                    hideMetaSymbols = true,
+                    trigraphMode = TrigraphDisplayMode.DUAL
+                )
+            )
+        )
+        val svg = DualScaleLayoutEngine.exportStaticSvg(doc, layout)
+        assertFalse("SVG must strip U+0007", svg.contains('\u0007'))
+        assertFalse("SVG must strip U+000B", svg.contains('\u000B'))
+        assertFalse("SVG must strip U+0000", svg.contains('\u0000'))
+        assertFalse("SVG must strip U+001F", svg.contains('\u001F'))
+        assertTrue("SVG must preserve valid supplementary-plane emoji", svg.contains(validEmoji))
+
+        // Verify strict XML 1.0 validity via JDK DOM parser
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+        }
+        val parsed = factory.newDocumentBuilder().parse(InputSource(StringReader(svg)))
+        assertEquals("svg", parsed.documentElement.localName)
     }
 }

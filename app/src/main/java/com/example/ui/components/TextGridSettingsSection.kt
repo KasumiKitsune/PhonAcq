@@ -91,8 +91,8 @@ fun TextGridSettingsSection(
     val sampleVariant = remember(config.shortTextFormat) {
         if (config.shortTextFormat) TextGridFormatVariant.SHORT_TEXT else TextGridFormatVariant.LONG_TEXT
     }
-    val sampleWordText = S.textGrid.sampleWordText
-    val sampleBundle = remember(config, sampleVariant, sampleWordText) {
+    val currentTextGridStrings = S.textGrid
+    val sampleBundle = remember(config, sampleVariant, currentTextGridStrings) {
         val doc = TextGridOps.buildSampleDocumentFromFormatConfig(config)
         val (rawSrc, spanMap) = TextGridCodec.serializeWithSpanMap(
             doc = doc,

@@ -571,7 +571,7 @@ object TextGridCodec {
                                 )
                             )
                         }
-                        var prevFinite: TextGridInterval? = null
+                        var coverageMax: Double? = null
                         for (i in intervals.indices) {
                             val iv = intervals[i]
                             if (!iv.xmin.isFinite() || !iv.xmax.isFinite()) {
@@ -586,6 +586,20 @@ object TextGridCodec {
                                     )
                                 )
                                 continue
+                            }
+                            if (tier.xmin.isFinite() && tier.xmax.isFinite() &&
+                                (iv.xmin < tier.xmin - eps || iv.xmax > tier.xmax + eps)
+                            ) {
+                                out.add(
+                                    TextGridAnomaly(
+                                        kind = TextGridAnomalyKind.OUT_OF_DOMAIN,
+                                        tierIndex = tierIdx,
+                                        itemIndex = i,
+                                        startTime = iv.xmin,
+                                        endTime = iv.xmax,
+                                        message = "Interval [${i + 1}] on tier '${tier.name}' [${formatPraatDouble(iv.xmin)}, ${formatPraatDouble(iv.xmax)}] is outside tier domain [${formatPraatDouble(tier.xmin)}, ${formatPraatDouble(tier.xmax)}]"
+                                    )
+                                )
                             }
                             val dur = iv.xmax - iv.xmin
                             if (abs(dur) <= 1e-12) {
@@ -611,20 +625,24 @@ object TextGridCodec {
                                     )
                                 )
                             }
-                            val prev = prevFinite
-                            if (prev != null) {
-                                val diff = iv.xmin - prev.xmax
+                            val cov = coverageMax
+                            if (cov != null) {
+                                val diff = iv.xmin - cov
                                 if (diff > eps) {
-                                    out.add(
-                                        TextGridAnomaly(
-                                            kind = TextGridAnomalyKind.GAP,
-                                            tierIndex = tierIdx,
-                                            itemIndex = i,
-                                            startTime = prev.xmax,
-                                            endTime = iv.xmin,
-                                            message = "Gap between intervals $i and ${i + 1} on tier '${tier.name}'"
+                                    val gapStart = if (tier.xmin.isFinite()) maxOf(cov, tier.xmin) else cov
+                                    val gapEnd = if (tier.xmax.isFinite()) minOf(iv.xmin, tier.xmax) else iv.xmin
+                                    if (gapEnd - gapStart > eps) {
+                                        out.add(
+                                            TextGridAnomaly(
+                                                kind = TextGridAnomalyKind.GAP,
+                                                tierIndex = tierIdx,
+                                                itemIndex = i,
+                                                startTime = gapStart,
+                                                endTime = gapEnd,
+                                                message = "Gap between intervals $i and ${i + 1} on tier '${tier.name}'"
+                                            )
                                         )
-                                    )
+                                    }
                                 } else if (diff < -eps) {
                                     out.add(
                                         TextGridAnomaly(
@@ -632,26 +650,31 @@ object TextGridCodec {
                                             tierIndex = tierIdx,
                                             itemIndex = i,
                                             startTime = iv.xmin,
-                                            endTime = prev.xmax,
+                                            endTime = minOf(iv.xmax, cov),
                                             message = "Overlap between intervals $i and ${i + 1} on tier '${tier.name}'"
                                         )
                                     )
                                 }
+                                if (iv.xmax > cov) coverageMax = iv.xmax
+                            } else {
+                                coverageMax = iv.xmax
                             }
-                            prevFinite = iv
                         }
-                        val last = prevFinite
-                        if (last != null && tier.xmax.isFinite() && tier.xmax - last.xmax > eps) {
-                            out.add(
-                                TextGridAnomaly(
-                                    kind = TextGridAnomalyKind.GAP,
-                                    tierIndex = tierIdx,
-                                    itemIndex = intervals.lastIndex,
-                                    startTime = last.xmax,
-                                    endTime = tier.xmax,
-                                    message = "Trailing gap on tier '${tier.name}' (${formatPraatDouble(last.xmax)}..${formatPraatDouble(tier.xmax)})"
+                        val finalCoverage = coverageMax
+                        if (finalCoverage != null && tier.xmax.isFinite() && tier.xmax - finalCoverage > eps) {
+                            val tailStart = if (tier.xmin.isFinite()) maxOf(finalCoverage, tier.xmin) else finalCoverage
+                            if (tier.xmax - tailStart > eps) {
+                                out.add(
+                                    TextGridAnomaly(
+                                        kind = TextGridAnomalyKind.GAP,
+                                        tierIndex = tierIdx,
+                                        itemIndex = intervals.lastIndex,
+                                        startTime = tailStart,
+                                        endTime = tier.xmax,
+                                        message = "Trailing gap on tier '${tier.name}' (${formatPraatDouble(tailStart)}..${formatPraatDouble(tier.xmax)})"
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -742,7 +765,8 @@ object TextGridCodec {
      * Sole string escape rule in Praat text files: double literal `"` to `""`.
      * Backslashes `\` are NEVER escaped.
      */
-    fun escapePraatString(s: String): String = s.replace("\"", "\"\"")
+    fun escapePraatString(s: String): String =
+        s.replace("\r\n", "\n").replace('\r', '\n').replace("\"", "\"\"")
 
     // =========================================================================
     // Encoding Detection & Line Normalization
@@ -1245,8 +1269,9 @@ object TextGridCodec {
             val sb = StringBuilder(16)
             sb.append(firstChar)
             while (pos < n) {
-                val c = advanceChar()
+                val c = s[pos]
                 if (isPraatSpace(c)) break
+                advanceChar()
                 if (c.code > 127 || sb.length >= 40) {
                     throw ParseSyntaxException(
                         DiagnosticCode.INVALID_NUMBER,
@@ -1335,7 +1360,7 @@ object TextGridCodec {
                         startCol
                     )
                 }
-                return res
+                return if (res == 0.0) 0.0 else res
             }
             return melderAtof(word, startLine, startCol)
         }
@@ -1389,7 +1414,7 @@ object TextGridCodec {
                         startCol
                     )
                 }
-                return v
+                return if (v == 0.0) 0.0 else v
             }
             if (!DEC_FLOAT_REGEX.matches(token)) {
                 throw ParseSyntaxException(
@@ -1416,7 +1441,7 @@ object TextGridCodec {
                     startCol
                 )
             }
-            return finalVal
+            return if (finalVal == 0.0) 0.0 else finalVal
         }
     }
 
@@ -1799,6 +1824,8 @@ object TextGridCodec {
             )
         }
         validateTextCount(sizeTok.value, MAX_COLLECTION_ITEMS, 6L, scanner, "Collection", sizeTok.startLine, sizeTok.startCol)
+        var cachedLineCount: Int? = null
+        fun lazyLineCount(): Int = cachedLineCount ?: countLines(scanner.s).also { cachedLineCount = it }
         for (i in 0 until sizeTok.value) {
             val clsTok = scanner.readStringWithSpan()
             val nameTok = scanner.readStringWithSpan()
@@ -1824,27 +1851,37 @@ object TextGridCodec {
                 }
 
                 "IntervalTier" -> {
+                    val isFirstDoc = outDocs.isEmpty()
                     val (tier, spans) = readIntervalTierBodyFromText(
                         scanner = scanner,
                         tierName = nameTok.value,
                         tierIndex = 0,
                         repairEmpty = false,
-                        recordSpans = outDocs.isEmpty(),
+                        recordSpans = isFirstDoc,
                         nonFatalDiagnostics = nonFatalDiagnostics
                     )
                     val doc = TextGridDocument(nameTok.value, tier.xmin, tier.xmax, listOf(tier))
-                    val sm = SourceSpanMap(countLines(scanner.s), mapOf(0 to TierSpanEntry(0, SourceLineSpan(clsTok.startLine, nameTok.endLine), spans)))
+                    val sm = if (isFirstDoc) {
+                        SourceSpanMap(lazyLineCount(), mapOf(0 to TierSpanEntry(0, SourceLineSpan(clsTok.startLine, nameTok.endLine), spans)))
+                    } else {
+                        SourceSpanMap()
+                    }
                     outDocs.add(doc to sm)
                 }
 
                 "TextTier", "MarkTier" -> {
+                    val isFirstDoc = outDocs.isEmpty()
                     val (tier, spans) = readTextTierBodyFromText(
                         scanner = scanner,
                         tierName = nameTok.value,
-                        recordSpans = outDocs.isEmpty()
+                        recordSpans = isFirstDoc
                     )
                     val doc = TextGridDocument(nameTok.value, tier.xmin, tier.xmax, listOf(tier))
-                    val sm = SourceSpanMap(countLines(scanner.s), mapOf(0 to TierSpanEntry(0, SourceLineSpan(clsTok.startLine, nameTok.endLine), spans)))
+                    val sm = if (isFirstDoc) {
+                        SourceSpanMap(lazyLineCount(), mapOf(0 to TierSpanEntry(0, SourceLineSpan(clsTok.startLine, nameTok.endLine), spans)))
+                    } else {
+                        SourceSpanMap()
+                    }
                     outDocs.add(doc to sm)
                 }
 
@@ -1986,9 +2023,10 @@ object TextGridCodec {
             val builders = ArrayList<ChronTierBuilder>(minOf(numTiersTok.value, MAX_INITIAL_LIST_CAPACITY))
             for (ti in 0 until numTiersTok.value) {
                 val clsTok = scanner.readStringWithSpan()
-                val isInterval = when (clsTok.value) {
+                val (clsName, _) = splitClassToken(clsTok.value, clsTok.startLine, clsTok.startCol)
+                val isInterval = when (clsName) {
                     "IntervalTier" -> true
-                    "TextTier" -> false
+                    "TextTier", "MarkTier" -> false
                     else -> throw ParseSyntaxException(
                         DiagnosticCode.UNKNOWN_TIER_CLASS,
                         "Unknown tier class \"${clsTok.value}\" in chronological TextGrid",
@@ -2161,6 +2199,7 @@ object TextGridCodec {
     ) {
         private val scratch = ByteArray(8)
         private val buf = ByteBuffer.wrap(scratch).order(ByteOrder.BIG_ENDIAN)
+        private val skipBuf = ByteArray(8192)
         private var bytesRead: Long = 0L
 
         fun remainingBytes(): Long = (totalBytes - bytesRead).coerceAtLeast(0L)
@@ -2214,23 +2253,24 @@ object TextGridCodec {
         fun r32(): Double {
             fill(4)
             val v = buf.getFloat(0)
-            return if (v.isNaN() || v.isInfinite()) Double.NaN else v.toDouble()
+            if (v.isNaN() || v.isInfinite()) return Double.NaN
+            val d = v.toDouble()
+            return if (d == 0.0) 0.0 else d
         }
 
         fun r64(): Double {
             fill(8)
             val v = buf.getDouble(0)
-            return if (v.isNaN() || v.isInfinite()) Double.NaN else v
+            return if (v.isNaN() || v.isInfinite()) Double.NaN else if (v == 0.0) 0.0 else v
         }
 
         fun skipBytes(count: Long) {
-            if (count < 0) throw IllegalArgumentException("Negative skip count: $count")
+            if (count < 0L) throw IllegalArgumentException("Negative skip count: $count")
             val remaining = remainingBytes()
             if (count > remaining) {
                 throw EOFException("Unexpected end of binary stream while skipping $count bytes ($remaining remaining)")
             }
             var left = count
-            val skipBuf = ByteArray(8192)
             while (left > 0L) {
                 val chunk = minOf(left, skipBuf.size.toLong()).toInt()
                 val r = input.read(skipBuf, 0, chunk)
@@ -2701,9 +2741,28 @@ object TextGridCodec {
                         throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Sound matrix dimensions", 1, 1)
                     }
                     val bytesPerSample = if (ver >= 2) 8L else 4L
+                    val sampleCount = try {
+                        Math.multiplyExact(nx.toLong(), ny.toLong())
+                    } catch (_: ArithmeticException) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.BINARY_ERROR,
+                            "Sound matrix dimensions overflow ($nx x $ny)",
+                            1,
+                            1
+                        )
+                    }
+                    val skipLen = try {
+                        Math.multiplyExact(sampleCount, bytesPerSample)
+                    } catch (_: ArithmeticException) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.BINARY_ERROR,
+                            "Sound payload byte size overflow ($nx x $ny x $bytesPerSample)",
+                            1,
+                            1
+                        )
+                    }
                     val remaining = reader.remainingBytes()
-                    val maxSamples = remaining / bytesPerSample
-                    if (nx > 0 && ny > 0 && (nx.toLong() > maxSamples || ny.toLong() > maxSamples / nx.toLong())) {
+                    if (skipLen > remaining) {
                         throw ParseSyntaxException(
                             DiagnosticCode.EARLY_EOF,
                             "Binary Sound matrix dimensions ($nx x $ny) exceed remaining stream ($remaining bytes)",
@@ -2711,7 +2770,7 @@ object TextGridCodec {
                             1
                         )
                     }
-                    reader.skipBytes(nx.toLong() * ny.toLong() * bytesPerSample)
+                    reader.skipBytes(skipLen)
                 }
                 "Table" -> {
                     val colCount = reader.i32()
@@ -3017,7 +3076,7 @@ object TextGridCodec {
             val lineStart = b.appendLine(
                 "\"$clsName\" \"$escName\" ${formatPraatDouble(tier.xmin, timeDecimals)} ${formatPraatDouble(tier.xmax, timeDecimals)}"
             )
-            headerSpans[ti] = SourceLineSpan(startLine = lineStart, endLine = lineStart)
+            headerSpans[ti] = SourceLineSpan(startLine = lineStart, endLine = b.line - 1)
 
             when (tier) {
                 is TextGridTier.IntervalTier -> {

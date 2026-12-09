@@ -159,6 +159,24 @@ data class TextGridVisualConfig(
                 }
                 return sb.toString()
             }
+            fun skipComposite() {
+                var depth = 0
+                while (i < n) {
+                    val ch = raw[i]
+                    if (ch == '"') {
+                        readQuoted()
+                        continue
+                    }
+                    i++
+                    when (ch) {
+                        '{', '[' -> depth++
+                        '}', ']' -> {
+                            depth--
+                            if (depth <= 0) break
+                        }
+                    }
+                }
+            }
             skipWs()
             if (i < n && raw[i] == '{') i++
             while (i < n) {
@@ -177,14 +195,15 @@ data class TextGridVisualConfig(
                 if (i < n && raw[i] == ':') i++
                 skipWs()
                 if (i >= n) break
-                val value = if (raw[i] == '"') {
-                    readQuoted()
-                } else {
-                    val start = i
-                    while (i < n && raw[i] != ',' && raw[i] != '}' && !raw[i].isWhitespace()) i++
-                    raw.substring(start, i)
+                when (raw[i]) {
+                    '"' -> map[key] = readQuoted()
+                    '{', '[' -> skipComposite()
+                    else -> {
+                        val start = i
+                        while (i < n && raw[i] != ',' && raw[i] != '}' && !raw[i].isWhitespace()) i++
+                        map[key] = raw.substring(start, i)
+                    }
                 }
-                map[key] = value
             }
             return map
         }
