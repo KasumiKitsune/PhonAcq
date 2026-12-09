@@ -287,6 +287,11 @@ class EarMonitorDenoiseUnitTest {
             Thread.sleep(10)
         }
         assertEquals(2, outputs.size)
+        assertEquals(
+            "Clear Monitor should output direct 48 kHz frames (480 samples) without redundant decimation",
+            LiveEarMonitorPlayer.FRAME_48K_SAMPLES,
+            outputs[1].size
+        )
         assertTrue("Denoised output should reflect 0.5x fake denoiser gain (~2000)", abs(outputs[1][80] - 2000) <= 50)
 
         assertTrue(player.setDenoiseEnabled(false))
@@ -363,6 +368,12 @@ class EarMonitorDenoiseUnitTest {
         val coordinator = WirelessLinkCoordinator(ctx, stubBridge, scope)
         try {
             assertFalse("Coordinator monitorDenoiseEnabled must default to false", coordinator.monitorDenoiseEnabled.value)
+            coordinator.onRecordPermissionGranted()
+            coordinator.cancelOrDisconnect(notifyPeer = false)
+            assertFalse(coordinator.isProjectHost.value)
+            assertEquals(0, coordinator.hostingTcpPort.value)
+            assertEquals(LinkRole.STANDALONE, coordinator.activeRole.value)
+            assertFalse(coordinator.sessionSnapshot.value.hasSnapshotArrived)
         } finally {
             coordinator.release()
             scope.cancel()
@@ -387,5 +398,40 @@ class EarMonitorDenoiseUnitTest {
                 assertFalse("UI string '$text' must not contain technical jargon '$jargon'", lower.contains(jargon))
             }
         }
+    }
+
+    @Test
+    fun jitterPrebufferWatermark_waitsForThreeFramesBeforeDraining() {
+        val ring = BoundedPcmRingBuffer(LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_16K)
+        val drainedCount = AtomicInteger(0)
+        val startedLatch = CountDownLatch(1)
+        val drainedLatch = CountDownLatch(1)
+        @Volatile var keepRunning = true
+
+        val reader = Thread {
+            val out = ShortArray(LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_16K)
+            startedLatch.countDown()
+            val n = ring.readAvailableBlocking(
+                dst = out,
+                minSamplesToStart = LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_16K
+            ) { keepRunning }
+            drainedCount.set(n)
+            drainedLatch.countDown()
+        }
+        reader.start()
+        assertTrue(startedLatch.await(1, TimeUnit.SECONDS))
+
+        // Feed 2 frames (320 samples < 480 watermark): reader must still wait
+        ring.write(ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 100 })
+        ring.write(ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 200 })
+        assertFalse("Should not drain before 30 ms (480 samples) watermark", drainedLatch.await(80, TimeUnit.MILLISECONDS))
+
+        // Feed 3rd frame (reaches 480 samples): reader should immediately drain all 480 samples
+        ring.write(ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 300 })
+        assertTrue("Should drain once 30 ms jitter pre-buffer watermark is met", drainedLatch.await(1, TimeUnit.SECONDS))
+        assertEquals(LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_16K, drainedCount.get())
+        keepRunning = false
+        ring.wakeAll()
+        reader.join(500)
     }
 }

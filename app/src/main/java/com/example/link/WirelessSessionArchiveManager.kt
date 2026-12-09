@@ -82,7 +82,7 @@ data class CapsuleWordEntry(
         put("wavFileName", wavFileName)
         put("durationMs", durationMs)
         put("qualityStatus", qualityStatus ?: "")
-        put("avgRms", avgRms.toDouble())
+        put("avgRms", if (avgRms.isFinite()) avgRms.toDouble() else 0.0)
         put("peakAmplitude", peakAmplitude)
         put("recordedAtMs", recordedAtMs)
     }
@@ -97,7 +97,7 @@ data class CapsuleWordEntry(
             wavFileName = j.optString("wavFileName", ""),
             durationMs = j.optLong("durationMs", 0L),
             qualityStatus = j.optString("qualityStatus", "").takeIf { it.isNotBlank() },
-            avgRms = j.optDouble("avgRms", 0.0).toFloat(),
+            avgRms = j.optDouble("avgRms", 0.0).let { if (it.isFinite()) it.toFloat() else 0f },
             peakAmplitude = j.optInt("peakAmplitude", 0),
             recordedAtMs = j.optLong("recordedAtMs", 0L)
         )
@@ -139,6 +139,17 @@ object WirelessSessionArchiveManager {
 
     private fun isInternalTempOrMarkerFile(f: File): Boolean =
         f.name == XLSX_DIRTY_MARKER || f.name.endsWith(".tmp")
+
+    private fun resolveSafeWavInDir(wavDir: File, fileName: String): File? {
+        if (fileName.isBlank() || fileName.contains('/') || fileName.contains('\\') || fileName.contains("..")) {
+            return null
+        }
+        return runCatching {
+            val dirCanon = wavDir.canonicalFile
+            val target = File(dirCanon, fileName).canonicalFile
+            target.takeIf { it.parentFile == dirCanon && it.isFile }
+        }.getOrNull()
+    }
 
     private fun atomicMoveFile(tmp: File, target: File) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -297,7 +308,8 @@ object WirelessSessionArchiveManager {
             // Seed existing entries first
             existingJson?.optJSONArray("words")?.let { arr ->
                 for (i in 0 until arr.length()) {
-                    val e = CapsuleWordEntry.fromJson(arr.getJSONObject(i))
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val e = CapsuleWordEntry.fromJson(obj)
                     entriesBySeq[e.seqPos] = e
                 }
             }
@@ -406,8 +418,11 @@ object WirelessSessionArchiveManager {
         }
         val json = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return false
         val arr = json.optJSONArray("words") ?: JSONArray()
-        val entries = List(arr.length()) { i -> CapsuleWordEntry.fromJson(arr.getJSONObject(i)) }
-            .sortedBy { it.seqPos }
+        val entries = buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(CapsuleWordEntry.fromJson(it)) }
+            }
+        }.sortedBy { it.seqPos }
         File(capsuleDir, CSV_FILE_NAME).takeIf { it.exists() }?.delete()
         writeChecklistXlsx(File(capsuleDir, S.wireless.capsuleXlsxName), entries)
         dirtyXlsxCapsules.remove(capsuleKey(capsuleDir))
@@ -545,8 +560,8 @@ object WirelessSessionArchiveManager {
         val totalWords = wordsArr?.length() ?: wavFiles.size
         if (wordsArr != null) {
             for (i in 0 until wordsArr.length()) {
-                val fn = wordsArr.getJSONObject(i).optString("wavFileName", "")
-                if (fn.isNotBlank() && File(wavDir, fn).exists()) {
+                val fn = wordsArr.optJSONObject(i)?.optString("wavFileName", "") ?: continue
+                if (resolveSafeWavInDir(wavDir, fn) != null) {
                     recordedInManifest++
                 }
             }
@@ -623,7 +638,7 @@ object WirelessSessionArchiveManager {
         repository: ProjectRepository,
         capsuleDir: File
     ): Result<Long> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val rwLock = lockForCapsule(capsuleDir)
             val wavDir = File(capsuleDir, "wav")
 
@@ -659,8 +674,11 @@ object WirelessSessionArchiveManager {
 
                 val arr = json.optJSONArray("words")
                 val manifestEntries = if (arr != null && arr.length() > 0) {
-                    List(arr.length()) { i -> CapsuleWordEntry.fromJson(arr.getJSONObject(i)) }
-                        .sortedBy { it.seqPos }
+                    buildList(arr.length()) {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(CapsuleWordEntry.fromJson(it)) }
+                        }
+                    }.sortedBy { it.seqPos }
                 } else {
                     emptyList()
                 }
@@ -748,8 +766,8 @@ object WirelessSessionArchiveManager {
                 snap.entries.forEachIndexed { idx, entry ->
                     val wordEntity = createdWords.getOrNull(idx) ?: return@forEachIndexed
                     if (entry.wavFileName.isNotBlank()) {
-                        val srcWav = File(wavDir, entry.wavFileName)
-                        if (srcWav.exists() && srcWav.length() > 44L) {
+                        val srcWav = resolveSafeWavInDir(wavDir, entry.wavFileName)
+                        if (srcWav != null && srcWav.length() > 44L) {
                             val ts = if (entry.recordedAtMs > 0L) entry.recordedAtMs else System.currentTimeMillis()
                             val dstName = "word_${wordEntity.id}_speaker_${targetSpeakerId}_$ts.wav"
                             val dstWav = File(projectAudioDir, dstName)
@@ -788,9 +806,11 @@ object WirelessSessionArchiveManager {
                 )
             }
 
-            newProjectId
-        }.onFailure { err ->
-            if (err is CancellationException) throw err
+            Result.success(newProjectId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
         }
     }
 

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +65,7 @@ import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioRadioRow
 import com.example.ui.components.studioTactile
 import com.example.viewmodel.RecordingViewModel
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -98,7 +100,7 @@ fun MultiDeviceLinkCategoryContent(
 
     var localCapsuleReloadTick by remember { mutableIntStateOf(0) }
     var capsules by remember { mutableStateOf<List<WirelessSessionCapsuleSummary>>(emptyList()) }
-    var capsulePendingExport by remember { mutableStateOf<WirelessSessionCapsuleSummary?>(null) }
+    var capsulePendingExportPath by rememberSaveable { mutableStateOf<String?>(null) }
     var capsulePendingDelete by remember { mutableStateOf<WirelessSessionCapsuleSummary?>(null) }
 
     LaunchedEffect(capsulesRefreshVersion, localCapsuleReloadTick) {
@@ -108,10 +110,10 @@ fun MultiDeviceLinkCategoryContent(
     val exportZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { targetUri ->
-        val targetCapsule = capsulePendingExport
-        capsulePendingExport = null
-        if (targetUri != null && targetCapsule != null) {
-            viewModel.exportWirelessCapsuleToUri(targetCapsule.capsuleDir, targetUri) { _, msg ->
+        val targetDirPath = capsulePendingExportPath
+        capsulePendingExportPath = null
+        if (targetUri != null && !targetDirPath.isNullOrBlank()) {
+            viewModel.exportWirelessCapsuleToUri(File(targetDirPath), targetUri) { _, msg ->
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         }
@@ -231,7 +233,7 @@ fun MultiDeviceLinkCategoryContent(
                     WirelessCapsuleItemCard(
                         capsule = cap,
                         onExportZip = {
-                            capsulePendingExport = cap
+                            capsulePendingExportPath = cap.capsuleDir.absolutePath
                             val safeName = S.wireless.capsuleZipFilename
                                 .withArgs("project" to cap.projectName, "speaker" to cap.speakerName)
                                 .replace(Regex("[\\\\/:*?\"<>|]"), "_")
@@ -253,10 +255,20 @@ fun MultiDeviceLinkCategoryContent(
 
     // 2. Rhythm & Hold-Release Auto-Advance
     SettingsGroupCard(title = S.wireless.sectionAutoAdvance) {
+        val effectiveAutoAdvanceHold = if (isConnected) {
+            policy.autoAdvanceOnHoldRelease
+        } else {
+            autoAdvanceHold
+        }
+        val effectiveHoldOnQuality = if (isConnected) {
+            policy.holdOnQualityIssueWhenAutoAdvance
+        } else {
+            holdOnQuality
+        }
         SettingsSwitchRow(
             title = S.wireless.holdReleaseJumpTitle,
             subtitle = S.wireless.holdReleaseJumpSub,
-            checked = autoAdvanceHold && policy.autoAdvanceOnHoldRelease,
+            checked = effectiveAutoAdvanceHold,
             onCheckedChange = { enabled ->
                 viewModel.setAutoAdvanceOnHoldRelease(enabled)
             }
@@ -265,7 +277,7 @@ fun MultiDeviceLinkCategoryContent(
         SettingsSwitchRow(
             title = S.wireless.holdOnQualityIssueTitle,
             subtitle = S.wireless.holdOnQualityIssueSub,
-            checked = holdOnQuality && policy.holdOnQualityIssueWhenAutoAdvance,
+            checked = effectiveHoldOnQuality,
             onCheckedChange = { enabled ->
                 viewModel.setHoldOnQualityIssue(enabled)
             }
@@ -374,6 +386,9 @@ fun MultiDeviceLinkCategoryContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
+        var draftFontScale by remember(policy.fontScaleMultiplier) {
+            mutableFloatStateOf(policy.fontScaleMultiplier.coerceIn(1.0f, 2.4f))
+        }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -391,7 +406,7 @@ fun MultiDeviceLinkCategoryContent(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "${(policy.fontScaleMultiplier * 100).roundToInt()}%",
+                        text = "${(draftFontScale * 100).roundToInt()}%",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -400,9 +415,15 @@ fun MultiDeviceLinkCategoryContent(
                 }
             }
             Slider(
-                value = policy.fontScaleMultiplier,
+                value = draftFontScale,
                 onValueChange = { v ->
-                    wireless.updatePromptPolicy { it.copy(fontScaleMultiplier = v.coerceIn(1.0f, 2.4f)) }
+                    draftFontScale = v.coerceIn(1.0f, 2.4f)
+                },
+                onValueChangeFinished = {
+                    val committed = draftFontScale.coerceIn(1.0f, 2.4f)
+                    if (committed != policy.fontScaleMultiplier) {
+                        wireless.updatePromptPolicy { it.copy(fontScaleMultiplier = committed) }
+                    }
                 },
                 valueRange = 1.0f..2.4f,
                 steps = 13,

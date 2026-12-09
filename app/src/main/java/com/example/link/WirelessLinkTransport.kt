@@ -7,6 +7,7 @@ import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.selects.select
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -19,8 +20,12 @@ import java.io.FileOutputStream
 import java.net.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Semaphore
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
@@ -66,7 +71,13 @@ class WirelessLinkTransport(
         private const val UDP_AUDIO_MAGIC: Short = 0x5041 // 'PA'
 
         private const val HANDSHAKE_TIMEOUT_MS = 8_000
+        private const val HOST_ACCEPT_HANDSHAKE_TIMEOUT_MS = 3_000
+        private const val MAX_CONCURRENT_HOST_HANDSHAKES = 4
         private const val HANDSHAKE_MAX_FRAME_BYTES = 65_536
+        internal const val UDP_AUDIO_HEADER_BYTES = 9
+        internal const val UDP_AUDIO_MAX_PACKET_BYTES = 1400
+        internal const val UDP_AUDIO_MAX_SINGLE_PACKET_SAMPLES = 640
+        internal const val UDP_AUDIO_CHUNK_SAMPLES = 320
         private const val SOCKET_READ_TIMEOUT_MS = 10_000
         private const val HEARTBEAT_INTERVAL_MS = 2_500L
         private const val HEARTBEAT_TIMEOUT_MS = 10_000L
@@ -98,22 +109,91 @@ class WirelessLinkTransport(
         ).apply { allowCoreThreadTimeOut(true) }
 
         fun listLocalIpv4Addresses(): List<String> {
-            val result = linkedSetOf<String>()
+            val candidates = mutableListOf<Pair<String, String>>()
             try {
                 val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
                 while (interfaces.hasMoreElements()) {
                     val nif = interfaces.nextElement()
                     if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                    val nifName = nif.name.orEmpty()
                     val addrs = nif.inetAddresses
                     while (addrs.hasMoreElements()) {
                         val addr = addrs.nextElement()
                         if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            addr.hostAddress?.let { result.add(it) }
+                            addr.hostAddress?.let { candidates.add(nifName to it) }
                         }
                     }
                 }
             } catch (_: Exception) {}
-            return result.toList()
+            return rankLocalIpv4Candidates(candidates)
+        }
+
+        internal fun rankLocalIpv4Candidates(candidates: List<Pair<String, String>>): List<String> {
+            if (candidates.isEmpty()) return emptyList()
+            val bestScoreByIp = LinkedHashMap<String, Int>()
+            for ((nifName, ip) in candidates) {
+                val trimmed = ip.trim()
+                if (trimmed.isEmpty()) continue
+                val score = scoreIpv4Candidate(nifName, trimmed)
+                val prev = bestScoreByIp[trimmed]
+                if (prev == null || score > prev) {
+                    bestScoreByIp[trimmed] = score
+                }
+            }
+            return bestScoreByIp.entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+        }
+
+        private fun scoreIpv4Candidate(nifName: String, ip: String): Int {
+            var score = 0
+            val name = nifName.lowercase(Locale.US)
+            val isDeprioritizedIface = name.startsWith("tun") ||
+                name.startsWith("tap") ||
+                name.startsWith("ppp") ||
+                name.startsWith("rmnet") ||
+                name.startsWith("v4-rmnet") ||
+                name.startsWith("ccmni") ||
+                name.startsWith("tailscale") ||
+                name.startsWith("wg") ||
+                name.startsWith("utun") ||
+                name.startsWith("ipsec") ||
+                name.startsWith("clat") ||
+                name.startsWith("dummy") ||
+                name.startsWith("docker") ||
+                name.startsWith("virbr") ||
+                name.startsWith("br-")
+            val isPreferredLanIface = !isDeprioritizedIface && (
+                name.startsWith("wlan") ||
+                    name.startsWith("ap") ||
+                    name.startsWith("swlan") ||
+                    name.startsWith("softap") ||
+                    name.startsWith("eth") ||
+                    name.startsWith("en") ||
+                    name.startsWith("wl")
+                )
+            if (isDeprioritizedIface) {
+                score -= 100
+            } else if (isPreferredLanIface) {
+                score += 40
+            }
+
+            val parts = ip.split('.')
+            if (parts.size == 4) {
+                val o1 = parts[0].toIntOrNull()
+                val o2 = parts[1].toIntOrNull()
+                if (o1 != null && o2 != null) {
+                    score += when {
+                        o1 == 192 && o2 == 168 -> 30
+                        o1 == 10 -> 25
+                        o1 == 172 && o2 in 16..31 -> 25
+                        o1 == 169 && o2 == 254 -> -40
+                        o1 == 100 && o2 in 64..127 -> -30
+                        else -> 0
+                    }
+                }
+            }
+            return score
         }
 
         private fun listBroadcastTargets(): List<InetAddress> {
@@ -189,6 +269,10 @@ class WirelessLinkTransport(
 
     @Volatile
     private var udpAudioSocket: DatagramSocket? = null
+    private val udpSendLock = Any()
+    private val udpSendBuffer = ByteArray(UDP_AUDIO_MAX_PACKET_BYTES)
+    private val udpSendByteBuffer: ByteBuffer = ByteBuffer.wrap(udpSendBuffer).order(ByteOrder.LITTLE_ENDIAN)
+    private val udpSendPacket = DatagramPacket(udpSendBuffer, UDP_AUDIO_MAX_PACKET_BYTES)
     @Volatile
     private var discoveryListenSocket: DatagramSocket? = null
 
@@ -272,11 +356,13 @@ class WirelessLinkTransport(
                         updateDiscoveredPeer(peer)
                     } catch (_: SocketTimeoutException) {
                         pruneStalePeers()
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         if (!isActive) break
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 // Port may already be bound by another instance on desktop; manual IP still works
             } finally {
                 try {
@@ -434,7 +520,8 @@ class WirelessLinkTransport(
                     }
                     delay(1200L)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
             } finally {
                 try {
                     bcastSock?.close()
@@ -442,21 +529,49 @@ class WirelessLinkTransport(
             }
         }
 
+        val sessionClaimed = AtomicBoolean(false)
+        val handshakePermits = Semaphore(MAX_CONCURRENT_HOST_HANDSHAKES)
+        val pendingClients = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+
         val acceptJob = scope.launch(Dispatchers.IO) {
             try {
-                while (isActive && sessionGen.get() == hostGen) {
+                while (isActive && sessionGen.get() == hostGen && !sessionClaimed.get()) {
                     val client = srv.accept()
-                    client.tcpNoDelay = true
-                    client.keepAlive = true
-                    if (!handleIncomingHandshake(client, hostGen)) {
-                        try {
-                            client.close()
-                        } catch (_: Exception) {}
+                    if (sessionClaimed.get() || sessionGen.get() != hostGen) {
+                        runCatching { client.close() }
+                        break
+                    }
+                    if (!handshakePermits.tryAcquire()) {
+                        runCatching { client.close() }
                         continue
                     }
-                    break
+                    client.tcpNoDelay = true
+                    client.keepAlive = true
+                    pendingClients.add(client)
+                    launch(Dispatchers.IO) {
+                        var wonSession = false
+                        try {
+                            wonSession = handleIncomingHandshake(
+                                client = client,
+                                hostGen = hostGen,
+                                sessionClaimed = sessionClaimed,
+                                pendingClients = pendingClients
+                            )
+                        } finally {
+                            pendingClients.remove(client)
+                            handshakePermits.release()
+                            if (!wonSession) {
+                                runCatching { client.close() }
+                            }
+                        }
+                    }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            } finally {
+                pendingClients.forEach { sock -> runCatching { sock.close() } }
+                pendingClients.clear()
+            }
         }
 
         synchronized(sessionLock) {
@@ -492,9 +607,14 @@ class WirelessLinkTransport(
         dos.flush()
     }
 
-    private fun handleIncomingHandshake(client: Socket, hostGen: Long): Boolean {
+    private fun handleIncomingHandshake(
+        client: Socket,
+        hostGen: Long,
+        sessionClaimed: AtomicBoolean,
+        pendingClients: MutableSet<Socket>
+    ): Boolean {
         return try {
-            client.soTimeout = HANDSHAKE_TIMEOUT_MS
+            client.soTimeout = HOST_ACCEPT_HANDSHAKE_TIMEOUT_MS
             val dis = DataInputStream(BufferedInputStream(client.getInputStream()))
             val dos = DataOutputStream(BufferedOutputStream(client.getOutputStream()))
 
@@ -547,60 +667,81 @@ class WirelessLinkTransport(
             }
 
             if (sessionGen.get() != hostGen) return false
-
-            val peerName = hello.optString("deviceName", S.wireless.transportGenericPeerFallback)
-            val peerUdpPort = hello.optInt("udpAudioPort", 0)
-            val assignedPeerRole = if (localRole == LinkRole.CONTROLLER) {
-                LinkRole.PROMPT_DISPLAY
-            } else {
-                LinkRole.CONTROLLER
+            if (!sessionClaimed.compareAndSet(false, true)) {
+                runCatching { sendHandshakeReject(dos, S.wireless.pinWrongOrCancelled) }
+                return false
             }
 
-            val acceptBytes = JSONObject().apply {
-                put("type", "HELLO_ACCEPT")
-                put("hostDeviceName", localDeviceName)
-                put("hostRole", localRole.name)
-                put("assignedRole", assignedPeerRole.name)
-                put("udpAudioPort", boundUdpAudioPort)
-            }.toString().toByteArray(Charsets.UTF_8)
-
-            dos.writeByte(FRAME_JSON.toInt())
-            dos.writeInt(acceptBytes.size)
-            dos.write(acceptBytes)
-            dos.flush()
-
-            client.soTimeout = SOCKET_READ_TIMEOUT_MS
-            lastInboundElapsedMs.set(monotonicMillis())
-
-            val myGen: Long
-            val srvToClose: ServerSocket?
-            synchronized(sessionLock) {
-                if (sessionGen.get() != hostGen) return false
-                myGen = sessionGen.incrementAndGet()
-                peerIpAddress = client.inetAddress
-                peerUdpAudioPort = peerUdpPort
-                activeSocket = client
-                synchronized(writeLock) {
-                    dataOut = dos
-                }
-                beaconBroadcastJob?.cancel()
-                beaconBroadcastJob = null
-                srvToClose = serverSocket
-                serverSocket = null
-                startOutboundWriterLocked(myGen)
-            }
+            var installed = false
             try {
-                srvToClose?.close()
-            } catch (_: Exception) {}
+                if (sessionGen.get() != hostGen) return false
 
-            onPeerConnected(peerName, assignedPeerRole)
-            synchronized(sessionLock) {
-                if (sessionGen.get() == myGen) {
-                    startInboundAndHeartbeatLocked(dis, myGen)
+                val peerName = hello.optString("deviceName", S.wireless.transportGenericPeerFallback)
+                val peerUdpPort = hello.optInt("udpAudioPort", 0)
+                val assignedPeerRole = if (localRole == LinkRole.CONTROLLER) {
+                    LinkRole.PROMPT_DISPLAY
+                } else {
+                    LinkRole.CONTROLLER
+                }
+
+                val acceptBytes = JSONObject().apply {
+                    put("type", "HELLO_ACCEPT")
+                    put("hostDeviceName", localDeviceName)
+                    put("hostRole", localRole.name)
+                    put("assignedRole", assignedPeerRole.name)
+                    put("udpAudioPort", boundUdpAudioPort)
+                }.toString().toByteArray(Charsets.UTF_8)
+
+                dos.writeByte(FRAME_JSON.toInt())
+                dos.writeInt(acceptBytes.size)
+                dos.write(acceptBytes)
+                dos.flush()
+
+                client.soTimeout = SOCKET_READ_TIMEOUT_MS
+                lastInboundElapsedMs.set(monotonicMillis())
+
+                val myGen: Long
+                val srvToClose: ServerSocket?
+                synchronized(sessionLock) {
+                    if (sessionGen.get() != hostGen) return false
+                    myGen = sessionGen.incrementAndGet()
+                    peerIpAddress = client.inetAddress
+                    peerUdpAudioPort = peerUdpPort
+                    activeSocket = client
+                    synchronized(writeLock) {
+                        dataOut = dos
+                    }
+                    beaconBroadcastJob?.cancel()
+                    beaconBroadcastJob = null
+                    srvToClose = serverSocket
+                    serverSocket = null
+                    startOutboundWriterLocked(myGen)
+                    installed = true
+                }
+                pendingClients.remove(client)
+                pendingClients.forEach { other ->
+                    if (other !== client) {
+                        runCatching { other.close() }
+                    }
+                }
+                try {
+                    srvToClose?.close()
+                } catch (_: Exception) {}
+
+                onPeerConnected(peerName, assignedPeerRole)
+                synchronized(sessionLock) {
+                    if (sessionGen.get() == myGen) {
+                        startInboundAndHeartbeatLocked(dis, myGen)
+                    }
+                }
+                true
+            } finally {
+                if (!installed && sessionGen.get() == hostGen) {
+                    sessionClaimed.set(false)
                 }
             }
-            true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             false
         }
     }
@@ -731,6 +872,12 @@ class WirelessLinkTransport(
                         }
                     } catch (e: Exception) {
                         runCatching { sock.close() }
+                        if (e is CancellationException) {
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.failure(e))
+                            }
+                            return@execute
+                        }
                         if (cancelled.get() || !cont.isActive) {
                             return@execute
                         }
@@ -750,6 +897,7 @@ class WirelessLinkTransport(
                 }
             } catch (e: Exception) {
                 runCatching { sock.close() }
+                if (e is CancellationException) throw e
                 if (cont.isActive) {
                     cont.resumeWith(Result.success(Result.failure(e)))
                 }
@@ -813,7 +961,13 @@ class WirelessLinkTransport(
                                 resp.optString("type") == "INVITE_ACK"
                             }
                         }
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        if (e is CancellationException) {
+                            if (cont.isActive) {
+                                cont.resumeWith(Result.failure(e))
+                            }
+                            return@execute
+                        }
                         false
                     } finally {
                         try {
@@ -824,8 +978,9 @@ class WirelessLinkTransport(
                         cont.resumeWith(Result.success(ok))
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 runCatching { sock.close() }
+                if (e is CancellationException) throw e
                 if (cont.isActive) {
                     cont.resumeWith(Result.success(false))
                 }
@@ -845,21 +1000,24 @@ class WirelessLinkTransport(
                 udpAudioReaderJob?.cancel()
                 udpAudioReaderJob = scope.launch(Dispatchers.IO) {
                     val buf = ByteArray(4096)
+                    val pkt = DatagramPacket(buf, buf.size)
+                    val bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
                     while (isActive && !sock.isClosed) {
                         try {
-                            val pkt = DatagramPacket(buf, buf.size)
+                            pkt.setData(buf, 0, buf.size)
                             sock.receive(pkt)
                             val activePeerIp = peerIpAddress?.hostAddress
                             val senderIp = pkt.address?.hostAddress
                             if (activePeerIp.isNullOrBlank() || senderIp != activePeerIp) continue
-                            if (pkt.length < 10) continue
-                            val bb = ByteBuffer.wrap(pkt.data, 0, pkt.length).order(ByteOrder.LITTLE_ENDIAN)
+                            if (pkt.length < UDP_AUDIO_HEADER_BYTES) continue
+                            bb.clear()
+                            bb.limit(pkt.length)
                             val magic = bb.short
                             if (magic != UDP_AUDIO_MAGIC) continue
                             val dbfs = bb.float
                             val clipFlag = bb.get().toInt() != 0
                             val sampleCount = bb.short.toInt().coerceAtLeast(0)
-                            val availableShorts = (pkt.length - 9) / 2
+                            val availableShorts = (pkt.length - UDP_AUDIO_HEADER_BYTES) / 2
                             val actualShorts = minOf(sampleCount, availableShorts)
                             val shorts = ShortArray(actualShorts)
                             for (i in 0 until actualShorts) {
@@ -867,7 +1025,8 @@ class WirelessLinkTransport(
                             }
                             onUdpAudioTelemetry(dbfs, clipFlag, shorts)
                         } catch (_: SocketTimeoutException) {
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
                             if (!isActive || sock.isClosed) break
                         }
                     }
@@ -1105,32 +1264,51 @@ class WirelessLinkTransport(
                             val payload = ByteArray(len)
                             readFullyRefreshingInbound(dis, payload)
                             lastInboundElapsedMs.set(monotonicMillis())
-                            val json = JSONObject(String(payload, Charsets.UTF_8))
-                            onJsonMessage(json)
+                            val json = try {
+                                JSONObject(String(payload, Charsets.UTF_8))
+                            } catch (_: JSONException) {
+                                continue
+                            }
+                            try {
+                                onJsonMessage(json)
+                            } catch (_: JSONException) {
+                                // Drop malformed JSON frame without tearing down active session
+                            }
                         }
                         FRAME_WAV -> {
                             val metaLen = dis.readInt()
                             if (metaLen <= 0 || metaLen > 512_000) break
                             val metaBytes = ByteArray(metaLen)
                             readFullyRefreshingInbound(dis, metaBytes)
-                            val meta = JSONObject(String(metaBytes, Charsets.UTF_8))
+                            val meta = try {
+                                JSONObject(String(metaBytes, Charsets.UTF_8))
+                            } catch (_: JSONException) {
+                                null
+                            }
                             val wavLen = dis.readInt()
                             if (wavLen < 0 || wavLen.toLong() > MAX_BINARY_FRAME_BYTES) break
                             val (tempFile, actualCrc) = readWavToTempFileStreaming(dis, wavLen, streamBuf)
                             lastInboundElapsedMs.set(monotonicMillis())
+                            if (meta == null) {
+                                runCatching { tempFile.delete() }
+                                continue
+                            }
                             val expectedCrc = meta.optLong("crc32", -1L)
                             val crcValid = expectedCrc >= 0L && expectedCrc == actualCrc
                             val fileCallback = onBinaryFileReceived
                             if (fileCallback != null) {
                                 try {
                                     fileCallback(meta, tempFile, crcValid)
-                                } catch (_: Exception) {
+                                } catch (e: Exception) {
                                     runCatching { tempFile.delete() }
+                                    if (e is CancellationException) throw e
                                 }
                             } else {
                                 try {
                                     val wavBytes = tempFile.readBytes()
                                     onBinaryWavReceived(meta, wavBytes, crcValid)
+                                } catch (_: JSONException) {
+                                    // Drop malformed WAV metadata handling error without tearing down session
                                 } finally {
                                     runCatching { tempFile.delete() }
                                 }
@@ -1150,7 +1328,8 @@ class WirelessLinkTransport(
                         else -> break
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
             } finally {
                 handleUnexpectedSessionDrop(myGen)
             }
@@ -1191,7 +1370,8 @@ class WirelessLinkTransport(
         }
         val (crc, byteLengthLong) = try {
             computeCrc32Streaming(wavFile)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             return@withContext false
         }
         if (byteLengthLong < minBytes || byteLengthLong > MAX_BINARY_FRAME_BYTES) {
@@ -1233,19 +1413,47 @@ class WirelessLinkTransport(
         val port = peerUdpAudioPort
         if (port <= 0) return
 
-        val cappedCount = pcm16k.size.coerceAtMost(960)
-        val totalLen = 9 + cappedCount * 2
-        val buf = ByteArray(totalLen)
-        val bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
-        bb.putShort(UDP_AUDIO_MAGIC)
-        bb.putFloat(dbfs)
-        bb.put(if (isClipping) 1.toByte() else 0.toByte())
-        bb.putShort(cappedCount.toShort())
-        for (i in 0 until cappedCount) {
-            bb.putShort(pcm16k[i])
+        val safeDbfs = if (dbfs.isFinite()) dbfs else -90f
+        val clipByte = if (isClipping) 1.toByte() else 0.toByte()
+
+        synchronized(udpSendLock) {
+            if (pcm16k.size <= UDP_AUDIO_MAX_SINGLE_PACKET_SAMPLES) {
+                sendUdpAudioChunkLocked(sock, addr, port, safeDbfs, clipByte, pcm16k, 0, pcm16k.size)
+            } else {
+                var offset = 0
+                while (offset < pcm16k.size) {
+                    val count = minOf(UDP_AUDIO_CHUNK_SAMPLES, pcm16k.size - offset)
+                    sendUdpAudioChunkLocked(sock, addr, port, safeDbfs, clipByte, pcm16k, offset, count)
+                    offset += count
+                }
+            }
         }
+    }
+
+    private fun sendUdpAudioChunkLocked(
+        sock: DatagramSocket,
+        addr: InetAddress,
+        port: Int,
+        dbfs: Float,
+        clipByte: Byte,
+        pcm16k: ShortArray,
+        offset: Int,
+        count: Int
+    ) {
+        val totalLen = UDP_AUDIO_HEADER_BYTES + count * 2
+        udpSendByteBuffer.clear()
+        udpSendByteBuffer.putShort(UDP_AUDIO_MAGIC)
+        udpSendByteBuffer.putFloat(dbfs)
+        udpSendByteBuffer.put(clipByte)
+        udpSendByteBuffer.putShort(count.toShort())
+        for (i in 0 until count) {
+            udpSendByteBuffer.putShort(pcm16k[offset + i])
+        }
+        udpSendPacket.address = addr
+        udpSendPacket.port = port
+        udpSendPacket.setData(udpSendBuffer, 0, totalLen)
         try {
-            sock.send(DatagramPacket(buf, buf.size, addr, port))
+            sock.send(udpSendPacket)
         } catch (_: Exception) {}
     }
 

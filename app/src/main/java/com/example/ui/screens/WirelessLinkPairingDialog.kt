@@ -88,12 +88,14 @@ fun WirelessLinkPairingDialog(
     val hostingTcpPort by wireless.hostingTcpPort.collectAsState()
     val discoveredPeers by wireless.discoveredPeers.collectAsState()
     val activeRole by wireless.activeRole.collectAsState()
+    val activeMicOwner by wireless.activeMicOwner.collectAsState()
     val promptPolicy by wireless.promptPolicy.collectAsState()
     val currentProject by viewModel.currentProject.collectAsState()
     val allProjects by viewModel.allProjects.collectAsState()
 
     val localHasProjects = currentProject != null || allProjects.isNotEmpty()
 
+    var hasUserPickedRole by remember { mutableStateOf(false) }
     var chosenRole by remember {
         mutableStateOf(
             when {
@@ -103,7 +105,22 @@ fun WirelessLinkPairingDialog(
             }
         )
     }
-    var chosenMicOwner by remember { mutableStateOf(ActiveMicOwner.PROMPT_DISPLAY_MIC) }
+    LaunchedEffect(localHasProjects, activeRole) {
+        if (!hasUserPickedRole) {
+            chosenRole = when {
+                activeRole != LinkRole.STANDALONE -> activeRole
+                localHasProjects -> LinkRole.CONTROLLER
+                else -> LinkRole.PROMPT_DISPLAY
+            }
+        }
+    }
+    var hasUserPickedMic by remember { mutableStateOf(false) }
+    var chosenMicOwner by remember { mutableStateOf(activeMicOwner) }
+    LaunchedEffect(activeMicOwner) {
+        if (!hasUserPickedMic) {
+            chosenMicOwner = activeMicOwner
+        }
+    }
 
     var showManualIp by remember { mutableStateOf(false) }
     var manualIpInput by remember { mutableStateOf("") }
@@ -282,7 +299,10 @@ fun WirelessLinkPairingDialog(
                                     subtitle = S.wireless.hostRoleControllerSub,
                                     icon = Icons.Default.SettingsRemote,
                                     selected = chosenRole == LinkRole.CONTROLLER,
-                                    onClick = { chosenRole = LinkRole.CONTROLLER },
+                                    onClick = {
+                                        hasUserPickedRole = true
+                                        chosenRole = LinkRole.CONTROLLER
+                                    },
                                     tag = "pair_role_controller"
                                 )
                                 RoleOptionCard(
@@ -290,7 +310,10 @@ fun WirelessLinkPairingDialog(
                                     subtitle = S.wireless.hostRolePromptSub,
                                     icon = Icons.Default.TabletAndroid,
                                     selected = chosenRole == LinkRole.PROMPT_DISPLAY,
-                                    onClick = { chosenRole = LinkRole.PROMPT_DISPLAY },
+                                    onClick = {
+                                        hasUserPickedRole = true
+                                        chosenRole = LinkRole.PROMPT_DISPLAY
+                                    },
                                     tag = "pair_role_prompt_display"
                                 )
 
@@ -308,7 +331,10 @@ fun WirelessLinkPairingDialog(
                                     )
                                     StudioFilterChip(
                                         selected = chosenMicOwner == ActiveMicOwner.PROMPT_DISPLAY_MIC,
-                                        onClick = { chosenMicOwner = ActiveMicOwner.PROMPT_DISPLAY_MIC },
+                                        onClick = {
+                                            hasUserPickedMic = true
+                                            chosenMicOwner = ActiveMicOwner.PROMPT_DISPLAY_MIC
+                                        },
                                         labelText = ActiveMicOwner.PROMPT_DISPLAY_MIC.label + S.wireless.recommendedSuffix,
                                         modifier = Modifier
                                             .weight(1f)
@@ -316,7 +342,10 @@ fun WirelessLinkPairingDialog(
                                     )
                                     StudioFilterChip(
                                         selected = chosenMicOwner == ActiveMicOwner.CONTROLLER_MIC,
-                                        onClick = { chosenMicOwner = ActiveMicOwner.CONTROLLER_MIC },
+                                        onClick = {
+                                            hasUserPickedMic = true
+                                            chosenMicOwner = ActiveMicOwner.CONTROLLER_MIC
+                                        },
                                         labelText = ActiveMicOwner.CONTROLLER_MIC.label,
                                         modifier = Modifier
                                             .weight(1f)
@@ -532,7 +561,7 @@ fun WirelessLinkPairingDialog(
                                         Text(
                                             text = S.wireless.hostActiveSummaryLine.withArgs(
                                                 "role" to activeRole.label,
-                                                "mic" to chosenMicOwner.label
+                                                "mic" to activeMicOwner.label
                                             ),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -543,7 +572,9 @@ fun WirelessLinkPairingDialog(
                                             hostingTcpPort != WirelessLinkTransport.DEFAULT_TCP_PORT
                                         val displayedAddresses = when {
                                             localIps.isNotEmpty() && hasCustomPort ->
-                                                localIps.map { "$it:$hostingTcpPort" }
+                                                localIps.map { ip ->
+                                                    if (ip.contains(':')) "[$ip]:$hostingTcpPort" else "$ip:$hostingTcpPort"
+                                                }
                                             localIps.isNotEmpty() -> localIps
                                             hasCustomPort -> listOf("127.0.0.1:$hostingTcpPort")
                                             else -> emptyList()
@@ -656,9 +687,12 @@ fun WirelessLinkPairingDialog(
                                                 joinErrorText = S.wireless.errSelectDeviceOrIp
                                                 return@Button
                                             }
-                                            val hostPart = raw.substringBefore(':').trim()
-                                            val portPart = raw.substringAfter(':', "")
-                                                .toIntOrNull() ?: WirelessLinkTransport.DEFAULT_TCP_PORT
+                                            val parsedEndpoint = parseManualHostPort(raw)
+                                            if (parsedEndpoint == null) {
+                                                joinErrorText = "地址或端口格式无效（支持 IPv4[:端口]、[IPv6]:端口 或纯 IPv6，端口范围 1–65535）"
+                                                return@Button
+                                            }
+                                            val (hostPart, portPart) = parsedEndpoint
                                             isManualConnecting = true
                                             joinErrorText = null
                                             scope.launch {
@@ -710,6 +744,46 @@ fun WirelessLinkPairingDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Parses manual peer endpoint strings supporting:
+ * - IPv4 / hostname with optional `:port` (e.g. `192.168.1.8` or `192.168.1.8:41730`)
+ * - Bracketed IPv6 with optional `:port` (e.g. `[::1]:41730`, `[fe80::1]`)
+ * - Pure unbracketed IPv6 literal (e.g. `fe80::1`, `2001:db8::1`)
+ * Validates that any explicitly specified port is within `1..65535`.
+ */
+internal fun parseManualHostPort(
+    rawInput: String,
+    defaultPort: Int = WirelessLinkTransport.DEFAULT_TCP_PORT
+): Pair<String, Int>? {
+    val raw = rawInput.trim()
+    if (raw.isEmpty()) return null
+    if (raw.startsWith("[")) {
+        val closeIdx = raw.indexOf(']')
+        if (closeIdx <= 1) return null
+        val host = raw.substring(1, closeIdx).trim()
+        if (host.isEmpty()) return null
+        val rest = raw.substring(closeIdx + 1).trim()
+        if (rest.isEmpty()) return host to defaultPort
+        if (!rest.startsWith(":")) return null
+        val port = rest.substring(1).trim().toIntOrNull() ?: return null
+        if (port !in 1..65535) return null
+        return host to port
+    }
+    val firstColon = raw.indexOf(':')
+    val lastColon = raw.lastIndexOf(':')
+    return when {
+        firstColon == -1 -> raw to defaultPort
+        firstColon != lastColon -> raw to defaultPort // Pure unbracketed IPv6 literal
+        else -> {
+            val host = raw.substring(0, firstColon).trim()
+            if (host.isEmpty()) return null
+            val port = raw.substring(firstColon + 1).trim().toIntOrNull() ?: return null
+            if (port !in 1..65535) return null
+            host to port
         }
     }
 }

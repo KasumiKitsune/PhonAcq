@@ -249,7 +249,7 @@ data class PromptDisplayPolicy(
         put("allowPromptReplayAndRetake", allowPromptReplayAndRetake)
         put("immersiveExitLock", immersiveExitLock)
         put("visualPreset", visualPreset.name)
-        put("fontScaleMultiplier", fontScaleMultiplier.toDouble())
+        put("fontScaleMultiplier", if (fontScaleMultiplier.isFinite()) fontScaleMultiplier.toDouble() else 1.45)
         put("showCarrierSentence", showCarrierSentence)
         put("showRemarkGlobally", showRemarkGlobally)
         put("revealRemarkTemporaryForCurrentWord", revealRemarkTemporaryForCurrentWord)

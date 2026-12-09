@@ -1222,7 +1222,284 @@ class SpeechQualityAndWirelessArchiveTest {
         assertTrue(forcedDiph.trajectorySummary.contains("手动指定"))
         assertEquals("ie韵母组", com.example.audio.VowelGlideOverrideStore.canonicalGroupKey("wg_ie韵母组"))
     }
+
+    @Test
+    fun `LINK-SEC-04 archive manager blocks wavFileName path traversal in listCapsules and import`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val createdProjectAudioDirs = mutableListOf<File>()
+        try {
+            val repo = ProjectRepository(db)
+            val root = WirelessSessionArchiveManager.archivesRootDir(app)
+            val outsideWav = File(root, "outside_secret.wav")
+            val cleanPcm = generateRoomTone(120) + generatePeriodicVowel(260, peakAmp = 8200) + generateRoomTone(120)
+            writePcmWav(outsideWav, cleanPcm)
+
+            val capsuleDir = File(root, "20261209_0100_TraversalTest_Spk_SEC04").apply { mkdirs() }
+            val wavDir = File(capsuleDir, "wav").apply { mkdirs() }
+            val safeWav = File(wavDir, "0001_safe.wav")
+            writePcmWav(safeWav, cleanPcm)
+
+            val manifest = org.json.JSONObject().apply {
+                put("version", 1)
+                put("sessionCode", "SEC04")
+                put("projectName", "TraversalTest")
+                put("speakerName", "Spk")
+                put("createdAtMs", System.currentTimeMillis())
+                put("updatedAtMs", System.currentTimeMillis())
+                put("words", org.json.JSONArray().apply {
+                    put(org.json.JSONObject().apply {
+                        put("seqPos", 0)
+                        put("text", "安全词")
+                        put("wavFileName", "0001_safe.wav")
+                        put("durationMs", 500L)
+                    })
+                    put(org.json.JSONObject().apply {
+                        put("seqPos", 1)
+                        put("text", "穿越词")
+                        put("wavFileName", "../../outside_secret.wav")
+                        put("durationMs", 500L)
+                    })
+                })
+            }
+            File(capsuleDir, "session_manifest.json").writeText(manifest.toString(2), Charsets.UTF_8)
+
+            val summaries = WirelessSessionArchiveManager.listCapsules(app)
+            val summary = summaries.first { it.capsuleDir == capsuleDir }
+            assertEquals("Only safe in-dir wav should be counted", 1, summary.recordedTakeCount)
+
+            val importRes = WirelessSessionArchiveManager.importCapsuleAsLocalProject(app, repo, capsuleDir)
+            assertTrue("Import should succeed while skipping traversal path", importRes.isSuccess)
+            val importedProjId = importRes.getOrThrow()
+            createdProjectAudioDirs.add(File(app.getExternalFilesDir(null), "project_$importedProjId"))
+            val proj = repo.getProjectById(importedProjId)!!
+            val words = repo.getWordsForProjectWithSpeakerSync(importedProjId, proj.speakerId)
+                .sortedBy { it.originalIndex }
+            assertEquals(2, words.size)
+            assertTrue("Safe word should be imported as recorded", words[0].isRecorded)
+            assertFalse("Traversal wavFileName must be ignored and never copied", words[1].isRecorded)
+        } finally {
+            createdProjectAudioDirs.forEach { it.deleteRecursively() }
+            db.close()
+        }
+    }
+
+    @Test
+    fun `LINK-BUG-13 importCapsuleAsLocalProject rethrows CancellationException instead of swallowing`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = ProjectRepository(db)
+            val capsuleDir = File(WirelessSessionArchiveManager.archivesRootDir(app), "cancelled_capsule").apply { mkdirs() }
+            val job = kotlinx.coroutines.Job()
+            job.cancel()
+            var caughtCancellation = false
+            try {
+                kotlinx.coroutines.withContext(job) {
+                    WirelessSessionArchiveManager.importCapsuleAsLocalProject(app, repo, capsuleDir)
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                caughtCancellation = true
+            }
+            assertTrue("Expected CancellationException to propagate", caughtCancellation)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `LINK-BUG-17 malformed JSON arrays NaN avgRms missing crc32 and bad JSON frame are handled safely`() = runBlocking {
+        // 1. RemoteSessionSnapshot.fromJson with null/non-object entries in arrays
+        val badSnapJson = org.json.JSONObject().apply {
+            put("projectId", 10L)
+            put("projectName", "Malformed")
+            put("availableProjects", org.json.JSONArray().apply {
+                put(org.json.JSONObject.NULL)
+                put("not-an-object")
+                put(org.json.JSONObject().put("id", 10L).put("name", "ValidProj"))
+            })
+            put("availableSpeakers", org.json.JSONArray().apply {
+                put(org.json.JSONObject.NULL)
+                put(org.json.JSONObject().put("id", 2L).put("name", "ValidSpk"))
+            })
+            put("words", org.json.JSONArray().apply {
+                put(org.json.JSONObject.NULL)
+                put(123)
+                put(org.json.JSONObject().put("seqPos", 0).put("wordId", 1L).put("text", "东"))
+            })
+        }
+        val parsed = com.example.link.RemoteSessionSnapshot.fromJson(badSnapJson)
+        assertEquals(1, parsed.availableProjects.size)
+        assertEquals(1, parsed.availableSpeakers.size)
+        assertEquals(1, parsed.words.size)
+        assertEquals("东", parsed.words[0].text)
+
+        // 2. CapsuleWordEntry with NaN / Infinity avgRms serializes cleanly to 0.0
+        val nanEntry = com.example.link.CapsuleWordEntry(seqPos = 0, text = "测", avgRms = Float.NaN)
+        assertEquals(0.0, nanEntry.toJson().getDouble("avgRms"), 1e-6)
+        val infEntry = com.example.link.CapsuleWordEntry(seqPos = 1, text = "试", avgRms = Float.POSITIVE_INFINITY)
+        assertEquals(0.0, infEntry.toJson().getDouble("avgRms"), 1e-6)
+
+        // 3. Transport: malformed JSON frame does not drop connection; missing crc32 marks crcValid=false
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val receivedJsons = java.util.concurrent.CopyOnWriteArrayList<org.json.JSONObject>()
+        val wavCrcResults = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val connectedLatch = java.util.concurrent.CountDownLatch(1)
+        val jsonLatch = java.util.concurrent.CountDownLatch(1)
+        val wavLatch = java.util.concurrent.CountDownLatch(1)
+
+        val host = com.example.link.WirelessLinkTransport(
+            scope = scope,
+            onJsonMessage = { j ->
+                receivedJsons.add(j)
+                if (j.optString("type") == "PING_TEST") jsonLatch.countDown()
+            },
+            onBinaryWavReceived = { _, _, crcValid ->
+                wavCrcResults.add(crcValid)
+                wavLatch.countDown()
+            },
+            onUdpAudioTelemetry = { _, _, _ -> },
+            onPeerConnected = { _, _ -> connectedLatch.countDown() },
+            onPeerDisconnected = { },
+            onRttUpdated = { }
+        )
+        try {
+            val port = host.startHostingAsync("Host", com.example.link.LinkRole.CONTROLLER, "123456", { "P" })
+            assertTrue(port > 0)
+            java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3000
+                val dos = java.io.DataOutputStream(java.io.BufferedOutputStream(sock.getOutputStream()))
+                val dis = java.io.DataInputStream(java.io.BufferedInputStream(sock.getInputStream()))
+                val hello = org.json.JSONObject().apply {
+                    put("type", "HELLO_AUTH")
+                    put("pin", "123456")
+                    put("deviceName", "Client")
+                    put("udpAudioPort", 0)
+                }.toString().toByteArray(Charsets.UTF_8)
+                dos.writeByte(0x01)
+                dos.writeInt(hello.size)
+                dos.write(hello)
+                dos.flush()
+
+                // Read HELLO_ACCEPT
+                assertEquals(0x01.toByte(), dis.readByte())
+                val accLen = dis.readInt()
+                val accBytes = ByteArray(accLen)
+                dis.readFully(accBytes)
+                assertTrue(connectedLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+                // Send malformed JSON frame
+                val badPayload = "{not valid json".toByteArray(Charsets.UTF_8)
+                dos.writeByte(0x01)
+                dos.writeInt(badPayload.size)
+                dos.write(badPayload)
+
+                // Send valid JSON frame right after -> connection must still be alive
+                val goodPayload = org.json.JSONObject().put("type", "PING_TEST").toString().toByteArray(Charsets.UTF_8)
+                dos.writeByte(0x01)
+                dos.writeInt(goodPayload.size)
+                dos.write(goodPayload)
+
+                // Send FRAME_WAV without crc32 -> must be rejected as crcValid == false
+                val metaNoCrc = org.json.JSONObject().put("wordId", 1L).toString().toByteArray(Charsets.UTF_8)
+                val dummyWav = ByteArray(64) { 1 }
+                dos.writeByte(0x02)
+                dos.writeInt(metaNoCrc.size)
+                dos.write(metaNoCrc)
+                dos.writeInt(dummyWav.size)
+                dos.write(dummyWav)
+                dos.flush()
+
+                assertTrue("Valid JSON after malformed frame should still arrive", jsonLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                assertTrue("WAV callback should fire", wavLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(listOf(false), wavCrcResults.toList())
+            }
+        } finally {
+            host.disconnect(notifyPeer = false)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `LINK-BUG-14 and PERF-04 UDP audio chunks 1024 samples under MTU concurrent accept beats silent client and NIC ranking`() = runBlocking {
+        // 1. Multi-NIC ranking prefers wlan/ap/eth RFC1918 over VPN/cellular
+        val ranked = com.example.link.WirelessLinkTransport.rankLocalIpv4Candidates(
+            listOf(
+                "rmnet_data0" to "10.120.4.5",
+                "tun0" to "10.8.0.2",
+                "tailscale0" to "100.64.1.9",
+                "ccmni0" to "10.33.1.2",
+                "wlan0" to "192.168.1.42",
+                "ap0" to "192.168.43.1"
+            )
+        )
+        assertTrue("Expected wlan0 or ap0 RFC1918 first, got $ranked", ranked.first() == "192.168.1.42" || ranked.first() == "192.168.43.1")
+        assertTrue("Expected tailscale0 deprioritized to end, got $ranked", ranked.last() == "100.64.1.9")
+
+        // 2. Concurrent accept: silent placeholder socket must not block legitimate client
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        val receivedChunks = java.util.concurrent.CopyOnWriteArrayList<ShortArray>()
+        val totalSamplesReceived = java.util.concurrent.atomic.AtomicInteger(0)
+        val udpDoneLatch = java.util.concurrent.CountDownLatch(1)
+
+        val host = com.example.link.WirelessLinkTransport(
+            scope = scope,
+            onJsonMessage = { },
+            onUdpAudioTelemetry = { _, _, pcm ->
+                receivedChunks.add(pcm)
+                if (totalSamplesReceived.addAndGet(pcm.size) >= 1024) {
+                    udpDoneLatch.countDown()
+                }
+            },
+            onPeerConnected = { _, _ -> },
+            onPeerDisconnected = { },
+            onRttUpdated = { }
+        )
+        val client = com.example.link.WirelessLinkTransport(
+            scope = scope,
+            onJsonMessage = { },
+            onUdpAudioTelemetry = { _, _, _ -> },
+            onPeerConnected = { _, _ -> },
+            onPeerDisconnected = { },
+            onRttUpdated = { }
+        )
+        var silentSock: java.net.Socket? = null
+        try {
+            val port = host.startHostingAsync("Host", com.example.link.LinkRole.CONTROLLER, "654321", { "P" })
+            assertTrue(port > 0)
+
+            // Connect silent placeholder socket that sends nothing
+            silentSock = java.net.Socket("127.0.0.1", port)
+            Thread.sleep(50)
+
+            val startNs = System.nanoTime()
+            val connRes = client.connectToHost("127.0.0.1", port, "654321", "LegitClient")
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            assertTrue("Legit client should pair despite silent socket: ${connRes.exceptionOrNull()}", connRes.isSuccess)
+            assertTrue("Pairing took ${elapsedMs}ms, expected < 1000ms (must not block on silent client)", elapsedMs < 1000L)
+
+            // 3. 1024-sample PCM UDP telemetry split into chunks with each packet <= 1400B and zero truncation
+            val pcm1024 = ShortArray(1024) { it.toShort() }
+            client.sendUdpAudioTelemetry(-12.5f, false, pcm1024)
+            assertTrue("Expected all 1024 chunked UDP samples to arrive", udpDoneLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("Expected 1024 samples to be split into multiple packets, got ${receivedChunks.size}", receivedChunks.size > 1)
+            for (chunk in receivedChunks) {
+                val packetBytes = 9 + chunk.size * 2
+                assertTrue("Each UDP packet must be <= 1400B, got $packetBytes", packetBytes <= 1400)
+            }
+            val reassembled = receivedChunks.flatMap { it.toList() }
+            assertEquals("No samples may be truncated", 1024, reassembled.size)
+            assertEquals(pcm1024.toList(), reassembled)
+        } finally {
+            runCatching { silentSock?.close() }
+            client.disconnect(notifyPeer = false)
+            host.disconnect(notifyPeer = false)
+            scope.cancel()
+        }
+    }
 }
-
-
 

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,7 +70,10 @@ import com.example.ui.components.ZoomableWordImage
 import com.example.ui.components.studioTactile
 import com.example.utils.rememberWordImageBitmap
 import com.example.viewmodel.RecordingViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Full-screen distraction-free 看读端 (Prompt Display) placed in front of the speaker.
@@ -129,6 +133,9 @@ fun PromptDisplayLinkScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPerm = granted
+        if (granted) {
+            wireless.onRecordPermissionGranted()
+        }
     }
     LaunchedEffect(snapshot.activeMicOwner) {
         if (snapshot.activeMicOwner == ActiveMicOwner.PROMPT_DISPLAY_MIC && !hasMicPerm) {
@@ -144,9 +151,9 @@ fun PromptDisplayLinkScreen(
         }
     }
 
-    // Intercept accidental system back presses when 3-second exit lock is enabled
+    // Intercept accidental system back presses when 3-second exit lock is enabled and session is active
     BackHandler(enabled = true) {
-        if (policy.immersiveExitLock) {
+        if (policy.immersiveExitLock && (isConnected || isHostingWaiting)) {
             lockHintVisible = true
         } else {
             onExitSession()
@@ -415,13 +422,53 @@ fun PromptDisplayLinkScreen(
                     }
 
                     "DISCONNECTED" -> {
-                        Text(
-                            text = S.wireless.linkBrokenStatus,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.secondaryText,
-                            textAlign = TextAlign.Center
-                        )
+                        Surface(
+                            shape = cardShape,
+                            color = colors.cardBg,
+                            border = BorderStroke(1.5.dp, colors.secondaryText.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("prompt_disconnected_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 40.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
+                                Text(
+                                    text = S.wireless.linkBrokenStatus,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.primaryText,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PromptSoftActionButton(
+                                        label = "重新等待连接",
+                                        icon = Icons.Default.WifiTethering,
+                                        colors = colors,
+                                        emphasized = true,
+                                        onClick = {
+                                            wireless.startHostingSession(
+                                                hostRole = LinkRole.PROMPT_DISPLAY,
+                                                initialMicOwner = activeMicOwner
+                                            )
+                                        },
+                                        tag = "prompt_disconnected_reconnect_button"
+                                    )
+                                    PromptSoftActionButton(
+                                        label = S.wireless.exitPromptModeDesc,
+                                        icon = Icons.Default.Close,
+                                        colors = colors,
+                                        onClick = onExitSession,
+                                        tag = "prompt_disconnected_exit_button"
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     "CONNECTING_SYNC" -> {
@@ -558,13 +605,21 @@ fun PromptDisplayLinkScreen(
                                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                                 label = "PromptWordChange"
                             ) { wordItem ->
-                                val wordImgFile = remember(
+                                val wordImgFile by produceState<File?>(
+                                    initialValue = null,
                                     snapshot.projectId,
                                     wordItem.wordId,
                                     wordItem.imageToken,
-                                    imageCacheVersion
+                                    imageCacheVersion,
+                                    isConnected
                                 ) {
-                                    wireless.resolveRemoteWordImageFile(snapshot.projectId, wordItem)
+                                    if (snapshot.projectId <= 0L || wordItem.imageToken.isBlank()) {
+                                        value = null
+                                        return@produceState
+                                    }
+                                    value = withContext(Dispatchers.IO) {
+                                        wireless.resolveRemoteWordImageFile(snapshot.projectId, wordItem)
+                                    }
                                 }
                                 val wordBitmap by rememberWordImageBitmap(
                                     file = wordImgFile,
@@ -916,6 +971,9 @@ private fun PromptExitControlButton(
 ) {
     var isHolding by remember { mutableStateOf(false) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
+    var exitTriggeredThisPress by remember { mutableStateOf(false) }
+    val latestOnTapWhenLocked by rememberUpdatedState(onTapWhenLocked)
+    val latestOnConfirmedExit by rememberUpdatedState(onConfirmedExit)
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val exitBg by animateColorAsState(
@@ -943,8 +1001,9 @@ private fun PromptExitControlButton(
             val elapsed = System.currentTimeMillis() - startMs
             holdProgress = (elapsed / 3000f).coerceIn(0f, 1f)
             if (holdProgress >= 1f) {
+                exitTriggeredThisPress = true
                 isHolding = false
-                onConfirmedExit()
+                latestOnConfirmedExit()
                 break
             }
             delay(30L)
@@ -970,19 +1029,21 @@ private fun PromptExitControlButton(
                 if (!locked) {
                     detectTapGestures(
                         onPress = {
+                            exitTriggeredThisPress = false
                             isHolding = true
                             val released = tryAwaitRelease()
                             isHolding = false
-                            if (released) onConfirmedExit()
+                            if (released) latestOnConfirmedExit()
                         }
                     )
                 } else {
                     detectTapGestures(
                         onPress = {
+                            exitTriggeredThisPress = false
                             isHolding = true
                             val releasedBeforeDone = tryAwaitRelease()
-                            if (releasedBeforeDone && holdProgress < 1f) {
-                                onTapWhenLocked()
+                            if (releasedBeforeDone && !exitTriggeredThisPress && holdProgress < 1f) {
+                                latestOnTapWhenLocked()
                             }
                             isHolding = false
                         }

@@ -86,8 +86,11 @@ import com.example.ui.components.StudioRecordTriggerButton
 import com.example.ui.components.studioTactile
 import com.example.utils.rememberWordImageBitmap
 import com.example.viewmodel.RecordingViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /**
@@ -125,13 +128,17 @@ fun RemoteControllerLinkScreen(
     val isPushToTalk by viewModel.pushToTalkEnabled.collectAsState()
     val isThisDeviceActiveMic = activeMicOwner == ActiveMicOwner.CONTROLLER_MIC
 
+    var lastHandledAutoMuteCount by remember { mutableIntStateOf(autoMutedOnDisconnectCount) }
     LaunchedEffect(autoMutedOnDisconnectCount) {
-        if (autoMutedOnDisconnectCount > 0) {
+        if (autoMutedOnDisconnectCount > lastHandledAutoMuteCount) {
+            lastHandledAutoMuteCount = autoMutedOnDisconnectCount
             Toast.makeText(
                 context,
                 "检测到耳机断开，已自动关闭耳返以防啸叫",
                 Toast.LENGTH_SHORT
             ).show()
+        } else if (autoMutedOnDisconnectCount < lastHandledAutoMuteCount) {
+            lastHandledAutoMuteCount = autoMutedOnDisconnectCount
         }
     }
 
@@ -152,6 +159,9 @@ fun RemoteControllerLinkScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPerm = granted
+        if (granted) {
+            wireless.onRecordPermissionGranted()
+        }
     }
     LaunchedEffect(activeMicOwner) {
         if (activeMicOwner == ActiveMicOwner.CONTROLLER_MIC && !hasMicPerm) {
@@ -164,13 +174,21 @@ fun RemoteControllerLinkScreen(
     }
 
     val currentWord = snapshot.currentWord
-    val currentWordImgFile = remember(
+    val currentWordImgFile by produceState<File?>(
+        initialValue = null,
         snapshot.projectId,
         currentWord?.wordId,
         currentWord?.imageToken,
-        imageCacheVersion
+        imageCacheVersion,
+        isConnected
     ) {
-        wireless.resolveRemoteWordImageFile(snapshot.projectId, currentWord)
+        if (currentWord == null || snapshot.projectId <= 0L || currentWord.imageToken.isBlank()) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            wireless.resolveRemoteWordImageFile(snapshot.projectId, currentWord)
+        }
     }
     val currentWordImage by rememberWordImageBitmap(
         file = currentWordImgFile,
@@ -373,6 +391,77 @@ fun RemoteControllerLinkScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(S.common.gotIt, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !isConnected && !isHostingWaiting,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 2.dp)
+                            .testTag("controller_disconnected_recovery_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LinkOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = S.wireless.linkBrokenStatus,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        wireless.startHostingSession(
+                                            hostRole = LinkRole.CONTROLLER,
+                                            initialMicOwner = activeMicOwner
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("controller_disconnected_reconnect_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WifiTethering,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("重新等待连接", maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = onExitSession,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("controller_disconnected_exit_button")
+                                ) {
+                                    Text("退出遥控端", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
