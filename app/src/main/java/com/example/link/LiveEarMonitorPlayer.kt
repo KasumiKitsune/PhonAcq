@@ -64,20 +64,32 @@ internal class BoundedPcmRingBuffer(
     private var writePos = 0
     private var size = 0
     private var totalDroppedSamples = 0L
+    private var bufferSampleRate: Int = LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE
+    private var formatEpoch: Long = 0L
 
     fun available(): Int = synchronized(lock) { size }
 
     fun droppedSamples(): Long = synchronized(lock) { totalDroppedSamples }
 
+    fun currentSampleRate(): Int = synchronized(lock) { bufferSampleRate }
+
     fun write(
         src: ShortArray,
         offset: Int = 0,
         length: Int = src.size,
+        sampleRate: Int = LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE,
         maxBufferedSamples: Int = capacitySamples
     ): Int {
         if (length <= 0 || offset < 0 || offset + length > src.size) return 0
         val effectiveCap = maxBufferedSamples.coerceIn(1, capacitySamples)
         synchronized(lock) {
+            if (sampleRate > 0 && sampleRate != bufferSampleRate) {
+                readPos = 0
+                writePos = 0
+                size = 0
+                bufferSampleRate = sampleRate
+                formatEpoch += 1L
+            }
             var dropped = 0
             if (length >= effectiveCap) {
                 dropped = size + (length - effectiveCap)
@@ -142,22 +154,46 @@ internal class BoundedPcmRingBuffer(
     fun readAvailableBlocking(
         dst: ShortArray,
         minSamplesToStart: Int = 1,
+        expectedSampleRate: Int? = null,
+        outSampleRate: IntArray? = null,
         shouldContinue: () -> Boolean
     ): Int {
         if (dst.isEmpty()) return 0
         val required = minSamplesToStart.coerceIn(1, minOf(capacitySamples, dst.size))
         synchronized(lock) {
+            if (expectedSampleRate != null && bufferSampleRate != expectedSampleRate) {
+                if (outSampleRate != null && outSampleRate.isNotEmpty()) {
+                    outSampleRate[0] = bufferSampleRate
+                }
+                return 0
+            }
+            val startEpoch = formatEpoch
             while (size < required) {
                 if (!shouldContinue()) return 0
+                if (formatEpoch != startEpoch) {
+                    if (outSampleRate != null && outSampleRate.isNotEmpty()) {
+                        outSampleRate[0] = bufferSampleRate
+                    }
+                    return 0
+                }
                 try {
                     lock.wait()
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return 0
                 }
+                if (formatEpoch != startEpoch) {
+                    if (outSampleRate != null && outSampleRate.isNotEmpty()) {
+                        outSampleRate[0] = bufferSampleRate
+                    }
+                    return 0
+                }
             }
             val toRead = minOf(size, dst.size)
             copyOutLocked(dst, 0, toRead)
+            if (outSampleRate != null && outSampleRate.isNotEmpty()) {
+                outSampleRate[0] = bufferSampleRate
+            }
             return toRead
         }
     }
@@ -178,6 +214,7 @@ internal class BoundedPcmRingBuffer(
             readPos = 0
             writePos = 0
             size = 0
+            formatEpoch += 1L
             lock.notifyAll()
         }
     }
@@ -565,8 +602,6 @@ class LiveEarMonitorPlayer internal constructor(
     private var activePlaybackGeneration: Long = 0L
     private val playbackWorkerRunning = AtomicBoolean(false)
     private var playbackWorker: Thread? = null
-    @Volatile
-    private var activePlaybackSampleRate: Int = MONITOR_SAMPLE_RATE
     private val jitterNeedsReprime = AtomicBoolean(true)
     private val playbackRing = BoundedPcmRingBuffer(RING_CAPACITY_SAMPLES_48K)
 
@@ -619,7 +654,6 @@ class LiveEarMonitorPlayer internal constructor(
         if (!enabled) {
             _isDenoiseEnabled.value = false
             stopDenoiseWorkerAndReleaseHandle()
-            activePlaybackSampleRate = MONITOR_SAMPLE_RATE
             jitterNeedsReprime.set(true)
             playbackRing.clear()
             return true
@@ -629,7 +663,6 @@ class LiveEarMonitorPlayer internal constructor(
             return false
         }
         resetDenoiseFailureBackoff()
-        activePlaybackSampleRate = DENOISE_SAMPLE_RATE
         jitterNeedsReprime.set(true)
         playbackRing.clear()
         _isDenoiseEnabled.value = true
@@ -961,10 +994,8 @@ class LiveEarMonitorPlayer internal constructor(
             return
         }
         if (!_isMonitoringEnabled.value) return
-        if (activePlaybackSampleRate != sampleRate) {
-            activePlaybackSampleRate = sampleRate
+        if (playbackRing.currentSampleRate() != sampleRate) {
             jitterNeedsReprime.set(true)
-            playbackRing.clear()
         }
         if (!playbackWorkerRunning.get()) {
             ensurePlaybackWorkerStarted()
@@ -974,7 +1005,13 @@ class LiveEarMonitorPlayer internal constructor(
         } else {
             RING_CAPACITY_SAMPLES_16K
         }
-        playbackRing.write(samples, offset, count, maxBufferedSamples = maxBuffered)
+        playbackRing.write(
+            src = samples,
+            offset = offset,
+            length = count,
+            sampleRate = sampleRate,
+            maxBufferedSamples = maxBuffered
+        )
     }
 
     private fun writeSamplesNonBlockingOrBlocking(
@@ -1130,7 +1167,9 @@ class LiveEarMonitorPlayer internal constructor(
         applyUrgentAudioThreadPriority()
         playbackWorkerRunning.set(true)
         val chunk = ShortArray(RING_CAPACITY_SAMPLES_48K)
+        val readSampleRate = IntArray(1)
         var lastWriteEndNs = 0L
+        var lastPlayedSampleRate = 0
         try {
             while (playbackGeneration.get() == myGen && _isMonitoringEnabled.value) {
                 if (lastWriteEndNs != 0L && playbackRing.available() == 0) {
@@ -1138,7 +1177,10 @@ class LiveEarMonitorPlayer internal constructor(
                         jitterNeedsReprime.set(true)
                     }
                 }
-                val rateBeforeRead = activePlaybackSampleRate
+                val rateBeforeRead = playbackRing.currentSampleRate()
+                if (lastPlayedSampleRate != 0 && rateBeforeRead != lastPlayedSampleRate) {
+                    jitterNeedsReprime.set(true)
+                }
                 val needReprime = jitterNeedsReprime.get()
                 val minStart = if (needReprime) {
                     if (rateBeforeRead == DENOISE_SAMPLE_RATE) {
@@ -1149,15 +1191,27 @@ class LiveEarMonitorPlayer internal constructor(
                 } else {
                     1
                 }
-                val count = playbackRing.readAvailableBlocking(chunk, minSamplesToStart = minStart) {
+                val count = playbackRing.readAvailableBlocking(
+                    dst = chunk,
+                    minSamplesToStart = minStart,
+                    expectedSampleRate = rateBeforeRead,
+                    outSampleRate = readSampleRate
+                ) {
                     playbackGeneration.get() == myGen && _isMonitoringEnabled.value
                 }
-                if (count <= 0) break
+                if (count <= 0) {
+                    if (playbackGeneration.get() != myGen || !_isMonitoringEnabled.value || Thread.currentThread().isInterrupted) {
+                        break
+                    }
+                    continue
+                }
                 if (playbackGeneration.get() != myGen || !_isMonitoringEnabled.value) break
                 if (needReprime) {
                     jitterNeedsReprime.set(false)
                 }
-                writeToAudioTrack(myGen, chunk, 0, count, activePlaybackSampleRate)
+                val chunkSampleRate = readSampleRate[0]
+                writeToAudioTrack(myGen, chunk, 0, count, chunkSampleRate)
+                lastPlayedSampleRate = chunkSampleRate
                 lastWriteEndNs = System.nanoTime()
             }
         } finally {

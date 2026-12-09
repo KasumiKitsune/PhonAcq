@@ -74,7 +74,9 @@ internal data class TipKf(
     val curve: TipBezierCurve = TipEaseOutQuart
 )
 
-private val tipSkewMatrixPool = ThreadLocal.withInitial { Matrix() }
+private val tipSkewMatrixPool = object : ThreadLocal<Matrix>() {
+    override fun initialValue(): Matrix = Matrix()
+}
 
 internal fun evalTipKf(t: Float, frames: Array<TipKf>): Float {
     if (frames.isEmpty()) return 0f

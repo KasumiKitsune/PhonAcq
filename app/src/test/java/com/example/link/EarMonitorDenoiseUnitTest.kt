@@ -434,4 +434,76 @@ class EarMonitorDenoiseUnitTest {
         ring.wakeAll()
         reader.join(500)
     }
+
+    @Test
+    fun boundedRingBuffer_48kTo16kSwitchDoesNotDeadlockAndCarriesSampleRate() {
+        val ring = BoundedPcmRingBuffer(LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_48K)
+        // Put ring into 48 kHz mode with fewer than 1440 samples so reader blocks on 48 kHz watermark
+        ring.write(
+            src = ShortArray(LiveEarMonitorPlayer.FRAME_48K_SAMPLES) { 999 },
+            sampleRate = LiveEarMonitorPlayer.DENOISE_SAMPLE_RATE,
+            maxBufferedSamples = LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_48K
+        )
+
+        val drainedCount = AtomicInteger(0)
+        val drainedRate = AtomicInteger(0)
+        val firstSample = AtomicInteger(0)
+        val startedLatch = CountDownLatch(1)
+        val drainedLatch = CountDownLatch(1)
+        @Volatile var keepRunning = true
+
+        val reader = Thread {
+            val out = ShortArray(LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_48K)
+            val outRate = IntArray(1)
+            startedLatch.countDown()
+            while (keepRunning) {
+                val rateBeforeRead = ring.currentSampleRate()
+                val minStart = if (rateBeforeRead == LiveEarMonitorPlayer.DENOISE_SAMPLE_RATE) {
+                    LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_48K
+                } else {
+                    LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_16K
+                }
+                val n = ring.readAvailableBlocking(
+                    dst = out,
+                    minSamplesToStart = minStart,
+                    expectedSampleRate = rateBeforeRead,
+                    outSampleRate = outRate
+                ) { keepRunning }
+                if (n <= 0) {
+                    if (!keepRunning || Thread.currentThread().isInterrupted) break
+                    continue
+                }
+                drainedCount.set(n)
+                drainedRate.set(outRate[0])
+                firstSample.set(out[0].toInt())
+                drainedLatch.countDown()
+                break
+            }
+        }
+        reader.start()
+        assertTrue(startedLatch.await(1, TimeUnit.SECONDS))
+        // Reader must still be waiting for 48 kHz watermark (1440 > 480)
+        assertFalse(drainedLatch.await(80, TimeUnit.MILLISECONDS))
+
+        // Switch producer to 16 kHz capped at 1024 samples (< 1440); must wake reader & recompute minStart=480
+        repeat(3) { idx ->
+            ring.write(
+                src = ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { (123 + idx).toShort() },
+                sampleRate = LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE,
+                maxBufferedSamples = LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_16K
+            )
+        }
+
+        assertTrue(
+            "Reader must not deadlock when switching from 48 kHz to 16 kHz",
+            drainedLatch.await(1, TimeUnit.SECONDS)
+        )
+        assertEquals(LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_16K, drainedCount.get())
+        assertEquals(LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE, drainedRate.get())
+        assertEquals(123, firstSample.get())
+
+        keepRunning = false
+        ring.wakeAll()
+        reader.join(500)
+    }
 }

@@ -559,9 +559,6 @@ fun SingleWordWidebandSpectrogramCard(
                 value = built
                 awaitDispose {
                     value = null
-                    if (!built.first.isRecycled) {
-                        runCatching { built.first.recycle() }
-                    }
                 }
             }
 

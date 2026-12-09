@@ -4093,7 +4093,11 @@ class RecordingViewModel(
                 } else {
                     null
                 }
-            } ?: return@launch
+            }
+            if (snapshot == null) {
+                pendingSnap?.destFile?.let { deleteWavWithCompanionTextGrid(it) }
+                return@launch
+            }
 
             val (originalsSnapshot, createdFilesSnapshot) = snapshot
             val projectDir = File(context.getExternalFilesDir(null), "project_${project.id}")

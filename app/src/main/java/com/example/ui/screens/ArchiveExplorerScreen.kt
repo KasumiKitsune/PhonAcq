@@ -72,7 +72,10 @@ import com.example.ui.components.StudioMotion
 import com.example.ui.components.rememberStudioInteraction
 import com.example.ui.components.studioAnimateItem
 import com.example.utils.ExportOptions
+import com.example.utils.ExportSummary
 import com.example.viewmodel.RecordingViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -262,6 +265,7 @@ fun ArchiveExplorerScreen(
     }
 
     var showExportPage by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
     var wordPendingDelete by remember { mutableStateOf<Word?>(null) }
     LaunchedEffect(project?.id) {
         showExportPage = false
@@ -353,25 +357,21 @@ fun ArchiveExplorerScreen(
 
     val handleExportToUri: (android.net.Uri?) -> Unit = { uri ->
         val targetProject = project
-        if (uri != null && targetProject != null) {
+        if (uri != null && targetProject != null && !isExporting) {
             val options = buildExportOptions()
-            archiveScope.launch(Dispatchers.IO) {
-                val openResult = runCatching {
-                    context.contentResolver.openOutputStream(uri)
-                        ?: error(S.recording.cannotWriteExportFileErr)
-                }
-                val os = openResult.getOrElse { e ->
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            S.common.errorOccurred.withArgs("msg" to (e.message ?: S.common.unknownError)),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                    return@launch
-                }
+            isExporting = true
+            archiveScope.launch {
                 try {
-                    viewModel.exportProjectAsZip(targetProject, options, os) { summary ->
+                    val os = withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)
+                            ?: error(S.recording.cannotWriteExportFileErr)
+                    }
+                    val summaryDeferred = CompletableDeferred<ExportSummary>()
+                    try {
+                        viewModel.exportProjectAsZip(targetProject, options, os) { summary ->
+                            summaryDeferred.complete(summary)
+                        }
+                        val summary = summaryDeferred.await()
                         Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
                         if (summary.success && DesktopAdaptiveState.isDesktopPlatform) {
                             try {
@@ -381,16 +381,26 @@ fun ArchiveExplorerScreen(
                                 context.startActivity(openIntent)
                             } catch (_: Exception) {}
                         }
-                    }
-                } catch (e: Exception) {
-                    runCatching { os.close() }
-                    withContext(Dispatchers.Main) {
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        runCatching { os.close() }
                         Toast.makeText(
                             context,
                             S.common.errorOccurred.withArgs("msg" to (e.message ?: S.common.unknownError)),
                             Toast.LENGTH_LONG
                         ).show()
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        S.common.errorOccurred.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } finally {
+                    isExporting = false
                 }
             }
         }
@@ -413,6 +423,7 @@ fun ArchiveExplorerScreen(
 
     fun shareZip() {
         val targetProject = project ?: return
+        if (isExporting) return
         val safeProjName = sanitizeExportFileNameSegment(
             targetProject.name,
             S.archive.defaultExperimentFilePrefix
@@ -431,29 +442,24 @@ fun ArchiveExplorerScreen(
         }
         val options = buildExportOptions()
 
-        archiveScope.launch(Dispatchers.IO) {
-            val openResult = runCatching {
-                val cacheDir = File(context.cacheDir, "exports")
-                if (!cacheDir.exists()) {
-                    cacheDir.mkdirs()
-                }
-                val outFile = File(cacheDir, "${safeProjName}_${scopeLabel}.${ext}")
-                pruneExportCacheDir(cacheDir, excludeFileName = outFile.name)
-                outFile to FileOutputStream(outFile)
-            }
-            val (outFile, fos) = openResult.getOrElse { e ->
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        S.archive.shareErrorToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                return@launch
-            }
-
+        isExporting = true
+        archiveScope.launch {
             try {
-                viewModel.exportProjectAsZip(targetProject, options, fos) { summary ->
+                val (outFile, fos) = withContext(Dispatchers.IO) {
+                    val cacheDir = File(context.cacheDir, "exports")
+                    if (!cacheDir.exists()) {
+                        cacheDir.mkdirs()
+                    }
+                    val outFile = File(cacheDir, "${safeProjName}_${scopeLabel}.${ext}")
+                    pruneExportCacheDir(cacheDir, excludeFileName = outFile.name)
+                    outFile to FileOutputStream(outFile)
+                }
+                val summaryDeferred = CompletableDeferred<ExportSummary>()
+                try {
+                    viewModel.exportProjectAsZip(targetProject, options, fos) { summary ->
+                        summaryDeferred.complete(summary)
+                    }
+                    val summary = summaryDeferred.await()
                     if (summary.success) {
                         Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
                         try {
@@ -487,34 +493,46 @@ fun ArchiveExplorerScreen(
                     } else {
                         Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
                     }
-                }
-            } catch (e: Exception) {
-                runCatching { fos.close() }
-                withContext(Dispatchers.Main) {
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    runCatching { fos.close() }
                     Toast.makeText(
                         context,
                         S.archive.shareErrorToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    S.archive.shareErrorToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                isExporting = false
             }
         }
     }
 
     val launchSaveLocal: () -> Unit = {
-        val safeProjName = sanitizeExportFileNameSegment(
-            project?.name,
-            S.archive.defaultExperimentFilePrefix
-        )
-        val scopeLabel = if (optExportAllSpeakers) {
-            sanitizeExportFileNameSegment(S.archive.allSpeakersFileTag, "all")
-        } else {
-            sanitizeExportFileNameSegment(currentSpeaker?.name, S.archive.speakerFileFallback)
-        }
-        when {
-            isExportingPraatCollection() -> exportPraatCollectionLauncher.launch("${safeProjName}_${scopeLabel}.Collection")
-            isExportingTeproj() -> exportTeprojLauncher.launch("${safeProjName}_${scopeLabel}.teproj")
-            else -> exportZipLauncher.launch("${safeProjName}_${scopeLabel}.zip")
+        if (!isExporting) {
+            val safeProjName = sanitizeExportFileNameSegment(
+                project?.name,
+                S.archive.defaultExperimentFilePrefix
+            )
+            val scopeLabel = if (optExportAllSpeakers) {
+                sanitizeExportFileNameSegment(S.archive.allSpeakersFileTag, "all")
+            } else {
+                sanitizeExportFileNameSegment(currentSpeaker?.name, S.archive.speakerFileFallback)
+            }
+            when {
+                isExportingPraatCollection() -> exportPraatCollectionLauncher.launch("${safeProjName}_${scopeLabel}.Collection")
+                isExportingTeproj() -> exportTeprojLauncher.launch("${safeProjName}_${scopeLabel}.teproj")
+                else -> exportZipLauncher.launch("${safeProjName}_${scopeLabel}.zip")
+            }
         }
     }
 
@@ -575,6 +593,7 @@ fun ArchiveExplorerScreen(
                 optIncludeBackupTakes = optIncludeBackupTakes,
                 onIncludeBackupTakesChange = { optIncludeBackupTakes = it },
                 textGridConfig = textGridConfig,
+                isExporting = isExporting,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

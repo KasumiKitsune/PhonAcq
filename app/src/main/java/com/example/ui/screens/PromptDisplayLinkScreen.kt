@@ -628,6 +628,13 @@ fun PromptDisplayLinkScreen(
                                 )
                                 val bmp = wordBitmap
                                 val hasImage = bmp != null
+                                val isImageUnavailable = remember(
+                                    snapshot.projectId,
+                                    wordItem.imageToken,
+                                    imageCacheVersion
+                                ) {
+                                    wireless.isRemoteWordImageUnavailable(snapshot.projectId, wordItem.imageToken)
+                                }
                                 // Safety fallback: never hide text if this word has no loaded image
                                 val hideTextForImage = hasImage && isTextHiddenByPolicy
                                 val effectiveWordFontSp = if (hasImage) {
@@ -663,7 +670,7 @@ fun PromptDisplayLinkScreen(
                                                     .padding(8.dp)
                                             )
                                         }
-                                    } else if (wordItem.imageToken.isNotBlank()) {
+                                    } else if (wordItem.imageToken.isNotBlank() && !isImageUnavailable) {
                                         Text(
                                             text = S.wireless.syncingWordImageHint,
                                             fontSize = 13.sp,

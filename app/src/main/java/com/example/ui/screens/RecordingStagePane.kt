@@ -78,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -128,6 +129,7 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -165,6 +167,7 @@ internal fun RecordingStagePane(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val stageScope = rememberCoroutineScope()
 
     val pagerState = rememberPagerState(
         initialPage = safeCurrentIndex,
@@ -226,13 +229,16 @@ internal fun RecordingStagePane(
     // in-flight scroll and smoothly retargets the newest index without bounce-back.
     LaunchedEffect(safeCurrentIndex, words.size) {
         if (words.isNotEmpty()) {
-            if (pagerState.currentPage != safeCurrentIndex) {
+            if (pagerState.currentPage != safeCurrentIndex || pagerState.currentPageOffsetFraction != 0f) {
                 programmaticTargetPage = safeCurrentIndex
-                pagerState.animateScrollToPage(safeCurrentIndex)
-                if (programmaticTargetPage == safeCurrentIndex) {
-                    programmaticTargetPage = null
+                try {
+                    pagerState.animateScrollToPage(safeCurrentIndex)
+                } finally {
+                    if (programmaticTargetPage == safeCurrentIndex) {
+                        programmaticTargetPage = null
+                    }
                 }
-            } else if (programmaticTargetPage == safeCurrentIndex) {
+            } else {
                 programmaticTargetPage = null
             }
             if (!isTablet && !participantCleanMode) {
@@ -366,13 +372,44 @@ internal fun RecordingStagePane(
                 onShareClick = {
                     val pid = activeProject?.id ?: return@PromptStageLightboxCard
                     val recName = pageWord.recordingFile ?: return@PromptStageLightboxCard
-                    val file = File(File(context.getExternalFilesDir(null), "project_$pid"), recName)
-                    if (file.exists()) {
+                    stageScope.launch {
+                        val copyResult = withContext(Dispatchers.IO) {
+                            val sourceFile = File(File(context.getExternalFilesDir(null), "project_$pid"), recName)
+                            if (!sourceFile.exists() || !sourceFile.isFile) {
+                                return@withContext null
+                            }
+                            runCatching {
+                                val cacheDir = File(context.cacheDir, "exports").apply {
+                                    if (!exists()) mkdirs()
+                                }
+                                val safeBaseName = File(recName).nameWithoutExtension
+                                    .replace(Regex("""[/\\:*?"<>|\p{Cntrl}\s]+"""), "_")
+                                    .trim('_', '.')
+                                    .take(64)
+                                    .ifEmpty { "recording_${pageWord.id}" }
+                                val shareFile = File(cacheDir, "$safeBaseName.wav")
+                                pruneExportCacheDir(cacheDir, excludeFileName = shareFile.name)
+                                sourceFile.copyTo(shareFile, overwrite = true)
+                                shareFile
+                            }
+                        }
+                        if (copyResult == null) {
+                            Toast.makeText(context, S.recording.audioFileNotFoundToast, Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val shareFile = copyResult.getOrElse { e ->
+                            Toast.makeText(
+                                context,
+                                S.recording.openOrShareFailedToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@launch
+                        }
                         try {
                             val uri = FileProvider.getUriForFile(
                                 context,
                                 "${context.packageName}.fileprovider",
-                                file
+                                shareFile
                             )
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "audio/wav"
@@ -392,8 +429,6 @@ internal fun RecordingStagePane(
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                    } else {
-                        Toast.makeText(context, S.recording.audioFileNotFoundToast, Toast.LENGTH_SHORT).show()
                     }
                 },
                 onInspectAcoustics = {

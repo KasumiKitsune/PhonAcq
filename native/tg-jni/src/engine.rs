@@ -459,10 +459,10 @@ fn snap_segments_zero_crossing_wav(
     if segs.is_empty() {
         return segs;
     }
-    let mut out = Vec::with_capacity(segs.len());
+    let mut out: Vec<VadSegment> = Vec::with_capacity(segs.len());
     for i in 0..segs.len() {
         let seg = segs[i];
-        let lo = if i > 0 { segs[i - 1].end } else { 0.0 };
+        let lo = out.last().map(|p| p.end).unwrap_or(0.0);
         let hi = if i + 1 < segs.len() {
             segs[i + 1].start
         } else {

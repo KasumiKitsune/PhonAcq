@@ -559,17 +559,20 @@ object TextGridCodec {
                         )
                     } else {
                         val first = intervals.first()
-                        if (tier.xmin.isFinite() && first.xmin.isFinite() && first.xmin - tier.xmin > eps) {
-                            out.add(
-                                TextGridAnomaly(
-                                    kind = TextGridAnomalyKind.GAP,
-                                    tierIndex = tierIdx,
-                                    itemIndex = 0,
-                                    startTime = tier.xmin,
-                                    endTime = first.xmin,
-                                    message = "Leading gap on tier '${tier.name}' (${formatPraatDouble(tier.xmin)}..${formatPraatDouble(first.xmin)})"
+                        if (tier.xmin.isFinite() && first.xmin.isFinite()) {
+                            val leadEnd = if (tier.xmax.isFinite()) minOf(first.xmin, tier.xmax) else first.xmin
+                            if (leadEnd - tier.xmin > eps) {
+                                out.add(
+                                    TextGridAnomaly(
+                                        kind = TextGridAnomalyKind.GAP,
+                                        tierIndex = tierIdx,
+                                        itemIndex = 0,
+                                        startTime = tier.xmin,
+                                        endTime = leadEnd,
+                                        message = "Leading gap on tier '${tier.name}' (${formatPraatDouble(tier.xmin)}..${formatPraatDouble(leadEnd)})"
+                                    )
                                 )
-                            )
+                            }
                         }
                         var coverageMax: Double? = null
                         for (i in intervals.indices) {
