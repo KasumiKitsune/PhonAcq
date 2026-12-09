@@ -202,8 +202,9 @@ object SpreadsheetWordImporter {
                 val entryMax = minOf(TeprojParser.MAX_METADATA_ENTRY_BYTES.toLong(), remainingBudget)
                 when {
                     name == "xl/workbook.xml" ||
+                        name == "xl/_rels/workbook.xml.rels" ||
                         name == "xl/sharedStrings.xml" ||
-                        (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) ||
+                        (name.startsWith("xl/worksheets/") && name.endsWith(".xml")) ||
                         name == "word/document.xml" -> {
                         val read = readZipEntryWithinBudget(zis, entryMax)
                         totalDecompressedBytes += read.size
@@ -237,7 +238,7 @@ object SpreadsheetWordImporter {
         }
 
         val sheetEntries = entries.keys
-            .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
+            .filter { it.startsWith("xl/worksheets/") && it.endsWith(".xml") }
             .sortedBy { name ->
                 Regex("sheet(\\d+)\\.xml").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 999
             }
@@ -250,22 +251,46 @@ object SpreadsheetWordImporter {
                 emptyList()
             }
 
+            // Resolve real worksheet paths via xl/_rels/workbook.xml.rels + xl/workbook.xml r:id mapping
+            val relTargets = entries["xl/_rels/workbook.xml.rels"]
+                ?.let { parseXlsxWorkbookRels(it) }
+                ?: emptyMap()
+            val workbookSheets = entries["xl/workbook.xml"]
+                ?.let { parseXlsxWorkbookSheets(it) }
+                ?: emptyList()
+
+            val resolvedOrderedSheets = ArrayList<Pair<String, String>>()
+            val usedPaths = HashSet<String>()
+            if (workbookSheets.isNotEmpty()) {
+                workbookSheets.forEachIndexed { idx, (sName, rId) ->
+                    val targetPath = (rId?.let { relTargets[it] } ?: "xl/worksheets/sheet${idx + 1}.xml")
+                    if (entries.containsKey(targetPath) && usedPaths.add(targetPath)) {
+                        resolvedOrderedSheets.add(sName to targetPath)
+                    }
+                }
+            }
+            if (resolvedOrderedSheets.isEmpty()) {
+                sheetEntries.forEachIndexed { idx, path ->
+                    val fallbackName = workbookSheets.getOrNull(idx)?.first.orEmpty()
+                    resolvedOrderedSheets.add(fallbackName to path)
+                }
+            }
+
             // When a multi-sheet workbook has a dedicated wordlist sheet (e.g. PhonAcq's `录音汇总表.xlsx`),
             // prioritize that sheet so summary rows + wordlist rows are not concatenated into duplicates.
-            val sheetNamesInOrder = entries["xl/workbook.xml"]?.let { parseXlsxSheetNames(it) }.orEmpty()
-            val dedicatedWordlistSheets = if (sheetEntries.size > 1 && sheetNamesInOrder.size == sheetEntries.size) {
-                sheetEntries.filterIndexed { idx, _ ->
-                    val sName = sheetNamesInOrder[idx]
+            val dedicatedWordlistSheets = if (resolvedOrderedSheets.size > 1) {
+                resolvedOrderedSheets.filter { (sName, _) ->
                     sName.contains("字表") || sName.contains("词表") || sName.contains("wordlist", ignoreCase = true)
                 }
             } else {
                 emptyList()
             }
-            val targetSheets = if (dedicatedWordlistSheets.isNotEmpty()) dedicatedWordlistSheets else sheetEntries
+            val targetSheetPaths = (if (dedicatedWordlistSheets.isNotEmpty()) dedicatedWordlistSheets else resolvedOrderedSheets)
+                .map { it.second }
 
             val allParsed = ArrayList<ParsedWord>()
-            for (sheetName in targetSheets) {
-                val sheetBytes = entries[sheetName] ?: continue
+            for (sheetPath in targetSheetPaths) {
+                val sheetBytes = entries[sheetPath] ?: continue
                 val rows = parseXlsxWorksheetRows(sheetBytes, sharedStrings)
                 val sheetWords = parseTabularRowsToParsedWords(rows)
                 allParsed.addAll(sheetWords)
@@ -307,17 +332,49 @@ object SpreadsheetWordImporter {
         )
     }
 
-    private fun parseXlsxSheetNames(workbookXmlBytes: ByteArray): List<String> {
+    private fun parseXlsxWorkbookRels(relsXmlBytes: ByteArray): Map<String, String> {
         return try {
-            val names = ArrayList<String>()
-            createSafeSaxParser().parse(ByteArrayInputStream(workbookXmlBytes), object : DefaultHandler() {
-                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
-                    if (qName.substringAfter(':') == "sheet") {
-                        names.add(attributes.getValue("name").orEmpty().trim())
+            val rels = HashMap<String, String>()
+            createSafeSaxParser().parse(
+                ByteArrayInputStream(XlsxSpreadsheetWriter.sanitizeInvalidXmlNumericEntities(relsXmlBytes)),
+                object : DefaultHandler() {
+                    override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                        if (qName.substringAfter(':') != "Relationship") return
+                        val id = attributes.getValue("Id")?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                        val target = attributes.getValue("Target")?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                        val cleanTarget = target.replace('\\', '/')
+                        val normalized = when {
+                            cleanTarget.startsWith("/xl/") -> cleanTarget.removePrefix("/")
+                            cleanTarget.startsWith("xl/") -> cleanTarget
+                            cleanTarget.startsWith("/") -> cleanTarget.removePrefix("/")
+                            else -> "xl/${cleanTarget.removePrefix("./")}"
+                        }
+                        rels[id] = TeprojParser.normalizeArchivePath(normalized)
                     }
                 }
-            })
-            names
+            )
+            rels
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun parseXlsxWorkbookSheets(workbookXmlBytes: ByteArray): List<Pair<String, String?>> {
+        return try {
+            val sheets = ArrayList<Pair<String, String?>>()
+            createSafeSaxParser().parse(
+                ByteArrayInputStream(XlsxSpreadsheetWriter.sanitizeInvalidXmlNumericEntities(workbookXmlBytes)),
+                object : DefaultHandler() {
+                    override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                        if (qName.substringAfter(':') == "sheet") {
+                            val name = attributes.getValue("name").orEmpty().trim()
+                            val rId = (attributes.getValue("r:id") ?: attributes.getValue("id"))?.trim()?.takeIf { it.isNotEmpty() }
+                            sheets.add(name to rId)
+                        }
+                    }
+                }
+            )
+            sheets
         } catch (_: Exception) {
             emptyList()
         }
@@ -342,7 +399,7 @@ object SpreadsheetWordImporter {
     private fun parseXlsxSharedStrings(xmlBytes: ByteArray): List<String> {
         return try {
             val result = ArrayList<String>()
-            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+            createSafeSaxParser().parse(ByteArrayInputStream(XlsxSpreadsheetWriter.sanitizeInvalidXmlNumericEntities(xmlBytes)), object : DefaultHandler() {
                 private var inSi = false
                 private var skipDepth = 0
                 private var inT = false
@@ -393,7 +450,7 @@ object SpreadsheetWordImporter {
     private fun parseXlsxWorksheetRows(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
         return try {
             val rows = ArrayList<List<String>>()
-            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+            createSafeSaxParser().parse(ByteArrayInputStream(XlsxSpreadsheetWriter.sanitizeInvalidXmlNumericEntities(xmlBytes)), object : DefaultHandler() {
                 private var inRow = false
                 private var inCell = false
                 private var skipDepth = 0
@@ -542,7 +599,7 @@ object SpreadsheetWordImporter {
             val tableRows = ArrayList<List<String>>()
             val paragraphsSb = StringBuilder()
 
-            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+            createSafeSaxParser().parse(ByteArrayInputStream(XlsxSpreadsheetWriter.sanitizeInvalidXmlNumericEntities(xmlBytes)), object : DefaultHandler() {
                 private var trDepth = 0
                 private var tcDepth = 0
                 private var pDepth = 0
@@ -576,6 +633,10 @@ object SpreadsheetWordImporter {
                         "tab" -> {
                             if (trDepth == 1 && tcDepth == 1) tcBuf.append('\t')
                             if (pDepth >= 1) pBuf.append('\t')
+                        }
+                        "br", "cr" -> {
+                            if (trDepth == 1 && tcDepth == 1) tcBuf.append('\n')
+                            if (pDepth >= 1) pBuf.append('\n')
                         }
                     }
                 }

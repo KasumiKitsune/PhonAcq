@@ -244,6 +244,8 @@ object SmartImportEngine {
         """^(?:发音人|被试|合作人|speaker|spk|informant)[-_.\s:：]*(\S.*)$""",
         RegexOption.IGNORE_CASE
     )
+    private val GENERIC_INDEX_REGEX = Regex("""^([A-Za-z\u4e00-\u9fa5]+)[-_.\s]*0*(\d{1,5})$""")
+    private val IGNORED_AUDIO_FOLDER_NAMES = setOf("audio", "wav", "wavs", "recordings", "录音", "音频", "media")
 
     fun createSessionStagingDir(context: Context): File {
         return File(context.cacheDir, "smart_import_${System.currentTimeMillis()}").apply { mkdirs() }
@@ -1106,7 +1108,8 @@ object SmartImportEngine {
 
     private fun parseAudioTokens(
         item: StagedImportItem,
-        knownSpeakerNames: Set<String>
+        sortedKnownSpeakersDesc: List<String>,
+        knownSpeakersByLower: Map<String, String>
     ): ParsedAudioTokens {
         var speakerHint: String? = null
         var groupFromFolder = ""
@@ -1115,12 +1118,14 @@ object SmartImportEngine {
         if (item.relativeFolder.isNotBlank()) {
             val segments = item.relativeFolder.split('/').map { it.trim() }.filter { it.isNotEmpty() }
             for (seg in segments) {
+                val segLower = seg.lowercase(Locale.ROOT)
                 val spkPrefix = SPEAKER_FOLDER_PREFIX_REGEX.find(seg)
+                val matchedFolderSpeaker = knownSpeakersByLower[segLower]
                 if (spkPrefix != null) {
                     speakerHint = spkPrefix.groupValues[1].trim()
-                } else if (knownSpeakerNames.any { it.equals(seg, ignoreCase = true) }) {
-                    speakerHint = knownSpeakerNames.first { it.equals(seg, ignoreCase = true) }
-                } else if (seg.lowercase(Locale.ROOT) !in setOf("audio", "wav", "wavs", "recordings", "录音", "音频", "media")) {
+                } else if (matchedFolderSpeaker != null) {
+                    speakerHint = matchedFolderSpeaker
+                } else if (segLower !in IGNORED_AUDIO_FOLDER_NAMES) {
                     groupFromFolder = seg
                 }
             }
@@ -1150,7 +1155,7 @@ object SmartImportEngine {
 
         // 3. Check leading speaker prefix in filename (e.g., `张三_001_坡` or `王老师-坡`)
         if (speakerHint == null) {
-            for (spk in knownSpeakerNames.sortedByDescending { it.length }) {
+            for (spk in sortedKnownSpeakersDesc) {
                 if (spk.isNotBlank() && working.length > spk.length + 1 &&
                     working.startsWith(spk, ignoreCase = true) &&
                     working[spk.length] in charArrayOf('_', '-', ' ', '.')
@@ -1179,7 +1184,7 @@ object SmartImportEngine {
             working = working.removeRange(idxMatch.range).trim()
         } else {
             // Check `rec_005` / `audio_12`
-            val genericIdx = Regex("""^([A-Za-z\u4e00-\u9fa5]+)[-_.\s]*0*(\d{1,5})$""").matchEntire(working)
+            val genericIdx = GENERIC_INDEX_REGEX.matchEntire(working)
             if (genericIdx != null && genericIdx.groupValues[1].lowercase(Locale.ROOT) in GENERIC_AUDIO_STEMS) {
                 indexHint = genericIdx.groupValues[2].toIntOrNull()
                 working = ""
@@ -1196,7 +1201,7 @@ object SmartImportEngine {
 
         // Check if remaining stem starts with a known speaker after index `001_张三_坡`
         if (speakerHint == null) {
-            for (spk in knownSpeakerNames.sortedByDescending { it.length }) {
+            for (spk in sortedKnownSpeakersDesc) {
                 if (spk.isNotBlank() && working.length > spk.length + 1 &&
                     working.startsWith(spk, ignoreCase = true) &&
                     working[spk.length] in charArrayOf('_', '-', ' ')
@@ -1355,6 +1360,12 @@ object SmartImportEngine {
 
         // 3. Pair audio clips against candidateWords (and optionally auto-create words for unmatched audio)
         val knownSpeakerNameSet = knownSpeakers.map { it.name.trim() }.filter { it.isNotEmpty() }.toSet()
+        val sortedKnownSpeakersDesc = knownSpeakerNameSet.sortedByDescending { it.length }
+        val knownSpeakersByLower = HashMap<String, String>(knownSpeakerNameSet.size * 2).apply {
+            for (spk in knownSpeakerNameSet) {
+                putIfAbsent(spk.lowercase(Locale.ROOT), spk)
+            }
+        }
         val fallbackSpeakerName = config.defaultSpeakerName.ifBlank {
             knownSpeakers.firstOrNull()?.name ?: "默认发音人"
         }
@@ -1396,7 +1407,7 @@ object SmartImportEngine {
         val rawMatches = ArrayList<RawAudioMatch>(sortedAudioItems.size)
 
         for (audio in sortedAudioItems) {
-            val tokens = parseAudioTokens(audio, knownSpeakerNameSet)
+            val tokens = parseAudioTokens(audio, sortedKnownSpeakersDesc, knownSpeakersByLower)
             val resolvedSpeaker = if (config.autoDetectSubfolderSpeakers && !tokens.speakerHint.isNullOrBlank()) {
                 tokens.speakerHint
             } else {
@@ -1581,7 +1592,7 @@ object SmartImportEngine {
             var matchedWord: CandidateTargetWord? = matchedAudioRow?.targetWord
 
             if (matchedWordKey == null && candidateWords.isNotEmpty()) {
-                val tokens = parseAudioTokens(tgItem, knownSpeakerNameSet)
+                val tokens = parseAudioTokens(tgItem, sortedKnownSpeakersDesc, knownSpeakersByLower)
                 val cleanStem = tokens.cleanedWordStem
                 val idxHint = tokens.indexHint
                 val hit = when {
@@ -1940,7 +1951,25 @@ object SmartImportEngine {
         var takeCounterOffset = 1L
 
         val handledPriorCustomRecording = HashSet<Pair<Long, Long>>()
-        val existingRecordingCache = HashMap<Pair<Long, Long>, SpeakerRecording?>()
+        val initiallyRecordedByPair = HashMap<Pair<Long, Long>, SpeakerRecording>()
+        val initiallyRecordedPairs = HashSet<Pair<Long, Long>>()
+        if (mergeTargetProject != null && activeRows.isNotEmpty()) {
+            val candidatePairs = LinkedHashSet<Pair<Long, Long>>()
+            for (row in activeRows) {
+                val wordId = row.targetWordKey?.let { wordIdByCandidateKey[it] } ?: continue
+                val srcTemp = row.audioItem.localTempFile
+                if (srcTemp == null || !srcTemp.exists()) continue
+                val speakerId = resolveSpeakerIdForName(row.resolvedSpeakerName)
+                candidatePairs.add(wordId to speakerId)
+            }
+            for (pair in candidatePairs) {
+                val rec = repository.getSpeakerRecording(pair.first, pair.second)
+                if (rec != null) {
+                    initiallyRecordedByPair[pair] = rec
+                    initiallyRecordedPairs.add(pair)
+                }
+            }
+        }
         val pendingRecordings = ArrayList<PendingImportedRecording>(activeRows.size)
         val pendingAudioIds = ArrayList<String>(activeRows.size)
         val createdWavFiles = ArrayList<File>(activeRows.size)
@@ -1978,10 +2007,8 @@ object SmartImportEngine {
 
             if (mergeTargetProject != null) {
                 val pairKey = wordId to speakerId
-                val existingRec = existingRecordingCache.getOrPut(pairKey) {
-                    repository.getSpeakerRecording(wordId, speakerId)
-                }
-                if (existingRec != null) {
+                val existingRec = initiallyRecordedByPair[pairKey]
+                if (pairKey in initiallyRecordedPairs && existingRec != null) {
                     if (config.mergeAudioPolicy == MergeAudioPolicy.ONLY_FILL_UNRECORDED) {
                         if (existingRec.recordingFile.isNotBlank()) {
                             skippedExistingAudioFileById[row.audioItem.id] = existingRec.recordingFile
@@ -2083,7 +2110,8 @@ object SmartImportEngine {
             val projCanonicalPrefix = projDir.canonicalPath.let { p ->
                 if (p.endsWith(File.separator)) p else p + File.separator
             }
-            val knownSpeakerNameSet = speakerIdByName.keys
+            val sortedKnownSpeakersDesc = speakerIdByName.keys.sortedByDescending { it.length }
+            val knownSpeakersByLower = speakerIdByName.keys.associateWith { it }
             val wordRecordingsCache = HashMap<Long, List<SpeakerRecording>>()
 
             for (tgRow in plan.textGridPairings) {
@@ -2117,12 +2145,12 @@ object SmartImportEngine {
                         resolvedWavName = skippedExistingAudioFileById[pairedStagedAudio.id]
                         if (resolvedWavName == null && targetWordId != null) {
                             val spkId = speakerIdByStagedAudioId[pairedStagedAudio.id] ?: resolvedDefaultSpeakerId
-                            resolvedWavName = existingRecordingCache[targetWordId to spkId]?.recordingFile
+                            resolvedWavName = initiallyRecordedByPair[targetWordId to spkId]?.recordingFile
                                 ?: repository.getSpeakerRecording(targetWordId, spkId)?.recordingFile
                         }
                     }
                 } else if (targetWordId != null) {
-                    val tokens = parseAudioTokens(tgRow.textGridItem, knownSpeakerNameSet)
+                    val tokens = parseAudioTokens(tgRow.textGridItem, sortedKnownSpeakersDesc, knownSpeakersByLower)
                     val preferredSpeakerId = tokens.speakerHint
                         ?.trim()
                         ?.lowercase(Locale.ROOT)
@@ -2134,7 +2162,7 @@ object SmartImportEngine {
 
                     if (resolvedWavName == null) {
                         val spkToCheck = preferredSpeakerId ?: resolvedDefaultSpeakerId
-                        resolvedWavName = existingRecordingCache[targetWordId to spkToCheck]?.recordingFile
+                        resolvedWavName = initiallyRecordedByPair[targetWordId to spkToCheck]?.recordingFile
                             ?: repository.getSpeakerRecording(targetWordId, spkToCheck)?.recordingFile
                             ?: wordRecordingsCache.getOrPut(targetWordId) {
                                 repository.getRecordingsForWord(targetWordId)

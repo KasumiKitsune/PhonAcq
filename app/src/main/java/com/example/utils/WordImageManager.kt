@@ -93,8 +93,11 @@ object WordImageManager {
     fun getDraftStagingDir(context: Context): File =
         File(context.cacheDir, DRAFT_CACHE_SUBDIR).apply { mkdirs() }
 
+    fun getCameraCaptureCacheDir(context: Context): File =
+        File(context.cacheDir, CAMERA_CAPTURE_SUBDIR)
+
     fun getCameraCaptureTempFile(context: Context): File {
-        val dir = File(context.cacheDir, CAMERA_CAPTURE_SUBDIR).apply { mkdirs() }
+        val dir = getCameraCaptureCacheDir(context).apply { mkdirs() }
         return File(dir, "cam_${System.currentTimeMillis()}_${Random.nextInt(1000, 9999)}.jpg")
     }
 

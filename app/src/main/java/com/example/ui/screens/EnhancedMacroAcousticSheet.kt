@@ -41,7 +41,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -240,7 +240,7 @@ fun ProjectAcousticSummarySheet(
     }
 
     val scope = rememberCoroutineScope()
-    val textMeasurer = rememberTextMeasurer()
+    val fontFamilyResolver = LocalFontFamilyResolver.current
     var isExportingReport by remember { mutableStateOf(false) }
     var clusterSourceMode by remember(speakerReportState?.hasCustomWordGroups) {
         mutableStateOf(0)
@@ -271,7 +271,7 @@ fun ProjectAcousticSummarySheet(
                                 report = activeReport,
                                 useMergedToneClusters = clusterSourceMode == 1,
                                 multiSpeakerReport = effectiveMultiReport,
-                                textMeasurer = textMeasurer
+                                fontFamilyResolver = fontFamilyResolver
                             )
                         } ?: false
                     } catch (_: Exception) {

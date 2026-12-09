@@ -17,7 +17,7 @@ interface ProjectDao {
     @Query("SELECT * FROM projects WHERE id = :id")
     suspend fun getProjectById(id: Long): Project?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertProject(project: Project): Long
 
     @Update
@@ -103,10 +103,10 @@ interface WordDao {
     """)
     suspend fun getWordByIdWithSpeaker(id: Long, speakerId: Long): Word?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertWords(words: List<Word>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertWord(word: Word): Long
 
     @Update
@@ -169,7 +169,7 @@ interface SpeakerDao {
     @Query("SELECT * FROM speakers WHERE id = :id")
     suspend fun getSpeakerById(id: Long): Speaker?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSpeaker(speaker: Speaker): Long
 
     @Update

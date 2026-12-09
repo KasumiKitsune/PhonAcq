@@ -18,10 +18,12 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 enum class UpdatePlatform {
     ANDROID,
@@ -186,13 +188,14 @@ object AppUpdateManager {
         val (core1, pre1) = splitCoreAndPrerelease(n1)
         val (core2, pre2) = splitCoreAndPrerelease(n2)
 
-        val nums1 = core1.split('.').map { it.toIntOrNull() ?: 0 }
-        val nums2 = core2.split('.').map { it.toIntOrNull() ?: 0 }
+        val nums1 = core1.split('.').map { it.toBigIntegerOrNull() ?: BigInteger.ZERO }
+        val nums2 = core2.split('.').map { it.toBigIntegerOrNull() ?: BigInteger.ZERO }
         val maxLen = maxOf(nums1.size, nums2.size)
         for (i in 0 until maxLen) {
-            val a = nums1.getOrElse(i) { 0 }
-            val b = nums2.getOrElse(i) { 0 }
-            if (a != b) return a.compareTo(b)
+            val a = nums1.getOrElse(i) { BigInteger.ZERO }
+            val b = nums2.getOrElse(i) { BigInteger.ZERO }
+            val cmp = a.compareTo(b)
+            if (cmp != 0) return cmp
         }
 
         // Same numeric core: stable release > pre-release
@@ -200,7 +203,7 @@ object AppUpdateManager {
         if (pre1.isEmpty()) return 1
         if (pre2.isEmpty()) return -1
 
-        // Compare pre-release identifiers naturally (e.g. beta.2 < beta.10)
+        // Compare pre-release identifiers naturally using BigInteger (e.g. beta2026120901 < beta2026120902)
         val tokens1 = pre1.split('.', '-', '_')
         val tokens2 = pre2.split('.', '-', '_')
         val maxPre = maxOf(tokens1.size, tokens2.size)
@@ -208,16 +211,20 @@ object AppUpdateManager {
             val t1 = tokens1.getOrElse(i) { "" }
             val t2 = tokens2.getOrElse(i) { "" }
             if (t1 == t2) continue
-            val i1 = t1.toIntOrNull()
-            val i2 = t2.toIntOrNull()
+            val i1 = t1.toBigIntegerOrNull()
+            val i2 = t2.toBigIntegerOrNull()
             if (i1 != null && i2 != null) return i1.compareTo(i2)
             val m1 = VERSION_NUMBER_REGEX.find(t1)
             val m2 = VERSION_NUMBER_REGEX.find(t2)
             if (m1 != null && m2 != null &&
                 t1.substring(0, m1.range.first).equals(t2.substring(0, m2.range.first), ignoreCase = true)
             ) {
-                val cmp = m1.value.toInt().compareTo(m2.value.toInt())
-                if (cmp != 0) return cmp
+                val n1Num = m1.value.toBigIntegerOrNull()
+                val n2Num = m2.value.toBigIntegerOrNull()
+                if (n1Num != null && n2Num != null) {
+                    val cmp = n1Num.compareTo(n2Num)
+                    if (cmp != 0) return cmp
+                }
             }
             return t1.lowercase(Locale.ROOT).compareTo(t2.lowercase(Locale.ROOT))
         }
@@ -591,7 +598,7 @@ object AppUpdateManager {
 
         val safeName = sanitizeDownloadFileName(asset.name)
         val finalFile = File(targetDir, safeName)
-        val partFile = File(targetDir, "$safeName.part")
+        val partFile = File(targetDir, "$safeName.${System.nanoTime()}.part")
 
         // Reuse already-downloaded file ONLY when expected SHA-256 is present and matches
         if (finalFile.isFile && finalFile.length() > 0L) {
@@ -612,13 +619,22 @@ object AppUpdateManager {
         if (partFile.exists()) partFile.delete()
 
         var conn: HttpURLConnection? = null
+        val activeConnRef = AtomicReference<HttpURLConnection?>(null)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { activeConnRef.get()?.disconnect() }
+            }
+        }
         try {
             conn = openHttpConnectionWithRedirects(
                 urlStr = asset.downloadUrl,
                 userAgent = userAgent,
                 acceptHeader = "application/octet-stream",
-                followRedirects = true
+                followRedirects = true,
+                activeConnRef = activeConnRef
             )
+            activeConnRef.set(conn)
+            currentCoroutineContext().ensureActive()
             val code = conn.responseCode
             if (code !in 200..299) {
                 return DownloadAssetResult.Failure("下载失败：服务器返回 HTTP $code")
@@ -714,8 +730,11 @@ object AppUpdateManager {
             throw ce
         } catch (e: Exception) {
             runCatching { partFile.delete() }
+            currentCoroutineContext().ensureActive()
             return DownloadAssetResult.Failure("下载失败：${friendlyNetworkError(e)}")
         } finally {
+            cancelHandle?.dispose()
+            runCatching { activeConnRef.getAndSet(null)?.disconnect() }
             runCatching { conn?.disconnect() }
         }
     }
@@ -729,7 +748,8 @@ object AppUpdateManager {
         urlStr: String,
         userAgent: String,
         acceptHeader: String,
-        followRedirects: Boolean
+        followRedirects: Boolean,
+        activeConnRef: AtomicReference<HttpURLConnection?>? = null
     ): HttpURLConnection {
         val initialUrl = URL(urlStr)
         validateUpdateUrl(initialUrl, initialUrl)
@@ -747,6 +767,7 @@ object AppUpdateManager {
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Accept", acceptHeader)
             }
+            activeConnRef?.set(conn)
             if (!followRedirects) return conn
 
             val code = conn.responseCode

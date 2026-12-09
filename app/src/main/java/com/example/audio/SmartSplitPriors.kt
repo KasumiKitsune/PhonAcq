@@ -72,12 +72,46 @@ object SmartSplitPriors {
 
     private val COMBINING_TONE_MARK_RE = Regex("[\\u0300\\u0301\\u0302\\u0304\\u030B\\u030C\\u030F\\u1DC4-\\u1DC9]")
     private val COMBINING_MARK_RE = Regex("^\\p{M}$")
+    private val COMBINING_MARKS_RE = Regex("\\p{M}+")
     private val SYLLABIC_MARK_RE = Regex("[\\u0329\\u030D]")
     private val VOICELESS_DIACRITIC_RE = Regex("[\\u0325\\u030A]")
 
     private val IPA_DISTINCTIVE_RE = Regex(
         "[ʰʱʷʲˠˤˀːˑʼˈˌɑɒæɐəɚɛɜɝɪɨɯɵøœɔʊʉʌɤɿʅʮʯʈɖɟɡɢʔɸβθðʃʒʂʐɕʑçʝɣχʁħʕɦɬɮɱɳɲŋɴɾɽɹɻɭʎʟɥɰʋ\\u0361\\u035C˥˦˧˨˩]"
     )
+
+    private val TONE_SANDHI_NUM_SLASH_RE = Regex("([^\\s/\\d][0-5]{1,3})/([0-5]{1,3})(?=$|[^\\d/])")
+    private val TONE_SANDHI_CHAO_SLASH_RE = Regex("([^\\s/˥˦˧˨˩][˥˦˧˨˩]+)/([˥˦˧˨˩]+)(?=$|[^˥˦˧˨˩/])")
+    private val TONE_SANDHI_NUM_HYPHEN_RE = Regex("([0-5]{1,3})-([0-5]{1,3})(?=$|[^\\d-])")
+    private val TONE_SANDHI_CHAO_HYPHEN_RE = Regex("([˥˦˧˨˩]+)-([˥˦˧˨˩]+)(?=$|[^˥˦˧˨˩-])")
+    private val PHONETIC_SIMPLE_TOKEN_RE = Regex("^[a-z0-5'ː:]+$")
+    private val WHITESPACE_RE = Regex("\\s")
+    private val WHITESPACE_SPLIT_RE = Regex("\\s+")
+    private val WRAPPED_SLASH_TOKEN_RE = Regex("^/[^/\\s]+/$")
+    private val SLASH_DELIMITER_RE = Regex("[/／]+")
+    private val HYPHEN_DELIMITER_RE = Regex("[-–—]+")
+    private val CJK_CLAUSE_PUNCT_RE = Regex("[，,；;。！？!?]+")
+    private val TONE_ANCHOR_RE = Regex("[˥˦˧˨˩]+(?:[-/][˥˦˧˨˩]+)?|[0-5]{1,3}(?:[-/][0-5]{1,3})?")
+
+    private val STRONG_DELIMITER_RULES = listOf(
+        "delimiter-pipe" to Regex("[|｜‖]+"),
+        "delimiter-double-colon" to Regex("::+"),
+        "delimiter-double-slash" to Regex("//+"),
+        "delimiter-tab" to Regex("\\t+"),
+        "delimiter-newline" to Regex("\\r?\\n+")
+    )
+
+    private val ENUM_DELIMITER_RULES = listOf(
+        Triple("delimiter-enum-comma", Regex("、+"), false),
+        Triple("delimiter-semicolon", Regex("[;；]+"), true),
+        Triple("delimiter-comma", Regex("[,，]+"), true)
+    )
+
+    private val VOICELESS_JAMO = setOf("ㄱ", "ㄲ", "ㄷ", "ㄸ", "ㅂ", "ㅃ", "ㅅ", "ㅆ", "ㅈ", "ㅉ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ")
+    private val NASAL_LIQUID_JAMO = setOf("ㄴ", "ㄹ", "ㅁ", "ㅇ")
+
+    private val ERHUA_NON_FUSING_PREFIXES = setOf("女", "童", "婴", "嬰", "幼", "孤", "胎", "宠", "寵", "健", "少")
+    private val ERHUA_NON_FUSING_FOLLOWERS = setOf("童", "子", "女", "科", "歌", "媳", "孙", "孫", "戏", "戲", "医", "醫", "茶")
 
     private val STRESS_MARKS = setOf("ˈ", "ˌ")
     private val PRE_NASAL_SUPERSCRIPTS = setOf("ᵐ", "ⁿ", "ᵑ", "ᶮ", "ᶯ")
@@ -118,7 +152,7 @@ object SmartSplitPriors {
     )
 
     private val CJK_LIGHT_CLITICS = setOf(
-        "的", "了", "着", "过", "吗", "呢", "吧", "啊", "呀", "嘛", "个", "子", "儿", "嘅", "咗", "啦", "咩", "啲"
+        "的", "了", "着", "过", "吗", "呢", "吧", "啊", "呀", "嘛", "个", "子", "儿", "兒", "嘅", "咗", "啦", "咩", "啲"
     )
 
     private val HANZI_ORDINAL_PREFIX = setOf(
@@ -555,7 +589,7 @@ object SmartSplitPriors {
 
     private fun stripCombiningToBase(s: String): String {
         val nfd = Normalizer.normalize(s, Normalizer.Form.NFD)
-        return nfd.replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
+        return nfd.replace(COMBINING_MARKS_RE, "").lowercase(Locale.ROOT)
     }
 
     private fun isStopBase(ch: String): Boolean {
@@ -913,7 +947,7 @@ object SmartSplitPriors {
         val numMatch = TRAILING_NUMERIC_TONE_RE.find(text)
         if (numMatch != null && numMatch.range.first > 0) {
             val core = text.substring(0, numMatch.range.first)
-            if (!Regex("^[A-Z]$").matches(core)) {
+            if (!(core.length == 1 && core[0] in 'A'..'Z')) {
                 return core to numMatch.groupValues[1]
             }
         }
@@ -947,18 +981,16 @@ object SmartSplitPriors {
             return max(1.0, chars.size.toDouble()) to "syllable"
         }
 
-        if (Regex("^[\\u3131-\\u314E]$").matches(trimmed)) {
-            val voicelessJamo = setOf("ㄱ", "ㄲ", "ㄷ", "ㄸ", "ㅂ", "ㅃ", "ㅅ", "ㅆ", "ㅈ", "ㅉ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ")
-            val nasalLiquidJamo = setOf("ㄴ", "ㄹ", "ㅁ", "ㅇ")
-            val w = if (trimmed in voicelessJamo) 0.85 else 0.95
+        if (trimmed.length == 1 && trimmed[0] in '\u3131'..'\u314E') {
+            val w = if (trimmed in VOICELESS_JAMO) 0.85 else 0.95
             val cls = when {
-                trimmed in voicelessJamo -> "voiceless-obs"
-                trimmed in nasalLiquidJamo -> "nasal-liquid"
+                trimmed in VOICELESS_JAMO -> "voiceless-obs"
+                trimmed in NASAL_LIQUID_JAMO -> "nasal-liquid"
                 else -> "voiced-obs"
             }
             return w to cls
         }
-        if (Regex("^[\\u314F-\\u3163]$").matches(trimmed)) {
+        if (trimmed.length == 1 && trimmed[0] in '\u314F'..'\u3163') {
             return 1.4 to "vowel"
         }
 
@@ -1040,14 +1072,14 @@ object SmartSplitPriors {
 
     private fun maskToneSandhiSlash(text: String): String {
         return text
-            .replace(Regex("([^\\s/\\d][0-5]{1,3})/([0-5]{1,3})(?=$|[^\\d/])"), "$1$SANDHI_PLACEHOLDER$2")
-            .replace(Regex("([^\\s/˥˦˧˨˩][˥˦˧˨˩]+)/([˥˦˧˨˩]+)(?=$|[^˥˦˧˨˩/])"), "$1$SANDHI_PLACEHOLDER$2")
+            .replace(TONE_SANDHI_NUM_SLASH_RE, "$1$SANDHI_PLACEHOLDER$2")
+            .replace(TONE_SANDHI_CHAO_SLASH_RE, "$1$SANDHI_PLACEHOLDER$2")
     }
 
     private fun maskToneSandhiHyphen(text: String): String {
         return text
-            .replace(Regex("([0-5]{1,3})-([0-5]{1,3})(?=$|[^\\d-])"), "$1$SANDHI_PLACEHOLDER$2")
-            .replace(Regex("([˥˦˧˨˩]+)-([˥˦˧˨˩]+)(?=$|[^˥˦˧˨˩-])"), "$1$SANDHI_PLACEHOLDER$2")
+            .replace(TONE_SANDHI_NUM_HYPHEN_RE, "$1$SANDHI_PLACEHOLDER$2")
+            .replace(TONE_SANDHI_CHAO_HYPHEN_RE, "$1$SANDHI_PLACEHOLDER$2")
     }
 
     private fun isPhoneticTokenList(tokens: List<String>): Boolean {
@@ -1062,7 +1094,7 @@ object SmartSplitPriors {
         if (phoneticCount > 0) return true
         return tokens.all { t ->
             val body = unwrapOuterPairs(t).body
-            Regex("^[a-z0-5'ː:]+$").matches(body) && body.length <= 6
+            PHONETIC_SIMPLE_TOKEN_RE.matches(body) && body.length <= 6
         }
     }
 
@@ -1085,7 +1117,7 @@ object SmartSplitPriors {
 
     private fun isSingleCjkChar(text: String): Boolean {
         val body = unwrapOuterPairs(text.trim()).body
-        if (body.isEmpty() || Regex("\\s").containsMatchIn(body)) return false
+        if (body.isEmpty() || WHITESPACE_RE.containsMatchIn(body)) return false
         val cleaned = body.replace(SENTENCE_EDGE_PUNCT_RE, "")
         if (cleaned.isEmpty()) return false
         val (core, _) = splitTrailingTone(cleaned)
@@ -1097,15 +1129,7 @@ object SmartSplitPriors {
 
     private fun tryStage1Delimiters(unwrapped: UnwrapResult, prefNorm: String?): List<Candidate>? {
         val body = unwrapped.body
-        val strongRules = listOf(
-            "delimiter-pipe" to Regex("[|｜‖]+"),
-            "delimiter-double-colon" to Regex("::+"),
-            "delimiter-double-slash" to Regex("//+"),
-            "delimiter-tab" to Regex("\\t+"),
-            "delimiter-newline" to Regex("\\r?\\n+")
-        )
-
-        for ((id, re) in strongRules) {
+        for ((id, re) in STRONG_DELIMITER_RULES) {
             if (re.containsMatchIn(body)) {
                 val parts = body.split(re).map { it.trim() }.filter { it.isNotEmpty() }
                 if (parts.size >= 2) {
@@ -1127,13 +1151,13 @@ object SmartSplitPriors {
             }
         }
 
-        val wsPartsRaw = body.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val allWrappedSlash = wsPartsRaw.size >= 2 && wsPartsRaw.all { Regex("^/[^/\\s]+/$").matches(it) }
+        val wsPartsRaw = body.split(WHITESPACE_SPLIT_RE).filter { it.isNotEmpty() }
+        val allWrappedSlash = wsPartsRaw.size >= 2 && wsPartsRaw.all { WRAPPED_SLASH_TOKEN_RE.matches(it) }
 
-        if (!allWrappedSlash && Regex("[/／]").containsMatchIn(body)) {
+        if (!allWrappedSlash && SLASH_DELIMITER_RE.containsMatchIn(body)) {
             val masked = maskToneSandhiSlash(body)
-            if (Regex("[/／]").containsMatchIn(masked)) {
-                val parts = masked.split(Regex("[/／]+"))
+            if (SLASH_DELIMITER_RE.containsMatchIn(masked)) {
+                val parts = masked.split(SLASH_DELIMITER_RE)
                     .map { it.replace(SANDHI_PLACEHOLDER, "/").trim() }
                     .filter { it.isNotEmpty() }
                 if (parts.size >= 2) {
@@ -1208,12 +1232,7 @@ object SmartSplitPriors {
         }
 
         // Enumeration delimiters
-        val enumRules = listOf(
-            Triple("delimiter-enum-comma", Regex("、+"), false),
-            Triple("delimiter-semicolon", Regex("[;；]+"), true),
-            Triple("delimiter-comma", Regex("[,，]+"), true)
-        )
-        for ((id, re, strictShort) in enumRules) {
+        for ((id, re, strictShort) in ENUM_DELIMITER_RULES) {
             if (!re.containsMatchIn(body)) continue
             val parts = body.split(re).map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.size < 2) continue
@@ -1226,7 +1245,7 @@ object SmartSplitPriors {
                 val maxAllowed = if (hasCjkPart) 4 else 12
                 if (maxLen > maxAllowed) continue
                 if (maxLen.toDouble() / max(1, minLen).toDouble() > 3.0) continue
-                if (!hasCjkPart && parts.any { Regex("\\s").containsMatchIn(it) }) continue
+                if (!hasCjkPart && parts.any { WHITESPACE_RE.containsMatchIn(it) }) continue
             }
             makeCandidate(id, "syllable", parts, if (strictShort) 0.88 else 0.94)?.let {
                 return listOf(it)
@@ -1234,10 +1253,10 @@ object SmartSplitPriors {
         }
 
         // Symmetric hyphen (protecting tone sandhi hyphens)
-        if (Regex("[-–—]").containsMatchIn(body)) {
+        if (HYPHEN_DELIMITER_RE.containsMatchIn(body)) {
             val masked = maskToneSandhiHyphen(body)
-            if (Regex("[-–—]").containsMatchIn(masked)) {
-                val parts = masked.split(Regex("[-–—]+"))
+            if (HYPHEN_DELIMITER_RE.containsMatchIn(masked)) {
+                val parts = masked.split(HYPHEN_DELIMITER_RE)
                     .map { it.replace(SANDHI_PLACEHOLDER, "-").trim() }
                     .filter { it.isNotEmpty() }
                 if (parts.size >= 2) {
@@ -1350,13 +1369,13 @@ object SmartSplitPriors {
                 i++
                 continue
             }
-            if (Regex("[0-9]").matches(ch)) {
+            if (isAsciiDigit(ch)) {
                 var j = i
                 while (j < chars.size && (
-                        Regex("[0-9]").matches(chars[j]) ||
+                        isAsciiDigit(chars[j]) ||
                             ((chars[j] == "/" || chars[j] == "-" || chars[j] == ".") &&
                                 j + 1 < chars.size &&
-                                Regex("[0-9]").matches(chars[j + 1]))
+                                isAsciiDigit(chars[j + 1]))
                         )
                 ) {
                     j++
@@ -1370,9 +1389,9 @@ object SmartSplitPriors {
                 i = j
                 continue
             }
-            if (Regex("[A-Za-z]").matches(ch)) {
+            if (isAsciiLetter(ch)) {
                 var j = i
-                while (j < chars.size && Regex("[A-Za-z0-9_']").matches(chars[j])) {
+                while (j < chars.size && isAsciiWordChar(chars[j])) {
                     j++
                 }
                 units.add(chars.subList(i, j).joinToString(""))
@@ -1398,25 +1417,46 @@ object SmartSplitPriors {
         return out
     }
 
-    private fun mergeErhua(units: List<String>): List<String>? {
+    private fun isAsciiDigit(s: String): Boolean = s.length == 1 && s[0] in '0'..'9'
+
+    private fun isAsciiLetter(s: String): Boolean =
+        s.length == 1 && (s[0] in 'A'..'Z' || s[0] in 'a'..'z')
+
+    private fun isAsciiWordChar(s: String): Boolean =
+        s.length == 1 && (s[0] in 'A'..'Z' || s[0] in 'a'..'z' || s[0] in '0'..'9' || s[0] == '_' || s[0] == '\'')
+
+    internal fun mergeErhua(units: List<String>): List<String>? {
         val out = ArrayList<String>(units.size)
         var merged = false
-        for (cur in units) {
-            if (cur == "儿" && out.isNotEmpty() && HANZI_RE.containsMatchIn(out.last()) && out.last() != "儿") {
-                out[out.lastIndex] = out.last() + cur
-                merged = true
-            } else {
-                out.add(cur)
+        for (idx in units.indices) {
+            val cur = units[idx]
+            val curBase = splitTrailingTone(cur).first
+            val isErhuaChar = curBase == "儿" || curBase == "兒"
+            if (isErhuaChar && out.isNotEmpty()) {
+                val prev = out.last()
+                val prevBase = splitTrailingTone(prev).first
+                val nextBase = if (idx + 1 < units.size) splitTrailingTone(units[idx + 1]).first else ""
+                val canFuse = HANZI_RE.containsMatchIn(prevBase) &&
+                    prevBase != "儿" &&
+                    prevBase != "兒" &&
+                    prevBase !in ERHUA_NON_FUSING_PREFIXES &&
+                    nextBase !in ERHUA_NON_FUSING_FOLLOWERS
+                if (canFuse) {
+                    out[out.lastIndex] = prev + cur
+                    merged = true
+                    continue
+                }
             }
+            out.add(cur)
         }
-        return if (merged && out.size >= 2) out else null
+        return if (merged && out.isNotEmpty()) out else null
     }
 
     private fun tryStage2Cjk(trimmed: String, unwrapped: UnwrapResult): List<Candidate>? {
         val body = unwrapped.body
         if (!CJK_SCRIPT_RE.containsMatchIn(body)) return null
 
-        val workingText = if (!unwrapped.strippedPhoneticBracket) body else body
+        val workingText = body
         val hasHanzi = HANZI_RE.containsMatchIn(workingText)
         val hasHangul = HANGUL_ANY_RE.containsMatchIn(workingText)
         val hasKana = KANA_RE.containsMatchIn(workingText)
@@ -1454,8 +1494,8 @@ object SmartSplitPriors {
             makeCandidate("cjk-erhua", "syllable", erhua, 0.72)?.let { results.add(it) }
         }
 
-        if (Regex("[，,；;。！？!?]").containsMatchIn(trimmed)) {
-            val clauses = body.split(Regex("[，,；;。！？!?]+"))
+        if (CJK_CLAUSE_PUNCT_RE.containsMatchIn(trimmed)) {
+            val clauses = body.split(CJK_CLAUSE_PUNCT_RE)
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
             if (clauses.size in 2 until units.size) {
@@ -1471,8 +1511,7 @@ object SmartSplitPriors {
     // -------------------------------------------------------------------------
 
     private fun splitByToneAnchors(text: String): List<String>? {
-        val toneRe = Regex("[˥˦˧˨˩]+(?:[-/][˥˦˧˨˩]+)?|[0-5]{1,3}(?:[-/][0-5]{1,3})?")
-        val matches = toneRe.findAll(text).toList()
+        val matches = TONE_ANCHOR_RE.findAll(text).toList()
         if (matches.isEmpty()) return null
 
         val hasTrailingAfterSingle = matches.size == 1 &&
@@ -1521,7 +1560,7 @@ object SmartSplitPriors {
     }
 
     private fun normalizePinyinText(text: String): Pair<String, Boolean>? {
-        if (IPA_DISTINCTIVE_RE.containsMatchIn(text) || Regex("[0-9]").containsMatchIn(text)) return null
+        if (IPA_DISTINCTIVE_RE.containsMatchIn(text) || text.any { it in '0'..'9' }) return null
         val sb = StringBuilder(text.length)
         var hasToneMark = false
         for (ch in text) {

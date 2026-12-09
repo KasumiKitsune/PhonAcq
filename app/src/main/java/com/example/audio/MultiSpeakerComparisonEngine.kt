@@ -1018,9 +1018,9 @@ object MultiSpeakerComparisonEngine {
 
                 val cB2 = (sumB2 * invList).toFloat()
                 val cB1 = (sumB1 * invList).toFloat()
-                val (majB, minB, angB) = computeEllipseAxes(barkPts, cB2, cB1, 0.20f, 1.55f)
+                val (robB2, robB1, majB, minB, angB) = computeEllipseAxes(barkPts, cB2, cB1, 0.20f, 1.55f)
 
-                val (majZ, minZ, angZ) = computeEllipseAxes(lobPts, cZ2, cZ1, 0.15f, 1.10f)
+                val (robZ2, robZ1, majZ, minZ, angZ) = computeEllipseAxes(lobPts, cZ2, cZ1, 0.15f, 1.10f)
 
                 val ellipse = VowelConfidenceEllipse(
                     groupKey = gKey,
@@ -1031,13 +1031,13 @@ object MultiSpeakerComparisonEngine {
                     representativeWord = list.first().displayLabel,
                     centerF1Hz = cF1,
                     centerF2Hz = cF2,
-                    centerBarkF1 = cB1,
-                    centerBarkF2 = cB2,
+                    centerBarkF1 = robB1,
+                    centerBarkF2 = robB2,
                     semiMajorBark = majB,
                     semiMinorBark = minB,
                     angleRadBark = angB,
-                    centerLobanovZ1 = cZ1,
-                    centerLobanovZ2 = cZ2,
+                    centerLobanovZ1 = robZ1,
+                    centerLobanovZ2 = robZ2,
                     semiMajorLobanov = majZ,
                     semiMinorLobanov = minZ,
                     angleRadLobanov = angZ
@@ -1052,8 +1052,8 @@ object MultiSpeakerComparisonEngine {
                     meanF1Hz = cF1,
                     meanF2Hz = cF2,
                     meanBarkGlide = meanGlide,
-                    centerZ1 = cZ1,
-                    centerZ2 = cZ2,
+                    centerZ1 = robZ1,
+                    centerZ2 = robZ2,
                     onsetZ1 = oZ1,
                     onsetZ2 = oZ2,
                     targetZ1 = tZ1,
@@ -1367,15 +1367,23 @@ object MultiSpeakerComparisonEngine {
         return (abs(area) * 0.5).toFloat()
     }
 
-    private fun computeEllipseAxes(
+    internal data class RobustEllipse5(
+        val cx: Float,
+        val cy: Float,
+        val major: Float,
+        val minor: Float,
+        val angle: Float
+    )
+
+    internal fun computeEllipseAxes(
         pts: List<Pair<Float, Float>>,
         cx: Float,
         cy: Float,
         minAxis: Float,
         maxAxis: Float
-    ): Triple<Float, Float, Float> {
+    ): RobustEllipse5 {
         val n = pts.size
-        if (n < 2) return Triple(minAxis * 1.25f, minAxis, 0f)
+        if (n < 2) return RobustEllipse5(cx, cy, minAxis * 1.25f, minAxis, 0f)
         val xs = DoubleArray(n) { pts[it].first.toDouble() }
         val ys = DoubleArray(n) { pts[it].second.toDouble() }
         var curCx = cx.toDouble()
@@ -1431,6 +1439,8 @@ object MultiSpeakerComparisonEngine {
         val major = (sqrt(lambda1).toFloat() * 1.18f).coerceIn(minAxis, maxAxis)
         val minor = (sqrt(lambda2).toFloat() * 1.18f).coerceIn(minAxis * 0.85f, major)
         val angle = (0.5 * atan2(2.0 * vxy, diff)).toFloat()
-        return Triple(major, minor, if (angle.isFinite()) angle else 0f)
+        val finalCx = if (curCx.isFinite()) curCx.toFloat() else cx
+        val finalCy = if (curCy.isFinite()) curCy.toFloat() else cy
+        return RobustEllipse5(finalCx, finalCy, major, minor, if (angle.isFinite()) angle else 0f)
     }
 }

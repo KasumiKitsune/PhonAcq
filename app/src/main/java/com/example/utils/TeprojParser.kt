@@ -99,6 +99,7 @@ object TeprojParser {
     private val META_SKIP_KEYS = setOf(
         "image_path", "imagePath", "path", "audio_path", "pitch_data_file", "formant_data_file"
     )
+    private val REMARK_TOKEN_DELIMITERS = Regex("""[\s·,，;；|｜/\\()（）\[\]【】{}:：=#]+""")
 
     fun normalizeArchivePath(raw: String): String {
         return raw.replace('\\', '/').trim().trimStart('/')
@@ -148,18 +149,23 @@ object TeprojParser {
         destFile.parentFile?.mkdirs()
         var written = 0L
         val buf = ByteArray(16384)
-        FileOutputStream(destFile).use { fos ->
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                if (written + n > maxBytes) {
-                    throw IllegalStateException("ZIP 条目解压体积超出安全上限 (${maxBytes / (1024 * 1024)} MB)")
+        try {
+            FileOutputStream(destFile).use { fos ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    if (written + n > maxBytes) {
+                        throw IllegalStateException("ZIP 条目解压体积超出安全上限 (${maxBytes / (1024 * 1024)} MB)")
+                    }
+                    fos.write(buf, 0, n)
+                    written += n
                 }
-                fos.write(buf, 0, n)
-                written += n
             }
+            return written
+        } catch (t: Throwable) {
+            runCatching { destFile.delete() }
+            throw t
         }
-        return written
     }
 
     /**
@@ -182,22 +188,35 @@ object TeprojParser {
             if (idx > 0) {
                 onBeforeRetry()
             }
-            try {
-                ZipInputStream(BufferedInputStream(FileInputStream(zipFile)), charset).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        onEntry(entry, zis)
+            var charsetRetryError: Throwable? = null
+            ZipInputStream(BufferedInputStream(FileInputStream(zipFile)), charset).use { zis ->
+                while (true) {
+                    val entry = try {
+                        zis.nextEntry
+                    } catch (e: IllegalArgumentException) {
+                        // Standard JDK/Android ZipInputStream throws IllegalArgumentException("MALFORMED") on GBK names
+                        charsetRetryError = e
+                        break
+                    } catch (e: ZipException) {
+                        charsetRetryError = e
+                        break
+                    } ?: break
+
+                    // Narrow try/catch: exceptions thrown by onEntry propagate immediately without charset retry
+                    onEntry(entry, zis)
+
+                    try {
                         zis.closeEntry()
-                        entry = zis.nextEntry
+                    } catch (e: ZipException) {
+                        charsetRetryError = e
+                        break
                     }
                 }
-                return
-            } catch (e: IllegalArgumentException) {
-                // Standard JDK/Android ZipInputStream throws IllegalArgumentException("MALFORMED") on GBK names
-                lastError = e
-            } catch (e: ZipException) {
-                lastError = e
             }
+            if (charsetRetryError == null) {
+                return
+            }
+            lastError = charsetRetryError
         }
         if (lastError != null) {
             throw lastError
@@ -223,21 +242,34 @@ object TeprojParser {
             if (idx > 0) {
                 onBeforeRetry()
             }
-            try {
-                ZipInputStream(bytes.inputStream(), charset).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        onEntry(entry, zis)
+            var charsetRetryError: Throwable? = null
+            ZipInputStream(bytes.inputStream(), charset).use { zis ->
+                while (true) {
+                    val entry = try {
+                        zis.nextEntry
+                    } catch (e: IllegalArgumentException) {
+                        charsetRetryError = e
+                        break
+                    } catch (e: ZipException) {
+                        charsetRetryError = e
+                        break
+                    } ?: break
+
+                    // Narrow try/catch: exceptions thrown by onEntry propagate immediately without charset retry
+                    onEntry(entry, zis)
+
+                    try {
                         zis.closeEntry()
-                        entry = zis.nextEntry
+                    } catch (e: ZipException) {
+                        charsetRetryError = e
+                        break
                     }
                 }
-                return
-            } catch (e: IllegalArgumentException) {
-                lastError = e
-            } catch (e: ZipException) {
-                lastError = e
             }
+            if (charsetRetryError == null) {
+                return
+            }
+            lastError = charsetRetryError
         }
         if (lastError != null) {
             throw lastError
@@ -820,15 +852,34 @@ object TeprojParser {
             parts.add(primaryNote)
         }
 
-        val coveredText = StringBuilder(primaryNote.lowercase(Locale.ROOT))
+        val coveredBoundedTokens = StringBuilder(" ")
+        val coveredRawEntries = HashSet<String>()
+        fun addCoveredText(raw: String) {
+            val clean = raw.trim().lowercase(Locale.ROOT)
+            if (clean.isEmpty()) return
+            coveredRawEntries.add(clean)
+            val toks = clean.split(REMARK_TOKEN_DELIMITERS).filter { it.isNotEmpty() }
+            if (toks.isNotEmpty()) {
+                for (tok in toks) {
+                    coveredBoundedTokens.append(tok).append(' ')
+                }
+            }
+        }
+        addCoveredText(primaryNote)
+
         fun alreadyCovered(token: String): Boolean {
             val clean = token.trim().lowercase(Locale.ROOT)
-            return clean.isEmpty() || coveredText.contains(clean)
+            if (clean.isEmpty()) return true
+            if (clean in coveredRawEntries) return true
+            val toks = clean.split(REMARK_TOKEN_DELIMITERS).filter { it.isNotEmpty() }
+            if (toks.isEmpty()) return true
+            val phrase = " " + toks.joinToString(" ") + " "
+            return coveredBoundedTokens.contains(phrase)
         }
         fun recordPart(display: String, rawValueForDedup: String = display) {
             if (display.isBlank()) return
             parts.add(display)
-            coveredText.append(' ').append(rawValueForDedup.lowercase(Locale.ROOT))
+            addCoveredText(rawValueForDedup)
         }
 
         // Collect structured linguistic metadata objects

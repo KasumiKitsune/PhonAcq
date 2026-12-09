@@ -784,6 +784,14 @@ data class TextGridFormatConfig(
          * Renders a complete standalone Praat `.TextGrid` UTF-8 text file (without BOM) in either
          * standard Long `ooTextFile` syntax or compact Short `ooTextFile` syntax.
          */
+        private fun escapePraatFieldText(raw: String): String {
+            return raw
+                .replace("\r\n", " ")
+                .replace('\n', ' ')
+                .replace('\r', ' ')
+                .replace("\"", "\"\"")
+        }
+
         fun renderPraatTextGridText(
             config: TextGridFormatConfig,
             totalSecRaw: Double,
@@ -806,7 +814,7 @@ data class TextGridFormatConfig(
                 sb.append("<exists>\n")
                 sb.append(tiers.size).append('\n')
                 for (tier in tiers) {
-                    val escapedName = tier.name.replace("\"", "\"\"")
+                    val escapedName = escapePraatFieldText(tier.name)
                     sb.append("\"IntervalTier\"\n")
                     sb.append("\"$escapedName\"\n")
                     sb.append("0\n")
@@ -815,7 +823,7 @@ data class TextGridFormatConfig(
                     for ((idx, iv) in tier.intervals.withIndex()) {
                         val sStr = if (idx == 0) "0" else String.format(Locale.US, fmt, iv.first)
                         val eStr = if (idx == tier.intervals.lastIndex) maxStr else String.format(Locale.US, fmt, iv.second)
-                        val escapedText = iv.third.replace("\"", "\"\"")
+                        val escapedText = escapePraatFieldText(iv.third)
                         sb.append(sStr).append('\n')
                         sb.append(eStr).append('\n')
                         sb.append("\"$escapedText\"\n")
@@ -828,7 +836,7 @@ data class TextGridFormatConfig(
                 sb.append("size = ${tiers.size}\n")
                 sb.append("item []:\n")
                 tiers.forEachIndexed { tIdx, tier ->
-                    val escapedName = tier.name.replace("\"", "\"\"")
+                    val escapedName = escapePraatFieldText(tier.name)
                     sb.append("    item [${tIdx + 1}]:\n")
                     sb.append("        class = \"IntervalTier\"\n")
                     sb.append("        name = \"$escapedName\"\n")
@@ -838,7 +846,7 @@ data class TextGridFormatConfig(
                     tier.intervals.forEachIndexed { iIdx, iv ->
                         val sStr = if (iIdx == 0) zeroStr else String.format(Locale.US, fmt, iv.first)
                         val eStr = if (iIdx == tier.intervals.lastIndex) maxStr else String.format(Locale.US, fmt, iv.second)
-                        val escapedText = iv.third.replace("\"", "\"\"")
+                        val escapedText = escapePraatFieldText(iv.third)
                         sb.append("        intervals [${iIdx + 1}]:\n")
                         sb.append("            xmin = $sStr\n")
                         sb.append("            xmax = $eStr\n")

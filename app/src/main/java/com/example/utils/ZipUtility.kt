@@ -130,6 +130,21 @@ object ZipUtility {
 
     private val WINDOWS_ILLEGAL_CHARS_REGEX = Regex("[<>:\"|?*\\\\/\\u0000-\\u001F]+")
     private val WHITESPACE_REGEX = Regex("\\s+")
+    private val WINDOWS_RESERVED_DEVICE_NAMES = setOf(
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    )
+
+    private fun escapeWindowsReservedName(segment: String): String {
+        val dotIdx = segment.indexOf('.')
+        val stemUpper = (if (dotIdx >= 0) segment.substring(0, dotIdx) else segment).uppercase(Locale.ROOT)
+        return if (stemUpper in WINDOWS_RESERVED_DEVICE_NAMES) {
+            if (dotIdx >= 0) "${segment.substring(0, dotIdx)}_${segment.substring(dotIdx)}" else "${segment}_"
+        } else {
+            segment
+        }
+    }
     private val IPA_OR_ASCII_TOKEN_REGEX = Regex("^[A-Za-z0-9\\[\\]/ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃ˥˦˧˨˩ːˑ̃̌̀́̄̂ˌˈ.\\-_]+$")
     private val KNOWN_FIELD_TAGS: Set<String>
         get() = S.recording.defaultQuickFieldTags.toSet()
@@ -144,14 +159,14 @@ object ZipUtility {
             .replace(WHITESPACE_REGEX, "_")
             .replace("..", "_")
             .trim('_', '.', ' ')
-        return cleaned.ifEmpty { fallback }
+        return escapeWindowsReservedName(cleaned.ifEmpty { fallback })
     }
 
     /**
      * Normalizes an archive entry path to strictly comply with PhonTracer / ZIP standards:
      * - Forward slashes `/` only
      * - Never starts with `/`
-     * - Never contains `..` or Windows illegal characters (`<>:"|?*`)
+     * - Never contains `..`, Windows illegal characters (`<>:"|?*`), or Windows reserved device names
      */
     fun normalizeZipEntryPath(rawPath: String): String {
         val segments = rawPath
@@ -163,6 +178,7 @@ object ZipUtility {
                     .trim(' ', '.')
             }
             .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .map { escapeWindowsReservedName(it) }
         return segments.joinToString("/").ifEmpty { "entry" }
     }
 
@@ -250,13 +266,13 @@ object ZipUtility {
                 setMethod(ZipOutputStream.DEFLATED)
                 setLevel(Deflater.DEFAULT_COMPRESSION)
             }
-            val usedZipPaths = HashSet<String>()
+            val usedZipPathsLower = HashSet<String>()
 
             fun allocateUniqueZipPath(rawPath: String): String {
                 val cleanPath = normalizeZipEntryPath(rawPath)
                 var candidate = cleanPath
                 var suffix = 2
-                while (!usedZipPaths.add(candidate)) {
+                while (!usedZipPathsLower.add(candidate.lowercase(Locale.ROOT))) {
                     val slashIdx = cleanPath.lastIndexOf('/')
                     val dirPart = if (slashIdx >= 0) cleanPath.substring(0, slashIdx + 1) else ""
                     val filePart = if (slashIdx >= 0) cleanPath.substring(slashIdx + 1) else cleanPath
@@ -835,13 +851,13 @@ object ZipUtility {
                 setMethod(ZipOutputStream.DEFLATED)
                 setLevel(Deflater.DEFAULT_COMPRESSION)
             }
-            val usedZipPaths = HashSet<String>()
+            val usedZipPathsLower = HashSet<String>()
 
             fun allocateUniqueZipPath(rawPath: String): String {
                 val cleanPath = normalizeZipEntryPath(rawPath)
                 var candidate = cleanPath
                 var suffix = 2
-                while (!usedZipPaths.add(candidate)) {
+                while (!usedZipPathsLower.add(candidate.lowercase(Locale.ROOT))) {
                     val slashIdx = cleanPath.lastIndexOf('/')
                     val dirPart = if (slashIdx >= 0) cleanPath.substring(0, slashIdx + 1) else ""
                     val filePart = if (slashIdx >= 0) cleanPath.substring(slashIdx + 1) else cleanPath
@@ -2222,6 +2238,9 @@ object ZipUtility {
                 }
             }
 
+            // Immediately delete incoming archive copy after extraction to cut temporary disk amplification
+            runCatching { archiveCopyFile.delete() }
+
             if (experimentJsonStr == null &&
                 teprojJsonStr == null &&
                 wordListStr == null &&
@@ -2580,6 +2599,33 @@ object ZipUtility {
                 }
             }
 
+            var imageIndexBuilt = false
+            val extractedImgByIdxPrefix = HashMap<String, MutableList<Pair<String, File>>>()
+            val extractedImgByParsedText = HashMap<String, File>()
+
+            fun ensureExtractedImageIndexBuilt() {
+                if (imageIndexBuilt || extractedImageEntries.isEmpty()) return
+                imageIndexBuilt = true
+                for ((rawEntryName, imgFile) in extractedImageEntries) {
+                    val baseName = rawEntryName.substringAfterLast('/')
+                    val baseLower = baseName.lowercase(Locale.ROOT)
+                    val underscoreIdx = baseLower.indexOf('_')
+                    if (underscoreIdx in 1..6) {
+                        val prefixKey = baseLower.substring(0, underscoreIdx)
+                        if (prefixKey.all { it.isDigit() }) {
+                            extractedImgByIdxPrefix.getOrPut(prefixKey) { ArrayList(2) }.add(baseLower to imgFile)
+                        }
+                    }
+                    val parsedFromImg = WordImageManager.parseWordFromImageFileName(
+                        rawFileName = baseName,
+                        wordAndRemarkParser = repository::parseWordAndRemark
+                    )
+                    if (parsedFromImg.text.isNotEmpty()) {
+                        extractedImgByParsedText.putIfAbsent(parsedFromImg.text, imgFile)
+                    }
+                }
+            }
+
             fun resolveExtractedImageFileForWord(
                 explicitRelPath: String,
                 index1Based: Int,
@@ -2594,22 +2640,17 @@ object ZipUtility {
                     stagedImageFiles[normCand]?.let { return it }
                     stagedImageFiles[normCand.substringAfterLast('/')]?.let { return it }
                 }
-                val idx3d = String.format(Locale.US, "%03d_", index1Based)
+                ensureExtractedImageIndexBuilt()
                 val safeWord = sanitizeFileNameComponent(wordText, "")
-                for ((rawEntryName, imgFile) in extractedImageEntries) {
-                    val baseName = rawEntryName.substringAfterLast('/')
-                    if (safeWord.isNotEmpty() && baseName.startsWith(idx3d + safeWord, ignoreCase = true)) {
-                        return imgFile
-                    }
-                    val parsedFromImg = WordImageManager.parseWordFromImageFileName(
-                        rawFileName = baseName,
-                        wordAndRemarkParser = repository::parseWordAndRemark
-                    )
-                    if (parsedFromImg.text == wordText) {
-                        return imgFile
-                    }
+                if (safeWord.isNotEmpty()) {
+                    val idxKey = String.format(Locale.US, "%03d", index1Based)
+                    val expectedPrefixLower = "${idxKey}_${safeWord}".lowercase(Locale.ROOT)
+                    extractedImgByIdxPrefix[idxKey]
+                        ?.firstOrNull { (baseLower, _) -> baseLower.startsWith(expectedPrefixLower) }
+                        ?.second
+                        ?.let { return it }
                 }
-                return null
+                return extractedImgByParsedText[wordText]
             }
 
             // 4. Reconstruct Word List (still zero DB writes!)
@@ -2668,6 +2709,9 @@ object ZipUtility {
                 ?.map { it.lowercase(Locale.ROOT) }
                 ?.toSet()
                 ?: emptySet()
+            val teprojLongAudioBaseLowerSet = teprojLongAudioLowerSet
+                .map { it.substringAfterLast('/') }
+                .toSet()
 
             // Only derive words from raw WAV filenames if NOT a long-audio-only teproj
             if (parsedWords.isEmpty() && extractedWavEntries.isNotEmpty()) {
@@ -2675,7 +2719,7 @@ object ZipUtility {
                     .filter { (rel, _) ->
                         val lower = rel.lowercase(Locale.ROOT)
                         lower !in teprojLongAudioLowerSet &&
-                            lower.substringAfterLast('/') !in teprojLongAudioLowerSet.map { it.substringAfterLast('/') }
+                            lower.substringAfterLast('/') !in teprojLongAudioBaseLowerSet
                     }
                     .sortedBy { it.first }
                     .forEach { (rel, _) ->
@@ -2883,9 +2927,11 @@ object ZipUtility {
             val projectDir = File(context.getExternalFilesDir(null), "project_$newProjectId")
             projectDir.mkdirs()
 
-            // Index inserted words by (group, text, occ) and (text, occ) for duplicate-safe matching
+            // Index inserted words by (group, text, occ), (text, occ), (group, text), and text for O(1) matching
             val insertedByGroupTextOcc = HashMap<Triple<String, String, Int>, Word>(insertedWords.size * 2)
             val insertedByTextOcc = HashMap<Pair<String, Int>, Word>(insertedWords.size * 2)
+            val insertedByGroupAndText = HashMap<Pair<String, String>, MutableList<Word>>(insertedWords.size * 2)
+            val insertedByText = HashMap<String, MutableList<Word>>(insertedWords.size * 2)
             val insGlCounter = HashMap<Pair<String, String>, Int>()
             val insLCounter = HashMap<String, Int>()
             for (w in insertedWords) {
@@ -2894,10 +2940,12 @@ object ZipUtility {
                 val gOcc = insGlCounter[gKey] ?: 0
                 insGlCounter[gKey] = gOcc + 1
                 insertedByGroupTextOcc[Triple(gNorm, w.text, gOcc)] = w
+                insertedByGroupAndText.getOrPut(gKey) { ArrayList(2) }.add(w)
 
                 val lOcc = insLCounter[w.text] ?: 0
                 insLCounter[w.text] = lOcc + 1
                 insertedByTextOcc[w.text to lOcc] = w
+                insertedByText.getOrPut(w.text) { ArrayList(2) }.add(w)
             }
 
             fun findStagedWav(rawRelOrBase: String): File? {
@@ -2978,6 +3026,49 @@ object ZipUtility {
                 importedSpeakerIds.add(spkId)
             }
 
+            // Move (renameTo, minSdk 24 safe) or normalize staged WAV and delete temp source once no longer needed
+            fun moveOrNormalizeStagedWav(stagedFile: File, destFile: File, canConsumeInPlace: Boolean): Boolean {
+                if (destFile.exists()) runCatching { destFile.delete() }
+                val wavInfo = AudioWavNormalizer.inspectWavHeader(stagedFile)
+                if (wavInfo != null && wavInfo.isCanonicalMono16Pcm) {
+                    if (canConsumeInPlace && stagedFile.renameTo(destFile) && destFile.exists() && destFile.length() > 44L) {
+                        return true
+                    }
+                    stagedFile.copyTo(destFile, overwrite = true)
+                    val ok = destFile.exists() && destFile.length() > 44L
+                    if (ok && canConsumeInPlace) {
+                        runCatching { stagedFile.delete() }
+                    }
+                    return ok
+                }
+                val normalized = AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(stagedFile, destFile)
+                val ok = if (normalized && destFile.exists() && destFile.length() > 44L) {
+                    true
+                } else {
+                    if (destFile.exists()) runCatching { destFile.delete() }
+                    if (canConsumeInPlace && stagedFile.renameTo(destFile) && destFile.exists() && destFile.length() > 44L) {
+                        true
+                    } else {
+                        stagedFile.copyTo(destFile, overwrite = true)
+                        destFile.exists() && destFile.length() > 44L
+                    }
+                }
+                if (ok && canConsumeInPlace && stagedFile.exists()) {
+                    runCatching { stagedFile.delete() }
+                }
+                return ok
+            }
+
+            // Count remaining references to each staged WAV in 6A so we only renameTo/delete on last use
+            val stagedWavRefCount = HashMap<File, Int>()
+            for (rec in analysisRecords) {
+                if (rec.wavRelPath.isNotBlank()) {
+                    findStagedWav(rec.wavRelPath)?.let { f ->
+                        stagedWavRefCount[f] = (stagedWavRefCount[f] ?: 0) + 1
+                    }
+                }
+            }
+
             // 6A. Match WAVs using analysis_results.json / project.json (both independent & long-audio sliced) / 录音汇总表.xlsx
             for (rec in analysisRecords) {
                 currentCoroutineContext().ensureActive()
@@ -2989,15 +3080,9 @@ object ZipUtility {
                 val targetWord = insertedByGroupTextOcc[Triple(recGroupNorm, rec.wordText, rec.occurrenceInGroupLabel)]
                     ?: insertedByTextOcc[rec.wordText to rec.occurrenceInLabel]
                     ?: insertedWords.getOrNull(rec.index1Based - 1)?.takeIf { it.text == rec.wordText }
-                    ?: insertedWords.firstOrNull {
-                        TeprojParser.normalizeGroupName(it.groupName) == recGroupNorm &&
-                            it.text == rec.wordText &&
-                            (spkId to it.id) !in claimedWordForSpeaker
-                    }
-                    ?: insertedWords.firstOrNull {
-                        it.text == rec.wordText && (spkId to it.id) !in claimedWordForSpeaker
-                    }
-                    ?: insertedWords.find { it.text == rec.wordText }
+                    ?: insertedByGroupAndText[recGroupNorm to rec.wordText]?.firstOrNull { (spkId to it.id) !in claimedWordForSpeaker }
+                    ?: insertedByText[rec.wordText]?.firstOrNull { (spkId to it.id) !in claimedWordForSpeaker }
+                    ?: insertedByText[rec.wordText]?.firstOrNull()
                     ?: continue
 
                 val destFileName = "word_${targetWord.id}_speaker_${spkId}_${System.currentTimeMillis()}_${importedWavCount}.wav"
@@ -3005,14 +3090,15 @@ object ZipUtility {
 
                 val writtenOk: Boolean = if (rec.wavRelPath.isNotBlank()) {
                     val stagedFile = findStagedWav(rec.wavRelPath)
-                    if (stagedFile != null && stagedFile.exists() && stagedFile.length() > 44L) {
-                        consumedStagedFiles.add(stagedFile)
-                        val normalized = AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(stagedFile, destFile)
-                        if (normalized && destFile.exists() && destFile.length() > 44L) {
-                            true
+                    if (stagedFile != null) {
+                        val rem = (stagedWavRefCount[stagedFile] ?: 1) - 1
+                        stagedWavRefCount[stagedFile] = rem
+                        if (stagedFile.exists() && stagedFile.length() > 44L) {
+                            consumedStagedFiles.add(stagedFile)
+                            val canConsumeInPlace = rem <= 0 && stagedFile !in longAudioSourceFiles
+                            moveOrNormalizeStagedWav(stagedFile, destFile, canConsumeInPlace)
                         } else {
-                            stagedFile.copyTo(destFile, overwrite = true)
-                            destFile.exists() && destFile.length() > 44L
+                            false
                         }
                     } else {
                         false
@@ -3083,7 +3169,7 @@ object ZipUtility {
                         val wText = m1.groupValues[3]
                         matchedSpeakerId = speakerCodeToId[spkCode] ?: defaultSpeakerId
                         matchedWord = insertedWords.getOrNull(idx1 - 1)?.takeIf { it.text == wText }
-                            ?: insertedWords.find { it.text == wText }
+                            ?: insertedByText[wText]?.firstOrNull()
                     }
                     m2 != null -> {
                         val spkName = m2.groupValues[1]
@@ -3091,28 +3177,26 @@ object ZipUtility {
                         val wText = m2.groupValues[3]
                         matchedSpeakerId = speakerNameToId[spkName] ?: defaultSpeakerId
                         matchedWord = insertedWords.getOrNull(idx1 - 1)?.takeIf { it.text == wText }
-                            ?: insertedWords.find { it.text == wText }
+                            ?: insertedByText[wText]?.firstOrNull()
                     }
                     m3 != null -> {
                         val idx1 = m3.groupValues[1].toIntOrNull() ?: 1
                         val wText = m3.groupValues[2]
                         matchedWord = insertedWords.getOrNull(idx1 - 1)?.takeIf { it.text == wText }
-                            ?: insertedWords.find { it.text == wText }
+                            ?: insertedByText[wText]?.firstOrNull()
                     }
                     else -> {
                         val stem = wavName.substringBeforeLast('.')
-                        matchedWord = insertedWords.find { it.text == stem || stem.contains(it.text) }
+                        matchedWord = insertedByText[stem]?.firstOrNull()
+                            ?: insertedWords.find { stem.contains(it.text) }
                     }
                 }
 
                 if (matchedWord != null) {
                     val destFileName = "word_${matchedWord.id}_speaker_${matchedSpeakerId}_${System.currentTimeMillis()}_${importedWavCount}.wav"
                     val destFile = File(projectDir, destFileName)
-                    val normalized = AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(stagedFile, destFile)
-                    if (!normalized || !destFile.exists() || destFile.length() <= 44L) {
-                        stagedFile.copyTo(destFile, overwrite = true)
-                    }
-                    if (destFile.exists() && destFile.length() > 44L) {
+                    val movedOk = moveOrNormalizeStagedWav(stagedFile, destFile, canConsumeInPlace = true)
+                    if (movedOk && destFile.exists() && destFile.length() > 44L) {
                         persistImportedWav(
                             destFile = destFile,
                             destFileName = destFileName,

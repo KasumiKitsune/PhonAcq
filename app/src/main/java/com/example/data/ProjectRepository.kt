@@ -757,15 +757,17 @@ class ProjectRepository(private val database: AppDatabase) {
     }
 
     suspend fun resetProjectRecordings(projectId: Long, context: Context) {
+        wordDao.resetProjectRecordings(projectId)
         val projectDir = File(context.getExternalFilesDir(null), "project_$projectId")
         if (projectDir.exists()) {
             projectDir.listFiles()?.forEach { f ->
-                if (f.isFile && f.name.endsWith(".wav", ignoreCase = true)) {
-                    try { f.delete() } catch (_: Exception) {}
+                if (f.isFile && (f.name.endsWith(".wav", ignoreCase = true) ||
+                        f.name.endsWith(".textgrid", ignoreCase = true))
+                ) {
+                    runCatching { f.delete() }
                 }
             }
         }
-        wordDao.resetProjectRecordings(projectId)
     }
 
     suspend fun deleteProject(projectId: Long, context: Context) {

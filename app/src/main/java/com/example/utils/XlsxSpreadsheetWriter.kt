@@ -2,6 +2,7 @@ package com.example.utils
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
@@ -98,8 +99,18 @@ object XlsxSpreadsheetWriter {
             }
         }
 
-        val zos = ZipOutputStream(outputStream)
-        try {
+        // Wrap outputStream in a non-closing proxy so ZipOutputStream.close() releases its native
+        // zlib Deflater via def.end() without closing the caller's underlying stream.
+        val nonClosingOut = object : FilterOutputStream(outputStream) {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                out.write(b, off, len)
+            }
+
+            override fun close() {
+                out.flush()
+            }
+        }
+        ZipOutputStream(nonClosingOut).use { zos ->
             // 1. [Content_Types].xml
             putXmlEntry(zos, "[Content_Types].xml", buildContentTypesXml(effectiveSheets.size))
 
@@ -124,15 +135,11 @@ object XlsxSpreadsheetWriter {
 
             // 7. xl/worksheets/sheet{i}.xml
             effectiveSheets.forEachIndexed { index, spec ->
-                val sheetXml = buildWorksheetXml(spec, sharedStringIndex)
+                val sheetXml = buildWorksheetXml(spec, sharedStringIndex, sheetIndex = index)
                 putXmlEntry(zos, "xl/worksheets/sheet${index + 1}.xml", sheetXml)
             }
 
             zos.finish()
-        } finally {
-            // Do not close underlying outputStream when embedded inside outer stream unless caller owns it;
-            // flushing zos after finish() writes central directory cleanly.
-            zos.flush()
         }
     }
 
@@ -238,7 +245,8 @@ object XlsxSpreadsheetWriter {
 
     private fun buildWorksheetXml(
         spec: SheetSpec,
-        sharedStringIndex: Map<String, Int>
+        sharedStringIndex: Map<String, Int>,
+        sheetIndex: Int = 0
     ): String {
         val colCount = max(
             spec.headers.size,
@@ -272,10 +280,11 @@ object XlsxSpreadsheetWriter {
             append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
             append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
             append("""<dimension ref="A1:$lastColRef$lastRowNum"/>""")
+            val tabSelectedAttr = if (sheetIndex == 0) """ tabSelected="1"""" else ""
             if (hasHeader) {
-                append("""<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
+                append("""<sheetViews><sheetView$tabSelectedAttr workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
             } else {
-                append("""<sheetViews><sheetView workbookViewId="0"/></sheetViews>""")
+                append("""<sheetViews><sheetView$tabSelectedAttr workbookViewId="0"/></sheetViews>""")
             }
             append("""<sheetFormatPr defaultRowHeight="18"/>""")
             if (colCount > 0) {
@@ -541,6 +550,42 @@ object XlsxSpreadsheetWriter {
         return baos.toByteArray()
     }
 
+    private val XML_NUMERIC_ENTITY_REGEX = Regex("&#(?:[xX]([0-9A-Fa-f]+)|([0-9]+));")
+
+    internal fun sanitizeInvalidXmlNumericEntities(xmlBytes: ByteArray): ByteArray {
+        var hasNumericEntity = false
+        for (i in 0 until xmlBytes.size - 1) {
+            if (xmlBytes[i] == '&'.code.toByte() && xmlBytes[i + 1] == '#'.code.toByte()) {
+                hasNumericEntity = true
+                break
+            }
+        }
+        if (!hasNumericEntity) return xmlBytes
+        val raw = String(xmlBytes, Charsets.UTF_8)
+        var changed = false
+        val cleaned = XML_NUMERIC_ENTITY_REGEX.replace(raw) { mr ->
+            val hex = mr.groupValues[1]
+            val cp = if (hex.isNotEmpty()) {
+                hex.toIntOrNull(16)
+            } else {
+                mr.groupValues[2].toIntOrNull(10)
+            }
+            val valid = cp != null &&
+                Character.isValidCodePoint(cp) &&
+                (cp == 0x9 || cp == 0xA || cp == 0xD ||
+                    (cp in 0x20..0xD7FF) ||
+                    (cp in 0xE000..0xFFFD) ||
+                    (cp in 0x10000..0x10FFFF))
+            if (valid) {
+                mr.value
+            } else {
+                changed = true
+                ""
+            }
+        }
+        return if (changed) cleaned.toByteArray(Charsets.UTF_8) else xmlBytes
+    }
+
     private fun createSafeSaxParser() = SAXParserFactory.newInstance().apply {
         isNamespaceAware = false
         try { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) } catch (_: Exception) {}
@@ -588,7 +633,7 @@ object XlsxSpreadsheetWriter {
     private fun parseSharedStringsXml(xmlBytes: ByteArray): List<String> {
         val items = ArrayList<String>()
         runCatching {
-            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+            createSafeSaxParser().parse(ByteArrayInputStream(sanitizeInvalidXmlNumericEntities(xmlBytes)), object : DefaultHandler() {
                 private var inSi = false
                 private var skipDepth = 0
                 private var inT = false
@@ -637,7 +682,7 @@ object XlsxSpreadsheetWriter {
     private fun parseWorksheetXml(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
         val rows = ArrayList<List<String>>()
         runCatching {
-            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+            createSafeSaxParser().parse(ByteArrayInputStream(sanitizeInvalidXmlNumericEntities(xmlBytes)), object : DefaultHandler() {
                 private var inRow = false
                 private var inCell = false
                 private var skipDepth = 0

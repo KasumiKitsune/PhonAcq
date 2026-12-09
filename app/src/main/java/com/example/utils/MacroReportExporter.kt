@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -67,15 +68,28 @@ object MacroReportExporter {
         Color(0xFF4E342E)  // Warm Umber
     )
 
+    private val EXPORT_DENSITY = Density(2f, 1f)
+
+    internal fun createOffscreenTextMeasurer(fontFamilyResolver: FontFamily.Resolver): TextMeasurer {
+        return TextMeasurer(
+            defaultFontFamilyResolver = fontFamilyResolver,
+            defaultDensity = EXPORT_DENSITY,
+            defaultLayoutDirection = LayoutDirection.Ltr,
+            cacheSize = 0
+        )
+    }
+
     fun exportReportZip(
         outputStream: OutputStream,
         projectName: String,
         report: SpeakerCorpusPhonologyReport,
         useMergedToneClusters: Boolean = true,
         multiSpeakerReport: MultiSpeakerVowelComparisonReport? = null,
-        textMeasurer: TextMeasurer? = null
+        textMeasurer: TextMeasurer? = null,
+        fontFamilyResolver: FontFamily.Resolver? = null
     ): Boolean {
         return try {
+            val exportTextMeasurer = fontFamilyResolver?.let(::createOffscreenTextMeasurer) ?: textMeasurer
             val clusters = if (useMergedToneClusters && report.mergedToneClusters.isNotEmpty()) {
                 report.mergedToneClusters
             } else {
@@ -104,14 +118,14 @@ object MacroReportExporter {
                 zos.write(xlsxBytes)
                 zos.closeEntry()
 
-                if (textMeasurer != null) {
+                if (exportTextMeasurer != null) {
                     if (clusters.isNotEmpty()) {
                         val tonePng = renderToneSystemPng(
                             projectName = projectName,
                             speakerName = report.speakerName,
                             clusters = clusters,
                             calibratedRange = report.calibratedPitchRangeHz,
-                            textMeasurer = textMeasurer
+                            textMeasurer = exportTextMeasurer
                         )
                         if (tonePng.isNotEmpty()) {
                             zos.putNextEntry(ZipEntry("声调调域聚类图.png"))
@@ -126,7 +140,7 @@ object MacroReportExporter {
                             speakerName = report.speakerName,
                             tokens = report.vowelTokens,
                             ellipses = report.vowelEllipses,
-                            textMeasurer = textMeasurer
+                            textMeasurer = exportTextMeasurer
                         )
                         if (vowelPng.isNotEmpty()) {
                             zos.putNextEntry(ZipEntry("元音格局动程图.png"))
@@ -140,7 +154,7 @@ object MacroReportExporter {
                             val multiTonePng = renderMultiSpeakerToneComparisonPng(
                                 projectName = projectName,
                                 aligned = alignedMulti,
-                                textMeasurer = textMeasurer
+                                textMeasurer = exportTextMeasurer
                             )
                             if (multiTonePng.isNotEmpty()) {
                                 zos.putNextEntry(ZipEntry("多发音人声调格局对比图.png"))
@@ -153,7 +167,7 @@ object MacroReportExporter {
                             projectName = projectName,
                             multiReport = multiSpeakerReport,
                             aligned = alignedMulti,
-                            textMeasurer = textMeasurer
+                            textMeasurer = exportTextMeasurer
                         )
                         if (lobanovPng.isNotEmpty()) {
                             zos.putNextEntry(ZipEntry("多发音人Lobanov对比图.png"))
@@ -497,7 +511,7 @@ object MacroReportExporter {
                 val canvas = Canvas(imageBitmap)
                 val drawScope = CanvasDrawScope()
                 drawScope.draw(
-                    density = Density(2f, 1f),
+                    density = EXPORT_DENSITY,
                     layoutDirection = LayoutDirection.Ltr,
                     canvas = canvas,
                     size = Size(widthPx.toFloat(), heightPx.toFloat()),
@@ -512,7 +526,7 @@ object MacroReportExporter {
             val canvas = Canvas(imageBitmap)
             val drawScope = CanvasDrawScope()
             drawScope.draw(
-                density = Density(2f, 1f),
+                density = EXPORT_DENSITY,
                 layoutDirection = LayoutDirection.Ltr,
                 canvas = canvas,
                 size = Size(widthPx.toFloat(), heightPx.toFloat()),
@@ -894,7 +908,7 @@ object MacroReportExporter {
         }
     }
 
-    private fun renderMultiSpeakerToneComparisonPng(
+    internal fun renderMultiSpeakerToneComparisonPng(
         projectName: String,
         aligned: MultiSpeakerAlignedAnalysis,
         textMeasurer: TextMeasurer
@@ -977,19 +991,26 @@ object MacroReportExporter {
                 val pad = (laneW * 0.12f).coerceIn(12f, 28f)
                 val maxSpan = (laneW - pad * 2f).coerceAtLeast(24f)
                 cat.cohortRealizations.forEach { real ->
+                    if (real.meanContour.isEmpty()) return@forEach
                     val col = EXPORT_PALETTE[real.colorIndex % EXPORT_PALETTE.size]
                     val span = maxSpan * real.relativeDurationRatio.coerceIn(0.45f, 1.0f)
                     val path = Path()
+                    val lastContourIdx = real.meanContour.size - 1
                     val pts = real.meanContour.mapIndexed { idx, p ->
-                        val pt = Offset(lx + pad + (idx / 4f) * span, pToY(p))
+                        val frac = if (lastContourIdx > 0) idx.toFloat() / lastContourIdx else 0.5f
+                        val pt = Offset(lx + pad + frac * span, pToY(p))
                         if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                         pt
                     }
-                    drawPath(
-                        path = path,
-                        color = col,
-                        style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
+                    if (pts.size >= 2) {
+                        drawPath(
+                            path = path,
+                            color = col,
+                            style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    } else {
+                        drawCircle(col, radius = 4.2f, center = pts.first())
+                    }
                     if (real.isChecked) {
                         val end = pts.last()
                         drawLine(col, Offset(end.x, end.y - 12f), Offset(end.x, end.y + 12f), strokeWidth = 3.5f)

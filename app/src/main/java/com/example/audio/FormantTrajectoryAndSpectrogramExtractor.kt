@@ -1170,23 +1170,37 @@ object FormantTrajectoryAndSpectrogramExtractor {
             }
         }
 
-        // Median-filter isolated F0 glitches on the spectrogram overlay
+        // De-octave the entire raw pitch track first, then apply endpoint-safe 3-point median filtering
         val validF0s = rawPitchTrack.filter { it > 0f }.sorted()
         val medF0 = if (validF0s.isNotEmpty()) validF0s[validF0s.size / 2] else (if (normGender == "女") 210f else 135f)
-        val cleanPitchTrack = FloatArray(pitchSteps) { idx ->
+        val deOctTrack = FloatArray(pitchSteps) { idx ->
             val v = rawPitchTrack[idx]
-            if (v <= 0f) 0f
-            else {
-                val deOct = when {
-                    v > medF0 * 1.70f -> v * 0.5f
-                    v < medF0 * 0.56f -> v * 2.0f
+            when {
+                v <= 0f -> 0f
+                v > medF0 * 1.70f -> v * 0.5f
+                v < medF0 * 0.56f -> v * 2.0f
+                else -> v
+            }
+        }
+        val cleanPitchTrack = FloatArray(pitchSteps) { idx ->
+            val v = deOctTrack[idx]
+            if (v <= 0f) {
+                0f
+            } else {
+                val neighbors = ArrayList<Float>(3)
+                for (d in -1..1) {
+                    val ni = idx + d
+                    if (ni in 0 until pitchSteps) {
+                        val nv = deOctTrack[ni]
+                        if (nv > 0f) neighbors.add(nv)
+                    }
+                }
+                neighbors.sort()
+                when (neighbors.size) {
+                    3 -> neighbors[1]
+                    2 -> (neighbors[0] + neighbors[1]) * 0.5f
                     else -> v
                 }
-                val neighbors = (-1..1).mapNotNull { d ->
-                    val nv = rawPitchTrack[(idx + d).coerceIn(0, pitchSteps - 1)]
-                    if (nv > 0f) nv else null
-                }.sorted()
-                if (neighbors.size >= 2) neighbors[neighbors.size / 2] else deOct
             }
         }
 

@@ -4193,9 +4193,10 @@ object AcousticAnalyzer {
 
         val sampleBounds = ArrayList<Int>(targetCount + 1)
         sampleBounds.add(startSample)
-        for (bStep in boundarySteps) {
+        boundarySteps.forEachIndexed { idx, bStep ->
+            val remaining = targetCount - 1 - idx
             val minBound = (sampleBounds.last() + 256).coerceAtMost(endSample)
-            val maxBound = (endSample - 256).coerceAtLeast(minBound)
+            val maxBound = (endSample - 256 * remaining).coerceAtLeast(minBound)
             sampleBounds.add((startSample + bStep * step).coerceIn(minBound, maxBound))
         }
         sampleBounds.add(endSample)
@@ -4213,7 +4214,7 @@ object AcousticAnalyzer {
      * Jitter (local, %) and Shimmer (local, %).
      * Strictly locked to [RawFieldPcm] so auxiliary denoised copies can never distort perturbation.
      */
-    private fun computePitchSynchronousPerturbation(
+    internal fun computePitchSynchronousPerturbation(
         rawPcm: RawFieldPcm,
         startSample: Int,
         endSample: Int,
@@ -4223,9 +4224,10 @@ object AcousticAnalyzer {
         val pcm = rawPcm.samples
         if (meanF0 <= 40f || endSample - startSample < 2048) return 0f to 0f
         val expectedPeriod = (sampleRate / meanF0).toInt()
-        val minPeriod = (expectedPeriod * 0.65f).toInt().coerceAtLeast(30)
+        val minPeriodFloor = (sampleRate / 600f).toInt().coerceAtLeast(8)
+        val minPeriod = (expectedPeriod * 0.65f).toInt().coerceAtLeast(minPeriodFloor)
         val maxPeriodCap = maxOf(1000, sampleRate / 35)
-        val maxPeriod = (expectedPeriod * 1.35f).toInt().coerceAtMost(maxPeriodCap)
+        val maxPeriod = (expectedPeriod * 1.35f).toInt().coerceIn(minPeriod + 1, maxPeriodCap.coerceAtLeast(minPeriod + 1))
 
         val span = endSample - startSample
         val steadyStart = startSample + (span * 0.22f).toInt()
@@ -4240,6 +4242,11 @@ object AcousticAnalyzer {
                 currentPeakIdx = i
             }
         }
+        val initPrevVal = pcm[(currentPeakIdx - 1).coerceAtLeast(0)]
+        val initNextVal = pcm[(currentPeakIdx + 1).coerceAtMost(pcm.size - 1)]
+        val initDenom = 2.0 * (2.0 * maxInit - initPrevVal - initNextVal)
+        val initDelta = if (abs(initDenom) > 1e-6) ((initNextVal - initPrevVal) / initDenom).coerceIn(-0.5, 0.5) else 0.0
+        var currentPeakPos = currentPeakIdx + initDelta
 
         val periods = mutableListOf<Double>()
         val peakToPeakAmps = mutableListOf<Double>()
@@ -4260,9 +4267,10 @@ object AcousticAnalyzer {
             val prevVal = pcm[(nextPeakIdx - 1).coerceAtLeast(0)]
             val nextVal = pcm[(nextPeakIdx + 1).coerceAtMost(pcm.size - 1)]
             val denom = 2.0 * (2.0 * maxVal - prevVal - nextVal)
-            val delta = if (abs(denom) > 1e-6) ((prevVal - nextVal) / denom).coerceIn(-0.5, 0.5) else 0.0
+            val delta = if (abs(denom) > 1e-6) ((nextVal - prevVal) / denom).coerceIn(-0.5, 0.5) else 0.0
+            val nextPeakPos = nextPeakIdx + delta
 
-            val periodSamples = (nextPeakIdx + delta) - currentPeakIdx
+            val periodSamples = nextPeakPos - currentPeakPos
             if (periodSamples in minPeriod.toDouble()..maxPeriod.toDouble()) {
                 periods.add(periodSamples)
                 var minValley = 0f
@@ -4272,6 +4280,7 @@ object AcousticAnalyzer {
                 peakToPeakAmps.add((maxVal - minValley).toDouble())
             }
             currentPeakIdx = nextPeakIdx
+            currentPeakPos = nextPeakPos
         }
 
         if (periods.size < 4) return 0f to 0f

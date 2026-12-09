@@ -464,8 +464,8 @@ class RecordingViewModel(
         if (engineChanged) {
             CorpusPhonologyAnalyzer.clearCache()
             FormantTrajectoryAndSpectrogramExtractor.clearCache()
-            _textGridRefreshTrigger.value++
-            _pitchCalibrationVersion.value++
+            _textGridRefreshTrigger.update { it + 1 }
+            _pitchCalibrationVersion.update { it + 1L }
         }
     }
 
@@ -1405,7 +1405,7 @@ class RecordingViewModel(
             calibratingSpeakerIds.remove(speaker.id)
             lastCalibrationAttemptCount.remove(speaker.id)
             invalidateProjectTakesIndex(null)
-            _takesRefreshTrigger.value++
+            _takesRefreshTrigger.update { it + 1 }
             forceRefreshCounts()
             val refreshedProject = _currentProject.value?.id?.let { repository.getProjectById(it) }
             withContext(Dispatchers.Main) {
@@ -1457,7 +1457,7 @@ class RecordingViewModel(
                 }
             }
             invalidateProjectTakesIndex(projectId)
-            _takesRefreshTrigger.value++
+            _takesRefreshTrigger.update { it + 1 }
             forceRefreshCounts()
             withContext(Dispatchers.Main) {
                 onComplete()
@@ -1520,6 +1520,44 @@ class RecordingViewModel(
             }
         }
         return bytes to count
+    }
+
+    private fun isTempDirExpired(dir: File, cutoffMs: Long): Boolean {
+        if (!dir.exists()) return false
+        var newestMtime = dir.lastModified()
+        if (newestMtime >= cutoffMs) return false
+        dir.walkTopDown().forEach { f ->
+            val m = f.lastModified()
+            if (m > newestMtime) newestMtime = m
+        }
+        return newestMtime < cutoffMs
+    }
+
+    private fun deleteWavWithCompanionTextGrid(wavFile: File): Pair<Long, Int> {
+        var freedBytes = 0L
+        var deletedCount = 0
+        if (wavFile.isFile) {
+            val len = wavFile.length()
+            if (runCatching { wavFile.delete() }.getOrDefault(false)) {
+                freedBytes += len
+                deletedCount++
+            }
+        }
+        val parentDir = wavFile.parentFile
+        if (parentDir != null) {
+            val stem = wavFile.name.substringBeforeLast('.', wavFile.name)
+            if (stem.isNotEmpty()) {
+                val tgFile = File(parentDir, "$stem.TextGrid")
+                if (tgFile.isFile) {
+                    val tgLen = tgFile.length()
+                    if (runCatching { tgFile.delete() }.getOrDefault(false)) {
+                        freedBytes += tgLen
+                        deletedCount++
+                    }
+                }
+            }
+        }
+        return freedBytes to deletedCount
     }
 
     suspend fun computeCorpusStorageReport(): CorpusStorageReport = withContext(Dispatchers.IO) {
@@ -1714,6 +1752,25 @@ class RecordingViewModel(
             globalOrphanCount += c
         }
 
+        val staleTempCutoffMs = System.currentTimeMillis() - 24L * 3600L * 1000L
+        context.cacheDir.listFiles { _, name -> name.startsWith("smart_import_") }?.forEach { dir ->
+            if (isTempDirExpired(dir, staleTempCutoffMs)) {
+                val (b, c) = computeDirectoryBytesAndCount(dir)
+                globalOrphanBytes += b
+                globalOrphanCount += c
+            }
+        }
+
+        val cameraCaptureDir = WordImageManager.getCameraCaptureCacheDir(context)
+        if (cameraCaptureDir.exists() && cameraCaptureDir.isDirectory) {
+            cameraCaptureDir.walkTopDown().forEach { f ->
+                if (f.isFile && f.lastModified() < staleTempCutoffMs) {
+                    globalOrphanBytes += f.length()
+                    globalOrphanCount++
+                }
+            }
+        }
+
         CorpusStorageReport(
             totalActiveRecordings = globalActiveRecordings,
             totalDurationMs = globalDurationMs,
@@ -1855,9 +1912,33 @@ class RecordingViewModel(
                     }
                 }
             }
+            context.cacheDir.listFiles { _, name -> name.startsWith("smart_import_") }?.forEach { dir ->
+                if (isTempDirExpired(dir, cutoffMs)) {
+                    val (b, c) = computeDirectoryBytesAndCount(dir)
+                    if (dir.deleteRecursively()) {
+                        freedBytes += b
+                        deletedCount += c
+                    }
+                }
+            }
+            val cameraCaptureDir = WordImageManager.getCameraCaptureCacheDir(context)
+            if (cameraCaptureDir.exists() && cameraCaptureDir.isDirectory) {
+                cameraCaptureDir.walkBottomUp().forEach { f ->
+                    if (f.isFile && f.lastModified() < cutoffMs) {
+                        val len = f.length()
+                        if (runCatching { f.delete() }.getOrDefault(false)) {
+                            freedBytes += len
+                            deletedCount++
+                        }
+                    }
+                }
+                if (cameraCaptureDir.listFiles().isNullOrEmpty()) {
+                    runCatching { cameraCaptureDir.delete() }
+                }
+            }
 
             invalidateProjectTakesIndex()
-            _takesRefreshTrigger.value++
+            _takesRefreshTrigger.update { it + 1 }
             withContext(Dispatchers.Main) {
                 onComplete(freedBytes, deletedCount)
             }
@@ -1897,19 +1978,22 @@ class RecordingViewModel(
                     if (file.name !in activeNames) {
                         val pair = parseWordAndSpeakerFromWavName(file.name)
                         if (pair != null && pair in activePairs) {
-                            val len = file.length()
-                            if (file.delete()) {
-                                freedBytes += len
-                                deletedCount++
-                            }
+                            val (b, c) = deleteWavWithCompanionTextGrid(file)
+                            freedBytes += b
+                            deletedCount += c
                         }
                     }
                 }
             }
 
-            sessionOriginalRecordings.clear()
+            synchronized(sessionTrackingLock) {
+                if (targetProjectId == null || sessionActiveProjectId == targetProjectId) {
+                    sessionOriginalRecordings.clear()
+                    sessionCreatedFiles.clear()
+                }
+            }
             invalidateProjectTakesIndex(targetProjectId)
-            _takesRefreshTrigger.value++
+            _takesRefreshTrigger.update { it + 1 }
             withContext(Dispatchers.Main) {
                 onComplete(freedBytes, deletedCount)
             }
@@ -1946,7 +2030,7 @@ class RecordingViewModel(
         AcousticAnalyzer.clearCache()
         CorpusPhonologyAnalyzer.clearCache()
         FormantTrajectoryAndSpectrogramExtractor.clearCache()
-        _pitchCalibrationVersion.value++
+        _pitchCalibrationVersion.update { it + 1L }
     }
 
     fun clearSpeakerPitchRange(speakerId: Long) {
@@ -1959,7 +2043,7 @@ class RecordingViewModel(
         AcousticAnalyzer.clearCache()
         CorpusPhonologyAnalyzer.clearCache()
         FormantTrajectoryAndSpectrogramExtractor.clearCache()
-        _pitchCalibrationVersion.value++
+        _pitchCalibrationVersion.update { it + 1L }
     }
 
     private suspend fun computeSpeakerPitchSpanSync(speaker: Speaker): Pair<Float, Float>? {
@@ -2196,7 +2280,9 @@ class RecordingViewModel(
     }
 
     // Session tracking for "Reset Session" & Multi-Take retention
+    private val sessionTrackingLock = Any()
     private val sessionOriginalRecordings = mutableMapOf<Long, SpeakerRecording?>()
+    private val sessionCreatedFiles = mutableMapOf<Long, MutableSet<String>>()
     private var sessionActiveSpeakerId: Long? = null
     private var sessionActiveProjectId: Long? = null
 
@@ -2225,7 +2311,7 @@ class RecordingViewModel(
 
     fun notifyExternalAudioImported(projectId: Long? = null) {
         invalidateProjectTakesIndex(projectId)
-        _takesRefreshTrigger.value++
+        _takesRefreshTrigger.update { it + 1 }
         forceRefreshCounts()
     }
 
@@ -2280,18 +2366,19 @@ class RecordingViewModel(
         maxTakes: Int = _maxRetainedTakes.value
     ) {
         if (files.size <= maxTakes) return
-        val protectedOriginalName = sessionOriginalRecordings[wordId]?.recordingFile
+        val protectedOriginalName = synchronized(sessionTrackingLock) {
+            sessionOriginalRecordings[wordId]?.recordingFile
+        }
         val sortedNewestFirst = files.sortedByDescending {
             if (it.name == newestFile.name) Long.MAX_VALUE else extractWavTimestamp(it)
         }
         var deletedAny = false
         sortedNewestFirst.drop(maxTakes).forEach { file ->
             if (file.name != newestFile.name && file.name != protectedOriginalName) {
-                try {
-                    if (file.delete()) {
-                        deletedAny = true
-                    }
-                } catch (ignored: Exception) {}
+                val (_, deleted) = deleteWavWithCompanionTextGrid(file)
+                if (deleted > 0) {
+                    deletedAny = true
+                }
             }
         }
         if (deletedAny) {
@@ -2361,7 +2448,7 @@ class RecordingViewModel(
                 avgRms = estRms,
                 peakAmplitude = estPeak
             )
-            _takesRefreshTrigger.value++
+            _takesRefreshTrigger.update { it + 1 }
             forceRefreshCounts()
             withContext(Dispatchers.Main) {
                 if (_showPhoneticWord.value?.id == word.id) {
@@ -2500,10 +2587,13 @@ class RecordingViewModel(
         }
 
     private fun checkSessionContext(speakerId: Long, projectId: Long) {
-        if (sessionActiveSpeakerId != speakerId || sessionActiveProjectId != projectId) {
-            sessionOriginalRecordings.clear()
-            sessionActiveSpeakerId = speakerId
-            sessionActiveProjectId = projectId
+        synchronized(sessionTrackingLock) {
+            if (sessionActiveSpeakerId != speakerId || sessionActiveProjectId != projectId) {
+                sessionOriginalRecordings.clear()
+                sessionCreatedFiles.clear()
+                sessionActiveSpeakerId = speakerId
+                sessionActiveProjectId = projectId
+            }
         }
     }
 
@@ -2559,10 +2649,20 @@ class RecordingViewModel(
         avgRms: Float,
         peakAmplitude: Int
     ) {
-        checkSessionContext(speakerId, projectId)
-        if (!sessionOriginalRecordings.containsKey(wordId)) {
+        val alreadyTracked = synchronized(sessionTrackingLock) {
+            checkSessionContext(speakerId, projectId)
+            sessionOriginalRecordings.containsKey(wordId)
+        }
+        if (!alreadyTracked) {
             val existing = repository.getSpeakerRecording(wordId, speakerId)
-            sessionOriginalRecordings[wordId] = existing
+            synchronized(sessionTrackingLock) {
+                if (sessionActiveSpeakerId == speakerId &&
+                    sessionActiveProjectId == projectId &&
+                    !sessionOriginalRecordings.containsKey(wordId)
+                ) {
+                    sessionOriginalRecordings[wordId] = existing
+                }
+            }
         }
         repository.saveSpeakerRecording(
             wordId = wordId,
@@ -2573,8 +2673,16 @@ class RecordingViewModel(
             avgRms = avgRms,
             peakAmplitude = peakAmplitude
         )
+        synchronized(sessionTrackingLock) {
+            if (sessionActiveSpeakerId == speakerId && sessionActiveProjectId == projectId) {
+                val origFileName = sessionOriginalRecordings[wordId]?.recordingFile
+                if (recordingFile.isNotBlank() && recordingFile != origFileName) {
+                    sessionCreatedFiles.getOrPut(wordId) { LinkedHashSet() }.add(recordingFile)
+                }
+            }
+        }
         invalidateProjectTakesIndex(projectId)
-        _takesRefreshTrigger.value++
+        _takesRefreshTrigger.update { it + 1 }
         forceRefreshCounts()
         maybeAutoCalibrateSpeakerPitch(speakerId)
     }
@@ -3306,19 +3414,33 @@ class RecordingViewModel(
         val speaker = _currentSpeaker.value ?: return
         stopPlayback()
         viewModelScope.launch(Dispatchers.IO) {
-            if (word.recordingFile != null) {
-                val audioFile = File(File(context.getExternalFilesDir(null), "project_${project.id}"), word.recordingFile)
-                if (audioFile.exists()) {
-                    audioFile.delete()
+            val projDir = File(context.getExternalFilesDir(null), "project_${project.id}")
+            if (projDir.exists()) {
+                if (!word.recordingFile.isNullOrBlank()) {
+                    deleteWavWithCompanionTextGrid(File(projDir, word.recordingFile))
+                }
+                val takePrefix = "word_${word.id}_speaker_${speaker.id}_"
+                projDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.startsWith(takePrefix) &&
+                        (file.name.endsWith(".wav", ignoreCase = true) ||
+                            file.name.endsWith(".textgrid", ignoreCase = true))
+                    ) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+            synchronized(sessionTrackingLock) {
+                if (sessionActiveProjectId == project.id && sessionActiveSpeakerId == speaker.id) {
+                    sessionCreatedFiles.remove(word.id)
                 }
             }
             invalidateProjectTakesIndex(project.id)
             repository.deleteSpeakerRecording(word.id, speaker.id)
             CorpusPhonologyAnalyzer.clearCache()
             FormantTrajectoryAndSpectrogramExtractor.clearCache()
-            _takesRefreshTrigger.value++
-            _textGridRefreshTrigger.value++
-            _pitchCalibrationVersion.value++
+            _takesRefreshTrigger.update { it + 1 }
+            _textGridRefreshTrigger.update { it + 1 }
+            _pitchCalibrationVersion.update { it + 1L }
             forceRefreshCounts()
             withContext(Dispatchers.Main) {
                 if (_showPhoneticWord.value?.id == word.id) {
@@ -3356,7 +3478,7 @@ class RecordingViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteWordFromProject(word, context)
             invalidateProjectTakesIndex(word.projectId)
-            _textGridRefreshTrigger.value++
+            _textGridRefreshTrigger.update { it + 1 }
             forceRefreshCounts()
         }
     }
@@ -3534,7 +3656,7 @@ class RecordingViewModel(
                 context = context
             )
             invalidateProjectTakesIndex(baseWord.projectId)
-            _takesRefreshTrigger.value++
+            _takesRefreshTrigger.update { it + 1 }
             forceRefreshCounts()
             if (created != null && jumpToNewVariant) {
                 // Give Room Flow a brief beat or select as soon as _currentWords emits
@@ -3765,7 +3887,7 @@ class RecordingViewModel(
 
     fun forceRefreshCounts() {
         invalidateProjectTakesIndex()
-        countsRefreshTrigger.value++
+        countsRefreshTrigger.update { it + 1 }
     }
 
     fun createNewProject(
@@ -3944,11 +4066,53 @@ class RecordingViewModel(
     fun resetProjectRecordings() {
         val project = _currentProject.value ?: return
         val currentSpeaker = _currentSpeaker.value ?: return
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
+        val pendingSnap = consumeActiveCaptureContext()
+        if (pendingSnap != null || audioRecorder.isRecording.value) {
+            audioRecorder.markStoppingImmediate(pendingSnap?.token ?: 0L)
+        }
         stopPlayback()
         viewModelScope.launch(Dispatchers.IO) {
-            if (sessionActiveSpeakerId == currentSpeaker.id && sessionActiveProjectId == project.id) {
-                val projectDir = File(context.getExternalFilesDir(null), "project_${project.id}")
-                sessionOriginalRecordings.forEach { (wordId, originalRecording) ->
+            if (pendingSnap != null || audioRecorder.isRecording.value) {
+                runCatching {
+                    audioRecorder.stopRecording(
+                        tailHangoverMs = 0L,
+                        expectedToken = pendingSnap?.token ?: 0L,
+                        expectedOutputFile = pendingSnap?.destFile
+                    )
+                }
+            }
+            val snapshot = synchronized(sessionTrackingLock) {
+                if (sessionActiveSpeakerId == currentSpeaker.id && sessionActiveProjectId == project.id) {
+                    val originals = sessionOriginalRecordings.toMap()
+                    val created = sessionCreatedFiles.mapValues { (_, set) -> set.toSet() }
+                    sessionOriginalRecordings.clear()
+                    sessionCreatedFiles.clear()
+                    originals to created
+                } else {
+                    null
+                }
+            } ?: return@launch
+
+            val (originalsSnapshot, createdFilesSnapshot) = snapshot
+            val projectDir = File(context.getExternalFilesDir(null), "project_${project.id}")
+            val filesToDelete = LinkedHashSet<File>()
+
+            repository.runInTransaction {
+                originalsSnapshot.forEach { (wordId, originalRecording) ->
+                    val currentRec = repository.getSpeakerRecording(wordId, currentSpeaker.id)
+                    val currentFileName = currentRec?.recordingFile?.takeIf { it.isNotBlank() }
+                    val origFileName = originalRecording?.recordingFile?.takeIf { it.isNotBlank() }
+                    if (currentFileName != null && currentFileName != origFileName) {
+                        filesToDelete.add(File(projectDir, currentFileName))
+                    }
+                    createdFilesSnapshot[wordId]?.forEach { createdName ->
+                        if (createdName.isNotBlank() && createdName != origFileName) {
+                            filesToDelete.add(File(projectDir, createdName))
+                        }
+                    }
+
                     if (originalRecording == null) {
                         repository.deleteSpeakerRecording(wordId, currentSpeaker.id)
                     } else {
@@ -3968,10 +4132,22 @@ class RecordingViewModel(
                         }
                     }
                 }
-                sessionOriginalRecordings.clear()
-                _takesRefreshTrigger.value++
-                forceRefreshCounts()
             }
+
+            filesToDelete.forEach { wavFile ->
+                deleteWavWithCompanionTextGrid(wavFile)
+            }
+            pendingSnap?.destFile?.let { activeFile ->
+                val isProtectedOrig = originalsSnapshot.values.any { it?.recordingFile == activeFile.name }
+                if (!isProtectedOrig) {
+                    deleteWavWithCompanionTextGrid(activeFile)
+                }
+            }
+
+            invalidateProjectTakesIndex(project.id)
+            _takesRefreshTrigger.update { it + 1 }
+            _textGridRefreshTrigger.update { it + 1 }
+            forceRefreshCounts()
         }
     }
 

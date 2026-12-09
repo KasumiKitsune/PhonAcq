@@ -166,4 +166,84 @@ class SmartSplitPriorsTest {
         assertNull(AcousticAlignPlatformBridge.alignSplitSegV2(File("nonexistent.wav"), 0.0, 0.1, 2))
         assertNull(AcousticAlignPlatformBridge.snapBoundarySegV2(FloatArray(1600), 16000, 0.05, 0.0, 0.1))
     }
+
+    @Test
+    fun erhuaMergesTraditionalErAndProtectsNonFusingPrefixesAndFollowers() {
+        assertEquals(listOf("花兒"), SmartSplitPriors.mergeErhua(listOf("花", "兒")))
+        assertEquals(listOf("花儿"), SmartSplitPriors.mergeErhua(listOf("花", "儿")))
+        assertEquals(listOf("小", "花兒"), SmartSplitPriors.mergeErhua(listOf("小", "花", "兒")))
+        assertNull(SmartSplitPriors.mergeErhua(listOf("女", "兒")))
+        assertNull(SmartSplitPriors.mergeErhua(listOf("女", "儿")))
+        assertNull(SmartSplitPriors.mergeErhua(listOf("儿", "童")))
+        assertNull(SmartSplitPriors.mergeErhua(listOf("小", "儿", "童")))
+        assertNull(SmartSplitPriors.mergeErhua(listOf("小", "女", "兒")))
+
+        val fusedPlan = SmartSplitPriors.analyze("小花兒", expectedCount = 2)
+        assertEquals(listOf("小", "花兒"), fusedPlan.units)
+
+        val nonFused = SmartSplitPriors.analyze("女兒")
+        assertEquals(listOf("女", "兒"), nonFused.units)
+
+        val childWord = SmartSplitPriors.analyze("儿童")
+        assertEquals(listOf("儿", "童"), childWord.units)
+    }
+
+    @Test
+    fun jitterPerturbationIsAccurateForPureSineAt16kHzAnd8kHz() {
+        // 16kHz, 233Hz (non-integer period ~68.67 samples): tests sub-sample offset symmetry
+        val sr16 = 16000
+        val pcm16 = FloatArray(sr16) { i ->
+            (0.6 * kotlin.math.sin(2.0 * Math.PI * 233.0 * i / sr16)).toFloat()
+        }
+        val (jitter16, _) = AcousticAnalyzer.computePitchSynchronousPerturbation(
+            rawPcm = RawFieldPcm(pcm16),
+            startSample = 0,
+            endSample = pcm16.size,
+            meanF0 = 233f,
+            sampleRate = sr16
+        )
+        assertTrue("Expected jitter < 0.15% for pure 16kHz/233Hz sine, got $jitter16", jitter16 < 0.15f)
+
+        // 8kHz, 380Hz high-pitched female voice: verifies sample-rate-scaled minPeriod
+        val sr8 = 8000
+        val pcm8 = FloatArray(sr8) { i ->
+            (0.6 * kotlin.math.sin(2.0 * Math.PI * 380.0 * i / sr8)).toFloat()
+        }
+        val (jitter8, _) = AcousticAnalyzer.computePitchSynchronousPerturbation(
+            rawPcm = RawFieldPcm(pcm8),
+            startSample = 0,
+            endSample = pcm8.size,
+            meanF0 = 380f,
+            sampleRate = sr8
+        )
+        assertTrue("Expected jitter < 0.25% for pure 8kHz/380Hz sine, got $jitter8", jitter8 < 0.25f)
+    }
+
+    @Test
+    fun multiSpeakerRobustEllipsePreservesCoreCenterWithExtremeOutlier() {
+        val core = listOf(
+            0.48f to 0.18f,
+            0.52f to 0.22f,
+            0.50f to 0.20f,
+            0.46f to 0.21f,
+            0.54f to 0.19f,
+            0.49f to 0.23f,
+            0.51f to 0.17f
+        )
+        val withOutlier = core + listOf(2.80f to 2.50f)
+        val rawCx = withOutlier.map { it.first }.average().toFloat()
+        val rawCy = withOutlier.map { it.second }.average().toFloat()
+        val coreCx = core.map { it.first }.average().toFloat()
+        val coreCy = core.map { it.second }.average().toFloat()
+
+        val ellipse = MultiSpeakerComparisonEngine.computeEllipseAxes(
+            pts = withOutlier,
+            cx = rawCx,
+            cy = rawCy,
+            minAxis = 0.15f,
+            maxAxis = 1.10f
+        )
+        val distToCore = kotlin.math.hypot((ellipse.cx - coreCx).toDouble(), (ellipse.cy - coreCy).toDouble())
+        assertTrue("Robust ellipse center should stay within 0.15 Z of core mean, got $distToCore", distToCore < 0.15)
+    }
 }
