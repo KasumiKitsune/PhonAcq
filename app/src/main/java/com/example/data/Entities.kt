@@ -31,7 +31,7 @@ data class Project(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["projectId"])]
+    indices = [Index(value = ["projectId", "originalIndex"])]
 )
 data class Word(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -82,7 +82,6 @@ data class Speaker(
         )
     ],
     indices = [
-        Index(value = ["wordId"]),
         Index(value = ["speakerId"]),
         Index(value = ["wordId", "speakerId"], unique = true)
     ]
@@ -117,7 +116,6 @@ data class SpeakerRecording(
         )
     ],
     indices = [
-        Index(value = ["wordId"]),
         Index(value = ["speakerId"]),
         Index(value = ["wordId", "speakerId"], unique = true)
     ]
@@ -170,9 +168,20 @@ data class ProjectMultiSpeakerSummary(
     val completedSpeakerCount: Int get() = speakerProgressList.count { it.isCompleted }
 }
 
+@Immutable
+data class ProjectCountPair(
+    val totalWords: Int,
+    val recordedWords: Int
+)
+
 data class ProjectWordCountTuple(
     val projectId: Long,
     val wordCount: Int
+)
+
+data class SpeakerRecordingCountTuple(
+    val speakerId: Long,
+    val recordedCount: Int
 )
 
 data class ProjectSpeakerRecordingCountTuple(

@@ -24,25 +24,50 @@ namespace PhonAcqSetup
     internal static class NativeMethods
     {
         [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern bool ReleaseCapture();
 
         [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
         [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern bool SetProcessDPIAware();
 
         [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
 
         [DllImport("dwmapi.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         [DllImport("gdi32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
 
         [DllImport("shell32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate bool SetDefaultDllImportDirectoriesDelegate(uint directoryFlags);
+
+        private const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800u;
+        public const int MOVEFILE_DELAY_UNTIL_REBOOT = 0x00000004;
 
         public const int WM_NCLBUTTONDOWN = 0x00A1;
         public const int HTCAPTION = 2;
@@ -51,6 +76,28 @@ namespace PhonAcqSetup
         public const int DWMWCP_ROUND = 2;
         public const int SHCNE_ASSOCCHANGED = 0x08000000;
         public const uint SHCNF_IDLIST = 0x0000;
+
+        public static void HardenDllSearchPath()
+        {
+            try
+            {
+                IntPtr hKernel32 = GetModuleHandle("kernel32.dll");
+                if (hKernel32 != IntPtr.Zero)
+                {
+                    IntPtr proc = GetProcAddress(hKernel32, "SetDefaultDllImportDirectories");
+                    if (proc != IntPtr.Zero)
+                    {
+                        SetDefaultDllImportDirectoriesDelegate fn =
+                            (SetDefaultDllImportDirectoriesDelegate)Marshal.GetDelegateForFunctionPointer(
+                                proc, typeof(SetDefaultDllImportDirectoriesDelegate));
+                        fn(LOAD_LIBRARY_SEARCH_SYSTEM32);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
 
         public static void EnableHighDpi()
         {
@@ -142,6 +189,7 @@ namespace PhonAcqSetup
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int SHCreateItemFromParsingName(
             [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
             IntPtr pbc,
@@ -1277,9 +1325,16 @@ namespace PhonAcqSetup
         private uint _currentCrc = 0xFFFFFFFFu;
         private FileStream _currentOutStream;
 
+        private readonly List<string> _extractedRelativePaths = new List<string>();
+
         public long TotalExtractedBytes
         {
             get { return _totalExtractedBytes; }
+        }
+
+        public List<string> ExtractedRelativePaths
+        {
+            get { return _extractedRelativePaths; }
         }
 
         public SolidPackExtractorStream(string installDir, Action<int, string> onProgress)
@@ -1453,6 +1508,7 @@ namespace PhonAcqSetup
             {
                 throw new InvalidDataException("Blocked path traversal entry in solid pack.");
             }
+            _extractedRelativePaths.Add(fullDest.Substring(_rootPrefix.Length));
             string parentDir = Path.GetDirectoryName(fullDest);
             if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
             {
@@ -1765,6 +1821,11 @@ namespace PhonAcqSetup
                     throw new InvalidDataException(
                         String.Format("Slice CRC32 mismatch on {0} (offset {1})", f.RelPath, _curFileOffset));
                 }
+                if (f.SliceCount == 1 && actualCrc != f.WholeFileCrc32)
+                {
+                    throw new InvalidDataException(
+                        String.Format("Whole-file CRC32 mismatch on {0} ({1:X8} != {2:X8})", f.RelPath, actualCrc, f.WholeFileCrc32));
+                }
                 if (f.SliceCount <= 1 && f.LastModifiedMs > 0)
                 {
                     ApplyTimestampSafe(f.FullDestPath, f.LastModifiedMs);
@@ -1827,6 +1888,12 @@ namespace PhonAcqSetup
         private volatile int _abortFlag = 0;
         private readonly object _errLock = new object();
         private Exception _firstError = null;
+        private readonly List<string> _extractedRelativePaths = new List<string>();
+
+        public List<string> ExtractedRelativePaths
+        {
+            get { return _extractedRelativePaths; }
+        }
 
         public ParallelSolidExtractor(
             string setupExePath,
@@ -1939,6 +2006,7 @@ namespace PhonAcqSetup
                     {
                         throw new InvalidDataException("Blocked path traversal entry in PAQMPK1 manifest.");
                     }
+                    _extractedRelativePaths.Add(fullDest.Substring(_rootPrefix.Length));
 
                     ReadExact(sub, metaBuf, 24);
                     ManifestFileEntry entry = new ManifestFileEntry();
@@ -2104,7 +2172,8 @@ namespace PhonAcqSetup
                 throw new InvalidDataException("Incomplete parallel archive byte count.");
             }
 
-            // 4. Verify per-file extracted byte completeness and stamp final LastWriteTimeUtc on multi-slice files
+            // 4. Verify per-file extracted byte completeness, WholeFileCrc32, and stamp final LastWriteTimeUtc on multi-slice files
+            byte[] wholeCrcBuf = null;
             for (int i = 0; i < files.Length; i++)
             {
                 ManifestFileEntry f = files[i];
@@ -2113,6 +2182,31 @@ namespace PhonAcqSetup
                 {
                     throw new InvalidDataException(
                         String.Format("Incomplete file extraction for {0} ({1} != {2})", f.RelPath, fileBytes, f.TotalLength));
+                }
+                if (f.SliceCount > 1 && f.TotalLength > 0)
+                {
+                    if (wholeCrcBuf == null) wholeCrcBuf = new byte[65536];
+                    uint crc = 0xFFFFFFFFu;
+                    using (FileStream verifyFs = new FileStream(
+                        f.FullDestPath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.Read,
+                        65536,
+                        FileOptions.SequentialScan))
+                    {
+                        int n;
+                        while ((n = verifyFs.Read(wholeCrcBuf, 0, wholeCrcBuf.Length)) > 0)
+                        {
+                            crc = Crc32Calculator.Update(crc, wholeCrcBuf, 0, n);
+                        }
+                    }
+                    uint actualWholeCrc = crc ^ 0xFFFFFFFFu;
+                    if (actualWholeCrc != f.WholeFileCrc32)
+                    {
+                        throw new InvalidDataException(
+                            String.Format("Whole-file CRC32 mismatch on {0} ({1:X8} != {2:X8})", f.RelPath, actualWholeCrc, f.WholeFileCrc32));
+                    }
                 }
                 if (f.SliceCount > 1 && f.LastModifiedMs > 0)
                 {
@@ -2129,9 +2223,350 @@ namespace PhonAcqSetup
         public const string APP_NAME = "PhonAcq";
         public const string PUBLISHER = "KasumiKitsune";
         public const string UNINSTALL_REG_SUBKEY = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PhonAcq";
+        public const string MANIFEST_FILE_NAME = "install-manifest.txt";
         public static readonly byte[] TRAILER_MAGIC_ZIP = Encoding.ASCII.GetBytes("PAQSETUP");
         public static readonly byte[] TRAILER_MAGIC_LZMA = Encoding.ASCII.GetBytes("PAQSETL2");
         public static readonly byte[] TRAILER_MAGIC_MULTI_LZMA = Encoding.ASCII.GetBytes("PAQSETM3");
+        private static readonly string[] LEGACY_OWNED_FILES = new string[]
+        {
+            "PhonAcq.exe",
+            "PhonAcq.ico",
+            "Uninstall-PhonAcq.exe",
+            MANIFEST_FILE_NAME
+        };
+        private static readonly string[] LEGACY_OWNED_SUBDIRS = new string[]
+        {
+            "app",
+            "runtime",
+            "lib"
+        };
+
+        public static string NormalizeDirPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            try
+            {
+                string full = Path.GetFullPath(path.Trim());
+                return full.TrimEnd('\\', '/');
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static void AddProtectedPath(HashSet<string> protectedDirs, string rawPath)
+        {
+            string norm = NormalizeDirPath(rawPath);
+            if (!string.IsNullOrEmpty(norm))
+            {
+                protectedDirs.Add(norm);
+            }
+        }
+
+        public static bool IsProtectedRootOrUserFolder(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return true;
+            string full;
+            string root;
+            try
+            {
+                full = Path.GetFullPath(path.Trim());
+                root = Path.GetPathRoot(full);
+            }
+            catch
+            {
+                return true;
+            }
+
+            if (string.IsNullOrEmpty(root)) return true;
+            string fullNorm = full.TrimEnd('\\', '/');
+            string rootNorm = root.TrimEnd('\\', '/');
+            if (string.IsNullOrEmpty(fullNorm) || string.Equals(fullNorm, rootNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            HashSet<string> protectedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Environment.SpecialFolder[] specialFolders = new Environment.SpecialFolder[]
+            {
+                Environment.SpecialFolder.UserProfile,
+                Environment.SpecialFolder.Desktop,
+                Environment.SpecialFolder.DesktopDirectory,
+                Environment.SpecialFolder.CommonDesktopDirectory,
+                Environment.SpecialFolder.MyDocuments,
+                Environment.SpecialFolder.CommonDocuments,
+                Environment.SpecialFolder.Windows,
+                Environment.SpecialFolder.System,
+                Environment.SpecialFolder.SystemX86,
+                Environment.SpecialFolder.ProgramFiles,
+                Environment.SpecialFolder.ProgramFilesX86,
+                Environment.SpecialFolder.ApplicationData,
+                Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolder.CommonApplicationData,
+                Environment.SpecialFolder.MyPictures,
+                Environment.SpecialFolder.MyMusic,
+                Environment.SpecialFolder.MyVideos,
+                Environment.SpecialFolder.StartMenu,
+                Environment.SpecialFolder.Programs
+            };
+
+            for (int i = 0; i < specialFolders.Length; i++)
+            {
+                try
+                {
+                    AddProtectedPath(protectedDirs, Environment.GetFolderPath(specialFolders[i]));
+                }
+                catch
+                {
+                }
+            }
+
+            string userProfile = "";
+            try { userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); } catch { }
+            if (string.IsNullOrEmpty(userProfile)) userProfile = Environment.GetEnvironmentVariable("USERPROFILE");
+            if (!string.IsNullOrEmpty(userProfile))
+            {
+                AddProtectedPath(protectedDirs, userProfile);
+                AddProtectedPath(protectedDirs, Path.Combine(userProfile, "Downloads"));
+                AddProtectedPath(protectedDirs, Path.Combine(userProfile, "Desktop"));
+                AddProtectedPath(protectedDirs, Path.Combine(userProfile, "Documents"));
+                AddProtectedPath(protectedDirs, Path.Combine(userProfile, "AppData"));
+            }
+
+            try
+            {
+                using (RegistryKey shellFolders = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))
+                {
+                    if (shellFolders != null)
+                    {
+                        string dlRaw = shellFolders.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") as string;
+                        if (!string.IsNullOrEmpty(dlRaw))
+                        {
+                            AddProtectedPath(protectedDirs, Environment.ExpandEnvironmentVariables(dlRaw));
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            string localAppData = "";
+            try { localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } catch { }
+            if (string.IsNullOrEmpty(localAppData)) localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                AddProtectedPath(protectedDirs, localAppData);
+                AddProtectedPath(protectedDirs, Path.Combine(localAppData, "Programs"));
+                string appDataRoot = Path.GetDirectoryName(localAppData.TrimEnd('\\', '/'));
+                if (!string.IsNullOrEmpty(appDataRoot))
+                {
+                    AddProtectedPath(protectedDirs, appDataRoot);
+                }
+            }
+
+            string[] envNames = new string[] { "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "SystemRoot", "WINDIR" };
+            for (int i = 0; i < envNames.Length; i++)
+            {
+                AddProtectedPath(protectedDirs, Environment.GetEnvironmentVariable(envNames[i]));
+            }
+
+            return protectedDirs.Contains(fullNorm);
+        }
+
+        private static bool HasPhonAcqInstallMarker(string fullDir)
+        {
+            if (string.IsNullOrEmpty(fullDir)) return false;
+            return File.Exists(Path.Combine(fullDir, MANIFEST_FILE_NAME)) ||
+                   File.Exists(Path.Combine(fullDir, "PhonAcq.exe"));
+        }
+
+        private static bool IsDirectoryEmpty(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return true;
+            try
+            {
+                using (IEnumerator<string> en = Directory.EnumerateFileSystemEntries(dir).GetEnumerator())
+                {
+                    return !en.MoveNext();
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsReparsePoint(string path)
+        {
+            try
+            {
+                FileAttributes attrs = File.GetAttributes(path);
+                return (attrs & FileAttributes.ReparsePoint) != 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsValidPhonAcqInstallDir(string dir)
+        {
+            string full = NormalizeDirPath(dir);
+            if (string.IsNullOrEmpty(full) || !Directory.Exists(full)) return false;
+            if (IsProtectedRootOrUserFolder(full)) return false;
+            return HasPhonAcqInstallMarker(full);
+        }
+
+        public static string ResolveUninstallDir(string detectedDir, string selfExePath)
+        {
+            if (IsValidPhonAcqInstallDir(detectedDir))
+            {
+                return NormalizeDirPath(detectedDir);
+            }
+            if (!string.IsNullOrEmpty(selfExePath))
+            {
+                string exeDir = Path.GetDirectoryName(selfExePath);
+                if (IsValidPhonAcqInstallDir(exeDir))
+                {
+                    return NormalizeDirPath(exeDir);
+                }
+            }
+            return "";
+        }
+
+        public static string ResolveSafeInstallDir(string rawInstallDir)
+        {
+            if (string.IsNullOrWhiteSpace(rawInstallDir))
+            {
+                throw new InvalidOperationException("安装目录不能为空，请选择有效的安装文件夹。");
+            }
+            string fullDir = NormalizeDirPath(rawInstallDir);
+            if (string.IsNullOrEmpty(fullDir))
+            {
+                throw new InvalidOperationException("安装路径格式无效，请重新选择安装目录。");
+            }
+            if (IsProtectedRootOrUserFolder(fullDir))
+            {
+                throw new InvalidOperationException("不能直接安装到磁盘根目录、系统目录或用户公共文件夹根目录，请在路径末尾添加 \\PhonAcq 子目录。");
+            }
+            if (Directory.Exists(fullDir) && !IsDirectoryEmpty(fullDir) && !HasPhonAcqInstallMarker(fullDir))
+            {
+                fullDir = Path.Combine(fullDir, APP_NAME);
+                if (IsProtectedRootOrUserFolder(fullDir) ||
+                    (Directory.Exists(fullDir) && !IsDirectoryEmpty(fullDir) && !HasPhonAcqInstallMarker(fullDir)))
+                {
+                    throw new InvalidOperationException("目标目录非空且不包含现有的 PhonAcq 安装，请选择空目录或新建独立的 PhonAcq 文件夹。");
+                }
+            }
+            return fullDir;
+        }
+
+        private static void WriteInstallManifest(string fullInstallDir, IEnumerable<string> relativePaths)
+        {
+            string rootPrefix = fullInstallDir + Path.DirectorySeparatorChar;
+            HashSet<string> unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rawRel in relativePaths)
+            {
+                if (string.IsNullOrWhiteSpace(rawRel)) continue;
+                string rel = rawRel.Trim().Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+                if (string.IsNullOrEmpty(rel) || Path.IsPathRooted(rel)) continue;
+                string full = Path.GetFullPath(Path.Combine(fullInstallDir, rel));
+                if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                unique.Add(full.Substring(rootPrefix.Length));
+            }
+            List<string> sorted = new List<string>(unique);
+            sorted.Sort(StringComparer.OrdinalIgnoreCase);
+            string manifestPath = Path.Combine(fullInstallDir, MANIFEST_FILE_NAME);
+            File.WriteAllLines(manifestPath, sorted.ToArray(), new UTF8Encoding(false));
+        }
+
+        private static void RecordAncestorSubdirs(string fileFullPath, string fullInstallDir, string rootPrefix, HashSet<string> candidateDirs)
+        {
+            string cur = Path.GetDirectoryName(fileFullPath);
+            while (!string.IsNullOrEmpty(cur))
+            {
+                string norm = cur.TrimEnd('\\', '/');
+                if (string.Equals(norm, fullInstallDir, StringComparison.OrdinalIgnoreCase)) break;
+                if (!norm.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) break;
+                candidateDirs.Add(norm);
+                cur = Path.GetDirectoryName(norm);
+            }
+        }
+
+        private static void TryDeleteEmptySubdirsBottomUp(string rootPrefix, IEnumerable<string> candidateDirs)
+        {
+            List<string> sorted = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string d in candidateDirs)
+            {
+                if (string.IsNullOrEmpty(d)) continue;
+                string norm = d.TrimEnd('\\', '/');
+                if (!norm.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen.Add(norm)) sorted.Add(norm);
+            }
+            sorted.Sort(delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                string dir = sorted[i];
+                if (Directory.Exists(dir) && !IsReparsePoint(dir) && IsDirectoryEmpty(dir))
+                {
+                    try { Directory.Delete(dir, false); } catch { }
+                }
+            }
+        }
+
+        private static void DeleteLegacyOwnedSubdirSafe(string fullInstallDir, string rootPrefix, string subDirName, string fullSelfExe)
+        {
+            string subFull = Path.GetFullPath(Path.Combine(fullInstallDir, subDirName)).TrimEnd('\\', '/');
+            if (!subFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) return;
+            if (!Directory.Exists(subFull) || IsReparsePoint(subFull)) return;
+
+            Stack<string> walk = new Stack<string>();
+            List<string> dirsToClean = new List<string>();
+            walk.Push(subFull);
+
+            while (walk.Count > 0)
+            {
+                string cur = walk.Pop();
+                if (!cur.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Directory.Exists(cur) || IsReparsePoint(cur)) continue;
+                dirsToClean.Add(cur);
+
+                try
+                {
+                    string[] files = Directory.GetFiles(cur);
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        string f = Path.GetFullPath(files[i]);
+                        if (!f.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!string.IsNullOrEmpty(fullSelfExe) && string.Equals(f, fullSelfExe, StringComparison.OrdinalIgnoreCase)) continue;
+                        try { File.Delete(f); } catch { }
+                    }
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    string[] children = Directory.GetDirectories(cur);
+                    for (int i = 0; i < children.Length; i++)
+                    {
+                        string child = Path.GetFullPath(children[i]).TrimEnd('\\', '/');
+                        if (!child.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!IsReparsePoint(child)) walk.Push(child);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            TryDeleteEmptySubdirsBottomUp(rootPrefix, dirsToClean);
+        }
 
         public static PayloadDescriptor ReadPayloadDescriptor(string exePath, string fallbackVersion)
         {
@@ -2239,11 +2674,12 @@ namespace PhonAcqSetup
                                     existingDir = loc.TrimEnd('\\');
                                 }
 
+                                Guid parsedProductCode;
                                 if (!string.IsNullOrEmpty(uninst) &&
                                     uninst.IndexOf("MsiExec", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                                    subName.StartsWith("{") && subName.EndsWith("}"))
+                                    Guid.TryParseExact(subName, "B", out parsedProductCode))
                                 {
-                                    legacyMsiProductCodes.Add(subName);
+                                    legacyMsiProductCodes.Add(parsedProductCode.ToString("B").ToUpperInvariant());
                                 }
                             }
                         }
@@ -2319,13 +2755,20 @@ namespace PhonAcqSetup
         public static void CleanupLegacyPerUserMsi(List<string> productCodes)
         {
             if (productCodes == null || productCodes.Count == 0) return;
+            string msiexecPath = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
             foreach (string code in productCodes)
             {
+                Guid parsedCode;
+                if (string.IsNullOrEmpty(code) || !Guid.TryParseExact(code.Trim(), "B", out parsedCode))
+                {
+                    continue;
+                }
+                string safeCode = parsedCode.ToString("B").ToUpperInvariant();
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = "msiexec.exe";
-                    psi.Arguments = String.Format("/x {0} /qn /norestart", code);
+                    psi.FileName = msiexecPath;
+                    psi.Arguments = String.Format("/x {0} /qn /norestart", safeCode);
                     psi.CreateNoWindow = true;
                     psi.UseShellExecute = false;
                     using (Process p = Process.Start(psi))
@@ -2457,52 +2900,135 @@ namespace PhonAcqSetup
             }
         }
 
-        public static void PerformInstall(
-            string setupExePath,
-            PayloadDescriptor desc,
-            string installDir,
-            bool createDesktopShortcut,
-            bool createStartMenuShortcut,
-            List<string> legacyMsiCodes,
-            Action<int, string> onProgress)
+        private static readonly object _pendingCleanupLock = new object();
+        private static string _pendingCleanupSelfExe = null;
+        private static string _pendingCleanupInstallDir = null;
+
+        private static void EnsureInstallDirWritable(string targetInstallDir)
         {
-            if (onProgress != null) onProgress(4, "正在关闭运行中的 PhonAcq...");
-            StopRunningPhonAcqProcesses();
-
-            if (legacyMsiCodes != null && legacyMsiCodes.Count > 0)
+            string probeDir = targetInstallDir;
+            while (!string.IsNullOrEmpty(probeDir) && !Directory.Exists(probeDir))
             {
-                if (onProgress != null) onProgress(9, "正在更新旧版安装记录...");
-                CleanupLegacyPerUserMsi(legacyMsiCodes);
+                probeDir = Path.GetDirectoryName(probeDir);
+            }
+            if (string.IsNullOrEmpty(probeDir) || !Directory.Exists(probeDir))
+            {
+                throw new InvalidOperationException(
+                    String.Format("找不到有效的父级目录，无法安装到 \"{0}\"。", targetInstallDir));
             }
 
-            if (!Directory.Exists(installDir))
-            {
-                Directory.CreateDirectory(installDir);
-            }
-
-            string oldAppSubdir = Path.Combine(installDir, "app");
-            string oldRuntimeSubdir = Path.Combine(installDir, "runtime");
-            string oldLibSubdir = Path.Combine(installDir, "lib");
+            string probeFile = Path.Combine(probeDir, ".phonacq_perm_" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                if (Directory.Exists(oldAppSubdir)) Directory.Delete(oldAppSubdir, true);
-                if (Directory.Exists(oldRuntimeSubdir)) Directory.Delete(oldRuntimeSubdir, true);
-                if (Directory.Exists(oldLibSubdir)) Directory.Delete(oldLibSubdir, true);
+                using (FileStream fs = new FileStream(probeFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                }
+                File.Delete(probeFile);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new InvalidOperationException(
+                    String.Format("没有写入目标目录的权限（例如 Program Files 需要管理员 UAC 提权）：\"{0}\"。请以管理员身份运行安装程序，或更换至当前用户可写目录。", targetInstallDir),
+                    ex);
+            }
+            catch (System.Security.SecurityException ex)
+            {
+                throw new InvalidOperationException(
+                    String.Format("安全策略拒绝写入目标目录：\"{0}\"。请以管理员身份运行安装程序，或更换至其他安装目录。", targetInstallDir),
+                    ex);
+            }
+        }
+
+        private static void TryDeleteDirectoryBestEffort(string dirPath)
+        {
+            if (string.IsNullOrEmpty(dirPath) || !Directory.Exists(dirPath)) return;
+            if (IsReparsePoint(dirPath)) return;
+            try
+            {
+                Directory.Delete(dirPath, true);
             }
             catch
             {
             }
+        }
 
-            long totalExtractedBytes = 0;
+        private static void MoveFileWithRetry(string srcPath, string dstPath, int maxAttempts, int delayMs)
+        {
+            string dstParent = Path.GetDirectoryName(dstPath);
+            if (!string.IsNullOrEmpty(dstParent) && !Directory.Exists(dstParent))
+            {
+                Directory.CreateDirectory(dstParent);
+            }
+            Exception lastErr = null;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(dstPath)) File.Delete(dstPath);
+                    File.Move(srcPath, dstPath);
+                    return;
+                }
+                catch (IOException ex)
+                {
+                    lastErr = ex;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    lastErr = ex;
+                }
+                Thread.Sleep(delayMs);
+            }
+            if (lastErr != null) throw lastErr;
+        }
+
+        private static void MoveDirectoryWithRetry(string srcDir, string dstDir, int maxAttempts, int delayMs)
+        {
+            string dstParent = Path.GetDirectoryName(dstDir);
+            if (!string.IsNullOrEmpty(dstParent) && !Directory.Exists(dstParent))
+            {
+                Directory.CreateDirectory(dstParent);
+            }
+            Exception lastErr = null;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                try
+                {
+                    Directory.Move(srcDir, dstDir);
+                    return;
+                }
+                catch (IOException ex)
+                {
+                    lastErr = ex;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    lastErr = ex;
+                }
+                Thread.Sleep(delayMs);
+            }
+            if (lastErr != null) throw lastErr;
+        }
+
+        private static void ExtractPayloadToDirectory(
+            string setupExePath,
+            PayloadDescriptor desc,
+            string targetDir,
+            Action<int, string> onProgress,
+            out long totalExtractedBytes,
+            out List<string> extractedRelPaths)
+        {
+            totalExtractedBytes = 0;
+            extractedRelPaths = new List<string>();
             if (desc.Format == PayloadFormat.MultiSolidLzma)
             {
                 if (onProgress != null) onProgress(12, "正在解压程序文件...");
                 ParallelSolidExtractor parallelExtractor = new ParallelSolidExtractor(
                     setupExePath,
                     desc,
-                    installDir,
+                    targetDir,
                     onProgress);
                 totalExtractedBytes = parallelExtractor.ExtractAll();
+                extractedRelPaths.AddRange(parallelExtractor.ExtractedRelativePaths);
             }
             else
             {
@@ -2530,11 +3056,12 @@ namespace PhonAcqSetup
                         LzmaDecoder decoder = new LzmaDecoder();
                         decoder.SetDecoderProperties(lzmaHeader);
 
-                        using (SolidPackExtractorStream extractor = new SolidPackExtractorStream(installDir, onProgress))
+                        using (SolidPackExtractorStream extractor = new SolidPackExtractorStream(targetDir, onProgress))
                         {
                             decoder.Code(sub, extractor, uncompressedPackSize, desc.PayloadLength - 13L);
                             extractor.CompleteAndVerify();
                             totalExtractedBytes = extractor.TotalExtractedBytes;
+                            extractedRelPaths.AddRange(extractor.ExtractedRelativePaths);
                         }
                     }
                     else
@@ -2544,6 +3071,11 @@ namespace PhonAcqSetup
                             int totalEntries = Math.Max(1, archive.Entries.Count);
                             int index = 0;
                             byte[] copyBuf = new byte[81920];
+                            string rootPrefix = Path.GetFullPath(targetDir);
+                            if (!rootPrefix.EndsWith(Path.DirectorySeparatorChar.ToString()))
+                            {
+                                rootPrefix += Path.DirectorySeparatorChar;
+                            }
 
                             foreach (ZipArchiveEntry entry in archive.Entries)
                             {
@@ -2551,12 +3083,7 @@ namespace PhonAcqSetup
                                 string relPath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
                                 if (string.IsNullOrEmpty(relPath)) continue;
 
-                                string fullDest = Path.GetFullPath(Path.Combine(installDir, relPath));
-                                string rootPrefix = Path.GetFullPath(installDir);
-                                if (!rootPrefix.EndsWith(Path.DirectorySeparatorChar.ToString()))
-                                {
-                                    rootPrefix += Path.DirectorySeparatorChar;
-                                }
+                                string fullDest = Path.GetFullPath(Path.Combine(targetDir, relPath));
                                 if (!fullDest.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                                 {
                                     continue;
@@ -2584,6 +3111,7 @@ namespace PhonAcqSetup
                                         totalExtractedBytes += r;
                                     }
                                 }
+                                extractedRelPaths.Add(fullDest.Substring(rootPrefix.Length));
 
                                 int pct = 12 + (int)((index * 78L) / totalEntries);
                                 if (index == 1 || index % 8 == 0 || index == totalEntries)
@@ -2599,11 +3127,10 @@ namespace PhonAcqSetup
                 }
             }
 
-            if (onProgress != null) onProgress(93, "正在注册应用信息...");
-
-            string uninstallerExe = Path.Combine(installDir, "Uninstall-PhonAcq.exe");
+            string stagedUninstaller = Path.Combine(targetDir, "Uninstall-PhonAcq.exe");
+            long copiedStubBytes = 0;
             using (FileStream srcStub = new FileStream(setupExePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (FileStream dstStub = new FileStream(uninstallerExe, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (FileStream dstStub = new FileStream(stagedUninstaller, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 long remaining = desc.StubLength;
                 byte[] buf = new byte[65536];
@@ -2614,8 +3141,286 @@ namespace PhonAcqSetup
                     if (n <= 0) break;
                     dstStub.Write(buf, 0, n);
                     remaining -= n;
+                    copiedStubBytes += n;
                 }
             }
+            if (copiedStubBytes != desc.StubLength)
+            {
+                throw new EndOfStreamException("Failed to stage complete Uninstall-PhonAcq.exe stub.");
+            }
+            extractedRelPaths.Add("Uninstall-PhonAcq.exe");
+        }
+
+        private sealed class BackupEntryRecord
+        {
+            public string OrigPath;
+            public string BackupPath;
+            public bool IsDir;
+        }
+
+        private static void RollbackSwap(
+            List<string> committedFiles,
+            List<string> committedDirs,
+            List<BackupEntryRecord> movedToBackup,
+            string installDir,
+            string rootPrefix)
+        {
+            for (int i = committedFiles.Count - 1; i >= 0; i--)
+            {
+                try { if (File.Exists(committedFiles[i])) File.Delete(committedFiles[i]); } catch { }
+            }
+            for (int i = committedDirs.Count - 1; i >= 0; i--)
+            {
+                TryDeleteDirectoryBestEffort(committedDirs[i]);
+            }
+            for (int i = movedToBackup.Count - 1; i >= 0; i--)
+            {
+                BackupEntryRecord rec = movedToBackup[i];
+                try
+                {
+                    if (rec.IsDir)
+                    {
+                        if (Directory.Exists(rec.BackupPath) && !Directory.Exists(rec.OrigPath))
+                        {
+                            Directory.Move(rec.BackupPath, rec.OrigPath);
+                        }
+                    }
+                    else
+                    {
+                        if (File.Exists(rec.BackupPath))
+                        {
+                            string p = Path.GetDirectoryName(rec.OrigPath);
+                            if (!string.IsNullOrEmpty(p) && !Directory.Exists(p)) Directory.CreateDirectory(p);
+                            if (File.Exists(rec.OrigPath)) File.Delete(rec.OrigPath);
+                            File.Move(rec.BackupPath, rec.OrigPath);
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            if (!string.IsNullOrEmpty(installDir))
+            {
+                // Leave installDir intact if existing files were restored
+            }
+        }
+
+        private static void MergeMoveStagedDirectory(
+            string stagedSubDir,
+            string destSubDir,
+            List<string> committedFiles,
+            List<string> committedDirs)
+        {
+            if (!Directory.Exists(destSubDir))
+            {
+                Directory.Move(stagedSubDir, destSubDir);
+                committedDirs.Add(destSubDir);
+                return;
+            }
+            string[] files = Directory.GetFiles(stagedSubDir);
+            for (int i = 0; i < files.Length; i++)
+            {
+                string srcFile = files[i];
+                string dstFile = Path.Combine(destSubDir, Path.GetFileName(srcFile));
+                MoveFileWithRetry(srcFile, dstFile, 6, 100);
+                committedFiles.Add(dstFile);
+            }
+            string[] subDirs = Directory.GetDirectories(stagedSubDir);
+            for (int i = 0; i < subDirs.Length; i++)
+            {
+                string srcChild = subDirs[i];
+                string dstChild = Path.Combine(destSubDir, Path.GetFileName(srcChild));
+                MergeMoveStagedDirectory(srcChild, dstChild, committedFiles, committedDirs);
+            }
+        }
+
+        private static void SwapStagingIntoInstallDir(
+            string installDir,
+            string stagingDir,
+            List<string> stagedRelPaths,
+            out string backupDir)
+        {
+            string rootPrefix = installDir + Path.DirectorySeparatorChar;
+            backupDir = Path.Combine(installDir, "_backup_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(backupDir);
+
+            List<BackupEntryRecord> movedToBackup = new List<BackupEntryRecord>();
+            List<string> committedFiles = new List<string>();
+            List<string> committedDirs = new List<string>();
+            HashSet<string> backedUpTopDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                // 1. Move existing owned subdirectories (app, runtime, lib) to backup with lock-release retries
+                for (int i = 0; i < LEGACY_OWNED_SUBDIRS.Length; i++)
+                {
+                    string subName = LEGACY_OWNED_SUBDIRS[i];
+                    string origSub = Path.GetFullPath(Path.Combine(installDir, subName)).TrimEnd('\\', '/');
+                    if (!origSub.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!Directory.Exists(origSub) || IsReparsePoint(origSub)) continue;
+
+                    string bkpSub = Path.Combine(backupDir, subName);
+                    MoveDirectoryWithRetry(origSub, bkpSub, 12, 150);
+                    movedToBackup.Add(new BackupEntryRecord { OrigPath = origSub, BackupPath = bkpSub, IsDir = true });
+                    backedUpTopDirs.Add(subName);
+                }
+
+                // 2. Collect old manifest-tracked files & legacy owned files & colliding staged paths not in backedUpTopDirs
+                HashSet<string> filesToBackupRel = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < LEGACY_OWNED_FILES.Length; i++)
+                {
+                    filesToBackupRel.Add(LEGACY_OWNED_FILES[i]);
+                }
+                string oldManifestPath = Path.Combine(installDir, MANIFEST_FILE_NAME);
+                if (File.Exists(oldManifestPath))
+                {
+                    string[] oldLines = File.ReadAllLines(oldManifestPath, Encoding.UTF8);
+                    for (int i = 0; i < oldLines.Length; i++)
+                    {
+                        string rawRel = oldLines[i];
+                        if (string.IsNullOrWhiteSpace(rawRel)) continue;
+                        string rel = rawRel.Trim().Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+                        if (!string.IsNullOrEmpty(rel) && !Path.IsPathRooted(rel))
+                        {
+                            filesToBackupRel.Add(rel);
+                        }
+                    }
+                }
+                for (int i = 0; i < stagedRelPaths.Count; i++)
+                {
+                    string rel = stagedRelPaths[i];
+                    if (!string.IsNullOrEmpty(rel))
+                    {
+                        filesToBackupRel.Add(rel);
+                    }
+                }
+
+                HashSet<string> oldCandidateEmptyDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string rel in filesToBackupRel)
+                {
+                    int sepIdx = rel.IndexOf(Path.DirectorySeparatorChar);
+                    if (sepIdx > 0 && backedUpTopDirs.Contains(rel.Substring(0, sepIdx)))
+                    {
+                        continue;
+                    }
+                    string origFile;
+                    try
+                    {
+                        origFile = Path.GetFullPath(Path.Combine(installDir, rel));
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+                    if (!origFile.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!File.Exists(origFile)) continue;
+
+                    string bkpFile = Path.Combine(backupDir, origFile.Substring(rootPrefix.Length));
+                    MoveFileWithRetry(origFile, bkpFile, 12, 150);
+                    movedToBackup.Add(new BackupEntryRecord { OrigPath = origFile, BackupPath = bkpFile, IsDir = false });
+                    RecordAncestorSubdirs(origFile, installDir, rootPrefix, oldCandidateEmptyDirs);
+                }
+                TryDeleteEmptySubdirsBottomUp(rootPrefix, oldCandidateEmptyDirs);
+
+                // 3. Move verified staged directories and files into installDir
+                string[] stagedDirs = Directory.GetDirectories(stagingDir);
+                for (int i = 0; i < stagedDirs.Length; i++)
+                {
+                    string srcDir = stagedDirs[i];
+                    string dirName = Path.GetFileName(srcDir);
+                    string dstDir = Path.Combine(installDir, dirName);
+                    MergeMoveStagedDirectory(srcDir, dstDir, committedFiles, committedDirs);
+                }
+
+                string[] stagedFiles = Directory.GetFiles(stagingDir);
+                for (int i = 0; i < stagedFiles.Length; i++)
+                {
+                    string srcFile = stagedFiles[i];
+                    string dstFile = Path.Combine(installDir, Path.GetFileName(srcFile));
+                    MoveFileWithRetry(srcFile, dstFile, 6, 100);
+                    committedFiles.Add(dstFile);
+                }
+            }
+            catch (Exception ex)
+            {
+                RollbackSwap(committedFiles, committedDirs, movedToBackup, installDir, rootPrefix);
+                throw new InvalidOperationException(
+                    "无法替换旧版本文件（可能正被其他进程占用或权限不足），已自动回滚并保留原版本：" + ex.Message,
+                    ex);
+            }
+        }
+
+        public static string PerformInstall(
+            string setupExePath,
+            PayloadDescriptor desc,
+            string installDir,
+            bool createDesktopShortcut,
+            bool createStartMenuShortcut,
+            List<string> legacyMsiCodes,
+            Action<int, string> onProgress)
+        {
+            installDir = ResolveSafeInstallDir(installDir);
+            EnsureInstallDirWritable(installDir);
+
+            bool createdInstallDir = false;
+            if (!Directory.Exists(installDir))
+            {
+                Directory.CreateDirectory(installDir);
+                createdInstallDir = true;
+            }
+
+            string stagingDir = Path.Combine(installDir, "_staging_" + Guid.NewGuid().ToString("N"));
+            string backupDir = null;
+            long totalExtractedBytes = 0;
+            List<string> installedRelPaths = null;
+
+            try
+            {
+                Directory.CreateDirectory(stagingDir);
+
+                if (onProgress != null) onProgress(4, "正在解压并校验安装包...");
+                ExtractPayloadToDirectory(
+                    setupExePath,
+                    desc,
+                    stagingDir,
+                    onProgress,
+                    out totalExtractedBytes,
+                    out installedRelPaths);
+
+                if (onProgress != null) onProgress(91, "正在关闭运行中的 PhonAcq...");
+                StopRunningPhonAcqProcesses();
+
+                if (legacyMsiCodes != null && legacyMsiCodes.Count > 0)
+                {
+                    if (onProgress != null) onProgress(92, "正在更新旧版安装记录...");
+                    CleanupLegacyPerUserMsi(legacyMsiCodes);
+                }
+
+                if (onProgress != null) onProgress(93, "正在应用新版本文件...");
+                SwapStagingIntoInstallDir(installDir, stagingDir, installedRelPaths, out backupDir);
+            }
+            catch
+            {
+                TryDeleteDirectoryBestEffort(stagingDir);
+                if (!string.IsNullOrEmpty(backupDir))
+                {
+                    TryDeleteDirectoryBestEffort(backupDir);
+                }
+                if (createdInstallDir && Directory.Exists(installDir) && IsDirectoryEmpty(installDir))
+                {
+                    try { Directory.Delete(installDir, false); } catch { }
+                }
+                throw;
+            }
+
+            TryDeleteDirectoryBestEffort(stagingDir);
+            TryDeleteDirectoryBestEffort(backupDir);
+
+            if (onProgress != null) onProgress(95, "正在注册应用信息...");
+            string uninstallerExe = Path.Combine(installDir, "Uninstall-PhonAcq.exe");
+            installedRelPaths.Add(MANIFEST_FILE_NAME);
+            WriteInstallManifest(installDir, installedRelPaths);
 
             string mainExe = Path.Combine(installDir, "PhonAcq.exe");
             RegisterUninstaller(installDir, mainExe, uninstallerExe, desc.AppVersion, totalExtractedBytes);
@@ -2637,10 +3442,24 @@ namespace PhonAcqSetup
             }
 
             if (onProgress != null) onProgress(100, "安装完成");
+            return installDir;
         }
 
         public static void PerformUninstall(string installDir, string selfExePath, Action<int, string> onProgress)
         {
+            string fullInstallDir = NormalizeDirPath(installDir);
+            if (string.IsNullOrEmpty(fullInstallDir) || !Directory.Exists(fullInstallDir))
+            {
+                throw new InvalidOperationException("未在目标路径检测到有效的 PhonAcq 安装目录，为防止误删已中止卸载。");
+            }
+
+            string manifestPath = Path.Combine(fullInstallDir, MANIFEST_FILE_NAME);
+            string appExePath = Path.Combine(fullInstallDir, "PhonAcq.exe");
+            if (IsProtectedRootOrUserFolder(fullInstallDir) || (!File.Exists(manifestPath) && !File.Exists(appExePath)))
+            {
+                throw new InvalidOperationException("未在目标路径检测到有效的 PhonAcq 安装清单，为防止误删已中止卸载。");
+            }
+
             if (onProgress != null) onProgress(15, "正在关闭运行中的 PhonAcq...");
             StopRunningPhonAcqProcesses();
 
@@ -2668,37 +3487,211 @@ namespace PhonAcqSetup
             CleanupLegacyPhonAcqTeprojAssociation();
 
             if (onProgress != null) onProgress(88, "正在移除程序文件...");
-            if (!string.IsNullOrEmpty(installDir) && Directory.Exists(installDir))
+            string rootPrefix = fullInstallDir + Path.DirectorySeparatorChar;
+            string fullSelfExe = "";
+            if (!string.IsNullOrEmpty(selfExePath))
             {
-                foreach (string subDir in Directory.GetDirectories(installDir))
+                try { fullSelfExe = Path.GetFullPath(selfExePath); } catch { fullSelfExe = ""; }
+            }
+
+            if (File.Exists(manifestPath))
+            {
+                HashSet<string> candidateEmptyDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string[] lines = File.ReadAllLines(manifestPath, Encoding.UTF8);
+                for (int i = 0; i < lines.Length; i++)
                 {
-                    try { Directory.Delete(subDir, true); } catch { }
-                }
-                foreach (string file in Directory.GetFiles(installDir))
-                {
-                    if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(selfExePath), StringComparison.OrdinalIgnoreCase))
+                    string rawRel = lines[i];
+                    if (string.IsNullOrWhiteSpace(rawRel)) continue;
+                    string rel = rawRel.Trim().Replace('/', Path.DirectorySeparatorChar);
+                    if (Path.IsPathRooted(rel)) continue;
+
+                    string candidate;
+                    try
+                    {
+                        candidate = Path.GetFullPath(Path.Combine(fullInstallDir, rel));
+                    }
+                    catch
                     {
                         continue;
                     }
-                    try { File.Delete(file); } catch { }
+                    if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrEmpty(fullSelfExe) && string.Equals(candidate, fullSelfExe, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    RecordAncestorSubdirs(candidate, fullInstallDir, rootPrefix, candidateEmptyDirs);
+                    if (File.Exists(candidate))
+                    {
+                        try { File.Delete(candidate); } catch { }
+                    }
                 }
 
+                if (File.Exists(manifestPath) &&
+                    (string.IsNullOrEmpty(fullSelfExe) || !string.Equals(Path.GetFullPath(manifestPath), fullSelfExe, StringComparison.OrdinalIgnoreCase)))
+                {
+                    try { File.Delete(manifestPath); } catch { }
+                }
+
+                TryDeleteEmptySubdirsBottomUp(rootPrefix, candidateEmptyDirs);
+            }
+            else
+            {
+                for (int i = 0; i < LEGACY_OWNED_SUBDIRS.Length; i++)
+                {
+                    DeleteLegacyOwnedSubdirSafe(fullInstallDir, rootPrefix, LEGACY_OWNED_SUBDIRS[i], fullSelfExe);
+                }
+
+                for (int i = 0; i < LEGACY_OWNED_FILES.Length; i++)
+                {
+                    string candidate = Path.GetFullPath(Path.Combine(fullInstallDir, LEGACY_OWNED_FILES[i]));
+                    if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrEmpty(fullSelfExe) && string.Equals(candidate, fullSelfExe, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (File.Exists(candidate))
+                    {
+                        try { File.Delete(candidate); } catch { }
+                    }
+                }
+            }
+
+            bool selfInsideInstallDir = !string.IsNullOrEmpty(fullSelfExe) &&
+                                        fullSelfExe.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+            if (selfInsideInstallDir)
+            {
+                // Defer self-deletion until after GUI form closes / process exits so no 1s ping race occurs
+                lock (_pendingCleanupLock)
+                {
+                    _pendingCleanupSelfExe = fullSelfExe;
+                    _pendingCleanupInstallDir = fullInstallDir;
+                }
+            }
+            else if (Directory.Exists(fullInstallDir) && !IsReparsePoint(fullInstallDir) && IsDirectoryEmpty(fullInstallDir))
+            {
+                try { Directory.Delete(fullInstallDir, false); } catch { }
+            }
+
+            if (onProgress != null) onProgress(100, "卸载完成");
+        }
+
+        public static void LaunchPendingSelfCleanup()
+        {
+            string selfExe;
+            string installDir;
+            lock (_pendingCleanupLock)
+            {
+                selfExe = _pendingCleanupSelfExe;
+                installDir = _pendingCleanupInstallDir;
+                _pendingCleanupSelfExe = null;
+                _pendingCleanupInstallDir = null;
+            }
+            if (string.IsNullOrEmpty(selfExe) || string.IsNullOrEmpty(installDir)) return;
+
+            try
+            {
+                string tempDir = Path.GetTempPath();
+                string helperExe = Path.Combine(tempDir, "PhonAcqUninst_" + Guid.NewGuid().ToString("N") + ".exe");
+                File.Copy(selfExe, helperExe, true);
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = helperExe;
+                psi.Arguments = "--cleanup-worker";
+                psi.WorkingDirectory = tempDir;
+                psi.EnvironmentVariables["PHONACQ_CLEANUP_PID"] = Process.GetCurrentProcess().Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                psi.EnvironmentVariables["PHONACQ_CLEANUP_EXE"] = selfExe;
+                psi.EnvironmentVariables["PHONACQ_CLEANUP_DIR"] = installDir;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+            }
+            catch
+            {
                 try
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = "cmd.exe";
-                    psi.Arguments = String.Format("/c ping 127.0.0.1 -n 2 > nul & del /f /q \"{0}\" & rmdir \"{1}\"", selfExePath, installDir);
-                    psi.CreateNoWindow = true;
-                    psi.WindowStyle = ProcessWindowStyle.Hidden;
-                    psi.UseShellExecute = false;
-                    Process.Start(psi);
+                    NativeMethods.MoveFileEx(selfExe, null, NativeMethods.MOVEFILE_DELAY_UNTIL_REBOOT);
                 }
                 catch
                 {
                 }
             }
+        }
 
-            if (onProgress != null) onProgress(100, "卸载完成");
+        public static int RunDeferredCleanupWorker()
+        {
+            try
+            {
+                string pidStr = Environment.GetEnvironmentVariable("PHONACQ_CLEANUP_PID");
+                string exeRaw = Environment.GetEnvironmentVariable("PHONACQ_CLEANUP_EXE");
+                string dirRaw = Environment.GetEnvironmentVariable("PHONACQ_CLEANUP_DIR");
+
+                int parentPid;
+                if (!int.TryParse(pidStr, out parentPid) || parentPid <= 0) return 1;
+                string fullDir = NormalizeDirPath(dirRaw);
+                if (string.IsNullOrEmpty(fullDir) || IsProtectedRootOrUserFolder(fullDir) || IsReparsePoint(fullDir))
+                {
+                    return 1;
+                }
+                if (string.IsNullOrWhiteSpace(exeRaw)) return 1;
+
+                string fullExe = Path.GetFullPath(exeRaw);
+                string rootPrefix = fullDir + Path.DirectorySeparatorChar;
+                if (!fullExe.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return 1;
+                }
+                if (!string.Equals(Path.GetFileName(fullExe), "Uninstall-PhonAcq.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return 1;
+                }
+
+                try
+                {
+                    using (Process parent = Process.GetProcessById(parentPid))
+                    {
+                        parent.WaitForExit(30000);
+                    }
+                }
+                catch
+                {
+                }
+
+                for (int attempt = 0; attempt < 30; attempt++)
+                {
+                    if (File.Exists(fullExe))
+                    {
+                        try
+                        {
+                            File.SetAttributes(fullExe, FileAttributes.Normal);
+                            File.Delete(fullExe);
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    if (!File.Exists(fullExe))
+                    {
+                        if (Directory.Exists(fullDir) && !IsReparsePoint(fullDir) && IsDirectoryEmpty(fullDir))
+                        {
+                            try { Directory.Delete(fullDir, false); } catch { }
+                        }
+                        if (!Directory.Exists(fullDir) || !IsDirectoryEmpty(fullDir))
+                        {
+                            break;
+                        }
+                    }
+                    Thread.Sleep(150);
+                }
+
+                try
+                {
+                    NativeMethods.MoveFileEx(Application.ExecutablePath, null, NativeMethods.MOVEFILE_DELAY_UNTIL_REBOOT);
+                }
+                catch
+                {
+                }
+            }
+            catch
+            {
+            }
+            return 0;
         }
     }
 
@@ -2800,8 +3793,7 @@ namespace PhonAcqSetup
 
             if (_isUninstallMode)
             {
-                string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
-                _installDir = !string.IsNullOrEmpty(detectedDir) ? detectedDir : exeDir;
+                _installDir = InstallerEngine.ResolveUninstallDir(detectedDir, Application.ExecutablePath);
                 _isOverwriteUpgrade = false;
             }
             else
@@ -3519,7 +4511,8 @@ namespace PhonAcqSetup
                 psf.Trimming = StringTrimming.EllipsisPath;
                 psf.FormatFlags = StringFormatFlags.NoWrap;
                 RectangleF pr = new RectangleF(pathPill.X + S(12), pathPill.Y, pathPill.Width - S(24), pathPill.Height);
-                g.DrawString("安装目录：" + _installDir, pFont, pb, pr, psf);
+                string displayDir = string.IsNullOrEmpty(_installDir) ? "未检测到有效的 PhonAcq 安装目录" : _installDir;
+                g.DrawString("安装目录：" + displayDir, pFont, pb, pr, psf);
             }
 
             int btnY = S(316);
@@ -3978,9 +4971,11 @@ namespace PhonAcqSetup
                 string picked = ModernFolderBrowser.PickFolder(Handle, _installDir, "选择 PhonAcq 安装位置");
                 if (!string.IsNullOrEmpty(picked))
                 {
-                    if (!picked.EndsWith("PhonAcq", StringComparison.OrdinalIgnoreCase))
+                    string pickedLeaf = Path.GetFileName(picked.TrimEnd('\\', '/'));
+                    if (InstallerEngine.IsProtectedRootOrUserFolder(picked) ||
+                        !string.Equals(pickedLeaf, InstallerEngine.APP_NAME, StringComparison.OrdinalIgnoreCase))
                     {
-                        picked = Path.Combine(picked, "PhonAcq");
+                        picked = Path.Combine(picked, InstallerEngine.APP_NAME);
                     }
                     _installDir = picked;
                     _pathTextBox.Text = _installDir;
@@ -4054,13 +5049,14 @@ namespace PhonAcqSetup
             {
                 try
                 {
+                    string finalInstallDir = targetDir;
                     if (_isUninstallMode)
                     {
                         InstallerEngine.PerformUninstall(targetDir, selfExe, UpdateProgressSafe);
                     }
                     else
                     {
-                        InstallerEngine.PerformInstall(
+                        finalInstallDir = InstallerEngine.PerformInstall(
                             selfExe,
                             _payload,
                             targetDir,
@@ -4074,6 +5070,10 @@ namespace PhonAcqSetup
                     {
                         BeginInvoke((MethodInvoker)delegate
                         {
+                            if (!_isUninstallMode && !string.IsNullOrEmpty(finalInstallDir))
+                            {
+                                _installDir = finalInstallDir;
+                            }
                             _stage = SetupStage.Completed;
                             _stageTransitionAnim = 0.0f;
                             _completeCheckAnim = 0.0f;
@@ -4149,6 +5149,13 @@ namespace PhonAcqSetup
         [STAThread]
         public static int Main(string[] args)
         {
+            NativeMethods.HardenDllSearchPath();
+
+            if (args != null && args.Length > 0 && string.Equals(args[0], "--cleanup-worker", StringComparison.OrdinalIgnoreCase))
+            {
+                return InstallerEngine.RunDeferredCleanupWorker();
+            }
+
             NativeMethods.EnableHighDpi();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -4182,7 +5189,7 @@ namespace PhonAcqSetup
                 }
             }
 
-            string ver = BUILD_APP_VERSION.StartsWith("__") ? "2.0.4" : BUILD_APP_VERSION;
+            string ver = BUILD_APP_VERSION.StartsWith("__") ? "2.0.5" : BUILD_APP_VERSION;
             PayloadDescriptor payload = isUninstall ? null : InstallerEngine.ReadPayloadDescriptor(selfExe, ver);
 
             if (isSilent)
@@ -4196,8 +5203,9 @@ namespace PhonAcqSetup
 
                     if (isUninstall)
                     {
-                        string target = !string.IsNullOrEmpty(detectedDir) ? detectedDir : Path.GetDirectoryName(selfExe);
+                        string target = InstallerEngine.ResolveUninstallDir(detectedDir, selfExe);
                         InstallerEngine.PerformUninstall(target, selfExe, null);
+                        InstallerEngine.LaunchPendingSelfCleanup();
                         return 0;
                     }
                     else if (payload != null)
@@ -4217,6 +5225,7 @@ namespace PhonAcqSetup
             }
 
             Application.Run(new PhonAcqInstallerForm(isUninstall, ver, payload));
+            InstallerEngine.LaunchPendingSelfCleanup();
             return 0;
         }
     }

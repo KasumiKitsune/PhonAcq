@@ -38,6 +38,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -80,6 +81,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
+
+private fun crossSpeakerPlayTagId(wordId: Long, speakerId: Long): Long =
+    -(2L shl 40) - ((wordId and 0xFFFFL) shl 24) - (speakerId and 0xFF_FFFFL)
+
+private fun takePlayTagId(wordId: Long, takeFile: File): Long =
+    -(1L shl 40) - ((wordId and 0xFFL) shl 32) - (takeFile.name.hashCode().toLong() and 0xFFFF_FFFFL)
 
 /**
  * Compatibility delegate so existing callers can invoke analyzeWordPhonetics cleanly.
@@ -98,6 +106,12 @@ data class CrossSpeakerWordAnalysis(
     val recording: SpeakerRecording,
     val audioFile: File,
     val analysis: AcousticAnalyzer.PhoneticAcousticResult
+)
+
+@androidx.compose.runtime.Immutable
+private data class ArchiveTakeItemMeta(
+    val file: File,
+    val exactDurationSec: Double
 )
 
 @Composable
@@ -134,16 +148,16 @@ fun PhoneticDetailsContent(
     val scope = rememberCoroutineScope()
     val playingWordId = viewModel?.playingWordId?.collectAsState()?.value
     val takesRefreshTrigger = viewModel?.takesRefreshTrigger?.collectAsState()?.value ?: 0
+    val pitchCalibrationVersion = viewModel?.pitchCalibrationVersion?.collectAsState()?.value ?: 0L
     var pitchCalibrateTick by remember { mutableStateOf(0) }
+    val effectivePitchVersion = pitchCalibrationVersion + pitchCalibrateTick
     var isCalibratingPitch by remember { mutableStateOf(false) }
     var showManualPitchDialog by remember { mutableStateOf(false) }
 
     // Asynchronous computation off the UI thread with brief frame yield on sheet entrance
     val analysisState by produceState<AcousticAnalyzer.PhoneticAcousticResult?>(
         initialValue = null,
-        key1 = word.id,
-        key2 = word.recordingFile,
-        key3 = "${speaker?.id}_$pitchCalibrateTick"
+        keys = arrayOf(word.id, word.recordingFile, word.durationMs, word.isRecorded, speaker?.id, effectivePitchVersion)
     ) {
         if (!isDockedPane) delay(65)
         value = withContext(Dispatchers.Default) {
@@ -157,9 +171,15 @@ fun PhoneticDetailsContent(
             speakerId = speaker?.id ?: -1L,
             wordId = word.id
         ),
-        key1 = word.id,
-        key2 = word.recordingFile,
-        key3 = "${speaker?.id}_$pitchCalibrateTick"
+        keys = arrayOf(
+            word.id,
+            word.recordingFile,
+            word.durationMs,
+            word.isRecorded,
+            speaker?.id,
+            effectivePitchVersion,
+            takesRefreshTrigger
+        )
     ) {
         val cached = CorpusPhonologyAnalyzer.lookupCachedCanonicalMember(
             projectId = word.projectId,
@@ -168,16 +188,20 @@ fun PhoneticDetailsContent(
         )
         if (cached != null) {
             value = cached
-        } else if (viewModel != null) {
+        }
+        if (viewModel != null) {
             // Let sheet entrance animation & single-word analysis finish first before background corpus clustering
-            delay(220)
+            if (cached == null) delay(220)
             value = withContext(Dispatchers.Default) {
+                val job = coroutineContext[kotlinx.coroutines.Job]
                 val spkWords = viewModel.getWordsForSpeakerSync(word.projectId, speaker?.id ?: -1L)
+                if (job?.isActive != true) return@withContext null
                 val report = CorpusPhonologyAnalyzer.buildSpeakerPhonologyReport(
                     context = context,
                     projectId = word.projectId,
                     speaker = speaker,
-                    words = spkWords
+                    words = spkWords,
+                    isCancelled = { job.isActive.not() }
                 )
                 report.wordIdToCanonicalMember[word.id]
             }
@@ -189,16 +213,27 @@ fun PhoneticDetailsContent(
             File(File(context.getExternalFilesDir(null), "project_${word.projectId}"), it)
         }
     }
-    val activeSpeakerPitchRange = remember(speaker?.id, pitchCalibrateTick) {
+    val activeAudioExists by produceState(
+        initialValue = false,
+        activeAudioFile,
+        word.durationMs,
+        word.isRecorded,
+        takesRefreshTrigger
+    ) {
+        value = if (activeAudioFile == null) {
+            false
+        } else {
+            withContext(Dispatchers.IO) { activeAudioFile.exists() }
+        }
+    }
+    val activeSpeakerPitchRange = remember(speaker?.id, effectivePitchVersion) {
         speaker?.id?.let { viewModel?.getSpeakerPitchRange(it) }
     }
 
     // Load cross-speaker recordings & acoustic contours after sheet slide-in completes
     val crossSpeakerList by produceState<List<CrossSpeakerWordAnalysis>>(
         initialValue = emptyList(),
-        key1 = word.id,
-        key2 = word.recordingFile,
-        key3 = takesRefreshTrigger
+        keys = arrayOf(word.id, word.recordingFile, takesRefreshTrigger, effectivePitchVersion)
     ) {
         if (viewModel == null) {
             value = emptyList()
@@ -231,9 +266,30 @@ fun PhoneticDetailsContent(
     var sequentialPlayJob by remember { mutableStateOf<Job?>(null) }
     var isSequentialPlaying by remember { mutableStateOf(false) }
 
+    fun stopSequentialPlay(stopAudio: Boolean = false) {
+        sequentialPlayJob?.cancel()
+        sequentialPlayJob = null
+        isSequentialPlaying = false
+        if (stopAudio) {
+            viewModel?.stopPlayback()
+        }
+    }
+
+    val latestViewModel by rememberUpdatedState(viewModel)
     DisposableEffect(word.id) {
         onDispose {
+            val wasSeqActive = sequentialPlayJob?.isActive == true
             sequentialPlayJob?.cancel()
+            sequentialPlayJob = null
+            isSequentialPlaying = false
+            val playingId = latestViewModel?.playingWordId?.value
+            val isSheetOwnedPlayback = wasSeqActive ||
+                playingId == word.id ||
+                playingId == RecordingViewModel.TEXTGRID_PLAYBACK_TAG_ID ||
+                (playingId != null && playingId <= -(1L shl 40))
+            if (isSheetOwnedPlayback) {
+                latestViewModel?.stopPlayback()
+            }
         }
     }
 
@@ -245,18 +301,25 @@ fun PhoneticDetailsContent(
         }
     }
 
-    // Available multi-takes for the active speaker
-    val availableTakes by produceState<List<File>>(
+    // Available multi-takes & precomputed WAV durations for the active speaker (off Main thread)
+    val availableTakes by produceState<List<ArchiveTakeItemMeta>>(
         initialValue = emptyList(),
         word.id,
         word.recordingFile,
+        word.durationMs,
+        word.isRecorded,
         speaker?.id,
         takesRefreshTrigger
     ) {
         val sid = speaker?.id
         value = if (viewModel != null && sid != null) {
             withContext(Dispatchers.IO) {
-                viewModel.getAvailableTakesForWord(word.projectId, word.id, sid)
+                viewModel.getAvailableTakesForWord(word.projectId, word.id, sid).map { file ->
+                    ArchiveTakeItemMeta(
+                        file = file,
+                        exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(file)
+                    )
+                }
             }
         } else {
             emptyList()
@@ -989,18 +1052,31 @@ fun PhoneticDetailsContent(
                                 .fillMaxWidth()
                                 .height(132.dp)
                         ) {
-                            Column(
+                            Layout(
+                                content = {
+                                    Text(S.archive.scale5High, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                    Text(S.archive.scale4HalfHigh, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    Text(S.archive.scale3Mid, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    Text(S.archive.scale2HalfLow, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    Text(S.archive.scale1Low, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                },
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .width(46.dp),
-                                verticalArrangement = Arrangement.SpaceBetween,
-                                horizontalAlignment = Alignment.Start
-                            ) {
-                                Text(S.archive.scale5High, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                                Text(S.archive.scale4HalfHigh, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(S.archive.scale3Mid, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(S.archive.scale2HalfLow, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(S.archive.scale1Low, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                                    .width(46.dp)
+                            ) { measurables, constraints ->
+                                val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                                val padY = (h * 0.07f).coerceAtMost(h * 0.2f)
+                                val plotH = (h - padY * 2f).coerceAtLeast(1f)
+                                val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    placeables.forEachIndexed { idx, placeable ->
+                                        val cy = padY + (idx / 4f) * plotH
+                                        val topY = (cy - placeable.height * 0.5f)
+                                            .roundToInt()
+                                            .coerceIn(0, (constraints.maxHeight - placeable.height).coerceAtLeast(0))
+                                        placeable.placeRelative(0, topY)
+                                    }
+                                }
                             }
 
                             Box(
@@ -1011,9 +1087,14 @@ fun PhoneticDetailsContent(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val sectionsY = size.height / 4f
+                                    val padY = (size.height * 0.07f).coerceAtMost(size.height * 0.2f)
+                                    val plotH = (size.height - padY * 2f).coerceAtLeast(1f)
+                                    fun normY(p: Float): Float {
+                                        val safeP = if (p.isFinite()) p.coerceIn(0f, 1f) else 0.5f
+                                        return padY + (1f - safeP) * plotH
+                                    }
                                     for (i in 0..4) {
-                                        val cy = i * sectionsY
+                                        val cy = padY + (i / 4f) * plotH
                                         drawLine(
                                             color = gridLineColor,
                                             start = Offset(0f, cy),
@@ -1029,8 +1110,8 @@ fun PhoneticDetailsContent(
                                             val cx = i * sectionsX
                                             drawLine(
                                                 color = gridLineColor,
-                                                start = Offset(cx, 0f),
-                                                end = Offset(cx, size.height),
+                                                start = Offset(cx, padY),
+                                                end = Offset(cx, padY + plotH),
                                                 strokeWidth = 1.dp.toPx(),
                                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
                                             )
@@ -1082,7 +1163,7 @@ fun PhoneticDetailsContent(
                                                         for (i in 0 until ptsPerSeg) {
                                                             val p = otherPoints[sStart + i]
                                                             val px = sx + i * stepX
-                                                            val py = (1f - p) * size.height * 0.84f + size.height * 0.08f
+                                                            val py = normY(p)
                                                             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                                                             endPx = px
                                                             endPy = py
@@ -1109,7 +1190,7 @@ fun PhoneticDetailsContent(
                                                         val path = Path()
                                                         otherPoints.forEachIndexed { i, p ->
                                                             val px = (i.toFloat() / (otherPoints.size - 1)) * colW
-                                                            val py = (1f - p) * size.height * 0.84f + size.height * 0.08f
+                                                            val py = normY(p)
                                                             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                                                         }
                                                         drawPath(
@@ -1145,8 +1226,8 @@ fun PhoneticDetailsContent(
                                             if (s > 0) {
                                                 drawLine(
                                                     color = gridLineColor.copy(alpha = 0.95f),
-                                                    start = Offset(cursorX, 0f),
-                                                    end = Offset(cursorX, size.height),
+                                                    start = Offset(cursorX, padY),
+                                                    end = Offset(cursorX, padY + plotH),
                                                     strokeWidth = 1.5.dp.toPx(),
                                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f)
                                                 )
@@ -1176,7 +1257,7 @@ fun PhoneticDetailsContent(
                                                 val sx = cursorX + innerPad
                                                 val stepX = drawSpanW / (pointsPerSegment - 1)
 
-                                                val firstPy = (1f - curvePoints[startIdx]) * size.height * 0.84f + size.height * 0.08f
+                                                val firstPy = normY(curvePoints[startIdx])
                                                 val firstPt = Offset(sx, firstPy)
 
                                                 // Subtle dotted inter-syllable pitch bridge across consonant/juncture
@@ -1199,7 +1280,7 @@ fun PhoneticDetailsContent(
                                                     for (i in 0 until pointsPerSegment) {
                                                         val p = curvePoints[startIdx + i]
                                                         val px = sx + i * stepX
-                                                        val py = (1f - p) * size.height * 0.84f + size.height * 0.08f
+                                                        val py = normY(p)
                                                         if (i == 0) nPath.moveTo(px, py) else nPath.lineTo(px, py)
                                                         if (i == 2) midPt = Offset(px, py)
                                                         endPt = Offset(px, py)
@@ -1227,7 +1308,7 @@ fun PhoneticDetailsContent(
                                                     for (i in 0 until pointsPerSegment) {
                                                         val p = curvePoints[startIdx + i]
                                                         val px = sx + i * stepX
-                                                        val py = (1f - p) * size.height * 0.84f + size.height * 0.08f
+                                                        val py = normY(p)
                                                         if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                                                         lastPx = px
                                                         lastPy = py
@@ -1361,18 +1442,15 @@ fun PhoneticDetailsContent(
                         FilledTonalButton(
                             onClick = {
                                 if (isSequentialPlaying && sequentialPlayJob?.isActive == true) {
-                                    sequentialPlayJob?.cancel()
-                                    sequentialPlayJob = null
-                                    isSequentialPlaying = false
-                                    viewModel.stopPlayback()
+                                    stopSequentialPlay(stopAudio = true)
                                 } else {
-                                    sequentialPlayJob?.cancel()
+                                    stopSequentialPlay()
                                     isSequentialPlaying = true
                                     sequentialPlayJob = scope.launch {
                                         try {
                                             for (item in crossSpeakerList) {
                                                 if (!isActive) break
-                                                val tagId = -(word.id * 1000 + item.speaker.id)
+                                                val tagId = crossSpeakerPlayTagId(word.id, item.speaker.id)
                                                 viewModel.playSpecificAudioFile(item.audioFile, tagId)
                                                 val waitMs = item.recording.durationMs.coerceIn(450L, 4000L) + 420L
                                                 delay(waitMs)
@@ -1423,7 +1501,7 @@ fun PhoneticDetailsContent(
                                     MaterialTheme.colorScheme.secondary
                                 }
                                 val isChartHidden = !isCurrentSpk && item.speaker.id in hiddenOtherSpeakerIds
-                                val tagId = -(word.id * 1000 + item.speaker.id)
+                                val tagId = crossSpeakerPlayTagId(word.id, item.speaker.id)
                                 val isPlayingThis = playingWordId == tagId
                                 val primaryTraj = item.analysis.formantTrajectories.firstOrNull()
                                 Surface(
@@ -1532,10 +1610,7 @@ fun PhoneticDetailsContent(
                                             }
                                             FilledTonalIconButton(
                                                 onClick = {
-                                                    if (isSequentialPlaying) {
-                                                        sequentialPlayJob?.cancel()
-                                                        isSequentialPlaying = false
-                                                    }
+                                                    stopSequentialPlay()
                                                     viewModel.playSpecificAudioFile(item.audioFile, tagId)
                                                 },
                                                 modifier = Modifier.size(34.dp)
@@ -1574,13 +1649,12 @@ fun PhoneticDetailsContent(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            availableTakes.forEachIndexed { idx, file ->
+                            availableTakes.forEachIndexed { idx, takeMeta ->
+                                val file = takeMeta.file
                                 val isCurrentTake = file.name == word.recordingFile
-                                val takePlayId = -(word.id * 100 + idx + 1)
+                                val takePlayId = takePlayTagId(word.id, file)
                                 val isPlayingTake = playingWordId == takePlayId
-                                val durSec = remember(file.name, file.length()) {
-                                    AcousticAnalyzer.getExactWavDurationSec(file)
-                                }
+                                val durSec = takeMeta.exactDurationSec
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (isCurrentTake) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
@@ -1618,7 +1692,10 @@ fun PhoneticDetailsContent(
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             FilledTonalIconButton(
-                                                onClick = { viewModel.playSpecificAudioFile(file, takePlayId) },
+                                                onClick = {
+                                                    stopSequentialPlay()
+                                                    viewModel.playSpecificAudioFile(file, takePlayId)
+                                                },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(
@@ -1664,11 +1741,26 @@ fun PhoneticDetailsContent(
                     pitchRange = activeSpeakerPitchRange,
                     isPlaying = playingWordId == word.id,
                     onTogglePlay = if (viewModel != null) {
-                        { viewModel.playWordAudio(word) }
+                        {
+                            stopSequentialPlay()
+                            viewModel.playWordAudio(word)
+                        }
                     } else {
                         null
                     },
-                    segments = analysis.segments
+                    segments = analysis.segments,
+                    pitchCalibrationVersion = effectivePitchVersion,
+                    playbackTimeProvider = if (viewModel != null) {
+                        { viewModel.playbackCurrentTimeSec.value }
+                    } else {
+                        null
+                    },
+                    onStopPlayback = if (viewModel != null) {
+                        { viewModel.stopPlayback() }
+                    } else {
+                        null
+                    },
+                    audioRefreshKey = takesRefreshTrigger.toLong() * 1_000_003L + word.durationMs
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -1688,7 +1780,8 @@ fun PhoneticDetailsContent(
                     analysis = analysis,
                     otherSpeakersEntries = otherSpeakersEntries,
                     hiddenOtherSpeakerIds = hiddenOtherSpeakerIds,
-                    onToggleOtherSpeakerVisibility = toggleOtherSpeakerVisibility
+                    onToggleOtherSpeakerVisibility = toggleOtherSpeakerVisibility,
+                    pitchCalibrationVersion = effectivePitchVersion
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -1782,14 +1875,22 @@ fun PhoneticDetailsContent(
                 val singleWordVisualConfig = viewModel?.textGridVisualConfig?.collectAsState()?.value
                     ?: TextGridVisualConfig()
                 val tgRefreshTrigger = viewModel?.textGridRefreshTrigger?.collectAsState()?.value ?: 0
-                val playbackCurrentTimeSec = viewModel?.playbackCurrentTimeSec?.collectAsState()?.value ?: 0.0
                 val isRangePlaybackActive = viewModel?.isRangePlaybackActive?.collectAsState()?.value ?: false
                 val isPreviewAudioPlaying = (playingWordId == word.id) ||
                     (playingWordId == RecordingViewModel.TEXTGRID_PLAYBACK_TAG_ID && isRangePlaybackActive)
 
                 val loadedWordTextGrid by produceState<WordTextGridLoadResult?>(
                     initialValue = null,
-                    keys = arrayOf(word.id, word.recordingFile, speaker?.id, singleWordTgConfig, tgRefreshTrigger)
+                    keys = arrayOf(
+                        word.id,
+                        word.recordingFile,
+                        word.durationMs,
+                        word.isRecorded,
+                        speaker?.id,
+                        singleWordTgConfig,
+                        tgRefreshTrigger,
+                        effectivePitchVersion
+                    )
                 ) {
                     value = if (viewModel != null) {
                         viewModel.loadWordTextGridDocument(
@@ -1869,25 +1970,36 @@ fun PhoneticDetailsContent(
                     contract = ActivityResultContracts.CreateDocument("application/octet-stream")
                 ) { uri ->
                     val wav = activeAudioFile
-                    if (uri != null && wav != null && wav.exists()) {
+                    if (uri != null && wav != null) {
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                context.contentResolver.openOutputStream(uri)?.use { os ->
-                                    PraatCollectionExporter.exportSingleWordPraatCollection(
-                                        wavFile = wav,
-                                        word = word,
-                                        speaker = speaker,
-                                        analysis = rawAnalysisResult,
-                                        textGridConfig = singleWordTgConfig,
-                                        targetStream = os
-                                    )
-                                } ?: false
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (!wav.exists()) return@runCatching false
+                                    context.contentResolver.openOutputStream(uri)?.use { os ->
+                                        PraatCollectionExporter.exportSingleWordPraatCollection(
+                                            wavFile = wav,
+                                            word = word,
+                                            speaker = speaker,
+                                            analysis = rawAnalysisResult,
+                                            textGridConfig = singleWordTgConfig,
+                                            targetStream = os
+                                        )
+                                    } ?: false
+                                }
                             }
-                            Toast.makeText(
-                                context,
-                                if (ok) S.archive.savedSinglePraatCollectionToast else S.archive.exportFailedShortToast,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            result.onSuccess { ok ->
+                                Toast.makeText(
+                                    context,
+                                    if (ok) S.archive.savedSinglePraatCollectionToast else S.archive.exportFailedShortToast,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }.onFailure { e ->
+                                Toast.makeText(
+                                    context,
+                                    S.archive.exportFailedMsgToast.withArgs("msg" to e.message),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                 }
@@ -1901,26 +2013,28 @@ fun PhoneticDetailsContent(
                     if (DesktopAdaptiveState.isDesktopPlatform) {
                         saveSingleWordTextGridLauncher.launch(fileName)
                     } else {
-                        try {
-                            val cacheDir = File(context.cacheDir, "exports")
-                            cacheDir.mkdirs()
-                            val tgFile = File(cacheDir, fileName)
-                            tgFile.writeText(src, Charsets.UTF_8)
-                            val uri = androidx.core.content.FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                tgFile
-                            )
-                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        scope.launch {
+                            try {
+                                val tgFile = withContext(Dispatchers.IO) {
+                                    val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                    File(cacheDir, fileName).apply { writeText(src, Charsets.UTF_8) }
+                                }
+                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    tgFile
+                                )
+                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(
+                                    android.content.Intent.createChooser(shareIntent, S.archive.shareSingleTextGridTitle)
+                                )
+                            } catch (e: Exception) {
+                                Toast.makeText(context, S.archive.exportFailedMsgToast.withArgs("msg" to e.message), Toast.LENGTH_SHORT).show()
                             }
-                            context.startActivity(
-                                android.content.Intent.createChooser(shareIntent, S.archive.shareSingleTextGridTitle)
-                            )
-                        } catch (e: Exception) {
-                            Toast.makeText(context, S.archive.exportFailedMsgToast.withArgs("msg" to e.message), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -1960,7 +2074,7 @@ fun PhoneticDetailsContent(
                         ) {
                             Text(".TextGrid", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
-                        if (activeAudioFile != null && activeAudioFile.exists()) {
+                        if (activeAudioExists && activeAudioFile != null) {
                             FilledTonalButton(
                                 onClick = {
                                     val spkCode = String.format(java.util.Locale.US, "SPK%02d", speaker?.id ?: 1L)
@@ -1972,11 +2086,10 @@ fun PhoneticDetailsContent(
                                     } else {
                                         scope.launch {
                                             try {
-                                                val cacheDir = File(context.cacheDir, "exports")
-                                                cacheDir.mkdirs()
-                                                val colFile = File(cacheDir, fileName)
-                                                val ok = withContext(Dispatchers.IO) {
-                                                    FileOutputStream(colFile).use { fos ->
+                                                val (colFile, ok) = withContext(Dispatchers.IO) {
+                                                    val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                                    val targetFile = File(cacheDir, fileName)
+                                                    val exported = FileOutputStream(targetFile).use { fos ->
                                                         PraatCollectionExporter.exportSingleWordPraatCollection(
                                                             wavFile = activeAudioFile,
                                                             word = word,
@@ -1986,6 +2099,7 @@ fun PhoneticDetailsContent(
                                                             targetStream = fos
                                                         )
                                                     }
+                                                    targetFile to exported
                                                 }
                                                 if (ok) {
                                                     val uri = androidx.core.content.FileProvider.getUriForFile(
@@ -2042,8 +2156,9 @@ fun PhoneticDetailsContent(
                         )
                     }
                 } else {
-                    val hasAudio = activeAudioFile != null && activeAudioFile.exists()
-                    TextGridPreviewCard(
+                    val hasAudio = activeAudioExists && activeAudioFile != null
+                    DeferredPlayheadTextGridPreviewCard(
+                        viewModel = viewModel,
                         doc = loadedPayload.document,
                         visualConfig = singleWordVisualConfig,
                         title = word.text,
@@ -2053,11 +2168,11 @@ fun PhoneticDetailsContent(
                         rawSourceOverride = loadedPayload.rawSource,
                         hasPairedAudio = hasAudio,
                         isPlaying = isPreviewAudioPlaying,
-                        playheadTimeSec = if (isPreviewAudioPlaying) playbackCurrentTimeSec else null,
                         enableDemoPlaySweep = !hasAudio,
                         maxScoreHeight = if (isDockedPane) 280.dp else 320.dp,
                         onPlayRange = if (viewModel != null && hasAudio) {
                             { startSec, endSec ->
+                                stopSequentialPlay()
                                 viewModel.playAudioRange(
                                     audioFile = activeAudioFile,
                                     startSec = startSec,
@@ -2098,4 +2213,59 @@ fun PhoneticDetailsContent(
         }
         }
     }
+}
+
+/**
+ * Isolates the 33Hz [RecordingViewModel.playbackCurrentTimeSec] subscription inside a tiny leaf
+ * composable so audio playback only invalidates the TextGrid playhead overlay instead of
+ * recomposing the entire phonetic details sheet.
+ */
+@Composable
+private fun DeferredPlayheadTextGridPreviewCard(
+    viewModel: RecordingViewModel?,
+    doc: TextGridDocument,
+    visualConfig: TextGridVisualConfig,
+    title: String?,
+    subtitleHint: String?,
+    timeDecimals: Int?,
+    formatVariant: TextGridFormatVariant,
+    rawSourceOverride: String?,
+    hasPairedAudio: Boolean,
+    isPlaying: Boolean,
+    enableDemoPlaySweep: Boolean,
+    maxScoreHeight: androidx.compose.ui.unit.Dp,
+    onPlayRange: ((Double, Double) -> Unit)?,
+    onStopPlayback: (() -> Unit)?,
+    onOpenFullViewer: (() -> Unit)?,
+    onCopiedMessage: ((String) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val playbackTimeState = viewModel?.playbackCurrentTimeSec?.collectAsState()
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val playheadTimeProvider = remember(playbackTimeState) {
+        if (playbackTimeState != null) {
+            { if (currentIsPlaying) playbackTimeState.value else null }
+        } else {
+            null
+        }
+    }
+    TextGridPreviewCard(
+        doc = doc,
+        visualConfig = visualConfig,
+        title = title,
+        subtitleHint = subtitleHint,
+        timeDecimals = timeDecimals,
+        formatVariant = formatVariant,
+        rawSourceOverride = rawSourceOverride,
+        hasPairedAudio = hasPairedAudio,
+        isPlaying = isPlaying,
+        playheadTimeProvider = playheadTimeProvider,
+        enableDemoPlaySweep = enableDemoPlaySweep,
+        maxScoreHeight = maxScoreHeight,
+        onPlayRange = onPlayRange,
+        onStopPlayback = onStopPlayback,
+        onOpenFullViewer = onOpenFullViewer,
+        onCopiedMessage = onCopiedMessage,
+        modifier = modifier
+    )
 }

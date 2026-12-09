@@ -389,6 +389,62 @@ data class RemoteWordItem(
 }
 
 /**
+ * Incremental single-word delta update synced over TCP instead of broadcasting the entire wordlist JSON.
+ */
+@Immutable
+data class RemoteWordDeltaUpdate(
+    val projectId: Long,
+    val speakerId: Long,
+    val wordId: Long,
+    val editSeq: Long = 0L,
+    val speakerNote: String? = null,
+    val qualityStatus: String? = null,
+    val clearQualityStatus: Boolean = false,
+    val isRecorded: Boolean? = null,
+    val durationMs: Long? = null,
+    val recordedCount: Int? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("type", "WORD_DELTA_UPDATE")
+        put("projectId", projectId)
+        put("speakerId", speakerId)
+        put("wordId", wordId)
+        put("editSeq", editSeq)
+        speakerNote?.let { put("speakerNote", it) }
+        if (clearQualityStatus) {
+            put("clearQualityStatus", true)
+        } else {
+            qualityStatus?.let { put("qualityStatus", it) }
+        }
+        isRecorded?.let { put("isRecorded", it) }
+        durationMs?.let { put("durationMs", it) }
+        recordedCount?.let { put("recordedCount", it) }
+    }
+
+    companion object {
+        fun fromJson(j: JSONObject): RemoteWordDeltaUpdate? {
+            val wordId = j.optLong("wordId", 0L)
+            if (wordId <= 0L) return null
+            val hasQuality = j.has("qualityStatus")
+            val rawQuality = if (hasQuality) j.optString("qualityStatus", "").takeIf { it.isNotBlank() } else null
+            val clearQuality = j.optBoolean("clearQualityStatus", false) || (hasQuality && rawQuality == null)
+            return RemoteWordDeltaUpdate(
+                projectId = j.optLong("projectId", 0L),
+                speakerId = j.optLong("speakerId", 0L),
+                wordId = wordId,
+                editSeq = j.optLong("editSeq", 0L),
+                speakerNote = if (j.has("speakerNote")) j.optString("speakerNote", "") else null,
+                qualityStatus = rawQuality,
+                clearQualityStatus = clearQuality,
+                isRecorded = if (j.has("isRecorded")) j.optBoolean("isRecorded") else null,
+                durationMs = if (j.has("durationMs")) j.optLong("durationMs", 0L) else null,
+                recordedCount = if (j.has("recordedCount")) j.optInt("recordedCount", 0) else null
+            )
+        }
+    }
+}
+
+/**
  * Lightweight project summary synced to 遥控端 so the investigator can switch wordlists remotely.
  */
 @Immutable
@@ -487,6 +543,32 @@ data class RemoteSessionSnapshot(
     val currentSpeakerSummary: RemoteSpeakerSummary?
         get() = availableSpeakers.find { it.id == speakerId } ?: availableSpeakers.firstOrNull { it.name == speakerName }
 
+    fun applyWordDelta(delta: RemoteWordDeltaUpdate): RemoteSessionSnapshot {
+        if (delta.projectId > 0L && projectId > 0L && delta.projectId != projectId) return this
+        if (delta.speakerId > 0L && speakerId > 0L && delta.speakerId != speakerId) return this
+        var changed = false
+        val updatedWords = words.map { w ->
+            if (w.wordId != delta.wordId) {
+                w
+            } else {
+                changed = true
+                w.copy(
+                    speakerNote = delta.speakerNote ?: w.speakerNote,
+                    qualityStatus = when {
+                        delta.clearQualityStatus -> null
+                        delta.qualityStatus != null -> delta.qualityStatus
+                        else -> w.qualityStatus
+                    },
+                    isRecorded = delta.isRecorded ?: w.isRecorded,
+                    durationMs = delta.durationMs ?: w.durationMs
+                )
+            }
+        }
+        if (!changed) return this
+        val nextRecordedCount = delta.recordedCount ?: updatedWords.count { it.isRecorded }
+        return copy(words = updatedWords, recordedCount = nextRecordedCount)
+    }
+
     fun toJson(includeWordList: Boolean = true): JSONObject = JSONObject().apply {
         put("hasSnapshotArrived", true)
         put("sessionCode", sessionCode)
@@ -531,7 +613,8 @@ data class RemoteSessionSnapshot(
             j: JSONObject,
             fallbackWords: List<RemoteWordItem> = emptyList(),
             fallbackProjects: List<RemoteProjectSummary> = emptyList(),
-            fallbackSpeakers: List<RemoteSpeakerSummary> = emptyList()
+            fallbackSpeakers: List<RemoteSpeakerSummary> = emptyList(),
+            fallbackProjectId: Long? = null
         ): RemoteSessionSnapshot {
             val micOwner = runCatching {
                 ActiveMicOwner.valueOf(j.optString("activeMicOwner", ActiveMicOwner.PROMPT_DISPLAY_MIC.name))
@@ -566,23 +649,37 @@ data class RemoteSessionSnapshot(
                 }
             }
             val parsedProjects = j.optJSONArray("availableProjects")?.let { arr ->
-                List(arr.length()) { idx -> RemoteProjectSummary.fromJson(arr.getJSONObject(idx)) }
+                buildList(arr.length()) {
+                    for (idx in 0 until arr.length()) {
+                        arr.optJSONObject(idx)?.let { add(RemoteProjectSummary.fromJson(it)) }
+                    }
+                }
             } ?: fallbackProjects
 
             val parsedSpeakers = j.optJSONArray("availableSpeakers")?.let { arr ->
-                List(arr.length()) { idx -> RemoteSpeakerSummary.fromJson(arr.getJSONObject(idx)) }
+                buildList(arr.length()) {
+                    for (idx in 0 until arr.length()) {
+                        arr.optJSONObject(idx)?.let { add(RemoteSpeakerSummary.fromJson(it)) }
+                    }
+                }
             } ?: fallbackSpeakers
 
             val projId = j.optLong("projectId", 0L)
+            val canReuseFallbackWords = projId > 0L && (fallbackProjectId == null || fallbackProjectId == projId)
+            val safeFallbackWords = if (canReuseFallbackWords) fallbackWords else emptyList()
             val parsedWords = if (projId <= 0L) {
                 emptyList()
             } else if (j.optBoolean("hasWordList", true) && j.has("words")) {
                 val arr = j.optJSONArray("words")
                 if (arr != null) {
-                    List(arr.length()) { idx -> RemoteWordItem.fromJson(arr.getJSONObject(idx)) }
-                } else fallbackWords
+                    buildList(arr.length()) {
+                        for (idx in 0 until arr.length()) {
+                            arr.optJSONObject(idx)?.let { add(RemoteWordItem.fromJson(it)) }
+                        }
+                    }
+                } else safeFallbackWords
             } else {
-                fallbackWords
+                safeFallbackWords
             }
 
             return RemoteSessionSnapshot(

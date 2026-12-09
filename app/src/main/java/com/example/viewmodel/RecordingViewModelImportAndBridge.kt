@@ -27,6 +27,7 @@ import com.example.utils.ImportArchiveSummary
 import com.example.utils.SpreadsheetWordImporter
 import com.example.utils.WordImageManager
 import com.example.utils.ZipUtility
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -34,6 +35,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val LEADING_NUM_REGEX = """^\d+\s*[.、)）]\s*(?=\S)""".toRegex()
 private val SINGLE_PAREN_REGEX = """^([^\s(（]+)\s*[((（]([^)）]*)[)）]$""".toRegex()
@@ -129,59 +131,81 @@ internal fun RecordingViewModel.executeExportProjectAsZip(
     outputStream: OutputStream,
     onFinished: (ExportSummary) -> Unit
 ) {
-    viewModelScope.launch(Dispatchers.IO) {
-        val speakerWordPairs: List<Pair<Speaker?, List<Word>>> = if (options.exportAllSpeakers) {
-            val allSpks = allSpeakers.value
-            val pairs = mutableListOf<Pair<Speaker?, List<Word>>>()
-            for (spk in allSpks) {
-                val wordsForSpk = repository.getWordsForProjectWithSpeakerSync(project.id, spk.id)
-                if (wordsForSpk.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
-                    pairs.add(spk to wordsForSpk)
-                }
-            }
-            if (pairs.isEmpty()) {
-                val activeSpk = currentSpeaker.value ?: allSpks.firstOrNull()
-                val fallbackWords = if (activeSpk != null) {
-                    repository.getWordsForProjectWithSpeakerSync(project.id, activeSpk.id)
+    val enteredUse = AtomicBoolean(false)
+    val exportJob = viewModelScope.launch(Dispatchers.IO) {
+        val summary = try {
+            enteredUse.set(true)
+            outputStream.use { safeStream ->
+                val speakerWordPairs: List<Pair<Speaker?, List<Word>>> = if (options.exportAllSpeakers) {
+                    val allSpks = allSpeakers.value
+                    val recordedIds = repository.getRecordedSpeakerIdsInProjectSync(project.id)
+                    val pairs = mutableListOf<Pair<Speaker?, List<Word>>>()
+                    for (spk in allSpks) {
+                        if (spk.id !in recordedIds) continue
+                        val wordsForSpk = repository.getWordsForProjectWithSpeakerSync(project.id, spk.id)
+                        if (wordsForSpk.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
+                            pairs.add(spk to wordsForSpk)
+                        }
+                    }
+                    if (pairs.isEmpty()) {
+                        val activeSpk = currentSpeaker.value ?: allSpks.firstOrNull()
+                        val fallbackWords = if (activeSpk != null) {
+                            repository.getWordsForProjectWithSpeakerSync(project.id, activeSpk.id)
+                        } else {
+                            repository.getWordsForProjectSync(project.id)
+                        }
+                        listOf(activeSpk to fallbackWords)
+                    } else {
+                        pairs
+                    }
                 } else {
-                    repository.getWordsForProjectSync(project.id)
+                    val speaker = currentSpeaker.value ?: allSpeakers.value.firstOrNull()
+                    val wordList = if (speaker != null) {
+                        repository.getWordsForProjectWithSpeakerSync(project.id, speaker.id)
+                    } else {
+                        repository.getWordsForProjectSync(project.id)
+                    }
+                    listOf(speaker to wordList)
                 }
-                listOf(activeSpk to fallbackWords)
-            } else {
-                pairs
-            }
-        } else {
-            val speaker = currentSpeaker.value ?: allSpeakers.value.firstOrNull()
-            val wordList = if (speaker != null) {
-                repository.getWordsForProjectWithSpeakerSync(project.id, speaker.id)
-            } else {
-                repository.getWordsForProjectSync(project.id)
-            }
-            listOf(speaker to wordList)
-        }
 
-        val enrichedOptions = if (options.simpleModeExport) {
-            options.copy(
-                textGridConfig = textGridFormatConfig.value
-            )
-        } else {
-            options.copy(
-                namingStyle = exportNamingStyle.value,
-                folderPerSpeaker = if (options.exportAsTeproj) false else exportFolderPerSpeaker.value,
-                appendNoteToFileName = exportAppendNoteToFileName.value,
-                textGridConfig = textGridFormatConfig.value
+                val enrichedOptions = if (options.simpleModeExport) {
+                    options.copy(
+                        textGridConfig = textGridFormatConfig.value
+                    )
+                } else {
+                    options.copy(
+                        namingStyle = exportNamingStyle.value,
+                        folderPerSpeaker = if (options.exportAsTeproj) false else exportFolderPerSpeaker.value,
+                        appendNoteToFileName = exportAppendNoteToFileName.value,
+                        textGridConfig = textGridFormatConfig.value
+                    )
+                }
+                ZipUtility.zipProjectMultiSpeaker(
+                    context = context,
+                    project = project,
+                    speakerWordPairs = speakerWordPairs,
+                    options = enrichedOptions,
+                    targetStream = safeStream,
+                    preferredActiveSpeakerId = currentSpeaker.value?.id ?: project.speakerId
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            ExportSummary(
+                success = false,
+                isTeproj = options.exportAsTeproj,
+                isPraatCollection = options.exportAsPraatCollection,
+                message = S.recording.exportFailedWithErr.withArgs("msg" to (e.message ?: S.common.unknownError))
             )
         }
-        val summary = ZipUtility.zipProjectMultiSpeaker(
-            context = context,
-            project = project,
-            speakerWordPairs = speakerWordPairs,
-            options = enrichedOptions,
-            targetStream = outputStream,
-            preferredActiveSpeakerId = currentSpeaker.value?.id ?: project.speakerId
-        )
         withContext(Dispatchers.Main) {
             onFinished(summary)
+        }
+    }
+    exportJob.invokeOnCompletion {
+        if (!enteredUse.get()) {
+            runCatching { outputStream.close() }
         }
     }
 }
@@ -393,15 +417,15 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
         ): RemoteSessionSnapshot {
             val proj = vm.currentProject.value
             val spk = vm.currentSpeaker.value ?: vm.allSpeakers.value.firstOrNull()
-            val countsMap = vm.projectCounts.value
+            val countsMap = vm.projectCountPairs.value
 
             val projectSummaries = vm.allProjects.value.map { p ->
-                val pair = countsMap[p.id]
+                val counts = countsMap[p.id]
                 RemoteProjectSummary(
                     id = p.id,
                     name = p.name,
-                    wordCount = pair?.second ?: 0,
-                    recordedCount = pair?.first ?: 0,
+                    wordCount = counts?.totalWords ?: 0,
+                    recordedCount = counts?.recordedWords ?: 0,
                     description = p.description
                 )
             }
@@ -595,6 +619,10 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
             tempWavFile: File
         ): String {
             if (!tempWavFile.exists() || tempWavFile.length() <= 44L) return "极短/空音"
+            val targetWord = vm.repository.getWordById(wordId)
+            if (targetWord != null && targetWord.projectId != projectId) {
+                return "跨项目词条不匹配"
+            }
             val targetSpeakerId = if (speakerId > 0L) speakerId else (vm.currentSpeaker.value?.id ?: 1L)
             val speakerGender = vm.allSpeakers.value.find { it.id == targetSpeakerId }?.gender
                 ?: vm.currentSpeaker.value?.gender ?: "男"
@@ -605,7 +633,11 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
             tempWavFile.copyTo(destFile, overwrite = true)
 
             AcousticAnalyzer.getRealWaveformEnvelope(destFile, 48)
-            val report = SpeechQualityEvaluator.evaluate(destFile, vm.lowVolumeThreshold.value)
+            val report = SpeechQualityEvaluator.evaluate(
+                wavFile = destFile,
+                lowVolumeRmsThreshold = vm.lowVolumeThreshold.value,
+                engineMode = vm.acousticEngineMode.value
+            )
             val exactDurMs = report.totalDurationMs.toLong().coerceAtLeast(100L)
             val estPeak = report.peakAmplitude.coerceIn(0, 32767)
             val estRms = report.avgSpeechRms.coerceAtLeast(0f)
@@ -615,7 +647,8 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
                 avgRms = estRms,
                 durationMs = exactDurMs,
                 file = destFile,
-                speakerGender = speakerGender
+                speakerGender = speakerGender,
+                precomputedEval = report
             )
 
             vm.saveRecordingWithSessionTracking(

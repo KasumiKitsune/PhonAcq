@@ -20,14 +20,16 @@ object TextGridSafeMath {
     fun safeCoerceIn(value: Float, minVal: Float, maxVal: Float, fallback: Float = minVal): Float {
         val lo = if (minVal.isFinite()) minVal else 0f
         val hi = if (maxVal.isFinite() && maxVal >= lo) maxVal else lo
-        val v = if (value.isFinite()) value else fallback.coerceIn(lo, hi)
+        val safeFallback = if (fallback.isFinite()) fallback.coerceIn(lo, hi) else lo
+        val v = if (value.isFinite()) value else safeFallback
         return v.coerceIn(lo, hi)
     }
 
     fun safeCoerceIn(value: Double, minVal: Double, maxVal: Double, fallback: Double = minVal): Double {
         val lo = if (minVal.isFinite()) minVal else 0.0
         val hi = if (maxVal.isFinite() && maxVal >= lo) maxVal else lo
-        val v = if (value.isFinite()) value else fallback.coerceIn(lo, hi)
+        val safeFallback = if (fallback.isFinite()) fallback.coerceIn(lo, hi) else lo
+        val v = if (value.isFinite()) value else safeFallback
         return v.coerceIn(lo, hi)
     }
 

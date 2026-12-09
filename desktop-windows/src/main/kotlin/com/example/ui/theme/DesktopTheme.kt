@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -153,8 +154,11 @@ fun MyApplicationTheme(
 ) {
     val fontFamilyResolver = LocalFontFamilyResolver.current
     remember(fontFamilyResolver) {
-        DesktopTypographyChain.installInto(fontFamilyResolver)
+        DesktopTypographyChain.installCoreSync(fontFamilyResolver)
         true
+    }
+    LaunchedEffect(fontFamilyResolver) {
+        DesktopTypographyChain.prewarmExtensions(fontFamilyResolver)
     }
     val palette = PhonAcqThemePalette.fromId(themePaletteId)
     val rawColorScheme = buildPhonAcqColorScheme(palette = palette, darkTheme = darkTheme)
@@ -172,7 +176,7 @@ fun MyApplicationTheme(
     ) {
         CompositionLocalProvider(
             LocalIndication provides studioIndication,
-            LocalPhoneticFontFamily provides DesktopTypographyChain.phoneticIpaFontFamily,
+            LocalPhoneticFontFamily provides DesktopTypographyChain.activePhoneticFontFamily,
             LocalPhonAcqExtendedColors provides extendedColors,
             content = content
         )

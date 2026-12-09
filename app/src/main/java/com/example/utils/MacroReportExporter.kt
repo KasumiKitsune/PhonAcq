@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
@@ -479,29 +480,52 @@ object MacroReportExporter {
         return XlsxSpreadsheetWriter.toByteArray(sheets)
     }
 
+    private val supportsSharedAndroidBitmapBacking: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Bitmap::class.java.methods.any { it.name == "getAllocationByteCount" }
+    }
+
     private fun renderDrawScopeToPngBytes(
         widthPx: Int,
         heightPx: Int,
         drawBlock: DrawScope.() -> Unit
     ): ByteArray {
-        val imageBitmap = ImageBitmap(widthPx, heightPx)
-        val canvas = Canvas(imageBitmap)
-        val drawScope = CanvasDrawScope()
-        drawScope.draw(
-            density = Density(2f, 1f),
-            layoutDirection = LayoutDirection.Ltr,
-            canvas = canvas,
-            size = Size(widthPx.toFloat(), heightPx.toFloat()),
-            block = drawBlock
-        )
-        val pixels = IntArray(widthPx * heightPx)
-        imageBitmap.readPixels(pixels)
-        val bmp = Bitmap.createBitmap(pixels, widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val baos = ByteArrayOutputStream()
-        try {
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
-        } finally {
-            bmp.recycle()
+        if (supportsSharedAndroidBitmapBacking) {
+            val androidBmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+            try {
+                val imageBitmap = androidBmp.asImageBitmap()
+                val canvas = Canvas(imageBitmap)
+                val drawScope = CanvasDrawScope()
+                drawScope.draw(
+                    density = Density(2f, 1f),
+                    layoutDirection = LayoutDirection.Ltr,
+                    canvas = canvas,
+                    size = Size(widthPx.toFloat(), heightPx.toFloat()),
+                    block = drawBlock
+                )
+                androidBmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            } finally {
+                androidBmp.recycle()
+            }
+        } else {
+            val imageBitmap = ImageBitmap(widthPx, heightPx)
+            val canvas = Canvas(imageBitmap)
+            val drawScope = CanvasDrawScope()
+            drawScope.draw(
+                density = Density(2f, 1f),
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = canvas,
+                size = Size(widthPx.toFloat(), heightPx.toFloat()),
+                block = drawBlock
+            )
+            val pixels = IntArray(widthPx * heightPx)
+            imageBitmap.readPixels(pixels)
+            val bmp = Bitmap.createBitmap(pixels, widthPx, heightPx, Bitmap.Config.ARGB_8888)
+            try {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            } finally {
+                bmp.recycle()
+            }
         }
         return baos.toByteArray()
     }

@@ -154,6 +154,7 @@ object AcousticAnalyzer {
     private data class CacheKey(
         val path: String,
         val lastModified: Long,
+        val fileLength: Long,
         val genderKey: String,
         val segmentCount: Int,
         val pitchMin: Int,
@@ -179,7 +180,7 @@ object AcousticAnalyzer {
     private val envelopeCache = createBoundedLruMap<String, List<Float>>(3000)
     private val playbackSpeechBoundsCache = createBoundedLruMap<String, Pair<Int, Int>>(3000)
     private val quickPitchCache = createBoundedLruMap<String, QuickPitchSummary>(4000)
-    private val autoPitchCache = ConcurrentHashMap<String, SpeakerCorpusAcousticStats>()
+    private val autoPitchCache = createBoundedLruMap<String, SpeakerCorpusAcousticStats>(256)
     private val corpusStatsLocks = ConcurrentHashMap<String, Any>()
 
     private val dspWorkerCount: Int by lazy {
@@ -210,6 +211,7 @@ object AcousticAnalyzer {
         val key = CacheKey(
             path = "v6|$engineTag|$normGender|$labelSig|${file.absolutePath}",
             lastModified = file.lastModified(),
+            fileLength = file.length(),
             genderKey = normGender,
             segmentCount = segmentCount,
             pitchMin = pMin,
@@ -233,7 +235,9 @@ object AcousticAnalyzer {
         val sampleRate: Int = 44100,
         val channels: Int = 1,
         val bitsPerSample: Int = 16,
-        val dataOffset: Int = 44
+        val dataOffset: Int = 44,
+        val dataSize: Long = -1L,
+        val audioFormat: Int = WavPcmDecoder.FORMAT_PCM
     ) {
         val bytesPerSample: Int get() = (bitsPerSample / 8).coerceAtLeast(1)
         val blockAlign: Int get() = (channels * bytesPerSample).coerceAtLeast(1)
@@ -241,38 +245,29 @@ object AcousticAnalyzer {
     }
 
     fun readWavHeaderFormat(file: File?): WavHeaderFormat {
-        if (file == null || !file.exists() || file.length() < 44L) return WavHeaderFormat()
-        return try {
-            java.io.RandomAccessFile(file, "r").use { raf ->
-                val header = ByteArray(44)
-                if (raf.read(header) == 44 &&
-                    header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
-                    header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
-                    header[8] == 'W'.code.toByte() && header[9] == 'A'.code.toByte() &&
-                    header[10] == 'V'.code.toByte() && header[11] == 'E'.code.toByte()
-                ) {
-                    val buf = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    val ch = (buf.getShort(22).toInt() and 0xFFFF).let { if (it in 1..8) it else 1 }
-                    val sr = buf.getInt(24).let { if (it in 8000..192000) it else 44100 }
-                    val bps = (buf.getShort(34).toInt() and 0xFFFF).let { if (it in listOf(8, 16, 24, 32)) it else 16 }
-                    WavHeaderFormat(sampleRate = sr, channels = ch, bitsPerSample = bps, dataOffset = 44)
-                } else {
-                    WavHeaderFormat()
-                }
-            }
-        } catch (ignored: Exception) {
-            WavHeaderFormat()
-        }
+        val info = WavPcmDecoder.readHeader(file) ?: return WavHeaderFormat()
+        return WavHeaderFormat(
+            sampleRate = info.sampleRate.coerceIn(8000, 192000),
+            channels = info.channels.coerceIn(1, 64),
+            bitsPerSample = info.bitsPerSample,
+            dataOffset = info.dataOffset.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            dataSize = info.dataSize,
+            audioFormat = info.audioFormat
+        )
     }
 
     /**
-     * Returns exact sample-accurate duration in seconds of a WAV file by inspecting its RIFF header.
+     * Returns exact sample-accurate duration in seconds of a WAV file by inspecting its RIFF chunks.
+     * Immune to trailing `LIST`/`INFO`/`bext`/`cue ` chunks and non-standard chunk ordering.
      */
     fun getExactWavDurationSec(file: File?): Double {
         if (file == null || !file.exists() || file.length() <= 44L) return 0.1
-        val fmt = readWavHeaderFormat(file)
-        val pcmBytes = (file.length() - fmt.dataOffset).coerceAtLeast(0L)
-        return (pcmBytes.toDouble() / fmt.avgBytesPerSec.toDouble()).coerceAtLeast(0.05)
+        val info = WavPcmDecoder.readHeader(file)
+        if (info != null && info.durationSec.isFinite() && info.durationSec > 0.0) {
+            return info.durationSec.coerceAtLeast(0.05)
+        }
+        val pcmBytes = (file.length() - 44L).coerceAtLeast(0L)
+        return (pcmBytes.toDouble() / (44100.0 * 2.0)).coerceAtLeast(0.05)
     }
 
     /**
@@ -281,7 +276,7 @@ object AcousticAnalyzer {
      */
     fun getRealWaveformEnvelope(file: File?, bins: Int = 28): List<Float> {
         if (file == null || !file.exists() || file.length() <= 44L) return emptyList()
-        val cacheKey = "${file.absolutePath}_${file.lastModified()}_$bins"
+        val cacheKey = "${file.absolutePath}_${file.lastModified()}_${file.length()}_$bins"
         envelopeCache[cacheKey]?.let { return it }
 
         val pcm = loadWavPcm(file) ?: return emptyList()
@@ -334,45 +329,42 @@ object AcousticAnalyzer {
             return if (cached.first < 0 || cached.second <= cached.first) null else cached
         }
 
+        val decoded = WavPcmDecoder.decodeMonoFloat(file) ?: return null
+        val pcm = decoded.samples
+        val sr = decoded.header.sampleRate.coerceIn(8000, 192000)
+        val totalMs = ((pcm.size.toLong() * 1000L) / sr.toLong()).toInt()
+        if (totalMs < 280) {
+            playbackSpeechBoundsCache[cacheKey] = -1 to -1
+            return null
+        }
+
         if (isSmartEngineActive(engineMode)) {
-            val headerDurMs = safeRoundToInt(getExactWavDurationSec(file) * 1000.0, 0)
-            if (headerDurMs >= 280) {
-                val vad = runCatching { AcousticAlignPlatformBridge.detectSpeechVadV2(file) }.getOrNull()
-                if (vad != null && vad.segments.isNotEmpty()) {
-                    val totalMs = if (vad.durationSec.isFinite() && vad.durationSec > 0.05) {
-                        safeRoundToInt(vad.durationSec * 1000.0, headerDurMs)
-                    } else {
-                        headerDurMs
-                    }
-                    if (totalMs >= 280) {
-                        val firstSegStart = vad.segments.first().startSec
-                        val lastSegEnd = vad.segments.last().endSec
-                        if (firstSegStart.isFinite() && lastSegEnd.isFinite()) {
-                            val firstStartMs = safeRoundToInt(firstSegStart * 1000.0, 0).coerceIn(0, totalMs)
-                            val lastEndMs = safeRoundToInt(lastSegEnd * 1000.0, totalMs).coerceIn(firstStartMs, totalMs)
-                            if (lastEndMs - firstStartMs >= 40) {
-                                val startMs = (firstStartMs - 85).coerceAtLeast(0)
-                                val endMs = (lastEndMs + 135).coerceAtMost(totalMs)
-                                if (endMs - startMs >= 200) {
-                                    val trimmedEnough = startMs >= 60 || (totalMs - endMs) >= 80
-                                    val bounds = if (trimmedEnough) startMs to endMs else 0 to totalMs
-                                    playbackSpeechBoundsCache[cacheKey] = bounds
-                                    return bounds
-                                }
+            val vad = runCatching { AcousticAlignPlatformBridge.detectSpeechVadV2(pcm, sr) }.getOrNull()
+            if (vad != null && vad.segments.isNotEmpty()) {
+                val vadTotalMs = if (vad.durationSec.isFinite() && vad.durationSec > 0.05) {
+                    safeRoundToInt(vad.durationSec * 1000.0, totalMs)
+                } else {
+                    totalMs
+                }
+                if (vadTotalMs >= 280) {
+                    val firstSegStart = vad.segments.first().startSec
+                    val lastSegEnd = vad.segments.last().endSec
+                    if (firstSegStart.isFinite() && lastSegEnd.isFinite()) {
+                        val firstStartMs = safeRoundToInt(firstSegStart * 1000.0, 0).coerceIn(0, vadTotalMs)
+                        val lastEndMs = safeRoundToInt(lastSegEnd * 1000.0, vadTotalMs).coerceIn(firstStartMs, vadTotalMs)
+                        if (lastEndMs - firstStartMs >= 40) {
+                            val startMs = (firstStartMs - 85).coerceAtLeast(0)
+                            val endMs = (lastEndMs + 135).coerceAtMost(vadTotalMs)
+                            if (endMs - startMs >= 200) {
+                                val trimmedEnough = startMs >= 60 || (vadTotalMs - endMs) >= 80
+                                val bounds = if (trimmedEnough) startMs to endMs else 0 to vadTotalMs
+                                playbackSpeechBoundsCache[cacheKey] = bounds
+                                return bounds
                             }
                         }
                     }
                 }
             }
-        }
-
-        val fmt = readWavHeaderFormat(file)
-        val pcm = loadWavPcm(file) ?: return null
-        val sr = fmt.sampleRate.coerceAtLeast(8000)
-        val totalMs = ((pcm.size.toLong() * 1000L) / sr.toLong()).toInt()
-        if (totalMs < 280) {
-            playbackSpeechBoundsCache[cacheKey] = -1 to -1
-            return null
         }
 
         val frameSamples = (sr / 100).coerceAtLeast(1) // 10ms frames
@@ -488,6 +480,7 @@ object AcousticAnalyzer {
         val key = CacheKey(
             path = "v6|$engineTag|$normGender|$labelSig|${file.absolutePath}",
             lastModified = file.lastModified(),
+            fileLength = file.length(),
             genderKey = normGender,
             segmentCount = segmentCount,
             pitchMin = pMin,
@@ -510,12 +503,12 @@ object AcousticAnalyzer {
             return diskCached
         }
 
-        val rawPcm = loadRawFieldPcm(file) ?: return null
+        val decoded = WavPcmDecoder.decodeMonoFloat(file) ?: return null
+        val rawPcm = RawFieldPcm(decoded.samples)
         val pcm = rawPcm.samples
         if (pcm.size < 1024) return null
 
-        val wavFmt = readWavHeaderFormat(file)
-        val sampleRate = wavFmt.sampleRate
+        val sampleRate = decoded.header.sampleRate.coerceIn(8000, 192000)
         val totalDurationMs = (pcm.size * 1000L / sampleRate).toInt()
 
         // 1. Short-time RMS & Peak in 1024-sample blocks (23.2ms)
@@ -541,23 +534,54 @@ object AcousticAnalyzer {
             if (rms > maxBlockRms) maxBlockRms = rms
         }
 
-        // 2. Adaptive Voice Activity Detection (VAD) — exclude cold-start dither/zero blocks (rms <= 1.5e-4f)
-        // so artificial pre-roll padding never skews the 20th-percentile noise floor estimate toward 0.
-        val physicalBlocks = blockRms.filter { it > 1.5e-4f }.ifEmpty { blockRms.toList() }
-        val sortedRms = physicalBlocks.sorted()
-        val noiseFloorEstimate = sortedRms.take((sortedRms.size * 0.2).toInt().coerceAtLeast(1)).average().toFloat()
+        // 2. Adaptive Voice Activity Detection (VAD) — zero-boxing primitive scan excluding cold-start dither/zero blocks
+        val physBuf = FloatArray(blockCount)
+        var physCount = 0
+        for (b in 0 until blockCount) {
+            val r = blockRms[b]
+            if (r > 1.5e-4f) physBuf[physCount++] = r
+        }
+        if (physCount == 0) {
+            for (b in 0 until blockCount) physBuf[b] = blockRms[b]
+            physCount = blockCount
+        }
+        java.util.Arrays.sort(physBuf, 0, physCount)
+        val floorTake = (physCount * 0.2).toInt().coerceAtLeast(1)
+        var floorSum = 0.0
+        for (i in 0 until floorTake) floorSum += physBuf[i]
+        val noiseFloorEstimate = (floorSum / floorTake).toFloat()
         val vadThreshold = maxOf(noiseFloorEstimate * 2.5f, maxBlockRms * 0.10f, 0.003f)
 
-        val speechBlocks = blockRms.filter { it >= vadThreshold }
-        val noiseBlocks = physicalBlocks.filter { it < vadThreshold }
-
-        val activeRmsMean = if (speechBlocks.isNotEmpty()) {
-            sqrt(speechBlocks.map { it.toDouble() * it.toDouble() }.average()).toFloat()
-        } else {
-            sqrt(physicalBlocks.map { it.toDouble() * it.toDouble() }.average()).toFloat()
+        var speechSqSum = 0.0
+        var speechCount = 0
+        var physSqSum = 0.0
+        var noiseSqSum = 0.0
+        var noiseCount = 0
+        for (b in 0 until blockCount) {
+            val r = blockRms[b].toDouble()
+            val r2 = r * r
+            if (blockRms[b] >= vadThreshold) {
+                speechSqSum += r2
+                speechCount++
+            }
         }
-        val noiseRmsMean = if (noiseBlocks.isNotEmpty()) {
-            sqrt(noiseBlocks.map { it.toDouble() * it.toDouble() }.average()).toFloat()
+        for (i in 0 until physCount) {
+            val r = physBuf[i].toDouble()
+            val r2 = r * r
+            physSqSum += r2
+            if (physBuf[i] < vadThreshold) {
+                noiseSqSum += r2
+                noiseCount++
+            }
+        }
+
+        val activeRmsMean = if (speechCount > 0) {
+            sqrt(speechSqSum / speechCount).toFloat()
+        } else {
+            sqrt(physSqSum / physCount.coerceAtLeast(1)).toFloat()
+        }
+        val noiseRmsMean = if (noiseCount > 0) {
+            sqrt(noiseSqSum / noiseCount).toFloat()
         } else {
             noiseFloorEstimate.coerceAtLeast(1e-5f)
         }
@@ -568,7 +592,7 @@ object AcousticAnalyzer {
         val snrDb = (20.0 * log10(activeRmsMean.toDouble().coerceAtLeast(1e-5) / noiseRmsMean.toDouble().coerceAtLeast(1e-5)))
             .toFloat().coerceIn(0f, 65f)
 
-        // Locate active speech start and end sample indices (offline acoustic VAD with classic RMS fallback)
+        // Locate active speech start and end sample indices (offline acoustic VAD reusing decoded mono PCM)
         val firstSpeechBlock = blockRms.indexOfFirst { it >= vadThreshold }.takeIf { it >= 0 } ?: 0
         val lastSpeechBlock = blockRms.indexOfLast { it >= vadThreshold }.takeIf { it >= firstSpeechBlock } ?: (blockCount - 1)
         var speechStartSample = (firstSpeechBlock * blockSize).coerceAtLeast(0)
@@ -576,7 +600,7 @@ object AcousticAnalyzer {
         var rawVadHadSegments = false
 
         if (isSmartEngineActive(engineMode)) {
-            val vad = runCatching { AcousticAlignPlatformBridge.detectSpeechVadV2(file) }.getOrNull()
+            val vad = runCatching { AcousticAlignPlatformBridge.detectSpeechVadV2(rawPcm.samples, sampleRate) }.getOrNull()
             if (vad != null && vad.segments.isNotEmpty()) {
                 val firstStartSec = vad.segments.first().startSec
                 val lastEndSec = vad.segments.last().endSec
@@ -1443,14 +1467,17 @@ object AcousticAnalyzer {
 
         val frameRmsArr = FloatArray(totalFrames)
         val framePeakArr = DoubleArray(totalFrames)
+        val frameMeanArr = DoubleArray(totalFrames)
         var maxFrameRms = 0f
-        val physRmsList = ArrayList<Float>(totalFrames)
+        val physRmsBuf = FloatArray(totalFrames)
+        var physRmsCount = 0
 
         for (f in 0 until totalFrames) {
             val off = f * hopSize
             var meanSum = 0.0
             for (i in 0 until frameSize) meanSum += pcm[off + i]
             val fMean = meanSum / frameSize
+            frameMeanArr[f] = fMean
             var sqSum = 0.0
             var lPeak = 0.0
             for (i in 0 until frameSize) {
@@ -1463,11 +1490,14 @@ object AcousticAnalyzer {
             frameRmsArr[f] = rms
             framePeakArr[f] = lPeak
             if (rms > maxFrameRms) maxFrameRms = rms
-            if (rms > 1.5e-4f) physRmsList.add(rms)
+            if (rms > 1.5e-4f) physRmsBuf[physRmsCount++] = rms
         }
-        physRmsList.sort()
-        val noiseFloor = if (physRmsList.isNotEmpty()) {
-            physRmsList.take((physRmsList.size * 0.15).toInt().coerceAtLeast(1)).average().toFloat()
+        val noiseFloor = if (physRmsCount > 0) {
+            java.util.Arrays.sort(physRmsBuf, 0, physRmsCount)
+            val takeN = (physRmsCount * 0.15).toInt().coerceAtLeast(1)
+            var sum = 0.0
+            for (i in 0 until takeN) sum += physRmsBuf[i]
+            (sum / takeN).toFloat()
         } else {
             0f
         }
@@ -1494,9 +1524,10 @@ object AcousticAnalyzer {
         val topStr = DoubleArray(maxDspCands)
         val topFreq = DoubleArray(maxDspCands)
         val topRawR = DoubleArray(maxDspCands)
-        val topSub = DoubleArray(maxDspCands)
+        val topLag = IntArray(maxDspCands)
 
         for (f in 0 until totalFrames) {
+            if ((f and 63) == 0 && Thread.currentThread().isInterrupted) break
             val baseIdx = f * candStride
             val silBonus = max(0.0, 2.0 - (framePeakArr[f] / globalPeak) / (silenceThresh / (1.0 + voicingThresh)))
             candFreq[baseIdx] = 0.0
@@ -1505,9 +1536,7 @@ object AcousticAnalyzer {
             if (frameRmsArr[f] < minVoicedRms) continue
 
             val off = f * hopSize
-            var meanSum = 0.0
-            for (i in 0 until frameSize) meanSum += pcm[off + i]
-            val fMean = meanSum / frameSize
+            val fMean = frameMeanArr[f]
 
             // Sample-rate-invariant ZCR in Hz to reject voiceless fricatives (/s, sh, x, f/)
             var zcr = 0
@@ -1562,8 +1591,6 @@ object AcousticAnalyzer {
                     if (f0 in searchMinHz.toDouble()..searchMaxHz.toDouble()) {
                         val rInterp = (y2 - 0.25 * (y1 - y3) * delta).coerceAtMost(1.0)
                         val strength = rInterp - octaveCost * ln(searchMaxHz / f0) * invLn2
-                        val doubleLag = lag * 2
-                        val subRatio = if (doubleLag <= maxLag && rInterp > 0.1) (rx[doubleLag] / rInterp).coerceIn(0.0, 1.5) else 0.0
 
                         // Insert into sorted top-(maxDspCands-1) buffer
                         val maxVoiced = maxDspCands - 1
@@ -1579,23 +1606,29 @@ object AcousticAnalyzer {
                             topStr[pos] = topStr[pos - 1]
                             topFreq[pos] = topFreq[pos - 1]
                             topRawR[pos] = topRawR[pos - 1]
-                            topSub[pos] = topSub[pos - 1]
+                            topLag[pos] = topLag[pos - 1]
                             pos--
                         }
                         topStr[pos] = strength
                         topFreq[pos] = f0
                         topRawR[pos] = rInterp
-                        topSub[pos] = subRatio
+                        topLag[pos] = lag
                     }
                 }
             }
             frameRawBestAcf[f] = bestPhysicalR.toFloat().coerceIn(0f, 1f)
 
+            val frameCenter = off + frameSize / 2
             for (k in 0 until foundCount) {
                 candStr[baseIdx + k + 1] = topStr[k]
                 candFreq[baseIdx + k + 1] = topFreq[k]
                 candRawR[baseIdx + k + 1] = topRawR[k]
-                candSubharm[baseIdx + k + 1] = topSub[k]
+                candSubharm[baseIdx + k + 1] = computeWideWindowSubharmonicRatio(
+                    pcm = pcm,
+                    frameCenter = frameCenter,
+                    lag = topLag[k],
+                    sampleRate = sr
+                )
             }
             candCnt[f] = 1 + foundCount
         }
@@ -1881,11 +1914,14 @@ object AcousticAnalyzer {
         }
 
         val maxChunkSamples = (MAX_NEURAL_F0_SPAN_SEC * sampleRate).roundToInt().coerceAtLeast(sampleRate)
-        val mergedF0 = ArrayList<Float>()
-        val mergedConf = ArrayList<Float>()
-        var hopSec = 0.016
-        var originSec = Double.NaN
-        var modelTag = "swift-f0"
+        data class ChunkSlice(
+            val track: NeuralPitchTrack,
+            val coreStartSec: Double,
+            val coreEndSec: Double,
+            val isFirstChunk: Boolean,
+            val isLastChunk: Boolean
+        )
+        val chunks = ArrayList<ChunkSlice>()
 
         var cursor = cropStart
         while (cursor < cropEnd) {
@@ -1894,34 +1930,109 @@ object AcousticAnalyzer {
             val winEnd = (coreEnd + padSamples).coerceAtMost(cropEnd)
             val chunk = invokeChunk(winStart, winEnd)
             if (chunk != null) {
-                if (originSec.isNaN()) {
-                    hopSec = chunk.hopSec
-                    modelTag = chunk.modelTag
-                }
-                val coreStartSec = cursor.toDouble() / sampleRate.toDouble()
-                val coreEndSec = coreEnd.toDouble() / sampleRate.toDouble()
-                for (k in chunk.f0Hz.indices) {
-                    val t = chunk.startOffsetSec + k * chunk.hopSec
-                    val inCore = (cursor == cropStart || t >= coreStartSec) &&
-                        (coreEnd == cropEnd || t < coreEndSec)
-                    if (inCore) {
-                        if (originSec.isNaN()) originSec = t
-                        mergedF0.add(chunk.f0Hz[k])
-                        mergedConf.add(chunk.confidence[k])
-                    }
-                }
+                chunks.add(
+                    ChunkSlice(
+                        track = chunk,
+                        coreStartSec = cursor.toDouble() / sampleRate.toDouble(),
+                        coreEndSec = coreEnd.toDouble() / sampleRate.toDouble(),
+                        isFirstChunk = (cursor == cropStart),
+                        isLastChunk = (coreEnd == cropEnd)
+                    )
+                )
             }
             cursor = coreEnd
         }
 
-        if (mergedF0.isEmpty() || originSec.isNaN()) return null
+        if (chunks.isEmpty()) return null
+
+        val hopSec = chunks.first().track.hopSec
+        val modelTag = chunks.first().track.modelTag
+        val originSec = cropStart.toDouble() / sampleRate.toDouble()
+        val totalGridFrames = (ceil(spanSec / hopSec).toInt() + 1).coerceAtLeast(1)
+        val mergedF0 = FloatArray(totalGridFrames)
+        val mergedConf = FloatArray(totalGridFrames)
+        val bestDist = DoubleArray(totalGridFrames) { Double.POSITIVE_INFINITY }
+
+        for (slice in chunks) {
+            val chunk = slice.track
+            for (k in chunk.f0Hz.indices) {
+                val t = chunk.startOffsetSec + k * chunk.hopSec
+                val inCore = (slice.isFirstChunk || t >= slice.coreStartSec) &&
+                    (slice.isLastChunk || t < slice.coreEndSec)
+                if (inCore) {
+                    val exactIdx = (t - originSec) / hopSec
+                    val idx = exactIdx.roundToInt()
+                    if (idx in 0 until totalGridFrames) {
+                        val dist = abs(exactIdx - idx)
+                        if (dist < bestDist[idx]) {
+                            bestDist[idx] = dist
+                            mergedF0[idx] = chunk.f0Hz[k]
+                            mergedConf[idx] = chunk.confidence[k]
+                        }
+                    }
+                }
+            }
+        }
+
         return NeuralPitchTrack(
             hopSec = hopSec,
             startOffsetSec = originSec,
-            f0Hz = mergedF0.toFloatArray(),
-            confidence = mergedConf.toFloatArray(),
+            f0Hz = mergedF0,
+            confidence = mergedConf,
             modelTag = modelTag
         )
+    }
+
+    /**
+     * Computes period-doubling subharmonic ratio `r_rect(2*lag) / r_rect(lag)` using de-meaned
+     * rectangular-window Pearson autocorrelation over a dedicated ~60 ms span centered on [frameCenter].
+     * Avoids Hann-window `rw[lag] > 0.15` truncation (~0.52*N / 96 Hz) so low-F0 creak and diplophonic
+     * subharmonics down to ~55 Hz remain visible.
+     */
+    private fun computeWideWindowSubharmonicRatio(
+        pcm: FloatArray,
+        frameCenter: Int,
+        lag: Int,
+        sampleRate: Int
+    ): Double {
+        if (lag <= 0) return 0.0
+        val doubleLag = lag * 2
+        val targetCorrLen = maxOf((sampleRate * 0.024).roundToInt(), lag)
+        val maxCorrLen = pcm.size - doubleLag
+        val corrLen = minOf(targetCorrLen, maxCorrLen)
+        val minCorrLen = minOf(lag, (sampleRate * 0.008).roundToInt().coerceAtLeast(16))
+        if (corrLen < minCorrLen) return 0.0
+
+        fun rectNormAcf(l: Int): Double {
+            val span = corrLen + l
+            val s0 = (frameCenter - span / 2).coerceIn(0, (pcm.size - span).coerceAtLeast(0))
+            val s1 = s0 + l
+            var sumA = 0.0
+            var sumB = 0.0
+            for (i in 0 until corrLen) {
+                sumA += pcm[s0 + i]
+                sumB += pcm[s1 + i]
+            }
+            val meanA = sumA / corrLen
+            val meanB = sumB / corrLen
+            var num = 0.0
+            var denA = 0.0
+            var denB = 0.0
+            for (i in 0 until corrLen) {
+                val a = pcm[s0 + i] - meanA
+                val b = pcm[s1 + i] - meanB
+                num += a * b
+                denA += a * a
+                denB += b * b
+            }
+            val den = sqrt(denA * denB)
+            return if (den > 1e-12) (num / den).coerceIn(-1.0, 1.0) else 0.0
+        }
+
+        val r1 = rectNormAcf(lag)
+        if (r1 <= 0.15) return 0.0
+        val r2 = rectNormAcf(doubleLag)
+        return if (r2 > 0.0) (r2 / r1).coerceIn(0.0, 1.5) else 0.0
     }
 
     /**
@@ -2111,10 +2222,15 @@ object AcousticAnalyzer {
             } else {
                 0f
             }
-            val subQ = if (rawTrack.frameSubharmonicRatio[f] >= 0.92f) {
-                0f
-            } else {
-                ((0.92f - rawTrack.frameSubharmonicRatio[f]) / 0.07f).coerceIn(0f, 1f)
+            val subRatio = rawTrack.frameSubharmonicRatio[f]
+            val acfVal = rawTrack.frameMaxAcf[f]
+            // Clean periodic vowels have rx[2T]/rx[T] ~ 1.00 with strong ACF; only penalize genuine
+            // period-doubling subharmonics (sub > 1.02) or degraded ACF paired with strong double-period peak.
+            val subQ = when {
+                subRatio >= 1.08f -> 0f
+                subRatio > 1.02f -> ((1.08f - subRatio) / 0.06f).coerceIn(0f, 1f)
+                acfVal < 0.72f && subRatio > 0.92f -> ((1.00f - subRatio) / 0.08f).coerceIn(0f, 1f)
+                else -> 1f
             }
             val qDsp = (snrQ * acfQ * subQ).toDouble().coerceIn(0.0, 1.0)
 
@@ -2724,7 +2840,8 @@ object AcousticAnalyzer {
             // 2. Or strong subharmonic diplophonia (T0/2T0 alternation) with low F0
             // 3. Or clean-SNR neural-rescued creak where Boersma dropped out due to aperiodic / <65Hz glottal pulsing
             val isRoughAcf = acfPeak in 0.48f..0.62f && (relJump in 0.10f..0.45f || f0 < medianF0 * 0.72f)
-            val isSubharmonicFry = subHarm > 0.96f && f0 < medianF0 * 0.76f && relJump > 0.06f
+            val isSubharmonicFry = subHarm > 1.05f ||
+                (acfPeak < 0.72f && subHarm > 0.96f && (f0 < medianF0 * 0.76f || relJump > 0.06f))
             val isNeuralRescuedCreak = framePitchSource != null &&
                 f < framePitchSource.size &&
                 framePitchSource[f] == PITCH_SRC_NN &&
@@ -2761,7 +2878,7 @@ object AcousticAnalyzer {
     private fun extractQuickPitchSummary(file: File, speakerGender: String?): QuickPitchSummary? {
         if (!file.exists() || file.length() <= 1024L) return null
         val normGender = speakerGender?.trim() ?: ""
-        val qKey = "v4_${file.absolutePath}_${file.lastModified()}_$normGender"
+        val qKey = "v4_${file.absolutePath}_${file.lastModified()}_${file.length()}_$normGender"
         quickPitchCache[qKey]?.let { return it }
         val diskQpKey = AcousticFeatureDiskCache.buildQuickPitchKey(file, normGender)
         AcousticFeatureDiskCache.getQuickPitch(file, diskQpKey)?.let { diskCached ->
@@ -2769,9 +2886,10 @@ object AcousticAnalyzer {
             return diskCached
         }
 
-        val pcm = loadWavPcm(file) ?: return null
+        val decoded = WavPcmDecoder.decodeMonoFloat(file) ?: return null
+        val pcm = decoded.samples
         if (pcm.size < 1024) return null
-        val sampleRate = readWavHeaderFormat(file).sampleRate
+        val sampleRate = decoded.header.sampleRate.coerceIn(8000, 192000)
 
         val blockSize = 1024
         val blockCount = (pcm.size / blockSize).coerceAtLeast(1)
@@ -2790,9 +2908,21 @@ object AcousticAnalyzer {
             if (rms > maxBlockRms) maxBlockRms = rms
         }
 
-        val physicalBlocks = blockRms.filter { it > 1.5e-4f }.ifEmpty { blockRms.toList() }
-        val sortedRms = physicalBlocks.sorted()
-        val noiseFloorEstimate = sortedRms.take((sortedRms.size * 0.2).toInt().coerceAtLeast(1)).average().toFloat()
+        val physBuf = FloatArray(blockCount)
+        var physCount = 0
+        for (b in 0 until blockCount) {
+            val r = blockRms[b]
+            if (r > 1.5e-4f) physBuf[physCount++] = r
+        }
+        if (physCount == 0) {
+            for (b in 0 until blockCount) physBuf[b] = blockRms[b]
+            physCount = blockCount
+        }
+        java.util.Arrays.sort(physBuf, 0, physCount)
+        val floorTake = (physCount * 0.2).toInt().coerceAtLeast(1)
+        var floorSum = 0.0
+        for (i in 0 until floorTake) floorSum += physBuf[i]
+        val noiseFloorEstimate = (floorSum / floorTake).toFloat()
         val vadThreshold = maxOf(noiseFloorEstimate * 2.5f, maxBlockRms * 0.10f, 0.003f)
 
         val firstSpeechBlock = blockRms.indexOfFirst { it >= vadThreshold }.takeIf { it >= 0 } ?: 0
@@ -2888,22 +3018,31 @@ object AcousticAnalyzer {
             return manualRange?.let { SpeakerCorpusAcousticStats(speakerFiles.size, 0L, it, 280) }
         }
 
-        // Fast O(N) filename timestamp extraction before falling back to stat() if needed
+        val normGender = speakerGender?.trim() ?: ""
+        // Combine filename timestamp with file.lastModified() and file.length() so in-place edits/overwrites
+        // (even within 1-second mtime granularity) always invalidate autoPitchCache.
         var latestMod = 0L
+        var fileContentSig = 0L
         for (f in speakerFiles) {
+            val fMod = f.lastModified()
+            val fLen = f.length()
             val tsStr = f.name.substringAfterLast('_').removeSuffix(".wav")
-            val parsedTs = tsStr.toLongOrNull() ?: f.lastModified()
-            if (parsedTs > latestMod) latestMod = parsedTs
+            val parsedTs = tsStr.toLongOrNull() ?: fMod
+            val effectiveMod = maxOf(parsedTs, fMod)
+            if (effectiveMod > latestMod) latestMod = effectiveMod
+            val perFileSig = ((fMod xor fLen) * 0x100000001b3L) xor (f.name.hashCode().toLong() * 31L) xor fLen
+            fileContentSig += perFileSig
         }
 
-        val cacheKey = "v4_${projDir.absolutePath}_${speakerId}_${manualRange?.first?.toInt() ?: -1}_${manualRange?.second?.toInt() ?: -1}"
+        val lockKey = "v5_${projDir.absolutePath}_${speakerId}_${normGender}_${manualRange?.first?.toInt() ?: -1}_${manualRange?.second?.toInt() ?: -1}"
+        val cacheKey = "${lockKey}_${fileContentSig}"
         autoPitchCache[cacheKey]?.let { cached ->
             if (cached.fileCount == speakerFiles.size && cached.latestModified == latestMod) {
                 return cached
             }
         }
 
-        val lock = corpusStatsLocks.getOrPut(cacheKey) { Any() }
+        val lock = corpusStatsLocks.getOrPut(lockKey) { Any() }
         synchronized(lock) {
             autoPitchCache[cacheKey]?.let { cached ->
                 if (cached.fileCount == speakerFiles.size && cached.latestModified == latestMod) {
@@ -3227,8 +3366,8 @@ object AcousticAnalyzer {
         val peakHeight = minOf(riseToPeak, fallFromPeak)
 
         // Guards against voiced-sonorant onset ramp (p0->p1 jump then plunge) and final breathy droop (p3->p4)
-        val isOnsetRampToFall = (maxIdx == 1) && ((p1 - p4) >= 1.8f * maxOf(0.05f, p1 - p0))
-        val isRiseWithTailDroop = (maxIdx == 3) && ((p3 - p0) >= 1.8f * maxOf(0.05f, p3 - p4))
+        val isOnsetRampToFall = (maxIdx == 1) && (p1 > p0) && ((p1 - p4) >= 1.8f * maxOf(0.05f, p1 - p0))
+        val isRiseWithTailDroop = (maxIdx == 3) && (p3 > p4) && ((p3 - p0) >= 1.8f * maxOf(0.05f, p3 - p4))
 
         val bodyRise = if (isRiseWithTailDroop) maxOf(p4 - p1, p3 - p1) else (p4 - p1)
         val isJShapedRise = (p4 - minOf(p1, p2)) >= 0.175f &&
@@ -3627,7 +3766,7 @@ object AcousticAnalyzer {
         val step = (sampleRate / 100).coerceAtLeast(80) // 10ms step
         val numSteps = (activeLen / step).coerceAtLeast(8)
         val rawRmsStep = FloatArray(numSteps)
-        val rawZcrStep = FloatArray(numSteps)
+        val rawZcrHzStep = FloatArray(numSteps)
         val lowBandRatioStep = FloatArray(numSteps)
         val periodicVoicedStep = BooleanArray(numSteps)
 
@@ -3654,37 +3793,37 @@ object AcousticAnalyzer {
             }
             val rms = sqrt(sumSq / winN).toFloat()
             val lpRms = sqrt(lpSumSq / winN).toFloat()
-            val zcr = zc.toFloat() / winN
+            val zcrHz = zc.toFloat() * sampleRate / (2.0f * winN)
 
             rawRmsStep[i] = rms
-            rawZcrStep[i] = zcr
+            rawZcrHzStep[i] = zcrHz
             lowBandRatioStep[i] = if (rms > 1e-6f) (lpRms / rms).coerceIn(0f, 1.2f) else 0f
             if (rms > maxStepRawRms) maxStepRawRms = rms
 
             val fIdx = if (hopSize > 0 && frameIsVoicedSeq.isNotEmpty()) {
                 (((s + e) / 2) / hopSize).coerceIn(0, frameIsVoicedSeq.lastIndex)
             } else -1
-            periodicVoicedStep[i] = if (fIdx >= 0) frameIsVoicedSeq[fIdx] else (zcr < 0.22f)
+            periodicVoicedStep[i] = if (fIdx >= 0) frameIsVoicedSeq[fIdx] else (zcrHz < 4850f)
         }
 
         val rawSonorant = FloatArray(numSteps)
         val stepVoiced = BooleanArray(numSteps)
         for (i in 0 until numSteps) {
             val rms = rawRmsStep[i]
-            val zcr = rawZcrStep[i]
+            val zcrHz = rawZcrHzStep[i]
             val lpRatio = lowBandRatioStep[i]
             val isPeriodic = periodicVoicedStep[i]
             // Creaky / vocal-fry continuity: irregular glottal pulses lose ACF periodicity (`!isPeriodic`)
-            // yet retain active vowel energy, low ZCR (`<= 0.16`), and dominant low-band energy (`>= 0.58`).
+            // yet retain active vowel energy, low sample-rate-invariant ZCR (`<= 3640 Hz`), and dominant low-band energy (`>= 0.58`).
             val isCreakySonorant = !isPeriodic &&
                 rms >= maxStepRawRms * 0.15f &&
-                zcr <= 0.165f &&
+                zcrHz <= 3640f &&
                 lpRatio >= 0.58f
 
             val isSonorant = isPeriodic || isCreakySonorant
             stepVoiced[i] = isSonorant
 
-            val zcrWeight = (1.0f - ((zcr - 0.17f).coerceAtLeast(0f) * 3.0f)).coerceIn(0.12f, 1.0f)
+            val zcrWeight = (1.0f - ((zcrHz - 3750f).coerceAtLeast(0f) / 7350f)).coerceIn(0.12f, 1.0f)
             val voiceWeight = when {
                 isPeriodic -> 1.0f
                 isCreakySonorant -> 0.88f
@@ -3933,30 +4072,29 @@ object AcousticAnalyzer {
                 val weights = prior?.durationWeights?.takeIf { it.size == targetCount }
                 val classes = prior?.acousticClasses?.takeIf { it.size == targetCount }
                 val alignResult = runCatching {
-                    if (wavFile != null && wavFile.exists() && wavFile.length() > 44L) {
-                        AcousticAlignPlatformBridge.alignSplitSegV2(
-                            wavFile = wavFile,
-                            startSec = startSec,
-                            endSec = endSec,
-                            unitCount = targetCount,
-                            durationWeights = weights,
-                            acousticClasses = classes,
-                            granularity = "syllable",
-                            includeAcousticProfile = wantAcousticProfile
-                        )
+                    // Reuse already-decoded mono PCM and slice [start-0.7s, end+0.7s] for long files
+                    // to avoid redundant disk reads and bounded JNI marshalling overhead.
+                    val padSamples = (sampleRate * 0.70).roundToInt().coerceAtLeast(0)
+                    val sliceStart = (startSample - padSamples).coerceAtLeast(0)
+                    val sliceEnd = (endSample + padSamples).coerceAtMost(pcm.size)
+                    val pcmSlice = if (sliceStart == 0 && sliceEnd == pcm.size) {
+                        pcm
                     } else {
-                        AcousticAlignPlatformBridge.alignSplitSegV2(
-                            samples = pcm,
-                            sampleRate = sampleRate,
-                            startSec = startSec,
-                            endSec = endSec,
-                            unitCount = targetCount,
-                            durationWeights = weights,
-                            acousticClasses = classes,
-                            granularity = "syllable",
-                            includeAcousticProfile = wantAcousticProfile
-                        )
+                        pcm.copyOfRange(sliceStart, sliceEnd)
                     }
+                    val samplesOriginSec = sliceStart.toDouble() / sampleRate.toDouble()
+                    AcousticAlignPlatformBridge.alignSplitSegV2(
+                        samples = pcmSlice,
+                        sampleRate = sampleRate,
+                        startSec = startSec,
+                        endSec = endSec,
+                        unitCount = targetCount,
+                        durationWeights = weights,
+                        acousticClasses = classes,
+                        granularity = "syllable",
+                        includeAcousticProfile = wantAcousticProfile,
+                        samplesOriginSec = samplesOriginSec
+                    )
                 }.getOrNull()
 
                 if (wantAcousticProfile && alignResult?.acousticProfile != null) {
@@ -4190,30 +4328,27 @@ object AcousticAnalyzer {
     ): Pair<Int, Int> {
         val rawSamples = pcm.samples
         val segLen = segEnd - segStart
-        if (segLen < 1024) return 0 to 0
+        val minSegSamples = (sampleRate * 0.023).roundToInt().coerceAtLeast(256)
+        if (segLen < minSegSamples || sampleRate < 8000) return 0 to 0
 
-        // 1. Anti-aliased 4:1 decimation of the syllable to fs = 11025 Hz
-        val decimation = 4
-        val fsLpc = sampleRate / decimation // 11025 Hz
-        val decLen = segLen / decimation
+        // 1. Sample-rate-adaptive anti-aliased resampling/decimation to ~11,025 Hz (female) / ~10,000 Hz (male)
+        val targetFs = if (isHighRegister) 11025.0 else 10000.0
+        val resampled = FormantTrajectoryAndSpectrogramExtractor.resampleForLpc(
+            pcm = rawSamples,
+            startIdx = segStart,
+            endIdx = segEnd,
+            sampleRate = sampleRate,
+            targetFs = targetFs
+        )
+        val decimated = resampled.samples
+        val decLen = decimated.size
+        val fsLpc = resampled.fsLpc
+        val stepSamples = resampled.stepSamples
         if (decLen < 128) return 0 to 0
 
-        // 9-tap symmetric low-pass anti-aliasing filter (cutoff ~4.5kHz at 44.1kHz)
-        val fir = doubleArrayOf(0.025, 0.065, 0.125, 0.185, 0.200, 0.185, 0.125, 0.065, 0.025)
-        val decimated = DoubleArray(decLen)
-        for (i in 0 until decLen) {
-            val center = segStart + i * decimation
-            var acc = 0.0
-            for (t in -4..4) {
-                val idx = (center + t).coerceIn(0, rawSamples.size - 1)
-                acc += rawSamples[idx] * fir[t + 4]
-            }
-            decimated[i] = acc
-        }
-
         // 2. Locate the steady-state vowel nucleus (韵腹) within [20%..75%] of the decimated syllable
-        val winLen = 276 // ~25.0ms at 11025 Hz (standard Praat formant window)
-        val hop = 44     // ~4.0ms step
+        val winLen = (fsLpc * 0.025).roundToInt().coerceIn(128, 512) // ~25.0ms standard Praat formant window
+        val hop = (fsLpc * 0.004).roundToInt().coerceAtLeast(16)     // ~4.0ms step
         if (decLen < winLen) return 0 to 0
 
         val searchFrom = (decLen * 0.20).toInt().coerceIn(0, (decLen - winLen).coerceAtLeast(0))
@@ -4242,11 +4377,11 @@ object AcousticAnalyzer {
                 }
             }
             val rms = sqrt(sumSq / winLen)
-            val zcr = zc.toDouble() / winLen
-            val zcrPenalty = ((zcr - 0.18).coerceAtLeast(0.0) * 2.5).coerceAtMost(0.85)
+            val zcrHz = zc.toDouble() * fsLpc / (2.0 * winLen)
+            val zcrPenalty = ((zcrHz - 992.0).coerceAtLeast(0.0) / 2205.0).coerceAtMost(0.85)
             var score = rms * (1.0 - zcrPenalty)
             if (activeNucleusProfile != null) {
-                val tSec = (segStart + (pos + winLen / 2) * decimation).toDouble() / sampleRate.toDouble()
+                val tSec = (segStart + (pos + winLen / 2) * stepSamples) / sampleRate.toDouble()
                 val pV = activeNucleusProfile.sample(tSec, SegAcousticProfile.CH_VOWEL)
                 val pN = activeNucleusProfile.sample(tSec, SegAcousticProfile.CH_NASAL)
                 val nas = activeNucleusProfile.sample(tSec, SegAcousticProfile.CH_NASALITY)
@@ -4270,8 +4405,15 @@ object AcousticAnalyzer {
         val frameF1s = mutableListOf<Int>()
         val frameF2s = mutableListOf<Int>()
 
-        val preEmphAlpha = exp(-2.0 * Math.PI * 50.0 / fsLpc) // ~0.9719 (Praat 50 Hz pre-emphasis)
-        val order = if (isHighRegister) 12 else if (isMidRegister) 12 else 13
+        val preEmphAlpha = exp(-2.0 * Math.PI * 50.0 / fsLpc) // ~0.9719 at 11025 Hz (Praat 50 Hz pre-emphasis)
+        val baseOrder = if (isHighRegister) 12 else if (isMidRegister) 12 else 13
+        val order = (if (fsLpc > 12500.0) (fsLpc / 1000.0).roundToInt() + 2 else baseOrder)
+            .coerceIn(baseOrder, 24)
+
+        var f1FftSize = 512
+        while (f1FftSize < winLen) f1FftSize = f1FftSize shl 1
+        val f1FftRe = DoubleArray(f1FftSize)
+        val f1FftIm = DoubleArray(f1FftSize)
 
         for (frameStart in selectedStarts) {
             val sig = DoubleArray(winLen)
@@ -4318,7 +4460,7 @@ object AcousticAnalyzer {
 
             // Evaluate correct LPC power spectrum: P(omega) = 1 / |1 - sum_{k=1..order} a[k] e^{-j*omega*k}|^2
             val minFreq = 180
-            val maxFreq = 3600
+            val maxFreq = minOf(3600, (fsLpc * 0.48).toInt()).coerceAtLeast(minFreq + 40)
             val freqStep = 10
             val numBins = (maxFreq - minFreq) / freqStep + 1
             val envPowerDb = DoubleArray(numBins)
@@ -4350,8 +4492,9 @@ object AcousticAnalyzer {
                 else -> 900
             }
 
-            // Compute narrowband DFT power on the pre-emphasized signal in the F1 region [200..960 Hz]
-            // to prevent strong H1 (F0 voice-bar) from pulling mid-vowel F1 (420..600 Hz) down to ~300 Hz.
+            // Compute narrowband FFT power on the pre-emphasized signal in the F1 region [200..960 Hz]
+            // using fast 512-point radix-2 FFT (replacing naive O(F*N) DFT) to prevent strong H1 (F0 voice-bar)
+            // from pulling mid-vowel F1 (420..600 Hz) down to ~300 Hz.
             val f1DftMin = 200
             val f1DftMax = 960
             val f1DftStep = 10
@@ -4360,6 +4503,12 @@ object AcousticAnalyzer {
             val rawVoiceBar = syllableMeanF0 * 1.18f
             val f0VoiceBarLimit = (if (rawVoiceBar.isFinite()) rawVoiceBar.roundToInt() else 220).coerceIn(190, 290)
 
+            java.util.Arrays.fill(f1FftRe, 0.0)
+            java.util.Arrays.fill(f1FftIm, 0.0)
+            for (n in 0 until winLen) f1FftRe[n] = sig[n]
+            fftRadix2InPlace(f1FftRe, f1FftIm, f1FftSize, inverse = false)
+            val halfFft = f1FftSize / 2
+
             var closeBandEnergy = 1e-12
             var closeCount = 0
             var openBandEnergy = 1e-12
@@ -4367,14 +4516,13 @@ object AcousticAnalyzer {
 
             for (b in 0 until f1DftBins) {
                 val freq = f1DftMin + b * f1DftStep
-                val omega = 2.0 * Math.PI * freq / fsLpc
-                var re = 0.0
-                var im = 0.0
-                for (n in 0 until winLen) {
-                    re += sig[n] * cos(omega * n)
-                    im -= sig[n] * sin(omega * n)
-                }
-                val p = re * re + im * im
+                val exactBin = (freq.toDouble() * f1FftSize / fsLpc).coerceIn(0.0, (halfFft - 1).toDouble())
+                val b0 = floor(exactBin).toInt().coerceIn(0, halfFft - 1)
+                val b1 = (b0 + 1).coerceAtMost(halfFft)
+                val frac = exactBin - b0
+                val p0 = f1FftRe[b0] * f1FftRe[b0] + f1FftIm[b0] * f1FftIm[b0]
+                val p1 = f1FftRe[b1] * f1FftRe[b1] + f1FftIm[b1] * f1FftIm[b1]
+                val p = p0 * (1.0 - frac) + p1 * frac
                 rawDftPower[b] = p
                 if (freq in 200..390) {
                     val weight = if (freq <= f0VoiceBarLimit) 0.35 else 1.0
@@ -4596,20 +4744,8 @@ object AcousticAnalyzer {
     }
 
     private fun loadWavPcm(file: File): FloatArray? {
-        if (!file.exists() || file.length() <= 44) return null
         return try {
-            val bytes = file.readBytes()
-            val dataBytesCount = bytes.size - 44
-            if (dataBytesCount <= 0) return null
-            val sampleCount = dataBytesCount / 2
-            val pcm = FloatArray(sampleCount)
-            for (i in 0 until sampleCount) {
-                val byte1 = bytes[44 + i * 2].toInt() and 0xFF
-                val byte2 = bytes[44 + i * 2 + 1].toInt()
-                val sampleShort = (byte2 shl 8) or byte1
-                pcm[i] = sampleShort.toFloat() / 32768f
-            }
-            pcm
+            WavPcmDecoder.decodeMonoFloat(file)?.samples
         } catch (e: Exception) {
             Log.e(TAG, "Error loading PCM: ${e.message}")
             null

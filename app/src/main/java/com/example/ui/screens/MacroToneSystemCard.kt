@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +40,7 @@ import com.example.ui.components.StudioMotion
 import com.example.ui.components.studioRotateOn
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -163,22 +165,38 @@ internal fun EnhancedMacroToneSystemCard(
             Spacer(Modifier.height(14.dp))
 
             val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(7f, 7f), 0f) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(if (isDesktopExpanded) 224.dp else 168.dp)
             ) {
-                Column(
+                Layout(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(48.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(S.archive.scale5High, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(S.archive.scale4HalfHigh, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(S.archive.scale3Mid, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(S.archive.scale2HalfLow, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(S.archive.scale1Low, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        .width(48.dp)
+                        .padding(vertical = 10.dp),
+                    content = {
+                        Text(S.archive.scale5High, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(S.archive.scale4HalfHigh, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(S.archive.scale3Mid, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(S.archive.scale2HalfLow, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(S.archive.scale1Low, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                ) { measurables, constraints ->
+                    val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+                    val axisH = constraints.maxHeight.toFloat()
+                    val padY = (axisH * 0.07f).coerceAtMost(axisH * 0.2f)
+                    val plotH = (axisH - 2f * padY).coerceAtLeast(1f)
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeables.forEachIndexed { i, placeable ->
+                            val cy = padY + (i / 4f) * plotH
+                            val y = (cy - placeable.height / 2f)
+                                .roundToInt()
+                                .coerceIn(0, (constraints.maxHeight - placeable.height).coerceAtLeast(0))
+                            placeable.placeRelative(0, y)
+                        }
+                    }
                 }
 
                 Box(
@@ -191,19 +209,23 @@ internal fun EnhancedMacroToneSystemCard(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = size.width
                         val h = size.height
-                        val sectionsY = h / 4f
+                        val padY = (h * 0.07f).coerceAtMost(h * 0.2f)
+                        val plotH = (h - 2f * padY).coerceAtLeast(1f)
                         for (i in 0..4) {
-                            val cy = i * sectionsY
+                            val cy = padY + (i / 4f) * plotH
                             drawLine(
                                 color = gridLineColor,
                                 start = Offset(0f, cy),
                                 end = Offset(w, cy),
                                 strokeWidth = 1.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 7f), 0f)
+                                pathEffect = gridDashEffect
                             )
                         }
 
-                        fun normY(p: Float): Float = ((1f - p) * h * 0.86f + h * 0.07f).coerceIn(2f, h - 2f)
+                        fun normY(p: Float): Float {
+                            val safeP = if (p.isFinite()) p.coerceIn(0f, 1f) else 0.5f
+                            return padY + (1f - safeP) * plotH
+                        }
 
                         activeClusters.forEachIndexed { idx, cat ->
                             val baseCol = chartPalette[idx % chartPalette.size]

@@ -613,17 +613,46 @@ object MultiSpeakerComparisonEngine {
                 continue
             }
 
-            val spkMeanF1 = matchedPairs.map { it.first.nucleusF1Hz.toFloat() }.average().toFloat()
-            val spkMeanF2 = matchedPairs.map { it.first.nucleusF2Hz.toFloat() }.average().toFloat()
-            val refMeanZ1 = matchedPairs.map { it.second.refZ1 }.average().toFloat()
-            val refMeanZ2 = matchedPairs.map { it.second.refZ2 }.average().toFloat()
-            val refMeanF1 = matchedPairs.map { it.second.refF1 }.average().toFloat().coerceAtLeast(220f)
-            val refMeanF2 = matchedPairs.map { it.second.refF2 }.average().toFloat().coerceAtLeast(700f)
+            var sumF1 = 0.0
+            var sumF2 = 0.0
+            var sumRefZ1 = 0.0
+            var sumRefZ2 = 0.0
+            var sumRefF1 = 0.0
+            var sumRefF2 = 0.0
+            for ((tok, ref) in matchedPairs) {
+                sumF1 += tok.nucleusF1Hz
+                sumF2 += tok.nucleusF2Hz
+                sumRefZ1 += ref.refZ1
+                sumRefZ2 += ref.refZ2
+                sumRefF1 += ref.refF1
+                sumRefF2 += ref.refF2
+            }
+            val invM = 1.0 / matchedPairs.size
+            val spkMeanF1 = (sumF1 * invM).toFloat()
+            val spkMeanF2 = (sumF2 * invM).toFloat()
+            val refMeanZ1 = (sumRefZ1 * invM).toFloat()
+            val refMeanZ2 = (sumRefZ2 * invM).toFloat()
+            val refMeanF1 = (sumRefF1 * invM).toFloat().coerceAtLeast(220f)
+            val refMeanF2 = (sumRefF2 * invM).toFloat().coerceAtLeast(700f)
 
-            val spkAnchorSdF1 = sqrt(matchedPairs.map { (it.first.nucleusF1Hz - spkMeanF1).pow(2) }.average()).toFloat()
-            val spkAnchorSdF2 = sqrt(matchedPairs.map { (it.first.nucleusF2Hz - spkMeanF2).pow(2) }.average()).toFloat()
-            val refAnchorSdZ1 = sqrt(matchedPairs.map { (it.second.refZ1 - refMeanZ1).pow(2) }.average()).toFloat()
-            val refAnchorSdZ2 = sqrt(matchedPairs.map { (it.second.refZ2 - refMeanZ2).pow(2) }.average()).toFloat()
+            var varSpkF1 = 0.0
+            var varSpkF2 = 0.0
+            var varRefZ1 = 0.0
+            var varRefZ2 = 0.0
+            for ((tok, ref) in matchedPairs) {
+                val dSpk1 = tok.nucleusF1Hz - spkMeanF1
+                val dSpk2 = tok.nucleusF2Hz - spkMeanF2
+                val dRef1 = ref.refZ1 - refMeanZ1
+                val dRef2 = ref.refZ2 - refMeanZ2
+                varSpkF1 += dSpk1 * dSpk1
+                varSpkF2 += dSpk2 * dSpk2
+                varRefZ1 += dRef1 * dRef1
+                varRefZ2 += dRef2 * dRef2
+            }
+            val spkAnchorSdF1 = sqrt(varSpkF1 * invM).toFloat()
+            val spkAnchorSdF2 = sqrt(varSpkF2 * invM).toFloat()
+            val refAnchorSdZ1 = sqrt(varRefZ1 * invM).toFloat()
+            val refAnchorSdZ2 = sqrt(varRefZ2 * invM).toFloat()
 
             // Physiological vocal-tract scaling factor from matched anchor frequencies
             val tractScale1 = (spkMeanF1 / refMeanF1).coerceIn(0.75f, 1.38f)
@@ -673,9 +702,39 @@ object MultiSpeakerComparisonEngine {
             )
         }
 
-        // For a single speaker, use their pure acoustic tone clusters directly; for a multi-speaker cohort, summarize consensus
-        val primary = reports.first()
-        val clusters = primary.pureAcousticToneClusters
+        // Aggregate acoustic tone clusters across ALL speakers in the cohort (not just reports.first()).
+        data class MergedClusterSummary(
+            val canonicalChao: String,
+            val isCheckedCategory: Boolean,
+            val sampleCount: Int
+        )
+
+        val clusters: List<MergedClusterSummary> = if (reports.size == 1) {
+            reports.first().pureAcousticToneClusters.map { c ->
+                MergedClusterSummary(
+                    canonicalChao = c.canonicalChao,
+                    isCheckedCategory = c.isCheckedCategory,
+                    sampleCount = c.sampleCount
+                )
+            }
+        } else {
+            val grouped = LinkedHashMap<Pair<String, Boolean>, Int>()
+            for (rep in reports) {
+                for (c in rep.pureAcousticToneClusters) {
+                    val key = c.canonicalChao to c.isCheckedCategory
+                    grouped[key] = (grouped[key] ?: 0) + c.sampleCount
+                }
+            }
+            grouped.entries
+                .map { (key, count) ->
+                    MergedClusterSummary(
+                        canonicalChao = key.first,
+                        isCheckedCategory = key.second,
+                        sampleCount = count
+                    )
+                }
+                .sortedByDescending { it.sampleCount }
+        }
         val smoothCnt = clusters.count { !it.isCheckedCategory }
         val checkedCnt = clusters.count { it.isCheckedCategory }
 
@@ -804,20 +863,41 @@ object MultiSpeakerComparisonEngine {
                     ?: return@mapNotNull null
                 if (list.isEmpty()) return@mapNotNull null
 
-                val mean5 = (0..4).map { ptIdx ->
-                    list.map { it.contourPoints[ptIdx] }.average().toFloat().coerceIn(0f, 1f)
+                val mean5 = ArrayList<Float>(5)
+                val upper = ArrayList<Float>(5)
+                val lower = ArrayList<Float>(5)
+                val invListSize = 1.0 / list.size
+                for (ptIdx in 0..4) {
+                    var sum = 0.0
+                    for (m in list) {
+                        sum += m.contourPoints[ptIdx]
+                    }
+                    val mean = (sum * invListSize).toFloat().coerceIn(0f, 1f)
+                    var sqSum = 0.0
+                    for (m in list) {
+                        val diff = m.contourPoints[ptIdx] - mean
+                        sqSum += diff * diff
+                    }
+                    val sd = sqrt(sqSum * invListSize).toFloat()
+                    mean5.add(mean)
+                    upper.add((mean + sd).coerceIn(0f, 1f))
+                    lower.add((mean - sd).coerceIn(0f, 1f))
                 }
-                val std5 = (0..4).map { ptIdx ->
-                    val m = mean5[ptIdx]
-                    sqrt(list.map { (it.contourPoints[ptIdx] - m).pow(2) }.average()).toFloat()
+                var checkedCount = 0
+                var f0Sum = 0.0
+                var durSum = 0.0
+                for (m in list) {
+                    if (m.isCheckedTone) checkedCount++
+                    f0Sum += m.meanF0Hz
+                    durSum += m.voicedDurationMs
                 }
-                val upper = (0..4).map { (mean5[it] + std5[it]).coerceIn(0f, 1f) }
-                val lower = (0..4).map { (mean5[it] - std5[it]).coerceIn(0f, 1f) }
-                val isChecked = list.count { it.isCheckedTone } > list.size / 2
-                val repChao = contourToChaoString(mean5, isChecked)
-                val shapeLbl = describeContourShape(mean5, isChecked)
-                val meanF0 = list.map { it.meanF0Hz }.average().toFloat()
-                val avgDur = list.map { it.voicedDurationMs }.average().toFloat()
+                val isChecked = checkedCount > list.size / 2
+                val toneQuad = classifyCohortMeanContour(mean5, isChecked)
+                val repChao = toneQuad.chaoDigits
+                val shapeLbl = toneQuad.toneCode.replace("[$repChao]", "").trim()
+                    .ifEmpty { toneQuad.toneCode }
+                val meanF0 = (f0Sum * invListSize).toFloat()
+                val avgDur = (durSum * invListSize).toFloat()
                 val durRatio = if (isChecked) 0.48f else (avgDur / 320f).coerceIn(0.75f, 1.0f)
 
                 CohortToneRealization(
@@ -845,7 +925,12 @@ object MultiSpeakerComparisonEngine {
                 for (j in i + 1 until realizations.size) {
                     val a = realizations[i]
                     val b = realizations[j]
-                    val rmse01 = sqrt((0..4).map { k -> (a.meanContour[k] - b.meanContour[k]).pow(2) }.average()).toFloat()
+                    var sqSum = 0.0
+                    for (k in 0..4) {
+                        val d = a.meanContour[k] - b.meanContour[k]
+                        sqSum += d * d
+                    }
+                    val rmse01 = sqrt(sqSum / 5.0).toFloat()
                     val rmse5 = rmse01 * 4f
                     if (rmse5 > maxDiff5Deg) maxDiff5Deg = rmse5
                     if (a.isChecked != b.isChecked) checkedSplit = true
@@ -887,28 +972,54 @@ object MultiSpeakerComparisonEngine {
                 val list = grpTokens.filter { it.speakerId in cohort.speakerIds }
                 if (list.isEmpty()) return@mapNotNull null
 
-                val cF1 = list.map { it.nucleusF1Hz }.average().toFloat()
-                val cF2 = list.map { it.nucleusF2Hz }.average().toFloat()
-                val cZ1 = list.map { it.z1Nucleus }.average().toFloat()
-                val cZ2 = list.map { it.z2Nucleus }.average().toFloat()
-                val oZ1 = list.map { it.z1Onset }.average().toFloat()
-                val oZ2 = list.map { it.z2Onset }.average().toFloat()
-                val tZ1 = list.map { it.z1Target }.average().toFloat()
-                val tZ2 = list.map { it.z2Target }.average().toFloat()
-                val meanGlide = list.map { it.barkGlideSpan }.average().toFloat()
+                var sumF1 = 0.0
+                var sumF2 = 0.0
+                var sumCZ1 = 0.0
+                var sumCZ2 = 0.0
+                var sumOZ1 = 0.0
+                var sumOZ2 = 0.0
+                var sumTZ1 = 0.0
+                var sumTZ2 = 0.0
+                var sumGlide = 0.0
+                var sumB1 = 0.0
+                var sumB2 = 0.0
+                val barkPts = ArrayList<Pair<Float, Float>>(list.size)
+                val lobPts = ArrayList<Pair<Float, Float>>(list.size)
+                for (t in list) {
+                    sumF1 += t.nucleusF1Hz
+                    sumF2 += t.nucleusF2Hz
+                    sumCZ1 += t.z1Nucleus
+                    sumCZ2 += t.z2Nucleus
+                    sumOZ1 += t.z1Onset
+                    sumOZ2 += t.z2Onset
+                    sumTZ1 += t.z1Target
+                    sumTZ2 += t.z2Target
+                    sumGlide += t.barkGlideSpan
+                    val b2 = PhoneticScaleUtils.hzToBark(t.nucleusF2Hz.toFloat())
+                    val b1 = PhoneticScaleUtils.hzToBark(t.nucleusF1Hz.toFloat())
+                    sumB2 += b2
+                    sumB1 += b1
+                    barkPts.add(b2 to b1)
+                    lobPts.add(t.z2Nucleus to t.z1Nucleus)
+                }
+                val invList = 1.0 / list.size
+                val cF1 = (sumF1 * invList).toFloat()
+                val cF2 = (sumF2 * invList).toFloat()
+                val cZ1 = (sumCZ1 * invList).toFloat()
+                val cZ2 = (sumCZ2 * invList).toFloat()
+                val oZ1 = (sumOZ1 * invList).toFloat()
+                val oZ2 = (sumOZ2 * invList).toFloat()
+                val tZ1 = (sumTZ1 * invList).toFloat()
+                val tZ2 = (sumTZ2 * invList).toFloat()
+                val meanGlide = (sumGlide * invList).toFloat()
 
                 val domType = list.groupingBy { it.vowelType }.eachCount().maxByOrNull { it.value }?.key
                     ?: VowelGlideType.MONOPHTHONG
 
-                val barkPts = list.map {
-                    PhoneticScaleUtils.hzToBark(it.nucleusF2Hz.toFloat()) to
-                        PhoneticScaleUtils.hzToBark(it.nucleusF1Hz.toFloat())
-                }
-                val cB2 = barkPts.map { it.first }.average().toFloat()
-                val cB1 = barkPts.map { it.second }.average().toFloat()
+                val cB2 = (sumB2 * invList).toFloat()
+                val cB1 = (sumB1 * invList).toFloat()
                 val (majB, minB, angB) = computeEllipseAxes(barkPts, cB2, cB1, 0.20f, 1.55f)
 
-                val lobPts = list.map { it.z2Nucleus to it.z1Nucleus }
                 val (majZ, minZ, angZ) = computeEllipseAxes(lobPts, cZ2, cZ1, 0.15f, 1.10f)
 
                 val ellipse = VowelConfidenceEllipse(
@@ -1019,18 +1130,26 @@ object MultiSpeakerComparisonEngine {
 
         for (rep in activeReports) {
             val spkTokensByWord = tokensBySpeaker[rep.speakerId].orEmpty().groupBy { it.word.id }
-            val allWordIdsForSpk = (spkTokensByWord.keys + rep.wordIdToCanonicalMember.keys).distinct()
+            val polyByWordId = HashMap<Long, PolysyllabicTonePatternMember>()
+            for (pg in rep.polysyllabicTonePatterns) {
+                for (pm in pg.members) {
+                    polyByWordId.putIfAbsent(pm.word.id, pm)
+                }
+            }
+            val allWordIdsForSpk = LinkedHashSet<Long>(spkTokensByWord.size + rep.wordIdToCanonicalMember.size).apply {
+                addAll(spkTokensByWord.keys)
+                addAll(rep.wordIdToCanonicalMember.keys)
+            }
             val cId = speakerToCohortId[rep.speakerId] ?: "spk_${rep.speakerId}"
             val cLbl = cohortsById[cId]?.label ?: rep.speakerName
             val cIdx = speakerToColorIndex[rep.speakerId] ?: 0
 
             for (wid in allWordIdsForSpk) {
                 if (onlySharedVocabulary && sharedWordIds.isNotEmpty() && wid !in sharedWordIds) continue
-                val sylTokens = spkTokensByWord[wid].orEmpty().sortedBy { it.syllableIndex }
+                val rawTokens = spkTokensByWord[wid].orEmpty()
+                val sylTokens = if (rawTokens.size > 1) rawTokens.sortedBy { it.syllableIndex } else rawTokens
                 val toneMem = rep.wordIdToCanonicalMember[wid]
-                val polyMem = if (toneMem == null) {
-                    rep.polysyllabicTonePatterns.firstNotNullOfOrNull { pg -> pg.members.find { it.word.id == wid } }
-                } else null
+                val polyMem = if (toneMem == null) polyByWordId[wid] else null
 
                 val wordObj = sylTokens.firstOrNull()?.word ?: toneMem?.word ?: polyMem?.word ?: continue
                 wordMetaMap.putIfAbsent(wid, wordObj)
@@ -1092,7 +1211,12 @@ object MultiSpeakerComparisonEngine {
                     val cB = list[j].contourPoints
                     if (cB.size < 5) continue
                     val n = minOf(cA.size, cB.size)
-                    val rmse01 = sqrt((0 until n).map { k -> (cA[k] - cB[k]).pow(2) }.average()).toFloat()
+                    var sqSum = 0.0
+                    for (k in 0 until n) {
+                        val d = cA[k] - cB[k]
+                        sqSum += d * d
+                    }
+                    val rmse01 = sqrt(sqSum / n).toFloat()
                     val rmse5 = rmse01 * 4f
                     if (rmse5 > maxToneRmse5) maxToneRmse5 = rmse5
                     if (list[i].isCheckedTone != list[j].isCheckedTone) checkedMismatch = true
@@ -1166,39 +1290,17 @@ object MultiSpeakerComparisonEngine {
         }
     }
 
-    private fun contourToChaoString(pts: List<Float>, isChecked: Boolean): String {
-        if (pts.isEmpty()) return "--"
-        fun toDeg(v: Float): Int {
-            val safeV = if (v.isFinite()) v.coerceIn(0f, 1f) else 0.5f
-            return (1f + safeV * 4f).roundToInt().coerceIn(1, 5)
-        }
-        val d0 = toDeg(pts.first())
-        val d2 = toDeg(pts[pts.size / 2])
-        val d4 = toDeg(pts.last())
-        if (isChecked) {
-            return if (abs(d4 - d0) <= 1) "$d2" else "$d0$d4"
-        }
-        val midDev = abs(d2 - ((d0 + d4) / 2f))
-        return when {
-            midDev >= 1.1f && d2 != d0 && d2 != d4 -> "$d0$d2$d4"
-            d0 == d4 -> "$d0$d4"
-            else -> "$d0$d4"
-        }
-    }
-
-    private fun describeContourShape(pts: List<Float>, isChecked: Boolean): String {
-        if (isChecked) return "短促入声"
-        val slope = pts.last() - pts.first()
-        val dip = ((pts.first() + pts.last()) * 0.5f) - pts[pts.size / 2]
-        return when {
-            dip >= 0.16f -> "降升曲折"
-            dip <= -0.16f -> "升降拱形"
-            slope >= 0.20f -> "上扬升调"
-            slope <= -0.22f -> "下滑降调"
-            pts.average() >= 0.62 -> "高平稳态"
-            pts.average() <= 0.35 -> "低平稳态"
-            else -> "中平稳态"
-        }
+    private fun classifyCohortMeanContour(
+        pts: List<Float>,
+        isChecked: Boolean
+    ): AcousticAnalyzer.ToneClassificationQuad {
+        val safePts = pts.map { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.5f }
+        return AcousticAnalyzer.classifyContourRobust(
+            contourPoints = safePts,
+            isValidVoiced = safePts.size >= 5,
+            isCalibrated = true,
+            isCheckedTone = isChecked
+        )
     }
 
     private fun describeLobanovShift(dz1: Float, dz2: Float, dist: Float): String {

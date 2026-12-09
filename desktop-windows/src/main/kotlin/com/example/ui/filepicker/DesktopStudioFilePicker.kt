@@ -159,6 +159,7 @@ import java.awt.dnd.DropTargetDragEvent
 import java.awt.dnd.DropTargetDropEvent
 import java.awt.dnd.DropTargetEvent
 import java.io.File
+import java.util.Locale
 import java.util.prefs.Preferences
 import javax.swing.filechooser.FileSystemView
 import kotlinx.coroutines.CoroutineScope
@@ -226,7 +227,7 @@ object DesktopFilePickerController {
     val recentDirectories = mutableStateListOf<File>()
 
     init {
-        loadRecentDirectoriesFromPrefs()
+        loadRecentDirectoriesFromPrefsAsync()
     }
 
     fun attachMainWindow(window: ComposeWindow?) {
@@ -339,7 +340,7 @@ object DesktopFilePickerController {
         wantImageOnly: Boolean,
         onResult: (File?) -> Unit
     ) {
-        val startDir = resolveDefaultDirectory(isSave = false, preferPictures = wantImageOnly)
+        val startDir = resolveDefaultDirectoryCandidateWithoutIo(isSave = false)
         activeRequest = DesktopFilePickerRequest(
             id = nextReqId++,
             mode = DesktopFilePickerMode.OPEN_SINGLE,
@@ -361,7 +362,7 @@ object DesktopFilePickerController {
         maxItems: Int,
         onResult: (List<File>) -> Unit
     ) {
-        val startDir = resolveDefaultDirectory(isSave = false, preferPictures = wantImageOnly)
+        val startDir = resolveDefaultDirectoryCandidateWithoutIo(isSave = false)
         activeRequest = DesktopFilePickerRequest(
             id = nextReqId++,
             mode = DesktopFilePickerMode.OPEN_MULTIPLE,
@@ -381,7 +382,7 @@ object DesktopFilePickerController {
         title: String,
         onResult: (File?) -> Unit
     ) {
-        val startDir = resolveDefaultDirectory(isSave = false, preferPictures = false)
+        val startDir = resolveDefaultDirectoryCandidateWithoutIo(isSave = false)
         activeRequest = DesktopFilePickerRequest(
             id = nextReqId++,
             mode = DesktopFilePickerMode.OPEN_DIRECTORY,
@@ -404,7 +405,7 @@ object DesktopFilePickerController {
         mimeType: String,
         onResult: (File?) -> Unit
     ) {
-        val startDir = resolveDefaultDirectory(isSave = true, preferPictures = false)
+        val startDir = resolveDefaultDirectoryCandidateWithoutIo(isSave = true)
         val (reqExt, saveFilters) = buildSaveFilters(suggestedFileName, mimeType)
         activeRequest = DesktopFilePickerRequest(
             id = nextReqId++,
@@ -470,29 +471,58 @@ object DesktopFilePickerController {
     }
 
     fun rememberVisitedDirectory(dir: File, isSave: Boolean) {
-        if (!dir.exists() || !dir.isDirectory) return
         val path = dir.absolutePath
-        prefs.put(if (isSave) KEY_LAST_SAVE_DIR else KEY_LAST_OPEN_DIR, path)
-        recentDirectories.removeAll { it.absolutePath.equals(path, ignoreCase = true) }
-        recentDirectories.add(0, dir)
-        while (recentDirectories.size > 5) {
-            recentDirectories.removeAt(recentDirectories.lastIndex)
+        ioScope.launch {
+            val valid = withContext(Dispatchers.IO) {
+                if (!dir.exists() || !dir.isDirectory) return@withContext false
+                prefs.put(if (isSave) KEY_LAST_SAVE_DIR else KEY_LAST_OPEN_DIR, path)
+                true
+            }
+            if (!valid) return@launch
+            recentDirectories.removeAll { it.absolutePath.equals(path, ignoreCase = true) }
+            recentDirectories.add(0, dir)
+            while (recentDirectories.size > 5) {
+                recentDirectories.removeAt(recentDirectories.lastIndex)
+            }
+            val serialized = recentDirectories.joinToString("\n") { it.absolutePath }
+            withContext(Dispatchers.IO) {
+                prefs.put(KEY_RECENT_DIRS, serialized)
+            }
         }
-        val serialized = recentDirectories.joinToString("\n") { it.absolutePath }
-        prefs.put(KEY_RECENT_DIRS, serialized)
     }
 
-    private fun loadRecentDirectoriesFromPrefs() {
-        val raw = prefs.get(KEY_RECENT_DIRS, "")
-        if (raw.isBlank()) return
-        raw.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { File(it) }
-            .filter { it.exists() && it.isDirectory }
-            .take(5)
-            .forEach { recentDirectories.add(it) }
+    private fun loadRecentDirectoriesFromPrefsAsync() {
+        ioScope.launch {
+            val validDirs = withContext(Dispatchers.IO) {
+                val raw = prefs.get(KEY_RECENT_DIRS, "")
+                if (raw.isBlank()) return@withContext emptyList()
+                raw.lines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .map { File(it) }
+                    .filter { it.exists() && it.isDirectory }
+                    .take(5)
+            }
+            if (validDirs.isNotEmpty()) {
+                recentDirectories.clear()
+                recentDirectories.addAll(validDirs)
+            }
+        }
     }
+
+    private fun resolveDefaultDirectoryCandidateWithoutIo(isSave: Boolean): File {
+        val savedKey = if (isSave) KEY_LAST_SAVE_DIR else KEY_LAST_OPEN_DIR
+        val savedPath = prefs.get(savedKey, null)
+        if (!savedPath.isNullOrBlank()) {
+            return File(savedPath)
+        }
+        return File(System.getProperty("user.home", "."))
+    }
+
+    suspend fun resolveDefaultDirectoryAsync(isSave: Boolean, preferPictures: Boolean): File =
+        withContext(Dispatchers.IO) {
+            resolveDefaultDirectory(isSave, preferPictures)
+        }
 
     private fun resolveDefaultDirectory(isSave: Boolean, preferPictures: Boolean): File {
         val savedKey = if (isSave) KEY_LAST_SAVE_DIR else KEY_LAST_OPEN_DIR
@@ -576,8 +606,8 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
     var saveFileNameInput by remember(request.id) { mutableStateOf(request.suggestedFileName) }
     var pendingOverwriteTarget by remember(request.id) { mutableStateOf<File?>(null) }
 
-    val selectedFiles = remember(request.id) { mutableStateListOf<File>() }
-    var focusedSingleItem by remember(request.id) { mutableStateOf<File?>(null) }
+    val selectedFiles = remember(request.id) { mutableStateListOf<PickerFileEntry>() }
+    var focusedSingleItem by remember(request.id) { mutableStateOf<PickerFileEntry?>(null) }
 
     var reloadTick by remember(request.id) { mutableIntStateOf(0) }
     var lastClickPath by remember(request.id) { mutableStateOf<String?>(null) }
@@ -586,29 +616,34 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
     var isExternalDragHovering by remember(request.id) { mutableStateOf(false) }
 
     fun navigateToDirectory(target: File, pushHistory: Boolean = true) {
-        val canonical = try {
-            target.canonicalFile
-        } catch (_: Exception) {
-            target.absoluteFile
+        scope.launch {
+            val canonical = withContext(Dispatchers.IO) {
+                val resolved = try {
+                    target.canonicalFile
+                } catch (_: Exception) {
+                    target.absoluteFile
+                }
+                if (resolved.exists() && resolved.isDirectory) resolved else null
+            }
+            if (canonical == null) {
+                pathErrorHint = "路径不存在或不是文件夹"
+                return@launch
+            }
+            pathErrorHint = null
+            isEditingPathBar = false
+            if (pushHistory && canonical.absolutePath != currentDir.absolutePath) {
+                historyBackStack.add(currentDir)
+                historyForwardStack.clear()
+            }
+            currentDir = canonical
+            editablePathText = canonical.absolutePath
+            searchQuery = ""
+            if (!isMultiMode) {
+                selectedFiles.clear()
+            }
+            focusedSingleItem = null
+            DesktopFilePickerController.rememberVisitedDirectory(canonical, isSave = isSaveMode)
         }
-        if (!canonical.exists() || !canonical.isDirectory) {
-            pathErrorHint = "路径不存在或不是文件夹"
-            return
-        }
-        pathErrorHint = null
-        isEditingPathBar = false
-        if (pushHistory && canonical.absolutePath != currentDir.absolutePath) {
-            historyBackStack.add(currentDir)
-            historyForwardStack.clear()
-        }
-        currentDir = canonical
-        editablePathText = canonical.absolutePath
-        searchQuery = ""
-        if (!isMultiMode) {
-            selectedFiles.clear()
-        }
-        focusedSingleItem = null
-        DesktopFilePickerController.rememberVisitedDirectory(canonical, isSave = isSaveMode)
     }
 
     // Attach OS Drag-and-Drop listener onto ComposeWindow while picker is open
@@ -654,34 +689,47 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                             dtde.dropComplete(true)
                             if (dropped.isEmpty()) return
 
-                            if (isDirMode) {
-                                val firstDir = dropped.firstOrNull { it.isDirectory } ?: dropped.firstOrNull()?.parentFile
-                                if (firstDir != null && firstDir.isDirectory) {
-                                    DesktopFilePickerController.completeSelection(listOf(firstDir))
+                            scope.launch {
+                                val resolved = withContext(Dispatchers.IO) {
+                                    if (isDirMode) {
+                                        val firstDir = dropped.firstOrNull { it.isDirectory }
+                                            ?: dropped.firstOrNull()?.parentFile?.takeIf { it.isDirectory }
+                                        return@withContext Triple("dir", firstDir?.let { listOf(it) }.orEmpty(), null as File?)
+                                    }
+                                    if (dropped.size == 1 && dropped[0].isDirectory) {
+                                        return@withContext Triple("nav", emptyList<File>(), dropped[0])
+                                    }
+                                    val validFiles = if (isMultiMode) {
+                                        dropped.filter { it.isFile || it.isDirectory }
+                                    } else {
+                                        dropped.filter { it.isFile }
+                                    }
+                                    Triple("files", validFiles, null as File?)
                                 }
-                                return
-                            }
-                            if (dropped.size == 1 && dropped[0].isDirectory) {
-                                navigateToDirectory(dropped[0])
-                                return
-                            }
-                            val validFiles = if (isMultiMode) {
-                                dropped.filter { it.isFile || it.isDirectory }
-                            } else {
-                                dropped.filter { it.isFile }
-                            }
-                            if (validFiles.isEmpty()) return
-
-                            if (isSaveMode) {
-                                val first = validFiles.first()
-                                first.parentFile?.let { navigateToDirectory(it) }
-                                saveFileNameInput = first.name
-                            } else if (isMultiMode) {
-                                DesktopFilePickerController.completeSelection(
-                                    validFiles.take(request.maxSelectionCount)
-                                )
-                            } else {
-                                DesktopFilePickerController.completeSelection(listOf(validFiles.first()))
+                                when (resolved.first) {
+                                    "dir" -> {
+                                        val dirs = resolved.second
+                                        if (dirs.isNotEmpty()) {
+                                            DesktopFilePickerController.completeSelection(dirs)
+                                        }
+                                    }
+                                    "nav" -> resolved.third?.let { navigateToDirectory(it) }
+                                    "files" -> {
+                                        val validFiles = resolved.second
+                                        if (validFiles.isEmpty()) return@launch
+                                        if (isSaveMode) {
+                                            val first = validFiles.first()
+                                            first.parentFile?.let { navigateToDirectory(it) }
+                                            saveFileNameInput = first.name
+                                        } else if (isMultiMode) {
+                                            DesktopFilePickerController.completeSelection(
+                                                validFiles.take(request.maxSelectionCount)
+                                            )
+                                        } else {
+                                            DesktopFilePickerController.completeSelection(listOf(validFiles.first()))
+                                        }
+                                    }
+                                }
                             }
                         } catch (_: Exception) {
                             dtde.dropComplete(false)
@@ -704,30 +752,30 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
             dialogFocusRequester.requestFocus()
         } catch (_: Exception) {
         }
+        val resolvedDir = DesktopFilePickerController.resolveDefaultDirectoryAsync(
+            isSave = isSaveMode,
+            preferPictures = request.preferGridByDefault
+        )
+        if (currentDir.absolutePath == request.initialDirectory.absolutePath &&
+            resolvedDir.absolutePath != currentDir.absolutePath
+        ) {
+            currentDir = resolvedDir
+            editablePathText = resolvedDir.absolutePath
+        }
     }
 
-    val rawDirectoryItems by produceState<List<File>>(
+    val rawDirectoryItems by produceState<List<PickerFileEntry>>(
         initialValue = emptyList(),
         key1 = currentDir.absolutePath,
         key2 = showHiddenFiles,
         key3 = reloadTick
     ) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                currentDir.listFiles()
-                    ?.asSequence()
-                    ?.filter { showHiddenFiles || (!it.isHidden && !it.name.startsWith(".")) }
-                    ?.toList()
-                    .orEmpty()
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
+        value = DesktopFileInspector.listDirectoryEntries(currentDir, showHiddenFiles)
     }
 
     val filterCounts = remember(rawDirectoryItems, request.filters) {
         request.filters.map { cat ->
-            rawDirectoryItems.count { f -> f.isFile && cat.matches(f) }
+            rawDirectoryItems.count { entry -> !entry.isDirectory && cat.matchesEntry(entry) }
         }
     }
 
@@ -742,30 +790,26 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
         sortField,
         sortAscending
     ) {
-        val q = searchQuery.trim().lowercase()
-        val filtered = rawDirectoryItems.filter { f ->
-            val matchesFilter = if (isDirMode) f.isDirectory else (f.isDirectory || activeFilter.matches(f))
-            val matchesSearch = q.isEmpty() || f.name.lowercase().contains(q)
+        val q = searchQuery.trim().lowercase(Locale.ROOT)
+        val filtered = rawDirectoryItems.filter { entry ->
+            val matchesFilter = if (isDirMode) entry.isDirectory else (entry.isDirectory || activeFilter.matchesEntry(entry))
+            val matchesSearch = q.isEmpty() || entry.name.lowercase(Locale.ROOT).contains(q)
             matchesFilter && matchesSearch
         }
 
-        val comparator = Comparator<File> { a, b ->
-            // Folders always cleanly grouped before files
+        val comparator = Comparator<PickerFileEntry> { a, b ->
+            // Folders always cleanly grouped before files using immutable snapshot metadata (TimSort-safe)
             if (a.isDirectory != b.isDirectory) {
                 return@Comparator if (a.isDirectory) -1 else 1
             }
             val rawCmp = when (sortField) {
                 BrowserSortField.NAME -> a.name.compareTo(b.name, ignoreCase = true)
-                BrowserSortField.MODIFIED -> a.lastModified().compareTo(b.lastModified())
+                BrowserSortField.MODIFIED -> a.lastModifiedMs.compareTo(b.lastModifiedMs)
                 BrowserSortField.TYPE -> {
-                    val extCmp = a.extension.compareTo(b.extension, ignoreCase = true)
+                    val extCmp = a.extensionLower.compareTo(b.extensionLower, ignoreCase = true)
                     if (extCmp != 0) extCmp else a.name.compareTo(b.name, ignoreCase = true)
                 }
-                BrowserSortField.SIZE -> {
-                    val lenA = if (a.isDirectory) 0L else a.length()
-                    val lenB = if (b.isDirectory) 0L else b.length()
-                    lenA.compareTo(lenB)
-                }
+                BrowserSortField.SIZE -> a.sizeBytes.compareTo(b.sizeBytes)
             }
             if (sortAscending) rawCmp else -rawCmp
         }
@@ -774,23 +818,27 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
 
     val hiddenByFilterCount = remember(rawDirectoryItems, displayedItems, searchQuery) {
         if (searchQuery.isNotBlank()) 0
-        else (rawDirectoryItems.count { it.isFile } - displayedItems.count { it.isFile }).coerceAtLeast(0)
+        else (rawDirectoryItems.count { !it.isDirectory } - displayedItems.count { !it.isDirectory }).coerceAtLeast(0)
     }
 
-    val quickPlaces = remember { buildQuickPlaces() }
+    val quickPlaces by produceState<List<QuickPlaceItem>>(initialValue = emptyList()) {
+        value = withContext(Dispatchers.IO) { buildQuickPlaces() }
+    }
     val mountedVolumes by produceState<List<VolumeDriveItem>>(initialValue = emptyList(), key1 = reloadTick) {
         value = withContext(Dispatchers.IO) { discoverMountedVolumes() }
     }
 
-    val inspectorTargetFile = focusedSingleItem ?: selectedFiles.lastOrNull()
+    val inspectorTargetEntry = focusedSingleItem ?: selectedFiles.lastOrNull()
     val inspectorPreview by produceState<FileInspectorPreview?>(
         initialValue = null,
-        key1 = inspectorTargetFile?.absolutePath,
-        key2 = inspectorTargetFile?.lastModified()
+        key1 = inspectorTargetEntry?.absolutePath,
+        key2 = inspectorTargetEntry?.lastModifiedMs
     ) {
-        val target = inspectorTargetFile
-        value = if (target != null && target.exists()) {
-            DesktopFileInspector.inspectFile(target)
+        val target = inspectorTargetEntry?.file
+        value = if (target != null) {
+            withContext(Dispatchers.IO) {
+                if (target.exists()) DesktopFileInspector.inspectFile(target) else null
+            }
         } else {
             null
         }
@@ -813,37 +861,40 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
     fun triggerPrimaryConfirm() {
         if (isSaveMode) {
             val out = resolveFinalSaveFile() ?: return
-            if (out.exists() && out.isDirectory) {
-                navigateToDirectory(out)
-                return
-            }
-            if (out.exists()) {
-                pendingOverwriteTarget = out
-            } else {
-                DesktopFilePickerController.completeSelection(listOf(out))
+            scope.launch {
+                val (exists, isDir) = withContext(Dispatchers.IO) {
+                    out.exists() to out.isDirectory
+                }
+                if (exists && isDir) {
+                    navigateToDirectory(out)
+                } else if (exists) {
+                    pendingOverwriteTarget = out
+                } else {
+                    DesktopFilePickerController.completeSelection(listOf(out))
+                }
             }
         } else if (isDirMode) {
-            val targetDir = focusedSingleItem?.takeIf { it.isDirectory } ?: currentDir
+            val targetDir = focusedSingleItem?.takeIf { it.isDirectory }?.file ?: currentDir
             DesktopFilePickerController.completeSelection(listOf(targetDir))
         } else if (isMultiMode) {
             if (selectedFiles.isNotEmpty()) {
-                DesktopFilePickerController.completeSelection(selectedFiles.toList())
+                DesktopFilePickerController.completeSelection(selectedFiles.map { it.file })
             } else if (focusedSingleItem?.isDirectory == true) {
-                navigateToDirectory(focusedSingleItem!!)
+                navigateToDirectory(focusedSingleItem!!.file)
             }
         } else {
             val target = selectedFiles.firstOrNull() ?: focusedSingleItem
             if (target != null) {
                 if (target.isDirectory) {
-                    navigateToDirectory(target)
-                } else if (target.isFile) {
-                    DesktopFilePickerController.completeSelection(listOf(target))
+                    navigateToDirectory(target.file)
+                } else {
+                    DesktopFilePickerController.completeSelection(listOf(target.file))
                 }
             }
         }
     }
 
-    fun handleItemClick(item: File, isCtrlOrShiftHeld: Boolean = false) {
+    fun handleItemClick(item: PickerFileEntry, isCtrlOrShiftHeld: Boolean = false) {
         val now = System.currentTimeMillis()
         val isDoubleClick = lastClickPath == item.absolutePath && (now - lastClickTimeMs) <= 360L
         lastClickPath = item.absolutePath
@@ -853,19 +904,19 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
 
         if (isDoubleClick) {
             if (item.isDirectory) {
-                navigateToDirectory(item)
+                navigateToDirectory(item.file)
             } else if (isSaveMode) {
                 saveFileNameInput = item.name
-                pendingOverwriteTarget = item
+                pendingOverwriteTarget = item.file
             } else if (isMultiMode) {
                 if (selectedFiles.none { it.absolutePath == item.absolutePath }) {
                     if (selectedFiles.size < request.maxSelectionCount) {
                         selectedFiles.add(item)
                     }
                 }
-                DesktopFilePickerController.completeSelection(selectedFiles.toList())
+                DesktopFilePickerController.completeSelection(selectedFiles.map { it.file })
             } else {
-                DesktopFilePickerController.completeSelection(listOf(item))
+                DesktopFilePickerController.completeSelection(listOf(item.file))
             }
             return
         }
@@ -986,7 +1037,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                 val nextIdx = (curIdx + 1).coerceIn(0, displayedItems.lastIndex)
                                 val item = displayedItems[nextIdx]
                                 focusedSingleItem = item
-                                if (item.isFile && !isMultiMode) {
+                                if (!item.isDirectory && !isMultiMode) {
                                     selectedFiles.clear()
                                     selectedFiles.add(item)
                                 }
@@ -1000,7 +1051,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                 val prevIdx = if (curIdx <= 0) 0 else curIdx - 1
                                 val item = displayedItems[prevIdx]
                                 focusedSingleItem = item
-                                if (item.isFile && !isMultiMode) {
+                                if (!item.isDirectory && !isMultiMode) {
                                     selectedFiles.clear()
                                     selectedFiles.add(item)
                                 }
@@ -1232,11 +1283,17 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                                     if (keyEv.type == KeyEventType.KeyDown) {
                                                         if (keyEv.key == Key.Enter || keyEv.key == Key.NumPadEnter) {
                                                             val expanded = expandUserPath(editablePathText)
-                                                            if (expanded.exists() && expanded.isFile) {
-                                                                expanded.parentFile?.let { navigateToDirectory(it) }
-                                                                handleItemClick(expanded)
-                                                            } else {
-                                                                navigateToDirectory(expanded)
+                                                            scope.launch {
+                                                                val isExistingFile = withContext(Dispatchers.IO) {
+                                                                    expanded.exists() && expanded.isFile
+                                                                }
+                                                                if (isExistingFile) {
+                                                                    val entry = DesktopFileInspector.buildPickerFileEntry(expanded)
+                                                                    expanded.parentFile?.let { navigateToDirectory(it) }
+                                                                    handleItemClick(entry)
+                                                                } else {
+                                                                    navigateToDirectory(expanded)
+                                                                }
                                                             }
                                                             return@onPreviewKeyEvent true
                                                         } else if (keyEv.key == Key.Escape) {
@@ -1455,11 +1512,16 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                         val clean = newFolderName.trim()
                                         if (clean.isNotEmpty()) {
                                             val created = File(currentDir, clean)
-                                            if (created.exists() || created.mkdirs()) {
-                                                showNewFolderInput = false
-                                                newFolderName = ""
-                                                reloadTick++
-                                                navigateToDirectory(created)
+                                            scope.launch {
+                                                val ok = withContext(Dispatchers.IO) {
+                                                    created.exists() || created.mkdirs()
+                                                }
+                                                if (ok) {
+                                                    showNewFolderInput = false
+                                                    newFolderName = ""
+                                                    reloadTick++
+                                                    navigateToDirectory(created)
+                                                }
                                             }
                                         }
                                     },
@@ -1768,7 +1830,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                                     val isSelected = multiIdx >= 0 ||
                                                         (!isMultiMode && focusedSingleItem?.absolutePath == item.absolutePath)
                                                     FileGridCardItem(
-                                                        file = item,
+                                                        entry = item,
                                                         isSelected = isSelected,
                                                         multiBadgeNumber = if (isMultiMode && multiIdx >= 0) multiIdx + 1 else null,
                                                         onClick = { handleItemClick(item) },
@@ -1792,13 +1854,13 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                             ) {
                                                 itemsIndexed(
                                                     items = displayedItems,
-                                                    key = { _, f -> f.absolutePath }
+                                                    key = { _, entry -> entry.absolutePath }
                                                 ) { _, item ->
                                                     val multiIdx = selectedFiles.indexOfFirst { it.absolutePath == item.absolutePath }
                                                     val isSelected = multiIdx >= 0 ||
                                                         (!isMultiMode && focusedSingleItem?.absolutePath == item.absolutePath)
                                                     FileTableRowItem(
-                                                        file = item,
+                                                        entry = item,
                                                         isSelected = isSelected,
                                                         isMultiSelectMode = isMultiMode,
                                                         multiBadgeNumber = if (isMultiMode && multiIdx >= 0) multiIdx + 1 else null,
@@ -2587,7 +2649,7 @@ private fun SortableHeaderCell(
 
 @Composable
 private fun FileTableRowItem(
-    file: File,
+    entry: PickerFileEntry,
     isSelected: Boolean,
     isMultiSelectMode: Boolean,
     multiBadgeNumber: Int?,
@@ -2598,7 +2660,7 @@ private fun FileTableRowItem(
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val isHovered by interaction.collectIsHoveredAsState()
-    val kind = remember(file.name, file.isDirectory) { DesktopFileInspector.classifyFile(file) }
+    val kind = entry.kind
     val (badgeBg, badgeFg, iconVec) = semanticStyleForKind(kind)
 
     // Interpolate purely between opaque cs.surface and tinted primaryContainer (never Color.Transparent / 0x00000000,
@@ -2622,9 +2684,18 @@ private fun FileTableRowItem(
         label = "FileRowBorder"
     )
 
-    val thumbBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = file.absolutePath) {
+    val thumbBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = entry.absolutePath,
+        key2 = entry.lastModifiedMs
+    ) {
         if (kind == StudioFileSemanticKind.IMAGE) {
-            value = DesktopFileInspector.loadThumbnail(file, maxEdgePx = 72)
+            value = DesktopFileInspector.loadThumbnail(
+                file = entry.file,
+                maxEdgePx = 72,
+                knownModifiedMs = entry.lastModifiedMs,
+                knownSizeBytes = entry.sizeBytes
+            )
         }
     }
 
@@ -2653,7 +2724,7 @@ private fun FileTableRowItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                if (isMultiSelectMode && file.isFile) {
+                if (isMultiSelectMode && !entry.isDirectory) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = if (multiBadgeNumber != null) cs.primary else Color.Transparent,
@@ -2708,9 +2779,9 @@ private fun FileTableRowItem(
                 }
 
                 Text(
-                    text = file.name,
+                    text = entry.name,
                     fontSize = 12.5.sp,
-                    fontWeight = if (isSelected || file.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (isSelected || entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
                     color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2719,7 +2790,7 @@ private fun FileTableRowItem(
 
             if (!compactColumns) {
                 Text(
-                    text = remember(file.lastModified()) { DesktopFileInspector.formatTimestamp(file.lastModified()) },
+                    text = entry.formattedDate,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     color = cs.onSurfaceVariant,
@@ -2739,7 +2810,7 @@ private fun FileTableRowItem(
 
             if (!compactColumns) {
                 Text(
-                    text = if (file.isDirectory) "—" else remember(file.length()) { DesktopFileInspector.formatBytes(file.length()) },
+                    text = if (entry.isDirectory) "—" else entry.formattedSize,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     color = cs.onSurfaceVariant,
@@ -2753,7 +2824,7 @@ private fun FileTableRowItem(
 
 @Composable
 private fun FileGridCardItem(
-    file: File,
+    entry: PickerFileEntry,
     isSelected: Boolean,
     multiBadgeNumber: Int?,
     onClick: () -> Unit,
@@ -2762,12 +2833,21 @@ private fun FileGridCardItem(
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val isHovered by interaction.collectIsHoveredAsState()
-    val kind = remember(file.name, file.isDirectory) { DesktopFileInspector.classifyFile(file) }
+    val kind = entry.kind
     val (badgeBg, badgeFg, iconVec) = semanticStyleForKind(kind)
 
-    val thumbBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = file.absolutePath) {
+    val thumbBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = entry.absolutePath,
+        key2 = entry.lastModifiedMs
+    ) {
         if (kind == StudioFileSemanticKind.IMAGE) {
-            value = DesktopFileInspector.loadThumbnail(file, maxEdgePx = 220)
+            value = DesktopFileInspector.loadThumbnail(
+                file = entry.file,
+                maxEdgePx = 220,
+                knownModifiedMs = entry.lastModifiedMs,
+                knownSizeBytes = entry.sizeBytes
+            )
         }
     }
 
@@ -2824,7 +2904,7 @@ private fun FileGridCardItem(
                     if (thumbBitmap != null) {
                         Image(
                             bitmap = thumbBitmap!!,
-                            contentDescription = file.name,
+                            contentDescription = entry.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -2847,7 +2927,7 @@ private fun FileGridCardItem(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = file.name,
+                        text = entry.name,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = cs.onSurface,
@@ -2855,7 +2935,7 @@ private fun FileGridCardItem(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (file.isDirectory) "文件夹" else DesktopFileInspector.formatBytes(file.length()),
+                        text = if (entry.isDirectory) "文件夹" else entry.formattedSize,
                         fontSize = 10.sp,
                         color = cs.onSurfaceVariant,
                         maxLines = 1
@@ -2863,7 +2943,7 @@ private fun FileGridCardItem(
                 }
             }
 
-            val showSelectionBadge = multiBadgeNumber != null || (isSelected && file.isFile)
+            val showSelectionBadge = multiBadgeNumber != null || (isSelected && !entry.isDirectory)
             AnimatedVisibility(
                 visible = showSelectionBadge,
                 enter = fadeIn(StudioMotion.microTween()) + scaleIn(StudioMotion.tactileSpring(), initialScale = 0.72f),
@@ -2961,7 +3041,11 @@ private fun FileInspectorRightPane(
         }
 
         val (badgeBg, badgeFg, iconVec) = semanticStyleForKind(preview.kind)
-        val previewBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = preview.file.absolutePath) {
+        val previewBitmap by produceState<ImageBitmap?>(
+            initialValue = null,
+            key1 = preview.file.absolutePath,
+            key2 = preview.formattedModified
+        ) {
             if (preview.kind == StudioFileSemanticKind.IMAGE) {
                 value = DesktopFileInspector.loadThumbnail(preview.file, maxEdgePx = 360)
             }
@@ -3418,6 +3502,13 @@ private fun semanticStyleForKind(kind: StudioFileSemanticKind): Triple<Color, Co
             Icons.AutoMirrored.Filled.InsertDriveFile
         )
     }
+}
+
+private fun FileFilterCategory.matchesEntry(entry: PickerFileEntry): Boolean {
+    if (entry.isDirectory) return true
+    if (extensions.isEmpty()) return true
+    val lowerName = entry.name.lowercase(Locale.ROOT)
+    return extensions.any { ext -> lowerName.endsWith(".${ext.lowercase(Locale.ROOT)}") }
 }
 
 private fun expandUserPath(raw: String): File {

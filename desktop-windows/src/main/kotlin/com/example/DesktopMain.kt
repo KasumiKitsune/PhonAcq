@@ -85,11 +85,18 @@ import java.awt.Rectangle
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.WindowStateListener
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.prefs.Preferences
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val MIN_WINDOW_WIDTH = 480
 private const val MIN_WINDOW_HEIGHT = 560
@@ -185,6 +192,63 @@ private object DesktopWindowBoundsStore {
     }
 }
 
+private const val DWM_PROCESS_TIMEOUT_MS = 10_000L
+
+private val dwmSyncMutex = Mutex()
+@Volatile
+private var lastAppliedDwmState: Pair<Long, Boolean>? = null
+
+private val WINDOWS_DWM_DARK_TITLEBAR_ENCODED_CMD: String by lazy {
+    val psScript = """
+        ${'$'}ErrorActionPreference = 'SilentlyContinue'
+        ${'$'}hwndVal = [Int64]0
+        if (-not [Int64]::TryParse(${'$'}env:PHONACQ_HWND, [ref]${'$'}hwndVal) -or ${'$'}hwndVal -eq 0) {
+            exit 1
+        }
+        ${'$'}darkInt = 0
+        [void][int]::TryParse(${'$'}env:PHONACQ_DARK, [ref]${'$'}darkInt)
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PhonAcqDwm {
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+}
+"@
+        ${'$'}h = [IntPtr]::new(${'$'}hwndVal)
+        ${'$'}v = ${'$'}darkInt
+        [PhonAcqDwm]::DwmSetWindowAttribute(${'$'}h, 20, [ref]${'$'}v, 4) | Out-Null
+        [PhonAcqDwm]::DwmSetWindowAttribute(${'$'}h, 19, [ref]${'$'}v, 4) | Out-Null
+        [PhonAcqDwm]::SetWindowPos(${'$'}h, [IntPtr]::Zero, 0, 0, 0, 0, 0x0027) | Out-Null
+    """.trimIndent()
+    Base64.getEncoder().encodeToString(psScript.toByteArray(StandardCharsets.UTF_16LE))
+}
+
+private inline fun runOnSwingEdt(crossinline block: () -> Unit) {
+    if (SwingUtilities.isEventDispatchThread()) {
+        block()
+    } else {
+        SwingUtilities.invokeLater { block() }
+    }
+}
+
+private fun startPipeDrainDaemon(stream: InputStream, threadName: String): Thread {
+    return Thread({
+        try {
+            val buf = ByteArray(4096)
+            while (stream.read(buf) >= 0) {
+                // Drain to EOF with fixed buffer so child process pipes never fill or block
+            }
+        } catch (_: Exception) {
+        }
+    }, threadName).apply {
+        isDaemon = true
+        start()
+    }
+}
+
 /**
  * Synchronizes native OS titlebar appearance (Windows 10/11 DWM immersive dark mode & macOS Aqua appearance).
  * Fully exception-safe on older OS versions, Linux, and Wine.
@@ -192,55 +256,99 @@ private object DesktopWindowBoundsStore {
 private suspend fun syncNativeWindowDarkTitleBar(
     window: androidx.compose.ui.awt.ComposeWindow,
     darkTheme: Boolean
-) = withContext(Dispatchers.IO) {
+) {
     val osName = System.getProperty("os.name", "").lowercase()
     when {
         osName.contains("mac") || osName.contains("darwin") -> {
             val appearance = if (darkTheme) "NSAppearanceNameDarkAqua" else "NSAppearanceNameAqua"
-            runCatching {
-                System.setProperty("apple.awt.application.appearance", appearance)
-                window.rootPane?.putClientProperty("apple.awt.windowAppearance", appearance)
+            runOnSwingEdt {
+                runCatching {
+                    System.setProperty("apple.awt.application.appearance", appearance)
+                    window.rootPane?.putClientProperty("apple.awt.windowAppearance", appearance)
+                }
             }
         }
 
         osName.contains("win") -> {
-            if (!System.getenv("WINEPREFIX").isNullOrBlank()) return@withContext
-            val hwnd = runCatching { window.windowHandle }.getOrNull() ?: return@withContext
-            if (hwnd == 0L) return@withContext
-            val darkInt = if (darkTheme) 1 else 0
-            val psScript = """
-                ${'$'}ErrorActionPreference = 'SilentlyContinue'
-                Add-Type -TypeDefinition @"
-                using System;
-                using System.Runtime.InteropServices;
-                public static class PhonAcqDwm {
-                    [DllImport("dwmapi.dll")]
-                    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-                    [DllImport("user32.dll")]
-                    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+            if (!System.getenv("WINEPREFIX").isNullOrBlank()) return
+            val hwnd: Long? = if (SwingUtilities.isEventDispatchThread()) {
+                runCatching { window.windowHandle }.getOrNull()
+            } else {
+                var resolved: Long? = null
+                try {
+                    runInterruptible(Dispatchers.IO) {
+                        SwingUtilities.invokeAndWait {
+                            resolved = runCatching { window.windowHandle }.getOrNull()
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    null
                 }
-"@
-                ${'$'}h = [IntPtr]::new(${hwnd}L)
-                ${'$'}v = $darkInt
-                [PhonAcqDwm]::DwmSetWindowAttribute(${'$'}h, 20, [ref]${'$'}v, 4) | Out-Null
-                [PhonAcqDwm]::DwmSetWindowAttribute(${'$'}h, 19, [ref]${'$'}v, 4) | Out-Null
-                [PhonAcqDwm]::SetWindowPos(${'$'}h, [IntPtr]::Zero, 0, 0, 0, 0, 0x0027) | Out-Null
-            """.trimIndent()
+                resolved
+            }
+            if (hwnd == null || hwnd == 0L) return
 
-            runCatching {
-                val encoded = Base64.getEncoder().encodeToString(psScript.toByteArray(StandardCharsets.UTF_16LE))
-                val proc = ProcessBuilder(
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-EncodedCommand",
-                    encoded
-                ).redirectErrorStream(true).start()
-                proc.waitFor()
+            dwmSyncMutex.withLock {
+                val targetState = hwnd to darkTheme
+                if (lastAppliedDwmState == targetState) return@withLock
+
+                val applied = runInterruptible(Dispatchers.IO) {
+                    var proc: Process? = null
+                    var outDrain: Thread? = null
+                    var errDrain: Thread? = null
+                    try {
+                        val pb = ProcessBuilder(
+                            "powershell.exe",
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-WindowStyle",
+                            "Hidden",
+                            "-EncodedCommand",
+                            WINDOWS_DWM_DARK_TITLEBAR_ENCODED_CMD
+                        )
+                        val env = pb.environment()
+                        env["PHONACQ_HWND"] = hwnd.toString()
+                        env["PHONACQ_DARK"] = if (darkTheme) "1" else "0"
+
+                        val started = pb.start()
+                        proc = started
+                        runCatching { started.outputStream.close() }
+                        outDrain = startPipeDrainDaemon(started.inputStream, "PhonAcq-DWM-Stdout")
+                        errDrain = startPipeDrainDaemon(started.errorStream, "PhonAcq-DWM-Stderr")
+
+                        val finished = started.waitFor(DWM_PROCESS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        if (!finished) {
+                            started.destroyForcibly()
+                            runCatching { started.waitFor(500L, TimeUnit.MILLISECONDS) }
+                            false
+                        } else {
+                            started.exitValue() == 0
+                        }
+                    } catch (ie: InterruptedException) {
+                        proc?.destroyForcibly()
+                        Thread.currentThread().interrupt()
+                        throw ie
+                    } catch (ce: CancellationException) {
+                        proc?.destroyForcibly()
+                        throw ce
+                    } catch (_: Exception) {
+                        proc?.destroyForcibly()
+                        false
+                    } finally {
+                        runCatching { proc?.inputStream?.close() }
+                        runCatching { proc?.errorStream?.close() }
+                        runCatching { outDrain?.join(300L) }
+                        runCatching { errDrain?.join(300L) }
+                    }
+                }
+
+                if (applied) {
+                    lastAppliedDwmState = targetState
+                }
             }
         }
     }
@@ -266,6 +374,25 @@ fun main(args: Array<String>) = application {
     val database = remember { AppDatabase.getDatabase(appContext) }
     val repository = remember { ProjectRepository(database) }
     val viewModel = remember { RecordingViewModel(appContext, repository) }
+    val resourcesClosed = remember { AtomicBoolean(false) }
+    val shutdownDesktopResources: () -> Unit = remember(viewModel, database) {
+        {
+            if (resourcesClosed.compareAndSet(false, true)) {
+                runCatching { viewModel.clear() }
+                runCatching { database.close() }
+            }
+        }
+    }
+
+    // Ensure graceful teardown on both normal window exit and installer update exitProcess(0)
+    DisposableEffect(viewModel, database) {
+        val hook = Thread({ shutdownDesktopResources() }, "PhonAcq-Desktop-Shutdown")
+        runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+        onDispose {
+            runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+            shutdownDesktopResources()
+        }
+    }
 
     // Handle double-clicking an associated .teproj or .zip archive on Windows / macOS
     LaunchedEffect(Unit) {
@@ -325,6 +452,7 @@ fun main(args: Array<String>) = application {
     Window(
         onCloseRequest = {
             activeAwtWindow?.let { DesktopWindowBoundsStore.saveFromWindow(it) }
+            shutdownDesktopResources()
             exitApplication()
         },
         state = windowState,
@@ -501,10 +629,12 @@ fun main(args: Array<String>) = application {
             window.addWindowFocusListener(focusListener)
             window.addComponentListener(boundsListener)
             window.addWindowStateListener(stateListener)
-            try {
-                window.minimumSize = Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-                window.iconImages = DesktopIconRenderer.getMultiResolutionWindowIcons()
-            } catch (_: Exception) {
+            runOnSwingEdt {
+                try {
+                    window.minimumSize = Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+                    window.iconImages = DesktopIconRenderer.getMultiResolutionWindowIcons()
+                } catch (_: Exception) {
+                }
             }
             onDispose {
                 DesktopWindowBoundsStore.saveFromWindow(window)
@@ -1102,9 +1232,17 @@ private fun DesktopTopStudioBar(
                             val dir = Context.appDataRootDir
                             val osName = System.getProperty("os.name", "").lowercase()
                             if (osName.contains("win")) {
-                                ProcessBuilder("explorer.exe", dir.absolutePath).start()
+                                ProcessBuilder("explorer.exe", dir.absolutePath)
+                                    .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                                    .start()
                             } else if (osName.contains("mac") || osName.contains("darwin")) {
-                                ProcessBuilder("open", dir.absolutePath).start()
+                                ProcessBuilder("open", dir.absolutePath)
+                                    .redirectInput(ProcessBuilder.Redirect.DISCARD)
+                                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                                    .start()
                             } else if (Desktop.isDesktopSupported()) {
                                 Desktop.getDesktop().open(dir)
                             }

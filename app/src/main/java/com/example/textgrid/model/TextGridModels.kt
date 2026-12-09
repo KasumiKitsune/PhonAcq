@@ -295,38 +295,13 @@ data class SourceSpanMap(
         activeTierIndex: Int? = null
     ): List<Int> {
         if (!timeSec.isFinite() || tiers.isEmpty()) return emptyList()
-        val orderedTierIndices = buildList {
-            if (activeTierIndex != null && activeTierIndex in doc.tiers.indices) {
-                add(activeTierIndex)
-            }
-            for (ti in doc.tiers.indices) {
-                if (ti != activeTierIndex) add(ti)
-            }
-        }
         val lines = LinkedHashSet<Int>()
-        for (ti in orderedTierIndices) {
-            val tier = doc.tiers[ti]
-            when (tier) {
-                is TextGridTier.IntervalTier -> {
-                    val idx = tier.intervals.indexOfFirst { iv ->
-                        timeSec >= iv.xmin - 1e-9 && (timeSec < iv.xmax || (abs(timeSec - iv.xmax) <= 1e-9 && iv == tier.intervals.lastOrNull()))
-                    }
-                    if (idx >= 0) {
-                        val span = spanForItem(ti, idx)
-                        if (span != null) {
-                            for (ln in span.startLine..span.endLine) lines.add(ln)
-                        }
-                    }
-                }
-                is TextGridTier.TextTier -> {
-                    val idx = tier.points.indexOfFirst { abs(it.number - timeSec) <= 0.025 }
-                    if (idx >= 0) {
-                        val span = spanForItem(ti, idx)
-                        if (span != null) {
-                            for (ln in span.startLine..span.endLine) lines.add(ln)
-                        }
-                    }
-                }
+        if (activeTierIndex != null && activeTierIndex in doc.tiers.indices) {
+            appendTierLinesForTime(activeTierIndex, timeSec, doc.tiers[activeTierIndex], lines)
+        }
+        for (ti in doc.tiers.indices) {
+            if (ti != activeTierIndex) {
+                appendTierLinesForTime(ti, timeSec, doc.tiers[ti], lines)
             }
         }
         return lines.toList()
@@ -336,7 +311,112 @@ data class SourceSpanMap(
         timeSec: Double,
         doc: TextGridDocument,
         activeTierIndex: Int? = null
-    ): Int? = linesForTime(timeSec, doc, activeTierIndex).firstOrNull()
+    ): Int? {
+        if (!timeSec.isFinite() || tiers.isEmpty()) return null
+        if (activeTierIndex != null && activeTierIndex in doc.tiers.indices) {
+            firstTierLineForTime(activeTierIndex, timeSec, doc.tiers[activeTierIndex])?.let { return it }
+        }
+        for (ti in doc.tiers.indices) {
+            if (ti != activeTierIndex) {
+                firstTierLineForTime(ti, timeSec, doc.tiers[ti])?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun appendTierLinesForTime(
+        tierIndex: Int,
+        timeSec: Double,
+        tier: TextGridTier,
+        lines: LinkedHashSet<Int>
+    ) {
+        val idx = findItemIndexForTime(tier, timeSec)
+        if (idx >= 0) {
+            val span = spanForItem(tierIndex, idx) ?: return
+            for (ln in span.startLine..span.endLine) lines.add(ln)
+        }
+    }
+
+    private fun firstTierLineForTime(
+        tierIndex: Int,
+        timeSec: Double,
+        tier: TextGridTier
+    ): Int? {
+        val idx = findItemIndexForTime(tier, timeSec)
+        if (idx >= 0) {
+            val span = spanForItem(tierIndex, idx) ?: return null
+            if (span.startLine <= span.endLine) return span.startLine
+        }
+        return null
+    }
+
+    private fun findItemIndexForTime(tier: TextGridTier, timeSec: Double): Int = when (tier) {
+        is TextGridTier.IntervalTier -> findIntervalIndexForTime(tier.intervals, timeSec)
+        is TextGridTier.TextTier -> findPointIndexForTime(tier.points, timeSec)
+    }
+
+    private fun findIntervalIndexForTime(intervals: List<TextGridInterval>, timeSec: Double): Int {
+        if (intervals.isEmpty()) return -1
+        val lastIdx = intervals.lastIndex
+        // Upper bound: largest index where iv.xmin <= timeSec + 1e-9 (intervals sorted ascending by xmin)
+        var lo = 0
+        var hi = lastIdx
+        var upper = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val xmin = intervals[mid].xmin
+            if (xmin.isFinite() && xmin <= timeSec + 1e-9) {
+                upper = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        if (upper < 0) return -1
+        // Walk backwards only across intervals whose xmax still reaches timeSec - 1e-9 so overlaps
+        // preserve indexOfFirst semantics while non-overlapping tiers remain O(log N).
+        var best = -1
+        var i = upper
+        while (i >= 0) {
+            val iv = intervals[i]
+            if (iv.xmax.isFinite() && iv.xmax < timeSec - 1e-9) break
+            if (iv.xmin.isFinite() && iv.xmax.isFinite() &&
+                timeSec >= iv.xmin - 1e-9 &&
+                (timeSec < iv.xmax || (abs(timeSec - iv.xmax) <= 1e-9 && i == lastIdx))
+            ) {
+                best = i
+            }
+            i--
+        }
+        return best
+    }
+
+    private fun findPointIndexForTime(points: List<TextGridPoint>, timeSec: Double): Int {
+        if (points.isEmpty()) return -1
+        val threshold = timeSec - 0.025
+        var lo = 0
+        var hi = points.lastIndex
+        var firstCandidate = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val num = points[mid].number
+            if (!num.isFinite()) {
+                hi = mid - 1
+            } else if (num >= threshold) {
+                firstCandidate = mid
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        if (firstCandidate < 0) return -1
+        val ptNum = points[firstCandidate].number
+        return if (ptNum.isFinite() && abs(ptNum - timeSec) <= 0.025) firstCandidate else -1
+    }
+
+    companion object {
+        val EMPTY: SourceSpanMap = SourceSpanMap()
+    }
 }
 
 enum class DiagnosticSeverity {
@@ -366,7 +446,8 @@ enum class DiagnosticCode {
     MICRO_SEGMENT,
     OUT_OF_DOMAIN,
     POINT_OUT_OF_DOMAIN,
-    EMPTY_INTERVAL_TIER_REPAIRED
+    EMPTY_INTERVAL_TIER_REPAIRED,
+    DUPLICATE_INTERVAL_REMOVED
 }
 
 /**

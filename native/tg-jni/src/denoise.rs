@@ -11,7 +11,19 @@
 //!    Hann-windowed Sinc resampler for 44.1/22.05/16 kHz <-> 48 kHz conversion.
 
 use nnnoiseless::{DenoiseState, FRAME_SIZE};
+use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+type StreamEntry = Arc<Mutex<Box<DenoiseState<'static>>>>;
+
+static NEXT_STREAM_HANDLE: AtomicI64 = AtomicI64::new(1);
+static STREAM_REGISTRY: OnceLock<Mutex<HashMap<i64, StreamEntry>>> = OnceLock::new();
+
+fn stream_registry() -> &'static Mutex<HashMap<i64, StreamEntry>> {
+    STREAM_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 pub const DENOISE_SAMPLE_RATE: u32 = 48_000;
 pub const DENOISE_FRAME_SIZE: usize = FRAME_SIZE; // 480 samples = 10.0 ms @ 48 kHz
@@ -176,22 +188,40 @@ pub fn denoise_aux_pcm(samples: &[f32], sample_rate: u32) -> Option<Vec<f32>> {
 }
 
 /// Allocate an opaque persistent 48 kHz streaming `DenoiseState` handle (`jlong`).
-/// Must be freed exactly once via [`destroy_stream_48k`].
+///
+/// Returns a monotonically increasing positive integer ID (`1, 2, 3, ...`) backed by an
+/// internal safe registry rather than a raw heap pointer (avoiding Android 11+ ARM64 Scudo
+/// TBI tagged-pointer sign-bit truncation, cross-thread `&mut` aliasing UB, and UAF).
+/// Must be freed via [`destroy_stream_48k`].
 pub fn create_stream_48k() -> i64 {
-    let state: Box<DenoiseState<'static>> = DenoiseState::new();
-    Box::into_raw(state) as usize as i64
+    let id = NEXT_STREAM_HANDLE.fetch_add(1, Ordering::Relaxed);
+    if id <= 0 {
+        return 0;
+    }
+    let entry: StreamEntry = Arc::new(Mutex::new(DenoiseState::new()));
+    let mut map = stream_registry().lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(id, entry);
+    id
 }
 
-/// Process a single 480-sample (10 ms @ 48 kHz) normalized `[-1.0, 1.0]` frame on an active stream.
-/// Returns `None` if `handle <= 0` or `frame480.len() != 480`.
-pub fn process_stream_frame_48k(handle: i64, frame480: &[f32]) -> Option<Vec<f32>> {
+/// Process a single 480-sample (10 ms @ 48 kHz) normalized `[-1.0, 1.0]` frame into `out480`
+/// on an active stream. Returns `false` if `handle <= 0`, unknown/destroyed, or `frame480.len() != 480`.
+pub fn process_stream_frame_48k_into(
+    handle: i64,
+    frame480: &[f32],
+    out480: &mut [f32; DENOISE_FRAME_SIZE],
+) -> bool {
     if handle <= 0 || frame480.len() != DENOISE_FRAME_SIZE {
-        return None;
+        return false;
     }
-    let ptr = handle as usize as *mut DenoiseState<'static>;
-    if ptr.is_null() {
-        return None;
-    }
+    let entry = {
+        let map = stream_registry().lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(&handle) {
+            Some(e) => Arc::clone(e),
+            None => return false,
+        }
+    };
+
     let mut in_frame = [0.0f32; DENOISE_FRAME_SIZE];
     for (dst, &s) in in_frame.iter_mut().zip(frame480.iter()) {
         *dst = if s.is_finite() {
@@ -200,34 +230,42 @@ pub fn process_stream_frame_48k(handle: i64, frame480: &[f32]) -> Option<Vec<f32
             0.0
         };
     }
-    let mut out_frame = [0.0f32; DENOISE_FRAME_SIZE];
-    // SAFETY: `handle` was created by `create_stream_48k` and callers enforce single-owner
-    // access on the stream handle until `destroy_stream_48k`.
-    let state = unsafe { &mut *ptr };
-    let _vad_prob = state.process_frame(&mut out_frame, &in_frame);
-
-    let mut out = Vec::with_capacity(DENOISE_FRAME_SIZE);
-    for &y in &out_frame {
-        let v = y * INV_RNNOISE_SCALE;
-        out.push(if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 });
+    let mut raw_out = [0.0f32; DENOISE_FRAME_SIZE];
+    {
+        let mut guard = entry.lock().unwrap_or_else(|e| e.into_inner());
+        let _vad_prob = guard.process_frame(&mut raw_out, &in_frame);
     }
-    Some(out)
+
+    for (dst, &y) in out480.iter_mut().zip(raw_out.iter()) {
+        let v = y * INV_RNNOISE_SCALE;
+        *dst = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    }
+    true
 }
 
-/// Destroy a streaming `DenoiseState` handle created by [`create_stream_48k`]. No-op if `handle <= 0`.
+/// Process a single 480-sample (10 ms @ 48 kHz) normalized `[-1.0, 1.0]` frame on an active stream.
+/// Returns `None` if `handle <= 0`, unknown/destroyed, or `frame480.len() != 480`.
+pub fn process_stream_frame_48k(handle: i64, frame480: &[f32]) -> Option<Vec<f32>> {
+    let mut out480 = [0.0f32; DENOISE_FRAME_SIZE];
+    if process_stream_frame_48k_into(handle, frame480, &mut out480) {
+        Some(out480.to_vec())
+    } else {
+        None
+    }
+}
+
+/// Destroy a streaming `DenoiseState` handle created by [`create_stream_48k`].
+/// Safe no-op on `handle <= 0`, unknown handles, or repeated destruction.
+/// Any in-flight [`process_stream_frame_48k_into`] call safely finishes via `Arc` before drop.
 pub fn destroy_stream_48k(handle: i64) {
     if handle <= 0 {
         return;
     }
-    let ptr = handle as usize as *mut DenoiseState<'static>;
-    if ptr.is_null() {
-        return;
-    }
-    // SAFETY: `ptr` was produced by `Box::into_raw(DenoiseState::new())` and caller guarantees
-    // single destruction (protected via `AtomicLong.getAndSet(0L)` on JVM side).
-    unsafe {
-        drop(Box::from_raw(ptr));
-    }
+    let removed = {
+        let mut map = stream_registry().lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&handle)
+    };
+    drop(removed);
 }
 
 #[cfg(test)]
@@ -383,5 +421,87 @@ mod tests {
             snr_out > snr_in + 4.0,
             "streaming SNR gain insufficient: in={snr_in:.2} -> out={snr_out:.2}"
         );
+    }
+
+    #[test]
+    fn streaming_handle_registry_monotonic_double_destroy_invalid_and_concurrent_safety() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        // 1. Monotonic positive integer handles (never raw heap pointers / negative TBI addresses)
+        let h1 = create_stream_48k();
+        let h2 = create_stream_48k();
+        let h3 = create_stream_48k();
+        assert!(h1 > 0 && h2 > h1 && h3 > h2, "expected strictly increasing positive handles: {h1}, {h2}, {h3}");
+        assert!(h3 < 1_000_000, "handle should be a small monotonic registry ID, got {h3}");
+
+        // 2. Invalid / unregistered handles are cleanly rejected without panicking
+        let frame = [0.125f32; DENOISE_FRAME_SIZE];
+        let mut out = [0.0f32; DENOISE_FRAME_SIZE];
+        for bad in [0i64, -1, i64::MIN, 999_999_999] {
+            assert!(!process_stream_frame_48k_into(bad, &frame, &mut out));
+            assert!(process_stream_frame_48k(bad, &frame).is_none());
+            destroy_stream_48k(bad);
+        }
+
+        // 3. Valid process + double-destroy safety + post-destroy rejection
+        assert!(process_stream_frame_48k_into(h1, &frame, &mut out));
+        assert!(out.iter().all(|v| v.is_finite()));
+        destroy_stream_48k(h1);
+        destroy_stream_48k(h1); // double-destroy must be a safe no-op
+        assert!(!process_stream_frame_48k_into(h1, &frame, &mut out));
+        assert!(process_stream_frame_48k(h1, &frame).is_none());
+
+        destroy_stream_48k(h2);
+        destroy_stream_48k(h3);
+
+        // 4. Multi-thread concurrent process + destroy stress test (zero UAF / &mut aliasing UB / panic)
+        let rounds = 40usize;
+        let current_handle = Arc::new(AtomicI64::new(0));
+        let barrier = Arc::new(Barrier::new(3));
+
+        let mut workers = Vec::with_capacity(2);
+        for worker_idx in 0..2 {
+            let h_ref = Arc::clone(&current_handle);
+            let b_ref = Arc::clone(&barrier);
+            workers.push(thread::spawn(move || {
+                let in_buf = [if worker_idx == 0 { 0.05f32 } else { -0.05f32 }; DENOISE_FRAME_SIZE];
+                let mut out_buf = [0.0f32; DENOISE_FRAME_SIZE];
+                for _ in 0..rounds {
+                    b_ref.wait();
+                    let h = h_ref.load(Ordering::Acquire);
+                    for _ in 0..8 {
+                        if process_stream_frame_48k_into(h, &in_buf, &mut out_buf) {
+                            assert!(out_buf.iter().all(|v| v.is_finite()));
+                        }
+                    }
+                    b_ref.wait();
+                }
+            }));
+        }
+
+        let mut destroyed_ids = Vec::with_capacity(rounds);
+        for r in 0..rounds {
+            let h = create_stream_48k();
+            assert!(h > 0);
+            destroyed_ids.push(h);
+            current_handle.store(h, Ordering::Release);
+            barrier.wait();
+            if r % 2 == 0 {
+                let mut out_buf = [0.0f32; DENOISE_FRAME_SIZE];
+                let _ = process_stream_frame_48k_into(h, &frame, &mut out_buf);
+            }
+            // Destroy while worker threads are actively calling process_stream_frame_48k_into
+            destroy_stream_48k(h);
+            destroy_stream_48k(h);
+            barrier.wait();
+        }
+
+        for w in workers {
+            w.join().expect("concurrent process/destroy worker must not panic");
+        }
+        for h in destroyed_ids {
+            assert!(!process_stream_frame_48k_into(h, &frame, &mut out));
+        }
     }
 }

@@ -15,7 +15,12 @@ import com.example.data.Speaker
 import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -406,14 +411,30 @@ object ZipUtility {
                 "Checked_Tone", "Canonical_Tone_T", "Canonical_Tone_Category", "Tone_Outlier"
             )
             val xlsxSummaryRows = mutableListOf<List<Any?>>()
-            val csvBuilder = StringBuilder()
-            // UTF-8 BOM so Excel/R/Python opens Chinese characters cleanly
-            csvBuilder.append("\uFEFF")
-            csvBuilder.append(xlsxSummaryHeaders.joinToString(",")).append("\n")
 
             val exportedAudioRecords = mutableListOf<ExportedWordAudioRecord>()
             val shouldWriteAudio = options.exportAsTeproj || options.includeAudio
             val shouldRunAnalysis = shouldWriteAudio || options.includeAnalysis || options.includePraatTextGrid
+
+            // Pre-index backup takes with a single directory scan to avoid O(W * F) listFiles() calls
+            val backupTakesByPrefix: Map<String, List<File>> =
+                if (shouldWriteAudio && !options.exportAsTeproj && options.includeBackupTakes) {
+                    val grouped = HashMap<String, MutableList<File>>()
+                    val takeNameRegex = Regex("^word_(\\d+)_speaker_(\\d+)_.*\\.wav$", RegexOption.IGNORE_CASE)
+                    projectDir.listFiles()?.forEach { f ->
+                        if (f.isFile && f.length() > 44L) {
+                            val match = takeNameRegex.matchEntire(f.name)
+                            if (match != null) {
+                                val prefix = "word_${match.groupValues[1]}_speaker_${match.groupValues[2]}_"
+                                grouped.getOrPut(prefix) { mutableListOf() }.add(f)
+                            }
+                        }
+                    }
+                    grouped.values.forEach { list -> list.sortByDescending { it.lastModified() } }
+                    grouped
+                } else {
+                    emptyMap()
+                }
 
             for ((speaker, words) in speakerWordPairs) {
                 val speakerId = speaker?.id ?: 1L
@@ -506,15 +527,18 @@ object ZipUtility {
                         null
                     }
 
-                    val segmentation = resolveWordSegmentation(
-                        word = word,
-                        analysis = analysisResult,
-                        exactDurationSec = exactDurationSec,
-                        wavFile = file,
-                        config = effectiveTgConfig
-                    )
+                    val segmentation = if (shouldWriteAudio || options.includePraatTextGrid) {
+                        resolveWordSegmentation(
+                            word = word,
+                            analysis = analysisResult,
+                            exactDurationSec = exactDurationSec,
+                            decimals = effectiveTgConfig.effectiveTimeDecimals(),
+                            wavFile = file,
+                            config = effectiveTgConfig
+                        )
+                    } else null
 
-                    // Allocate the exact WAV entry path first so .TextGrid, CSV, and project.json all reference the identical stem
+                    // Allocate the exact WAV entry path first so .TextGrid and project.json reference the identical stem
                     val actualWavZipPath = if (shouldWriteAudio) {
                         putUniqueEntry("$audioSubDir$baseName.wav").also {
                             writeSanitizedWavToOutputStream(file, zipOut)
@@ -536,17 +560,13 @@ object ZipUtility {
                                 wordId = word.id,
                                 originalIndex = word.originalIndex,
                                 zipAudioPath = actualWavZipPath,
-                                segmentation = segmentation
+                                segmentation = segmentation!!
                             )
                         )
                         if (!options.exportAsTeproj && options.includeBackupTakes) {
                             val takePrefix = "word_${word.id}_speaker_${speakerId}_"
-                            val backupFiles = projectDir.listFiles { _, name ->
-                                name != originalFileName &&
-                                    name.startsWith(takePrefix) &&
-                                    name.endsWith(".wav", ignoreCase = true)
-                            }?.filter { it.isFile && it.length() > 44L }
-                                ?.sortedByDescending { it.lastModified() }
+                            val backupFiles = backupTakesByPrefix[takePrefix]
+                                ?.filter { it.name != originalFileName }
                                 .orEmpty()
                             val stemOnly = actualWavFileName.substringBeforeLast('.')
                             backupFiles.forEachIndexed { bIdx, bFile ->
@@ -564,7 +584,8 @@ object ZipUtility {
                             exactDurationSec = exactDurationSec,
                             includeAcousticTags = options.includeAcousticTagsInTextGrid,
                             config = effectiveTgConfig,
-                            wavFile = file
+                            wavFile = file,
+                            precomputedSegmentation = segmentation
                         )
                         putUniqueEntry("$actualStemPath.TextGrid")
                         zipOut.write(tgContent.toByteArray(Charsets.UTF_8))
@@ -690,49 +711,6 @@ object ZipUtility {
                                 if (isOutlier) "YES" else "NO"
                             )
                         )
-                        csvBuilder.append(
-                            listOf(
-                                (word.originalIndex + 1).toString(),
-                                csvEscape(speakerCode),
-                                csvEscape(speaker?.name ?: S.export.defaultSpeakerFallbackName),
-                                csvEscape(speakerGender),
-                                (speaker?.age ?: 25).toString(),
-                                csvEscape(speaker?.dialect ?: ""),
-                                csvEscape(speaker?.groupName ?: ""),
-                                csvEscape(word.groupName.ifBlank { S.common.defaultGroupFallback }),
-                                csvEscape(word.text),
-                                csvEscape(word.remark),
-                                csvEscape(word.speakerNote),
-                                csvEscape(actualWavFileName),
-                                csvEscape(actualTgFileName),
-                                totalDurMs.toString(),
-                                voicedDurMs.toString(),
-                                csvEscape(word.qualityStatus ?: "正常"),
-                                String.format(Locale.US, "%.2f", safeFloat(intensityDbfs, -96f)),
-                                String.format(Locale.US, "%.2f", safeFloat(peakDbfs, -96f)),
-                                String.format(Locale.US, "%.2f", safeFloat(snrDb, 0f)),
-                                String.format(Locale.US, "%.2f", safeFloat(pitchMean, 0f)),
-                                String.format(Locale.US, "%.2f", safeFloat(pitchMin, 0f)),
-                                String.format(Locale.US, "%.2f", safeFloat(pitchMax, 0f)),
-                                csvEscape(chaoTone),
-                                csvEscape(toneCode),
-                                String.format(Locale.US, "%.3f", safeFloat(jitter, 0f)),
-                                String.format(Locale.US, "%.3f", safeFloat(shimmer, 0f)),
-                                csvEscape(f1Str),
-                                csvEscape(f2Str),
-                                csvEscape(f3Str),
-                                csvEscape(vowelTypesStr),
-                                csvEscape(f1OnsetStr),
-                                csvEscape(f2OnsetStr),
-                                csvEscape(f1TargetStr),
-                                csvEscape(f2TargetStr),
-                                csvEscape(barkSpanStr),
-                                if (isChecked) "YES" else "NO",
-                                csvEscape(canonicalChao),
-                                csvEscape(canonicalCatName),
-                                if (isOutlier) "YES" else "NO"
-                            ).joinToString(",")
-                        ).append("\n")
                         csvRowCount++
                     }
                 }
@@ -1488,30 +1466,46 @@ object ZipUtility {
                 header[14] == 't'.code.toByte() && header[15] == ' '.code.toByte()
             ) {
                 val buf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
-                val audioFormat = (buf.getShort(20).toInt() and 0xFFFF).let { if (it == 1) 1 else 1 }
-                val channels = (buf.getShort(22).toInt() and 0xFFFF).let { if (it in 1..8) it else 1 }
-                val sampleRate = buf.getInt(24).let { if (it in 8000..192000) it else 44100 }
-                val bitsPerSample = (buf.getShort(34).toInt() and 0xFFFF).let {
-                    if (it in listOf(8, 16, 24, 32)) it else 16
-                }
-                val bytesPerSample = bitsPerSample / 8
-                val blockAlign = channels * bytesPerSample
-                val avgBytesPerSec = sampleRate * channels * bytesPerSample
-
-                // Patch fmt chunk fields to guarantee Praat / parselmouth strict header check
-                buf.putShort(20, audioFormat.toShort())
-                buf.putShort(22, channels.toShort())
-                buf.putInt(24, sampleRate)
-                buf.putInt(28, avgBytesPerSec)
-                buf.putShort(32, blockAlign.toShort())
-                buf.putShort(34, bitsPerSample.toShort())
-
-                if (header[36] == 'd'.code.toByte() && header[37] == 'a'.code.toByte() &&
+                val fmtChunkSize = buf.getInt(16)
+                val rawFormat = buf.getShort(20).toInt() and 0xFFFF
+                val hasDataAt36 = header[36] == 'd'.code.toByte() && header[37] == 'a'.code.toByte() &&
                     header[38] == 't'.code.toByte() && header[39] == 'a'.code.toByte()
-                ) {
-                    val pcmDataBytes = (fileLen - 44L).coerceAtLeast(0L).toInt()
-                    buf.putInt(4, pcmDataBytes + 36)
-                    buf.putInt(40, pcmDataBytes)
+
+                // Only repair canonical 44-byte PCM-1 headers; never corrupt IEEE float (3),
+                // WAVE_FORMAT_EXTENSIBLE (0xFFFE), or multi-chunk headers into PCM-1.
+                if (rawFormat == 1 && fmtChunkSize == 16 && hasDataAt36) {
+                    val channels = (buf.getShort(22).toInt() and 0xFFFF).let { if (it in 1..8) it else 1 }
+                    val sampleRate = buf.getInt(24).let { if (it in 8000..192000) it else 44100 }
+                    val bitsPerSample = (buf.getShort(34).toInt() and 0xFFFF).let {
+                        if (it in listOf(8, 16, 24, 32)) it else 16
+                    }
+                    val bytesPerSample = bitsPerSample / 8
+                    val blockAlign = channels * bytesPerSample
+                    val avgBytesPerSec = sampleRate * channels * bytesPerSample
+
+                    // Patch fmt chunk fields to guarantee Praat / parselmouth strict header check
+                    buf.putShort(20, 1.toShort())
+                    buf.putShort(22, channels.toShort())
+                    buf.putInt(24, sampleRate)
+                    buf.putInt(28, avgBytesPerSec)
+                    buf.putShort(32, blockAlign.toShort())
+                    buf.putShort(34, bitsPerSample.toShort())
+
+                    // Respect actual data chunk bounds so trailing LIST/INFO/bext chunks are never absorbed
+                    val headerDataSize = buf.getInt(40).toLong() and 0xFFFFFFFFL
+                    val remainingBytes = (fileLen - 44L).coerceAtLeast(0L)
+                    if (headerDataSize == 0L && remainingBytes > 0L) {
+                        val patchedDataBytes = minOf(remainingBytes, 0xFFFF_FFD0L)
+                        buf.putInt(4, (patchedDataBytes + 36L).toInt())
+                        buf.putInt(40, patchedDataBytes.toInt())
+                    } else if (headerDataSize > remainingBytes) {
+                        val clampedDataBytes = minOf(remainingBytes, 0xFFFF_FFD0L)
+                        buf.putInt(4, (clampedDataBytes + 36L).toInt())
+                        buf.putInt(40, clampedDataBytes.toInt())
+                    } else if (44L + headerDataSize == fileLen) {
+                        buf.putInt(4, (headerDataSize + 36L).toInt())
+                        buf.putInt(40, headerDataSize.toInt())
+                    }
                 }
             }
 
@@ -1858,10 +1852,11 @@ object ZipUtility {
         exactDurationSec: Double,
         includeAcousticTags: Boolean = false,
         config: TextGridFormatConfig = TextGridFormatConfig(),
-        wavFile: File? = null
+        wavFile: File? = null,
+        precomputedSegmentation: ResolvedWordSegmentation? = null
     ): String {
         val decimals = config.effectiveTimeDecimals()
-        val segInfo = resolveWordSegmentation(
+        val segInfo = precomputedSegmentation ?: resolveWordSegmentation(
             word = word,
             analysis = analysis,
             exactDurationSec = exactDurationSec,
@@ -2028,15 +2023,6 @@ object ZipUtility {
         }
     }
 
-    private fun csvEscape(value: String): String {
-        val escaped = value.replace("\"", "\"\"")
-        return if (escaped.contains(",") || escaped.contains("\"") || escaped.contains("\n")) {
-            "\"$escaped\""
-        } else {
-            escaped
-        }
-    }
-
     private fun safeFloat(v: Float, fallback: Float = 0f): Float = if (v.isFinite()) v else fallback
     private fun safeDouble(v: Double, fallback: Double = 0.0): Double = if (v.isFinite()) round4(v) else fallback
     private fun round2(v: Float): Double = if (v.isFinite()) Math.round(v * 100.0) / 100.0 else 0.0
@@ -2083,6 +2069,8 @@ object ZipUtility {
         val supportedImgExtensions = setOf("jpg", "jpeg", "png", "webp", "bmp")
 
         val createdSpeakerIds = mutableListOf<Long>()
+        val stagedImageTokens = mutableListOf<String>()
+        val existingSpeakerPitchBackup = mutableMapOf<Long, Pair<Float, Float>>()
         var createdProjectId: Long? = null
 
         try {
@@ -2729,6 +2717,9 @@ object ZipUtility {
                         )
                         if (parsedImg.text.isNotBlank()) {
                             val stagedToken = WordImageManager.stageImageFromFile(context, imgFile).orEmpty()
+                            if (stagedToken.isNotBlank()) {
+                                stagedImageTokens.add(stagedToken)
+                            }
                             parsedWords.add(
                                 ParsedWord(
                                     text = parsedImg.text,
@@ -2749,7 +2740,11 @@ object ZipUtility {
                         wordText = pw.text
                     )
                     val stagedToken = if (matchedImgFile != null) {
-                        WordImageManager.stageImageFromFile(context, matchedImgFile).orEmpty()
+                        WordImageManager.stageImageFromFile(context, matchedImgFile).orEmpty().also { tok ->
+                            if (tok.isNotBlank()) {
+                                stagedImageTokens.add(tok)
+                            }
+                        }
                     } else {
                         ""
                     }
@@ -2835,6 +2830,12 @@ object ZipUtility {
                     activeImportedSpeakerId = spkId
                 }
                 if (spec.f0Min > 40f && spec.f0Max > spec.f0Min + 15f) {
+                    if (spkId !in createdSpeakerIds && spkId !in existingSpeakerPitchBackup) {
+                        existingSpeakerPitchBackup[spkId] = Pair(
+                            spPrefs.getFloat("pitch_min_$spkId", Float.NaN),
+                            spPrefs.getFloat("pitch_max_$spkId", Float.NaN)
+                        )
+                    }
                     spPrefs.edit()
                         .putFloat("pitch_min_$spkId", spec.f0Min)
                         .putFloat("pitch_max_$spkId", spec.f0Max)
@@ -2979,6 +2980,7 @@ object ZipUtility {
 
             // 6A. Match WAVs using analysis_results.json / project.json (both independent & long-audio sliced) / 录音汇总表.xlsx
             for (rec in analysisRecords) {
+                currentCoroutineContext().ensureActive()
                 val spkId = speakerCodeToId[rec.speakerCode.trim().uppercase(Locale.US)]
                     ?: speakerNameToId[rec.speakerName.trim()]
                     ?: defaultSpeakerId
@@ -3065,6 +3067,7 @@ object ZipUtility {
             val indexWordRegex = Regex("^(\\d{1,4})_([^._]+).*\\.wav$", RegexOption.IGNORE_CASE)
 
             for ((rawRelPath, stagedFile) in remainingWavs) {
+                currentCoroutineContext().ensureActive()
                 val wavName = rawRelPath.substringAfterLast('/')
                 var matchedWord: Word? = null
                 var matchedSpeakerId: Long = defaultSpeakerId
@@ -3153,14 +3156,46 @@ object ZipUtility {
                 primarySpeakerId = resolvedPrimarySpeakerId
             )
         } catch (e: Exception) {
+            // Rollback any partially created project, speakers, speaker_prefs, and staged draft images
+            // inside NonCancellable so coroutine cancellation does not abort Room/disk cleanup.
+            withContext(NonCancellable) {
+                createdProjectId?.let { pid ->
+                    runCatching { repository.deleteProject(pid, context) }
+                }
+                if (createdSpeakerIds.isNotEmpty() || existingSpeakerPitchBackup.isNotEmpty()) {
+                    val spPrefs = context.getSharedPreferences("speaker_prefs", Context.MODE_PRIVATE)
+                    val editor = spPrefs.edit()
+                    for (spkId in createdSpeakerIds) {
+                        runCatching { repository.deleteSpeaker(spkId) }
+                        editor.remove("pitch_min_$spkId").remove("pitch_max_$spkId")
+                    }
+                    for ((spkId, prevRange) in existingSpeakerPitchBackup) {
+                        if (prevRange.first.isFinite()) {
+                            editor.putFloat("pitch_min_$spkId", prevRange.first)
+                        } else {
+                            editor.remove("pitch_min_$spkId")
+                        }
+                        if (prevRange.second.isFinite()) {
+                            editor.putFloat("pitch_max_$spkId", prevRange.second)
+                        } else {
+                            editor.remove("pitch_max_$spkId")
+                        }
+                    }
+                    editor.commit()
+                }
+                for (token in stagedImageTokens) {
+                    if (token.startsWith(WordImageManager.STAGED_PREFIX)) {
+                        val fileName = token.removePrefix(WordImageManager.STAGED_PREFIX)
+                            .substringAfterLast('/')
+                            .substringAfterLast('\\')
+                        if (fileName.isNotBlank()) {
+                            runCatching { File(WordImageManager.getDraftStagingDir(context), fileName).delete() }
+                        }
+                    }
+                }
+            }
+            if (e is CancellationException) throw e
             e.printStackTrace()
-            // Rollback any partially created project & newly created speakers so no dirty records remain
-            createdProjectId?.let { pid ->
-                runCatching { repository.deleteProject(pid, context) }
-            }
-            for (spkId in createdSpeakerIds) {
-                runCatching { repository.deleteSpeaker(spkId) }
-            }
             return ImportArchiveSummary(
                 success = false,
                 message = S.zip.importArchiveFailed.withArgs("msg" to (e.localizedMessage ?: e.javaClass.simpleName))

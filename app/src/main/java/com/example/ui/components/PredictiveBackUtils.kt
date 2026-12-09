@@ -2,9 +2,9 @@ package com.example.ui.components
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -12,7 +12,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -20,6 +22,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Holds real-time gesture telemetry for Android's Predictive Back gesture.
@@ -50,27 +55,43 @@ fun PredictiveBackGestureHandler(
     onBack: () -> Unit
 ) {
     val currentOnBack by rememberUpdatedState(onBack)
+    val animScope = rememberCoroutineScope()
+    val progressAnim = remember { Animatable(0f) }
+    var cancelAnimJob by remember { mutableStateOf<Job?>(null) }
 
     PredictiveBackHandler(enabled = enabled) { progressFlow ->
+        // Cancel any lingering bounce-back animation immediately when a new gesture starts.
+        cancelAnimJob?.cancel()
+        cancelAnimJob = null
         try {
             progressFlow.collect { event ->
                 state.swipeEdge = event.swipeEdge
                 state.touchY = event.touchY
+                progressAnim.snapTo(event.progress)
                 state.progress = event.progress
             }
+            progressAnim.snapTo(0f)
             state.progress = 0f
             currentOnBack()
         } catch (e: CancellationException) {
-            animate(
-                initialValue = state.progress,
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            ) { value, _ ->
-                state.progress = value
+            val startProgress = state.progress
+            cancelAnimJob = animScope.launch {
+                try {
+                    progressAnim.snapTo(startProgress)
+                    progressAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ) {
+                        state.progress = value
+                    }
+                } finally {
+                    if (isActive) state.progress = 0f
+                }
             }
+            throw e
         }
     }
 }

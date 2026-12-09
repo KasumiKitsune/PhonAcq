@@ -2,13 +2,18 @@ package com.example.utils
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import javax.xml.XMLConstants
+import javax.xml.parsers.SAXParserFactory
 import kotlin.math.max
 import kotlin.math.min
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
 
 /**
  * Pure-Kotlin Office Open XML (.xlsx) workbook writer and reader.
@@ -27,6 +32,12 @@ object XlsxSpreadsheetWriter {
     private const val STYLE_INT = 2
     private const val STYLE_FLOAT_2 = 3
     private const val STYLE_FLOAT_4 = 4
+    private const val MAX_EXCEL_COL_INDEX = 16383 // Excel XFD (0-based)
+    private const val MAX_XLSX_TOTAL_BYTES = 32 * 1024 * 1024
+    private const val MAX_XLSX_ENTRY_BYTES = 16 * 1024 * 1024
+    private const val MAX_XLSX_ENTRY_COUNT = 256
+    private const val MAX_XLSX_SHARED_STRINGS = 500_000
+    private const val MAX_XLSX_ROWS = 200_000
 
     fun toByteArray(sheets: List<SheetSpec>): ByteArray {
         val baos = ByteArrayOutputStream()
@@ -376,17 +387,20 @@ object XlsxSpreadsheetWriter {
         var col = 0
         var hasLetters = false
         for (ch in cellRef) {
-            if (ch in 'A'..'Z') {
-                col = col * 26 + (ch - 'A' + 1)
-                hasLetters = true
-            } else if (ch in 'a'..'z') {
-                col = col * 26 + (ch - 'a' + 1)
-                hasLetters = true
-            } else {
-                break
+            val digit = when (ch) {
+                in 'A'..'Z' -> ch - 'A' + 1
+                in 'a'..'z' -> ch - 'a' + 1
+                else -> break
             }
+            hasLetters = true
+            if (col > (MAX_EXCEL_COL_INDEX + 1 - digit) / 26) {
+                return -1
+            }
+            col = col * 26 + digit
         }
-        return if (hasLetters) col - 1 else 0
+        if (!hasLetters) return 0
+        val zeroBased = col - 1
+        return if (zeroBased in 0..MAX_EXCEL_COL_INDEX) zeroBased else -1
     }
 
     private fun sanitizeSheetName(raw: String): String {
@@ -430,81 +444,76 @@ object XlsxSpreadsheetWriter {
         return sb.toString()
     }
 
-    private fun unescapeXml(input: String): String {
-        if (!input.contains('&')) return input
-        return input
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace(Regex("&#x([0-9a-fA-F]+);")) { mr ->
-                mr.groupValues[1].toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: mr.value
-            }
-            .replace(Regex("&#([0-9]+);")) { mr ->
-                mr.groupValues[1].toIntOrNull(10)?.let { String(Character.toChars(it)) } ?: mr.value
-            }
-            .replace("&amp;", "&")
-    }
-
     // ==================== Lightweight Pure-Kotlin Reader (Archive Import & Tests) ====================
 
     /**
      * Reads all sheets of an `.xlsx` byte array as an ordered map of `sheetName -> rows`.
-     * Works in both Android runtime and pure JVM unit tests (no `android.util.Xml` dependency).
+     * Enforces strict ZIP decompression budgets and uses streaming SAX XML parsing
+     * (works in both Android runtime and pure JVM / Desktop without DOM memory bloat).
      */
     fun readAllSheets(xlsxBytes: ByteArray): LinkedHashMap<String, List<List<String>>> {
         val entries = HashMap<String, ByteArray>()
-        ZipInputStream(ByteArrayInputStream(xlsxBytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    entries[entry.name] = zis.readBytes()
+        var totalDecompressedBytes = 0
+        var entryCount = 0
+
+        val zipReadOk = runCatching {
+            ZipInputStream(ByteArrayInputStream(xlsxBytes)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (++entryCount > MAX_XLSX_ENTRY_COUNT) {
+                        return@runCatching false
+                    }
+                    if (!entry.isDirectory) {
+                        val normName = TeprojParser.normalizeArchivePath(entry.name)
+                        val isRelevant = normName == "xl/workbook.xml" ||
+                            normName == "xl/_rels/workbook.xml.rels" ||
+                            normName == "xl/sharedStrings.xml" ||
+                            (normName.startsWith("xl/worksheets/") && normName.endsWith(".xml"))
+                        if (isRelevant) {
+                            val remaining = (MAX_XLSX_TOTAL_BYTES - totalDecompressedBytes).coerceAtLeast(0)
+                            val entryCap = minOf(MAX_XLSX_ENTRY_BYTES, remaining)
+                            val data = readZipEntryStrict(zis, entryCap) ?: return@runCatching false
+                            totalDecompressedBytes += data.size
+                            entries[normName] = data
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
+            true
+        }.getOrDefault(false)
+
+        if (!zipReadOk) {
+            return LinkedHashMap()
         }
 
         val sharedStrings = entries["xl/sharedStrings.xml"]
-            ?.toString(Charsets.UTF_8)
             ?.let { parseSharedStringsXml(it) }
             ?: emptyList()
 
-        val workbookXml = entries["xl/workbook.xml"]?.toString(Charsets.UTF_8).orEmpty()
-        val relsXml = entries["xl/_rels/workbook.xml.rels"]?.toString(Charsets.UTF_8).orEmpty()
+        val relTargets = entries["xl/_rels/workbook.xml.rels"]
+            ?.let { parseRelationshipsXml(it) }
+            ?: emptyMap()
 
-        val relTargets = HashMap<String, String>()
-        val relRegex = Regex("""<Relationship\b[^>]*/>|<Relationship\b[^>]*>.*?</Relationship>""", RegexOption.DOT_MATCHES_ALL)
-        for (m in relRegex.findAll(relsXml)) {
-            val tag = m.value
-            val id = extractXmlAttr(tag, "Id") ?: continue
-            val target = extractXmlAttr(tag, "Target") ?: continue
-            val normalized = when {
-                target.startsWith("/xl/") -> target.removePrefix("/")
-                target.startsWith("xl/") -> target
-                else -> "xl/${target.removePrefix("/")}"
-            }
-            relTargets[id] = normalized
-        }
+        val sheetSpecs = entries["xl/workbook.xml"]
+            ?.let { parseWorkbookSheetEntries(it) }
+            ?: emptyList()
 
         val result = LinkedHashMap<String, List<List<String>>>()
-        val sheetTagRegex = Regex("""<sheet\b[^>]*/?>""")
         var sheetCounter = 1
-        for (m in sheetTagRegex.findAll(workbookXml)) {
-            val tag = m.value
-            val rawName = extractXmlAttr(tag, "name")?.let { unescapeXml(it) } ?: "Sheet$sheetCounter"
-            val rId = extractXmlAttr(tag, "r:id") ?: extractXmlAttr(tag, "id")
+        for ((rawName, rId) in sheetSpecs) {
             val targetPath = (if (rId != null) relTargets[rId] else null)
                 ?: "xl/worksheets/sheet$sheetCounter.xml"
-            val sheetXml = entries[targetPath]?.toString(Charsets.UTF_8)
-            if (sheetXml != null) {
-                result[rawName] = parseWorksheetXml(sheetXml, sharedStrings)
+            val sheetXmlBytes = entries[targetPath]
+            if (sheetXmlBytes != null) {
+                result[rawName] = parseWorksheetXml(sheetXmlBytes, sharedStrings)
             }
             sheetCounter++
         }
 
         if (result.isEmpty()) {
-            val fallback = entries["xl/worksheets/sheet1.xml"]?.toString(Charsets.UTF_8)
+            val fallback = entries["xl/worksheets/sheet1.xml"]
             if (fallback != null) {
                 result["Sheet1"] = parseWorksheetXml(fallback, sharedStrings)
             }
@@ -517,75 +526,216 @@ object XlsxSpreadsheetWriter {
         return sheets.getOrElse(sheetIndex) { emptyList() }
     }
 
-    private fun extractXmlAttr(tag: String, attrName: String): String? {
-        val regex = Regex("""(?:^|\s)${Regex.escape(attrName)}\s*=\s*"([^"]*)"""")
-        return regex.find(tag)?.groupValues?.get(1)
+    private fun readZipEntryStrict(input: InputStream, maxBytes: Int): ByteArray? {
+        if (maxBytes <= 0) return null
+        val baos = ByteArrayOutputStream(minOf(maxBytes, 65536))
+        val buf = ByteArray(16384)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            baos.write(buf, 0, read)
+        }
+        return baos.toByteArray()
     }
 
-    private fun parseSharedStringsXml(xml: String): List<String> {
+    private fun createSafeSaxParser() = SAXParserFactory.newInstance().apply {
+        isNamespaceAware = false
+        try { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) } catch (_: Exception) {}
+        try { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) } catch (_: Exception) {}
+        try { setFeature("http://xml.org/sax/features/external-general-entities", false) } catch (_: Exception) {}
+        try { setFeature("http://xml.org/sax/features/external-parameter-entities", false) } catch (_: Exception) {}
+    }.newSAXParser()
+
+    private fun parseRelationshipsXml(xmlBytes: ByteArray): Map<String, String> {
+        val relTargets = HashMap<String, String>()
+        runCatching {
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    if (qName.substringAfter(':') != "Relationship") return
+                    val id = attributes.getValue("Id")?.takeIf { it.isNotEmpty() } ?: return
+                    val target = attributes.getValue("Target")?.takeIf { it.isNotEmpty() } ?: return
+                    val normalized = when {
+                        target.startsWith("/xl/") -> target.removePrefix("/")
+                        target.startsWith("xl/") -> target
+                        else -> "xl/${target.removePrefix("/")}"
+                    }
+                    relTargets[id] = normalized
+                }
+            })
+        }
+        return relTargets
+    }
+
+    private fun parseWorkbookSheetEntries(xmlBytes: ByteArray): List<Pair<String, String?>> {
+        val sheets = ArrayList<Pair<String, String?>>()
+        runCatching {
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    if (qName.substringAfter(':') != "sheet") return
+                    val name = attributes.getValue("name")?.takeIf { it.isNotEmpty() }
+                        ?: "Sheet${sheets.size + 1}"
+                    val rId = attributes.getValue("r:id") ?: attributes.getValue("id")
+                    sheets.add(name to rId)
+                }
+            })
+        }
+        return sheets
+    }
+
+    private fun parseSharedStringsXml(xmlBytes: ByteArray): List<String> {
         val items = ArrayList<String>()
-        val siRegex = Regex("""<si\b[^>]*>(.*?)</si>""", RegexOption.DOT_MATCHES_ALL)
-        val tRegex = Regex("""<t(?:\s[^>]*)?>(.*?)</t>""", RegexOption.DOT_MATCHES_ALL)
-        for (siMatch in siRegex.findAll(xml)) {
-            val inner = siMatch.groupValues[1]
-            val sb = StringBuilder()
-            for (tMatch in tRegex.findAll(inner)) {
-                sb.append(unescapeXml(tMatch.groupValues[1]))
-            }
-            items.add(sb.toString())
+        runCatching {
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                private var inSi = false
+                private var skipDepth = 0
+                private var inT = false
+                private val sb = StringBuilder()
+
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    val local = qName.substringAfter(':')
+                    if (local == "si") {
+                        inSi = true
+                        skipDepth = 0
+                        inT = false
+                        sb.setLength(0)
+                    } else if (inSi) {
+                        if (local == "rPh" || local == "phoneticPr") {
+                            skipDepth++
+                        } else if (skipDepth == 0 && local == "t") {
+                            inT = true
+                        }
+                    }
+                }
+
+                override fun characters(ch: CharArray, start: Int, length: Int) {
+                    if (inSi && skipDepth == 0 && inT) {
+                        sb.append(ch, start, length)
+                    }
+                }
+
+                override fun endElement(uri: String?, localName: String?, qName: String) {
+                    val local = qName.substringAfter(':')
+                    if (local == "t") {
+                        inT = false
+                    } else if (skipDepth > 0 && (local == "rPh" || local == "phoneticPr")) {
+                        skipDepth--
+                    } else if (local == "si" && inSi) {
+                        inSi = false
+                        if (items.size < MAX_XLSX_SHARED_STRINGS) {
+                            items.add(sb.toString())
+                        }
+                    }
+                }
+            })
         }
         return items
     }
 
-    private fun parseWorksheetXml(xml: String, sharedStrings: List<String>): List<List<String>> {
+    private fun parseWorksheetXml(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
         val rows = ArrayList<List<String>>()
-        val rowRegex = Regex("""<row\b[^>]*>(.*?)</row>""", RegexOption.DOT_MATCHES_ALL)
-        val cellRegex = Regex("""<c\b([^/>]*)(?:/>|>(.*?)</c>)""", RegexOption.DOT_MATCHES_ALL)
-        val vRegex = Regex("""<v\b[^>]*>(.*?)</v>""", RegexOption.DOT_MATCHES_ALL)
-        val tRegex = Regex("""<t(?:\s[^>]*)?>(.*?)</t>""", RegexOption.DOT_MATCHES_ALL)
+        runCatching {
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                private var inRow = false
+                private var inCell = false
+                private var skipDepth = 0
+                private var inV = false
+                private var inT = false
+                private var cellColIdx = -1
+                private var cellType: String? = null
+                private var sequentialCol = 0
+                private var maxCol = -1
+                private val cellValuesByCol = HashMap<Int, String>()
+                private val valBuf = StringBuilder()
 
-        for (rowMatch in rowRegex.findAll(xml)) {
-            val rowBody = rowMatch.groupValues[1]
-            val cellValuesByCol = HashMap<Int, String>()
-            var maxCol = -1
-            var sequentialCol = 0
-
-            for (cellMatch in cellRegex.findAll(rowBody)) {
-                val attrs = cellMatch.groupValues[1]
-                val cellInner = cellMatch.groupValues[2]
-                val ref = extractXmlAttr(attrs, "r")
-                val colIdx = if (!ref.isNullOrBlank()) columnIndexFromRef(ref) else sequentialCol
-                sequentialCol = colIdx + 1
-                maxCol = max(maxCol, colIdx)
-
-                val type = extractXmlAttr(attrs, "t")
-                val resolved = when (type) {
-                    "s" -> {
-                        val idx = vRegex.find(cellInner)?.groupValues?.get(1)?.trim()?.toIntOrNull()
-                        if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
-                    }
-                    "inlineStr" -> {
-                        val sb = StringBuilder()
-                        for (tm in tRegex.findAll(cellInner)) {
-                            sb.append(unescapeXml(tm.groupValues[1]))
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    val local = qName.substringAfter(':')
+                    when (local) {
+                        "row" -> {
+                            inRow = true
+                            cellValuesByCol.clear()
+                            maxCol = -1
+                            sequentialCol = 0
                         }
-                        sb.toString()
-                    }
-                    "b" -> {
-                        val raw = vRegex.find(cellInner)?.groupValues?.get(1)?.trim()
-                        if (raw == "1" || raw.equals("true", ignoreCase = true)) "TRUE" else "FALSE"
-                    }
-                    else -> {
-                        vRegex.find(cellInner)?.groupValues?.get(1)?.let { unescapeXml(it) }.orEmpty()
+                        "c" -> if (inRow) {
+                            val ref = attributes.getValue("r")
+                            val colIdx = if (!ref.isNullOrBlank()) columnIndexFromRef(ref) else sequentialCol
+                            if (colIdx !in 0..MAX_EXCEL_COL_INDEX) {
+                                cellColIdx = -1
+                                inCell = false
+                                return
+                            }
+                            cellColIdx = colIdx
+                            sequentialCol = colIdx + 1
+                            cellType = attributes.getValue("t")
+                            inCell = true
+                            skipDepth = 0
+                            inV = false
+                            inT = false
+                            valBuf.setLength(0)
+                        }
+                        "rPh", "phoneticPr" -> if (inCell && cellColIdx >= 0) {
+                            skipDepth++
+                        }
+                        "v" -> if (inCell && cellColIdx >= 0 && skipDepth == 0) {
+                            inV = true
+                            valBuf.setLength(0)
+                        }
+                        "t" -> if (inCell && cellColIdx >= 0 && skipDepth == 0 && cellType == "inlineStr") {
+                            inT = true
+                        }
                     }
                 }
-                cellValuesByCol[colIdx] = resolved
-            }
 
-            if (maxCol >= 0) {
-                val rowList = MutableList(maxCol + 1) { c -> cellValuesByCol[c].orEmpty() }
-                rows.add(rowList)
-            }
+                override fun characters(ch: CharArray, start: Int, length: Int) {
+                    if (inCell && cellColIdx >= 0 && skipDepth == 0 && (inV || (inT && cellType == "inlineStr"))) {
+                        valBuf.append(ch, start, length)
+                    }
+                }
+
+                override fun endElement(uri: String?, localName: String?, qName: String) {
+                    val local = qName.substringAfter(':')
+                    when (local) {
+                        "v" -> inV = false
+                        "t" -> inT = false
+                        "rPh", "phoneticPr" -> if (skipDepth > 0) skipDepth--
+                        "c" -> {
+                            if (inCell && cellColIdx in 0..MAX_EXCEL_COL_INDEX) {
+                                val raw = valBuf.toString()
+                                val resolved = when (cellType) {
+                                    "s" -> {
+                                        val idx = raw.trim().toIntOrNull()
+                                        if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
+                                    }
+                                    "inlineStr" -> raw
+                                    "b" -> {
+                                        val t = raw.trim()
+                                        if (t == "1" || t.equals("true", ignoreCase = true)) "TRUE" else "FALSE"
+                                    }
+                                    else -> raw
+                                }
+                                if (resolved.isNotEmpty()) {
+                                    cellValuesByCol[cellColIdx] = resolved
+                                    if (cellColIdx > maxCol) maxCol = cellColIdx
+                                }
+                            }
+                            inCell = false
+                            cellColIdx = -1
+                            skipDepth = 0
+                            inV = false
+                            inT = false
+                        }
+                        "row" -> {
+                            if (inRow && maxCol in 0..MAX_EXCEL_COL_INDEX && rows.size < MAX_XLSX_ROWS) {
+                                rows.add(MutableList(maxCol + 1) { c -> cellValuesByCol[c].orEmpty() })
+                            }
+                            inRow = false
+                        }
+                    }
+                }
+            })
         }
         return rows
     }

@@ -120,7 +120,55 @@ object AppUpdateManager {
     private const val PROGRESS_EMIT_INTERVAL_MS = 100L
 
     private val SHA256_LINE_REGEX = Regex("""(?i)\b([0-9a-f]{64})\s+\*?([^\s\r\n]+)\b""")
+    private val SHA256_HEX_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
     private val VERSION_NUMBER_REGEX = Regex("""(\d+)""")
+    private val ALLOWED_GITHUB_HOSTS = setOf(
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com"
+    )
+
+    private fun isLoopbackHost(host: String?): Boolean {
+        val lower = host.orEmpty().lowercase(Locale.ROOT)
+        return lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]"
+    }
+
+    private fun effectivePort(url: URL): Int {
+        return if (url.port != -1) url.port else url.defaultPort
+    }
+
+    private fun validateUpdateUrl(url: URL, initialUrl: URL) {
+        if (!url.userInfo.isNullOrEmpty()) {
+            throw SecurityException("拒绝包含用户认证信息的更新地址")
+        }
+        val host = url.host.orEmpty().lowercase(Locale.ROOT)
+        if (host.isEmpty()) {
+            throw SecurityException("更新地址缺少有效主机名")
+        }
+        val scheme = url.protocol.orEmpty().lowercase(Locale.ROOT)
+        if (isLoopbackHost(initialUrl.host)) {
+            if (scheme != "http" && scheme != "https") {
+                throw SecurityException("拒绝非 HTTP(S) 的本地测试连接: $scheme")
+            }
+            if (initialUrl.protocol.equals("https", ignoreCase = true) && scheme != "https") {
+                throw SecurityException("禁止从 HTTPS 降级到 HTTP")
+            }
+            if (!host.equals(initialUrl.host, ignoreCase = true) ||
+                effectivePort(url) != effectivePort(initialUrl)
+            ) {
+                throw SecurityException("拒绝本地测试服务跨主机重定向: $host")
+            }
+            return
+        }
+        if (scheme != "https") {
+            throw SecurityException("仅允许 HTTPS 安全更新连接，已拒绝: $scheme")
+        }
+        if (host !in ALLOWED_GITHUB_HOSTS) {
+            throw SecurityException("拒绝非 GitHub 官方域名的更新连接: $host")
+        }
+    }
 
     fun normalizeVersion(raw: String): String {
         return raw.trim().removePrefix("v").removePrefix("V").trim()
@@ -352,7 +400,25 @@ object AppUpdateManager {
                 val code = conn.responseCode
                 if (code in 200..299) {
                     val jsonBody = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val release = parseGitHubReleaseJson(jsonBody, platform)
+                    val rawRelease = parseGitHubReleaseJson(jsonBody, platform)
+                    val isLoopbackApi = runCatching { isLoopbackHost(URL(apiUrl).host) }.getOrDefault(false)
+                    val release = if (isLoopbackApi) {
+                        rawRelease
+                    } else {
+                        val safeHtmlUrl = rawRelease.htmlUrl.takeIf { candidate ->
+                            runCatching {
+                                val u = URL(candidate)
+                                validateUpdateUrl(u, u)
+                            }.isSuccess
+                        } ?: GITHUB_RELEASES_PAGE_URL
+                        val safeAsset = rawRelease.asset?.takeIf { candidate ->
+                            runCatching {
+                                val u = URL(candidate.downloadUrl)
+                                validateUpdateUrl(u, u)
+                            }.isSuccess
+                        }
+                        rawRelease.copy(htmlUrl = safeHtmlUrl, asset = safeAsset)
+                    }
                     if (release.versionName.isBlank()) {
                         return CheckReleaseResult.Failure("无法解析最新版本信息，请稍后重试。")
                     }
@@ -427,12 +493,17 @@ object AppUpdateManager {
                     return CheckReleaseResult.UpToDate(latestVer)
                 }
 
-                val releaseWebUrl = if (location.startsWith("http", ignoreCase = true)) {
-                    location
+                val initialWebUrl = URL(webLatestUrl)
+                val resolvedLocation = URL(initialWebUrl, location)
+                validateUpdateUrl(resolvedLocation, initialWebUrl)
+                val releaseWebUrl = resolvedLocation.toString()
+                val baseAsset = buildFallbackAssetForTag(rawTag, latestVer, platform)
+                val resolvedSha256 = if (baseAsset != null && !isLoopbackHost(initialWebUrl.host)) {
+                    tryFetchSha256ForAsset(releaseWebUrl, baseAsset.name, userAgent)
                 } else {
-                    "https://github.com$location"
+                    null
                 }
-                val synthesizedAsset = buildFallbackAssetForTag(rawTag, latestVer, platform)
+                val synthesizedAsset = baseAsset?.copy(expectedSha256 = resolvedSha256)
                 CheckReleaseResult.UpdateAvailable(
                     ReleaseUpdateInfo(
                         tagName = rawTag,
@@ -450,6 +521,39 @@ object AppUpdateManager {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun tryFetchSha256ForAsset(
+        releaseWebUrl: String,
+        assetFileName: String,
+        userAgent: String
+    ): String? {
+        return runCatching {
+            val conn = openHttpConnectionWithRedirects(
+                urlStr = releaseWebUrl,
+                userAgent = userAgent,
+                acceptHeader = "text/html, text/plain",
+                followRedirects = true
+            )
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    val buf = CharArray(8192)
+                    val sb = StringBuilder()
+                    var total = 0
+                    while (total < 512 * 1024) {
+                        val n = reader.read(buf)
+                        if (n <= 0) break
+                        sb.append(buf, 0, n)
+                        total += n
+                    }
+                    sb.toString()
+                }
+                parseSha256Map(body)[assetFileName.lowercase(Locale.ROOT)]
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
     }
 
     private fun buildFallbackAssetForTag(
@@ -489,18 +593,18 @@ object AppUpdateManager {
         val finalFile = File(targetDir, safeName)
         val partFile = File(targetDir, "$safeName.part")
 
-        // Reuse already-downloaded file if size and SHA-256 already match
+        // Reuse already-downloaded file ONLY when expected SHA-256 is present and matches
         if (finalFile.isFile && finalFile.length() > 0L) {
-            val expectedHash = asset.expectedSha256
-            if (!expectedHash.isNullOrBlank()) {
+            val expectedHash = asset.expectedSha256?.trim()
+            if (!expectedHash.isNullOrEmpty() && SHA256_HEX_REGEX.matches(expectedHash)) {
                 onVerifying()
                 val existingHash = computeFileSha256(finalFile)
                 if (existingHash.equals(expectedHash, ignoreCase = true)) {
                     return DownloadAssetResult.Success(finalFile, sha256Verified = true)
                 }
-            } else if (asset.sizeBytes > 0L && finalFile.length() == asset.sizeBytes) {
-                return DownloadAssetResult.Success(finalFile, sha256Verified = false)
             }
+            // Never reuse unverified cached installers by size alone
+            runCatching { finalFile.delete() }
         }
 
         // Remove stale installers from earlier versions so cache doesn't grow indefinitely
@@ -584,7 +688,9 @@ object AppUpdateManager {
             val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
             val expectedSha256 = asset.expectedSha256?.trim()?.lowercase(Locale.ROOT)
             val shaVerified = if (!expectedSha256.isNullOrEmpty()) {
-                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                if (!SHA256_HEX_REGEX.matches(expectedSha256) ||
+                    !actualSha256.equals(expectedSha256, ignoreCase = true)
+                ) {
                     partFile.delete()
                     return DownloadAssetResult.Failure("安装包 SHA-256 校验失败，文件可能已损坏，请重新下载。")
                 }
@@ -615,8 +721,9 @@ object AppUpdateManager {
     }
 
     /**
-     * Opens an HTTP/HTTPS connection and manually follows up to [MAX_REDIRECTS] redirects,
-     * including cross-host and cross-scheme transitions (required for GitHub Release CDN).
+     * Opens an HTTPS connection and manually follows up to [MAX_REDIRECTS] redirects,
+     * strictly validating HTTPS-only + GitHub official host allowlist on every hop
+     * (with same-host loopback allowed solely for local unit-test HTTP servers).
      */
     private fun openHttpConnectionWithRedirects(
         urlStr: String,
@@ -624,10 +731,13 @@ object AppUpdateManager {
         acceptHeader: String,
         followRedirects: Boolean
     ): HttpURLConnection {
-        var currentUrl = urlStr
+        val initialUrl = URL(urlStr)
+        validateUpdateUrl(initialUrl, initialUrl)
+        var currentUrl = initialUrl.toString()
         var redirects = 0
         while (true) {
             val url = URL(currentUrl)
+            validateUpdateUrl(url, initialUrl)
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
@@ -653,7 +763,9 @@ object AppUpdateManager {
                 if (redirects >= MAX_REDIRECTS) {
                     throw IOException("重定向次数过多")
                 }
-                currentUrl = URL(url, nextLocation).toString()
+                val nextUrl = URL(url, nextLocation)
+                validateUpdateUrl(nextUrl, initialUrl)
+                currentUrl = nextUrl.toString()
                 redirects++
             } else {
                 return conn
@@ -782,6 +894,16 @@ object AppUpdateController {
             )
             return
         }
+        if (AppUpdatePlatformBridge.currentPlatform() != UpdatePlatform.ANDROID &&
+            asset.expectedSha256.isNullOrBlank()
+        ) {
+            _state.value = AppUpdateUiState.Error(
+                message = "未能获取官方 SHA-256 校验摘要，桌面端已禁止无校验自动下载，请前往发布页手动下载。",
+                releaseUrl = release.htmlUrl,
+                pendingRelease = release
+            )
+            return
+        }
 
         val targetDir = AppUpdatePlatformBridge.getUpdateDownloadDir(context)
         val appContext = context.applicationContext ?: context
@@ -857,7 +979,12 @@ object AppUpdateController {
             )
             return InstallLaunchResult(launched = false, message = "下载的安装包已不存在，请重新下载。")
         }
-        return AppUpdatePlatformBridge.installUpdateFile(context, cur.downloadedFile)
+        return AppUpdatePlatformBridge.installUpdateFile(
+            context = context,
+            file = cur.downloadedFile,
+            expectedSha256 = cur.asset.expectedSha256,
+            sha256Verified = cur.sha256Verified
+        )
     }
 
     fun openDownloadFolder(context: Context): Boolean {

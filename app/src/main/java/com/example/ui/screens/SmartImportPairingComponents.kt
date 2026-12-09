@@ -1572,7 +1572,7 @@ internal fun WordRebindPickerDialog(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by remember(row.audioItem.id) { mutableStateOf("") }
 
     val selectableWords = remember(candidateWords, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.ROOT)

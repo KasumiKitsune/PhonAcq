@@ -19,6 +19,7 @@ use crate::nn::tgnn::{
     TGNN_VERSION_V3, TGNN_WEIGHT_DTYPE_FP16, TGNN_WEIGHT_DTYPE_FP32,
 };
 use std::f64::consts::TAU;
+use std::sync::{Arc, OnceLock};
 
 pub const SWIFT_F0_SAMPLE_RATE: u32 = 16_000;
 pub const SWIFT_F0_HOP_SAMPLES: usize = 256;
@@ -101,6 +102,180 @@ struct SparseFilterbank {
     rows: Vec<Vec<(usize, f32)>>,
 }
 
+/// Precomputed radix-2 Cooley-Tukey FFT plan in f64 (bit-reversal swap pairs + stage twiddles).
+/// Shared across `SwiftF0Net` instances via `OnceLock` for standard STFT window sizes.
+#[derive(Debug)]
+struct FftPlanF64 {
+    n: usize,
+    bitrev_swaps: Vec<(usize, usize)>,
+    /// For each stage with `len >= 8`: `(len, offset)` into `tw_re` / `tw_im`.
+    stages: Vec<(usize, usize)>,
+    tw_re: Vec<f64>,
+    tw_im: Vec<f64>,
+}
+
+impl FftPlanF64 {
+    fn new(n: usize) -> Self {
+        debug_assert!(n.is_power_of_two());
+        let mut bitrev_swaps = Vec::new();
+        let mut j = 0usize;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j ^= bit;
+            if i < j {
+                bitrev_swaps.push((i, j));
+            }
+        }
+
+        let mut stages = Vec::new();
+        let mut tw_re = Vec::new();
+        let mut tw_im = Vec::new();
+        let mut len = 8usize;
+        while len <= n {
+            let half = len >> 1;
+            let off = tw_re.len();
+            stages.push((len, off));
+            let inv_len = -TAU / (len as f64);
+            for k in 0..half {
+                let (s, c) = (inv_len * (k as f64)).sin_cos();
+                tw_re.push(c);
+                tw_im.push(s);
+            }
+            len <<= 1;
+        }
+
+        Self {
+            n,
+            bitrev_swaps,
+            stages,
+            tw_re,
+            tw_im,
+        }
+    }
+
+    /// In-place radix-2 Cooley-Tukey FFT in f64 using precomputed swaps and twiddle tables.
+    fn fft_inplace(&self, re: &mut [f64], im: &mut [f64]) {
+        let n = self.n;
+        debug_assert_eq!(re.len(), n);
+        debug_assert_eq!(im.len(), n);
+        if n <= 1 {
+            return;
+        }
+
+        for &(i, j) in &self.bitrev_swaps {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+
+        // Stage len = 2: twiddle = (1, 0)
+        for start in (0..n).step_by(2) {
+            let ur = re[start];
+            let ui = im[start];
+            let vr = re[start + 1];
+            let vi = im[start + 1];
+            re[start] = ur + vr;
+            im[start] = ui + vi;
+            re[start + 1] = ur - vr;
+            im[start + 1] = ui - vi;
+        }
+
+        // Stage len = 4: twiddles = (1, 0) and (0, -1)
+        if n >= 4 {
+            for start in (0..n).step_by(4) {
+                let u0r = re[start];
+                let u0i = im[start];
+                let v0r = re[start + 2];
+                let v0i = im[start + 2];
+                re[start] = u0r + v0r;
+                im[start] = u0i + v0i;
+                re[start + 2] = u0r - v0r;
+                im[start + 2] = u0i - v0i;
+
+                let u1r = re[start + 1];
+                let u1i = im[start + 1];
+                let v1r = re[start + 3];
+                let v1i = im[start + 3];
+                re[start + 1] = u1r + v1i;
+                im[start + 1] = u1i - v1r;
+                re[start + 3] = u1r - v1i;
+                im[start + 3] = u1i + v1r;
+            }
+        }
+
+        // Stages len >= 8 with precomputed twiddles
+        for &(len, off) in &self.stages {
+            let half = len >> 1;
+            let tw_r = &self.tw_re[off..off + half];
+            let tw_i = &self.tw_im[off..off + half];
+            for start in (0..n).step_by(len) {
+                let (u_re, v_re) = re[start..start + len].split_at_mut(half);
+                let (u_im, v_im) = im[start..start + len].split_at_mut(half);
+                for k in 0..half {
+                    let wr = tw_r[k];
+                    let wi = tw_i[k];
+                    let vr = v_re[k] * wr - v_im[k] * wi;
+                    let vi = v_re[k] * wi + v_im[k] * wr;
+                    let ur = u_re[k];
+                    let ui = u_im[k];
+                    u_re[k] = ur + vr;
+                    u_im[k] = ui + vi;
+                    v_re[k] = ur - vr;
+                    v_im[k] = ui - vi;
+                }
+            }
+        }
+    }
+}
+
+fn cached_fft_plan(n: usize) -> Arc<FftPlanF64> {
+    static PLAN_512: OnceLock<Arc<FftPlanF64>> = OnceLock::new();
+    static PLAN_1024: OnceLock<Arc<FftPlanF64>> = OnceLock::new();
+    static PLAN_2048: OnceLock<Arc<FftPlanF64>> = OnceLock::new();
+    match n {
+        512 => PLAN_512.get_or_init(|| Arc::new(FftPlanF64::new(512))).clone(),
+        1024 => PLAN_1024.get_or_init(|| Arc::new(FftPlanF64::new(1024))).clone(),
+        2048 => PLAN_2048.get_or_init(|| Arc::new(FftPlanF64::new(2048))).clone(),
+        _ => Arc::new(FftPlanF64::new(n)),
+    }
+}
+
+/// Reusable 3-buffer tensor arena + STFT scratchpad shared across all layers and chunks
+/// during a `SwiftF0Net::forward_pcm` call, eliminating per-layer multi-MB heap churn.
+struct SwiftF0Scratch {
+    buf_a: Vec<f32>,
+    buf_b: Vec<f32>,
+    buf_c: Vec<f32>,
+    feat_mean: Vec<f32>,
+    pitch_logits: Vec<f32>,
+    conf_logits: Vec<f32>,
+    fft_re: Vec<f64>,
+    fft_im: Vec<f64>,
+    mag0: Vec<f32>,
+    mag1: Vec<f32>,
+}
+
+impl SwiftF0Scratch {
+    fn new(max_spatial_per_frame: usize, n_bins: usize, t_cap: usize, max_win: usize) -> Self {
+        let tensor_cap = max_spatial_per_frame.saturating_mul(t_cap);
+        Self {
+            buf_a: Vec::with_capacity(tensor_cap),
+            buf_b: Vec::with_capacity(tensor_cap),
+            buf_c: Vec::with_capacity(tensor_cap),
+            feat_mean: Vec::with_capacity(t_cap),
+            pitch_logits: Vec::with_capacity(n_bins.saturating_mul(t_cap)),
+            conf_logits: Vec::with_capacity(t_cap),
+            fft_re: vec![0.0f64; max_win],
+            fft_im: vec![0.0f64; max_win],
+            mag0: vec![0.0f32; max_win / 2 + 1],
+            mag1: vec![0.0f32; max_win / 2 + 1],
+        }
+    }
+}
+
 /// Zero-dependency read-only `SwiftF0` neural pitch detector (`Send + Sync`).
 #[derive(Debug, Clone)]
 pub struct SwiftF0Net {
@@ -109,7 +284,9 @@ pub struct SwiftF0Net {
     layers: Vec<ConvLayerF32>,
     hann_windows: [Vec<f32>; 3],
     filterbanks: [SparseFilterbank; 3],
+    fft_plans: [Arc<FftPlanF64>; 3],
     log_pitch_centers: Vec<f64>,
+    max_spatial_per_frame: usize,
 }
 
 #[inline]
@@ -234,49 +411,43 @@ fn build_sparse_logfreq_filterbank(n_fft: usize, sample_rate: u32, centers: &[f6
     SparseFilterbank { rows }
 }
 
-/// In-place radix-2 Cooley-Tukey FFT in f64 so near-zero spectral bins stay well below
-/// `SPEC_LOG_FLOOR = 1e-8` (matching PyTorch / NumPy STFT magnitude precision).
-fn fft_radix2_f64_inplace(re: &mut [f64], im: &mut [f64]) {
-    let n = re.len();
-    debug_assert!(n.is_power_of_two() && n == im.len());
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
+/// Fill a windowed f64 frame with zero-padded boundary handling and a branchless interior fast path.
+#[inline]
+fn fill_windowed_frame(pcm: &[f32], win: &[f32], frame_origin: isize, dst: &mut [f64]) {
+    let w = win.len();
+    let n = pcm.len();
+    debug_assert_eq!(dst.len(), w);
+    if frame_origin >= 0 && (frame_origin as usize) + w <= n {
+        let src = &pcm[frame_origin as usize..frame_origin as usize + w];
+        for ((d, &s), &wv) in dst.iter_mut().zip(src.iter()).zip(win.iter()) {
+            *d = (s * wv) as f64;
         }
-        j ^= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
+        return;
+    }
+
+    let valid_start = (-frame_origin).max(0) as usize;
+    let valid_end = (n as isize - frame_origin).clamp(0, w as isize) as usize;
+    if valid_start > 0 {
+        dst[..valid_start.min(w)].fill(0.0);
+    }
+    if valid_start < valid_end {
+        let pcm_start = (frame_origin + valid_start as isize) as usize;
+        let span = valid_end - valid_start;
+        let src = &pcm[pcm_start..pcm_start + span];
+        let win_s = &win[valid_start..valid_end];
+        let dst_s = &mut dst[valid_start..valid_end];
+        for ((d, &s), &wv) in dst_s.iter_mut().zip(src.iter()).zip(win_s.iter()) {
+            *d = (s * wv) as f64;
         }
     }
-    let mut len = 2usize;
-    while len <= n {
-        let half = len >> 1;
-        let ang = -TAU / (len as f64);
-        let (wlen_sin, wlen_cos) = ang.sin_cos();
-        for start in (0..n).step_by(len) {
-            let (mut wr, mut wi) = (1.0f64, 0.0f64);
-            for k in 0..half {
-                let u = start + k;
-                let v = u + half;
-                let vr = re[v] * wr - im[v] * wi;
-                let vi = re[v] * wi + im[v] * wr;
-                let ur = re[u];
-                let ui = im[u];
-                re[u] = ur + vr;
-                im[u] = ui + vi;
-                re[v] = ur - vr;
-                im[v] = ui - vi;
-                let next_wr = wr * wlen_cos - wi * wlen_sin;
-                wi = wr * wlen_sin + wi * wlen_cos;
-                wr = next_wr;
-            }
-        }
-        len <<= 1;
+    if valid_end < w {
+        dst[valid_end..w].fill(0.0);
     }
+}
+
+#[inline]
+fn conv2d_f_out(f_in: usize, desc: &LayerDesc2D) -> Option<usize> {
+    (f_in + desc.pad_f_top + desc.pad_f_bottom).checked_sub(desc.dil_f * (desc.kf - 1))
 }
 
 impl SwiftF0Net {
@@ -526,6 +697,43 @@ impl SwiftF0Net {
             build_sparse_logfreq_filterbank(meta.windows[1], sample_rate, &centers),
             build_sparse_logfreq_filterbank(meta.windows[2], sample_rate, &centers),
         ];
+        let fft_plans = [
+            cached_fft_plan(meta.windows[0]),
+            cached_fft_plan(meta.windows[1]),
+            cached_fft_plan(meta.windows[2]),
+        ];
+
+        let mut max_spatial_per_frame = 3 * meta.n_log;
+        let mut sim_f = meta.n_log;
+        for (i, layer) in layers.iter().enumerate() {
+            let d = &layer.desc;
+            match d.res_mode {
+                RES_NONE | RES_PUSH_INPUT | RES_POP_ADD_BEFORE_ACT => {
+                    let f_out = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(d.c_out * f_out);
+                    sim_f = f_out;
+                }
+                RES_SAVE_PROJ => {
+                    let slice_f = (meta.n_bins + 1).min(sim_f);
+                    let f_out = conv2d_f_out(slice_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(d.c_out * f_out);
+                    sim_f = meta.n_bins;
+                }
+                RES_PITCH_HEAD => {
+                    let _ = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                }
+                RES_CONF_PROJ_AMAX => {
+                    let f_out = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame
+                        .max(d.c_out * f_out)
+                        .max(d.c_out + 1);
+                }
+                RES_CONF_HEAD_1 => {
+                    max_spatial_per_frame = max_spatial_per_frame.max(d.c_out);
+                }
+                _ => {}
+            }
+        }
 
         Ok(Self {
             header,
@@ -533,7 +741,9 @@ impl SwiftF0Net {
             layers,
             hann_windows,
             filterbanks,
+            fft_plans,
             log_pitch_centers,
+            max_spatial_per_frame,
         })
     }
 
@@ -589,8 +799,19 @@ impl SwiftF0Net {
         }
 
         let total_frames = (pcm_16k.len() / SWIFT_F0_HOP_SAMPLES).max(1);
+        let max_win = self.meta.windows[0]
+            .max(self.meta.windows[1])
+            .max(self.meta.windows[2]);
+        let t_cap = total_frames.min(WINDOW_FRAMES + LEFT_FRAMES + LOOKAHEAD_FRAMES);
+        let mut scratch = SwiftF0Scratch::new(
+            self.max_spatial_per_frame,
+            self.meta.n_bins,
+            t_cap,
+            max_win,
+        );
+
         if total_frames <= WINDOW_FRAMES {
-            let (f0_hz, confidence) = self.forward_chunk_16k(pcm_16k);
+            let (f0_hz, confidence) = self.forward_chunk_16k(pcm_16k, &mut scratch);
             return SwiftF0Track {
                 hop_sec: SWIFT_F0_HOP_SEC,
                 start_offset_sec: safe_offset,
@@ -613,7 +834,7 @@ impl SwiftF0Net {
             } else {
                 &pcm_16k[sample_start..]
             };
-            let (chunk_f0, chunk_conf) = self.forward_chunk_16k(chunk);
+            let (chunk_f0, chunk_conf) = self.forward_chunk_16k(chunk, &mut scratch);
             let keep_lo = start - left;
             let keep_hi = (end - left).min(chunk_f0.len());
             if keep_lo < keep_hi {
@@ -632,100 +853,159 @@ impl SwiftF0Net {
         }
     }
 
-    /// Extract `[3, n_log, T]` multi-resolution log-frequency spectrogram from 16 kHz mono PCM.
-    fn extract_features_16k(&self, pcm_16k: &[f32]) -> (Vec<f32>, usize) {
-        let n = pcm_16k.len();
-        let t_len = (n / SWIFT_F0_HOP_SAMPLES).max(1);
+    /// Extract `[3, n_log, T]` multi-resolution log-frequency spectrogram from 16 kHz mono PCM
+    /// directly into `scratch.buf_a`, using cached FFT plans and dual-real-frame-packed complex FFT
+    /// (2 real frames per complex FFT, maintaining full f64 precision below `SPEC_LOG_FLOOR = 1e-8`).
+    fn extract_features_16k_into(&self, pcm_16k: &[f32], scratch: &mut SwiftF0Scratch) -> usize {
+        let t_len = (pcm_16k.len() / SWIFT_F0_HOP_SAMPLES).max(1);
         let n_log = self.meta.n_log;
         let log_eps = self.meta.log_eps;
-        let mut feat = vec![0.0f32; 3 * n_log * t_len];
-
-        let max_win = self.meta.windows[0]
-            .max(self.meta.windows[1])
-            .max(self.meta.windows[2]);
-        let mut re = vec![0.0f64; max_win];
-        let mut im = vec![0.0f64; max_win];
-        let mut mag = vec![0.0f32; max_win / 2 + 1];
+        let feat_len = 3 * n_log * t_len;
+        scratch.buf_a.resize(feat_len, 0.0);
+        let feat = &mut scratch.buf_a[..feat_len];
 
         for ch in 0..3 {
             let w = self.meta.windows[ch];
             let half_w = (w / 2) as isize;
+            let half = w / 2;
+            let n_lin = half + 1;
             let win = &self.hann_windows[ch];
             let fb = &self.filterbanks[ch];
-            let n_lin = w / 2 + 1;
+            let plan = &self.fft_plans[ch];
             let ch_base = ch * n_log * t_len;
 
-            for t in 0..t_len {
-                let frame_origin = (t * SWIFT_F0_HOP_SAMPLES) as isize - half_w;
-                let re_slice = &mut re[..w];
-                let im_slice = &mut im[..w];
-                im_slice.fill(0.0);
+            let re_slice = &mut scratch.fft_re[..w];
+            let im_slice = &mut scratch.fft_im[..w];
+            let mag0 = &mut scratch.mag0[..n_lin];
+            let mag1 = &mut scratch.mag1[..n_lin];
 
-                for i in 0..w {
-                    let src_idx = frame_origin + (i as isize);
-                    let s = if src_idx >= 0 && (src_idx as usize) < n {
-                        pcm_16k[src_idx as usize]
-                    } else {
-                        0.0
-                    };
-                    re_slice[i] = (s * win[i]) as f64;
+            let mut t = 0usize;
+            while t + 1 < t_len {
+                let origin0 = (t * SWIFT_F0_HOP_SAMPLES) as isize - half_w;
+                let origin1 = ((t + 1) * SWIFT_F0_HOP_SAMPLES) as isize - half_w;
+                fill_windowed_frame(pcm_16k, win, origin0, re_slice);
+                fill_windowed_frame(pcm_16k, win, origin1, im_slice);
+
+                plan.fft_inplace(re_slice, im_slice);
+
+                // Unpack two real-signal spectra from Z = DFT(x0 + i*x1):
+                //   X0[k] = 0.5 * (Z[k] + conj(Z[N-k]))
+                //   X1[k] = -0.5i * (Z[k] - conj(Z[N-k]))
+                mag0[0] = re_slice[0].abs() as f32;
+                mag1[0] = im_slice[0].abs() as f32;
+                if half > 0 {
+                    mag0[half] = re_slice[half].abs() as f32;
+                    mag1[half] = im_slice[half].abs() as f32;
+                }
+                for k in 1..half {
+                    let nk = w - k;
+                    let zr_k = re_slice[k];
+                    let zi_k = im_slice[k];
+                    let zr_nk = re_slice[nk];
+                    let zi_nk = im_slice[nk];
+
+                    let x0_r = 0.5 * (zr_k + zr_nk);
+                    let x0_i = 0.5 * (zi_k - zi_nk);
+                    mag0[k] = (x0_r * x0_r + x0_i * x0_i).sqrt() as f32;
+
+                    let x1_r = 0.5 * (zi_k + zi_nk);
+                    let x1_i = 0.5 * (zr_nk - zr_k);
+                    mag1[k] = (x1_r * x1_r + x1_i * x1_i).sqrt() as f32;
                 }
 
-                fft_radix2_f64_inplace(re_slice, im_slice);
+                for (f, row) in fb.rows.iter().enumerate() {
+                    let mut acc0 = 0.0f32;
+                    let mut acc1 = 0.0f32;
+                    for &(lin_bin, coeff) in row {
+                        acc0 += mag0[lin_bin] * coeff;
+                        acc1 += mag1[lin_bin] * coeff;
+                    }
+                    let row_off = ch_base + f * t_len;
+                    feat[row_off + t] = (acc0 + log_eps).ln();
+                    feat[row_off + t + 1] = (acc1 + log_eps).ln();
+                }
+
+                t += 2;
+            }
+
+            // Odd trailing frame (if t_len is odd)
+            if t < t_len {
+                let origin = (t * SWIFT_F0_HOP_SAMPLES) as isize - half_w;
+                fill_windowed_frame(pcm_16k, win, origin, re_slice);
+                im_slice.fill(0.0);
+
+                plan.fft_inplace(re_slice, im_slice);
 
                 for k in 0..n_lin {
                     let r = re_slice[k];
                     let imv = im_slice[k];
-                    mag[k] = (r * r + imv * imv).sqrt() as f32;
+                    mag0[k] = (r * r + imv * imv).sqrt() as f32;
                 }
 
                 for (f, row) in fb.rows.iter().enumerate() {
                     let mut acc = 0.0f32;
                     for &(lin_bin, coeff) in row {
-                        acc += mag[lin_bin] * coeff;
+                        acc += mag0[lin_bin] * coeff;
                     }
                     feat[ch_base + f * t_len + t] = (acc + log_eps).ln();
                 }
             }
         }
 
-        (feat, t_len)
+        t_len
     }
 
-    /// Run single contiguous chunk of 16 kHz PCM and return `(f0_hz, confidence)` of length `T`.
-    fn forward_chunk_16k(&self, pcm_16k: &[f32]) -> (Vec<f32>, Vec<f32>) {
-        let (feat, t_len) = self.extract_features_16k(pcm_16k);
+    /// Run single contiguous chunk of 16 kHz PCM using the 3-buffer reusable arena in `scratch`
+    /// and return `(f0_hz, confidence)` of length `T`.
+    fn forward_chunk_16k(
+        &self,
+        pcm_16k: &[f32],
+        scratch: &mut SwiftF0Scratch,
+    ) -> (Vec<f32>, Vec<f32>) {
+        let t_len = self.extract_features_16k_into(pcm_16k, scratch);
         let n_log = self.meta.n_log;
         let n_bins = self.meta.n_bins;
 
         // Per-frame mean over channels & log-freq bins: `[1, T]` (used by confidence head)
         let inv_cf = 1.0f32 / ((3 * n_log) as f32);
-        let mut feat_mean = vec![0.0f32; t_len];
-        for cf in 0..(3 * n_log) {
-            let row = &feat[cf * t_len..(cf + 1) * t_len];
-            for t in 0..t_len {
-                feat_mean[t] += row[t];
+        scratch.feat_mean.clear();
+        scratch.feat_mean.resize(t_len, 0.0);
+        {
+            let feat = &scratch.buf_a[..3 * n_log * t_len];
+            let feat_mean = &mut scratch.feat_mean[..t_len];
+            for cf in 0..(3 * n_log) {
+                let row = &feat[cf * t_len..(cf + 1) * t_len];
+                for (m, &v) in feat_mean.iter_mut().zip(row.iter()) {
+                    *m += v;
+                }
+            }
+            for v in feat_mean.iter_mut() {
+                *v *= inv_cf;
             }
         }
-        for v in &mut feat_mean {
-            *v *= inv_cf;
-        }
 
-        let mut cur = feat;
+        // Arena buffer roles:
+        //   - Trunk phase: `buf_a` = current activation, `buf_b` = scratch output, `buf_c` = saved residual
+        //   - Head phase:  `buf_c` = `saved_proj`, `buf_a` = conv2d/conv1d scratch, `buf_b` = `conf_buf`
         let mut cur_f = n_log;
-        let mut saved_res: Vec<f32> = Vec::new();
-        let mut saved_proj: Vec<f32> = Vec::new();
-        let mut pitch_logits = vec![0.0f32; n_bins * t_len];
-        let mut conf_logits = vec![0.0f32; t_len];
-        let mut conf_buf: Vec<f32> = Vec::new();
+        scratch.pitch_logits.clear();
+        scratch.pitch_logits.resize(n_bins * t_len, 0.0);
+        scratch.conf_logits.clear();
+        scratch.conf_logits.resize(t_len, 0.0);
 
         for layer in &self.layers {
             let d = &layer.desc;
             match d.res_mode {
                 RES_NONE => {
-                    cur = run_conv2d(
-                        &cur,
+                    let f_out = conv2d_f_out(cur_f, d).unwrap_or(cur_f);
+                    let in_len = d.c_in * cur_f * t_len;
+                    let out_len = d.c_out * f_out * t_len;
+                    scratch.buf_b.resize(out_len, 0.0);
+                    run_conv2d_into(
+                        &scratch.buf_a[..in_len],
+                        &mut scratch.buf_b[..out_len],
                         d.c_in,
+                        cur_f,
                         cur_f,
                         t_len,
                         d,
@@ -733,12 +1013,21 @@ impl SwiftF0Net {
                         &layer.biases,
                         None,
                     );
+                    std::mem::swap(&mut scratch.buf_a, &mut scratch.buf_b);
+                    cur_f = f_out;
                 }
                 RES_PUSH_INPUT => {
-                    saved_res = cur.clone();
-                    cur = run_conv2d(
-                        &cur,
+                    // Zero-copy residual push: compute into `buf_b`, then rotate
+                    // (`buf_c` <- old `buf_a` as saved_res, `buf_a` <- new `buf_b` as cur).
+                    let f_out = conv2d_f_out(cur_f, d).unwrap_or(cur_f);
+                    let in_len = d.c_in * cur_f * t_len;
+                    let out_len = d.c_out * f_out * t_len;
+                    scratch.buf_b.resize(out_len, 0.0);
+                    run_conv2d_into(
+                        &scratch.buf_a[..in_len],
+                        &mut scratch.buf_b[..out_len],
                         d.c_in,
+                        cur_f,
                         cur_f,
                         t_len,
                         d,
@@ -746,33 +1035,44 @@ impl SwiftF0Net {
                         &layer.biases,
                         None,
                     );
+                    std::mem::swap(&mut scratch.buf_a, &mut scratch.buf_c);
+                    std::mem::swap(&mut scratch.buf_a, &mut scratch.buf_b);
+                    cur_f = f_out;
                 }
                 RES_POP_ADD_BEFORE_ACT => {
-                    cur = run_conv2d(
-                        &cur,
+                    let f_out = conv2d_f_out(cur_f, d).unwrap_or(cur_f);
+                    let in_len = d.c_in * cur_f * t_len;
+                    let out_len = d.c_out * f_out * t_len;
+                    scratch.buf_b.resize(out_len, 0.0);
+                    run_conv2d_into(
+                        &scratch.buf_a[..in_len],
+                        &mut scratch.buf_b[..out_len],
                         d.c_in,
+                        cur_f,
                         cur_f,
                         t_len,
                         d,
                         &layer.weights,
                         &layer.biases,
-                        Some(&saved_res),
+                        Some(&scratch.buf_c[..out_len]),
                     );
+                    std::mem::swap(&mut scratch.buf_a, &mut scratch.buf_b);
+                    cur_f = f_out;
                 }
                 RES_SAVE_PROJ => {
-                    // Slice first `n_bins + 1` frequency bins (`96`) and run `proj` with pad_f=(1, 0) -> `95` bins.
+                    // Read first `n_bins + 1` frequency bins (`96`) directly via `f_in_stride = cur_f`
+                    // with zero intermediate slice allocation, writing `saved_proj` into `buf_c`.
                     let slice_f = (n_bins + 1).min(cur_f);
-                    let mut sliced = vec![0.0f32; d.c_in * slice_f * t_len];
-                    for c in 0..d.c_in {
-                        let src_c = c * cur_f * t_len;
-                        let dst_c = c * slice_f * t_len;
-                        sliced[dst_c..dst_c + slice_f * t_len]
-                            .copy_from_slice(&cur[src_c..src_c + slice_f * t_len]);
-                    }
-                    saved_proj = run_conv2d(
-                        &sliced,
+                    let f_out = conv2d_f_out(slice_f, d).unwrap_or(n_bins);
+                    let in_len = d.c_in * cur_f * t_len;
+                    let out_len = d.c_out * f_out * t_len;
+                    scratch.buf_c.resize(out_len, 0.0);
+                    run_conv2d_into(
+                        &scratch.buf_a[..in_len],
+                        &mut scratch.buf_c[..out_len],
                         d.c_in,
                         slice_f,
+                        cur_f,
                         t_len,
                         d,
                         &layer.weights,
@@ -782,9 +1082,15 @@ impl SwiftF0Net {
                     cur_f = n_bins;
                 }
                 RES_PITCH_HEAD => {
-                    pitch_logits = run_conv2d(
-                        &saved_proj,
+                    let f_out = conv2d_f_out(cur_f, d).unwrap_or(n_bins);
+                    let in_len = d.c_in * cur_f * t_len;
+                    let out_len = d.c_out * f_out * t_len;
+                    scratch.pitch_logits.resize(out_len, 0.0);
+                    run_conv2d_into(
+                        &scratch.buf_c[..in_len],
+                        &mut scratch.pitch_logits[..out_len],
                         d.c_in,
+                        cur_f,
                         cur_f,
                         t_len,
                         d,
@@ -794,9 +1100,15 @@ impl SwiftF0Net {
                     );
                 }
                 RES_CONF_PROJ_AMAX => {
-                    let c_proj = run_conv2d(
-                        &saved_proj,
+                    let f_out = conv2d_f_out(cur_f, d).unwrap_or(cur_f);
+                    let in_len = d.c_in * cur_f * t_len;
+                    let c_proj_len = d.c_out * f_out * t_len;
+                    scratch.buf_a.resize(c_proj_len, 0.0);
+                    run_conv2d_into(
+                        &scratch.buf_c[..in_len],
+                        &mut scratch.buf_a[..c_proj_len],
                         d.c_in,
+                        cur_f,
                         cur_f,
                         t_len,
                         d,
@@ -804,34 +1116,63 @@ impl SwiftF0Net {
                         &layer.biases,
                         None,
                     );
-                    // ReduceMax over frequency axis (`cur_f`), then concat `feat_mean` -> `[c_out + 1, T]`
+                    // ReduceMax over frequency axis (`f_out`), then concat `feat_mean` -> `[c_out + 1, T]` in `buf_b`
                     let c_out = d.c_out;
-                    conf_buf = vec![0.0f32; (c_out + 1) * t_len];
+                    let conf_len = (c_out + 1) * t_len;
+                    scratch.buf_b.resize(conf_len, 0.0);
+                    let c_proj = &scratch.buf_a[..c_proj_len];
+                    let conf_buf = &mut scratch.buf_b[..conf_len];
                     for co in 0..c_out {
                         let dst = &mut conf_buf[co * t_len..(co + 1) * t_len];
                         dst.fill(f32::NEG_INFINITY);
-                        for f in 0..cur_f {
-                            let src = &c_proj[(co * cur_f + f) * t_len..(co * cur_f + f + 1) * t_len];
-                            for t in 0..t_len {
-                                if src[t] > dst[t] {
-                                    dst[t] = src[t];
+                        for f in 0..f_out {
+                            let src = &c_proj[(co * f_out + f) * t_len..(co * f_out + f + 1) * t_len];
+                            for (dv, &sv) in dst.iter_mut().zip(src.iter()) {
+                                if sv > *dv {
+                                    *dv = sv;
                                 }
                             }
                         }
                     }
-                    conf_buf[c_out * t_len..(c_out + 1) * t_len].copy_from_slice(&feat_mean);
+                    conf_buf[c_out * t_len..(c_out + 1) * t_len]
+                        .copy_from_slice(&scratch.feat_mean[..t_len]);
                 }
                 RES_CONF_HEAD_1 => {
-                    conf_buf = run_conv1d(&conf_buf, d.c_in, t_len, d, &layer.weights, &layer.biases);
+                    let in_len = d.c_in * t_len;
+                    let out_len = d.c_out * t_len;
+                    scratch.buf_a.resize(out_len, 0.0);
+                    run_conv1d_into(
+                        &scratch.buf_b[..in_len],
+                        &mut scratch.buf_a[..out_len],
+                        d.c_in,
+                        t_len,
+                        d,
+                        &layer.weights,
+                        &layer.biases,
+                    );
+                    std::mem::swap(&mut scratch.buf_a, &mut scratch.buf_b);
                 }
                 RES_CONF_HEAD_2 => {
-                    conf_logits = run_conv1d(&conf_buf, d.c_in, t_len, d, &layer.weights, &layer.biases);
+                    let in_len = d.c_in * t_len;
+                    let out_len = d.c_out * t_len;
+                    scratch.conf_logits.resize(out_len, 0.0);
+                    run_conv1d_into(
+                        &scratch.buf_b[..in_len],
+                        &mut scratch.conf_logits[..out_len],
+                        d.c_in,
+                        t_len,
+                        d,
+                        &layer.weights,
+                        &layer.biases,
+                    );
                 }
                 _ => {}
             }
         }
 
         // Decode pitch_logits `[n_bins, T]` (channel-major: bin `b`, frame `t` at `b * t_len + t`)
+        let pitch_logits = &scratch.pitch_logits[..n_bins * t_len];
+        let conf_logits = &scratch.conf_logits[..t_len];
         let decode_win = self.meta.decode_win as isize;
         let silence_peak = self.meta.silence_peak;
         let mut f0_hz = vec![0.0f32; t_len];
@@ -900,18 +1241,21 @@ impl SwiftF0Net {
     }
 }
 
-/// 2D convolution on `[c_in, f_in, t_len]` -> `[c_out, f_out, t_len]` with optional residual add before activation.
+/// 2D convolution writing directly into caller-owned `out` (`[c_out, f_out, t_len]`) with optional
+/// residual add before activation and configurable input frequency stride `f_in_stride`.
 #[allow(clippy::too_many_arguments)]
-fn run_conv2d(
+fn run_conv2d_into(
     inp: &[f32],
+    out: &mut [f32],
     c_in: usize,
     f_in: usize,
+    f_in_stride: usize,
     t_len: usize,
     desc: &LayerDesc2D,
     weights: &[f32],
     biases: &[f32],
     residual: Option<&[f32]>,
-) -> Vec<f32> {
+) {
     let c_out = desc.c_out;
     let kf = desc.kf;
     let kt = desc.kt;
@@ -923,8 +1267,8 @@ fn run_conv2d(
     let f_out = f_in + desc.pad_f_top + desc.pad_f_bottom - desc.dil_f * (kf - 1);
     let t_out = t_len + 2 * desc.pad_t - desc.dil_t * (kt - 1);
     debug_assert_eq!(t_out, t_len);
+    debug_assert_eq!(out.len(), c_out * f_out * t_len);
 
-    let mut out = vec![0.0f32; c_out * f_out * t_len];
     for co in 0..c_out {
         let b = biases[co];
         let start = co * f_out * t_len;
@@ -941,7 +1285,7 @@ fn run_conv2d(
         let out_co = co * f_out * t_len;
         for ci in 0..c_in {
             let w_ci = w_co + ci * w_ci_stride;
-            let in_ci = ci * f_in * t_len;
+            let in_ci = ci * f_in_stride * t_len;
             for df in 0..kf {
                 let df_off = (df as isize) * dil_f - pad_f_top;
                 let w_df = w_ci + df * kt;
@@ -966,10 +1310,12 @@ fn run_conv2d(
                     let ti_lo = (to_lo as isize + dt_off) as usize;
                     for fo in fo_lo..fo_hi {
                         let fi = (fo as isize + df_off) as usize;
-                        let dst = &mut out[out_co + fo * t_len + to_lo..out_co + fo * t_len + to_lo + span];
-                        let src = &inp[in_ci + fi * t_len + ti_lo..in_ci + fi * t_len + ti_lo + span];
-                        for i in 0..span {
-                            dst[i] += w_val * src[i];
+                        let dst =
+                            &mut out[out_co + fo * t_len + to_lo..out_co + fo * t_len + to_lo + span];
+                        let src =
+                            &inp[in_ci + fi * t_len + ti_lo..in_ci + fi * t_len + ti_lo + span];
+                        for (dv, &sv) in dst.iter_mut().zip(src.iter()) {
+                            *dv += w_val * sv;
                         }
                     }
                 }
@@ -990,32 +1336,31 @@ fn run_conv2d(
             }
         }
     } else if desc.act_kind == ACT_RELU {
-        for o in &mut out {
+        for o in out.iter_mut() {
             if *o < 0.0 {
                 *o = 0.0;
             }
         }
     }
-
-    out
 }
 
-/// 1D convolution on `[c_in, t_len]` -> `[c_out, t_len]`.
-fn run_conv1d(
+/// 1D convolution writing directly into caller-owned `out` (`[c_out, t_len]`).
+fn run_conv1d_into(
     inp: &[f32],
+    out: &mut [f32],
     c_in: usize,
     t_len: usize,
     desc: &LayerDesc2D,
     weights: &[f32],
     biases: &[f32],
-) -> Vec<f32> {
+) {
     let c_out = desc.c_out;
     let kt = desc.kt;
     let pad_t = desc.pad_t as isize;
     let dil_t = desc.dil_t as isize;
     let t_len_i = t_len as isize;
+    debug_assert_eq!(out.len(), c_out * t_len);
 
-    let mut out = vec![0.0f32; c_out * t_len];
     for co in 0..c_out {
         out[co * t_len..(co + 1) * t_len].fill(biases[co]);
     }
@@ -1040,22 +1385,20 @@ fn run_conv1d(
                 let ti_lo = (to_lo as isize + dt_off) as usize;
                 let dst = &mut dst_all[to_lo..to_lo + span];
                 let src = &src_all[ti_lo..ti_lo + span];
-                for i in 0..span {
-                    dst[i] += w_val * src[i];
+                for (dv, &sv) in dst.iter_mut().zip(src.iter()) {
+                    *dv += w_val * sv;
                 }
             }
         }
     }
 
     if desc.act_kind == ACT_RELU {
-        for o in &mut out {
+        for o in out.iter_mut() {
             if *o < 0.0 {
                 *o = 0.0;
             }
         }
     }
-
-    out
 }
 
 #[cfg(test)]
@@ -1285,5 +1628,158 @@ mod tests {
         assert_eq!(f16_to_f32(0xBC00), -1.0);
         assert_eq!(f16_to_f32(0x4000), 2.0);
         assert!((f16_to_f32(0x0001) - 5.9604645e-8).abs() < 1e-12);
+    }
+
+    /// Reference single-frame uncached f64 FFT for parity checks against dual-frame cached FFT.
+    fn reference_fft_f64(re: &mut [f64], im: &mut [f64]) {
+        let n = re.len();
+        let mut j = 0usize;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j ^= bit;
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let mut len = 2usize;
+        while len <= n {
+            let half = len >> 1;
+            let ang = -TAU / (len as f64);
+            let (wlen_sin, wlen_cos) = ang.sin_cos();
+            for start in (0..n).step_by(len) {
+                let (mut wr, mut wi) = (1.0f64, 0.0f64);
+                for k in 0..half {
+                    let u = start + k;
+                    let v = u + half;
+                    let vr = re[v] * wr - im[v] * wi;
+                    let vi = re[v] * wi + im[v] * wr;
+                    let ur = re[u];
+                    let ui = im[u];
+                    re[u] = ur + vr;
+                    im[u] = ui + vi;
+                    re[v] = ur - vr;
+                    im[v] = ui - vi;
+                    let next_wr = wr * wlen_cos - wi * wlen_sin;
+                    wi = wr * wlen_sin + wi * wlen_cos;
+                    wr = next_wr;
+                }
+            }
+            len <<= 1;
+        }
+    }
+
+    #[test]
+    fn dual_real_frame_cached_fft_matches_single_frame_reference_even_and_odd() {
+        let net = builtin_swift_f0_net();
+        let noisy = make_noisy_150();
+        let max_win = net.meta.windows[0]
+            .max(net.meta.windows[1])
+            .max(net.meta.windows[2]);
+
+        // Test both odd (31 frames = 8000 samples) and even (30 frames = 7680 samples) lengths
+        for &pcm_len in &[8000usize, 7680usize] {
+            let pcm = &noisy[..pcm_len];
+            let t_len = (pcm.len() / SWIFT_F0_HOP_SAMPLES).max(1);
+            let n_log = net.meta.n_log;
+            let log_eps = net.meta.log_eps;
+
+            let mut scratch = SwiftF0Scratch::new(
+                net.max_spatial_per_frame,
+                net.meta.n_bins,
+                t_len,
+                max_win,
+            );
+            let got_t = net.extract_features_16k_into(pcm, &mut scratch);
+            assert_eq!(got_t, t_len);
+            let fast_feat = &scratch.buf_a[..3 * n_log * t_len];
+
+            // Compute reference single-frame uncached STFT features
+            let mut ref_feat = vec![0.0f32; 3 * n_log * t_len];
+            let mut re = vec![0.0f64; max_win];
+            let mut im = vec![0.0f64; max_win];
+            let mut mag = vec![0.0f32; max_win / 2 + 1];
+            for ch in 0..3 {
+                let w = net.meta.windows[ch];
+                let half_w = (w / 2) as isize;
+                let win = &net.hann_windows[ch];
+                let fb = &net.filterbanks[ch];
+                let n_lin = w / 2 + 1;
+                let ch_base = ch * n_log * t_len;
+                for t in 0..t_len {
+                    let frame_origin = (t * SWIFT_F0_HOP_SAMPLES) as isize - half_w;
+                    im[..w].fill(0.0);
+                    for i in 0..w {
+                        let src_idx = frame_origin + (i as isize);
+                        let s = if src_idx >= 0 && (src_idx as usize) < pcm.len() {
+                            pcm[src_idx as usize]
+                        } else {
+                            0.0
+                        };
+                        re[i] = (s * win[i]) as f64;
+                    }
+                    reference_fft_f64(&mut re[..w], &mut im[..w]);
+                    for k in 0..n_lin {
+                        mag[k] = (re[k] * re[k] + im[k] * im[k]).sqrt() as f32;
+                    }
+                    for (f, row) in fb.rows.iter().enumerate() {
+                        let mut acc = 0.0f32;
+                        for &(lin_bin, coeff) in row {
+                            acc += mag[lin_bin] * coeff;
+                        }
+                        ref_feat[ch_base + f * t_len + t] = (acc + log_eps).ln();
+                    }
+                }
+            }
+
+            let mut max_diff = 0.0f32;
+            for (&a, &b) in fast_feat.iter().zip(ref_feat.iter()) {
+                let d = (a - b).abs();
+                if d > max_diff {
+                    max_diff = d;
+                }
+            }
+            assert!(
+                max_diff < 1e-5,
+                "pcm_len={pcm_len}: dual-frame cached FFT feature max_diff={max_diff:.6e} (must be < 1e-5)"
+            );
+        }
+    }
+
+    #[test]
+    fn arena_scratch_reuse_across_multi_chunk_long_audio() {
+        let net = builtin_swift_f0_net();
+        // 31 seconds (> WINDOW_FRAMES = 1875 frames = 30.0s) triggers multi-chunk path
+        // reusing the same 3-buffer SwiftF0Scratch arena across chunk boundaries.
+        let n = (SWIFT_F0_SAMPLE_RATE as usize) * 31;
+        let pcm: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = (i as f64) / (SWIFT_F0_SAMPLE_RATE as f64);
+                (0.45 * (TAU * 200.0 * t).sin()
+                    + 0.25 * (TAU * 400.0 * t).sin()
+                    + 0.12 * (TAU * 600.0 * t).sin()) as f32
+            })
+            .collect();
+        let tr = net.forward_pcm(&pcm, SWIFT_F0_SAMPLE_RATE, 0.0);
+        assert_eq!(tr.f0_hz.len(), n / SWIFT_F0_HOP_SAMPLES);
+        assert_eq!(tr.confidence.len(), tr.f0_hz.len());
+
+        // Check accuracy across the chunk stitch seam around frame 1875
+        for idx in [100usize, 1870, 1874, 1875, 1876, 1880, 1900] {
+            assert!(
+                (tr.f0_hz[idx] - 200.0).abs() < 2.0,
+                "frame {idx}: f0={} expected ~200 Hz",
+                tr.f0_hz[idx]
+            );
+            assert!(
+                tr.confidence[idx] > 0.85,
+                "frame {idx}: conf={} expected > 0.85",
+                tr.confidence[idx]
+            );
+        }
     }
 }

@@ -3,18 +3,30 @@ package com.example.link
 import com.example.i18n.S
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.selects.select
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 
 /**
@@ -27,12 +39,19 @@ import java.util.zip.CRC32
 class WirelessLinkTransport(
     private val scope: CoroutineScope,
     private val onJsonMessage: (JSONObject) -> Unit,
-    private val onBinaryWavReceived: (meta: JSONObject, wavBytes: ByteArray, crcValid: Boolean) -> Unit,
+    private val onBinaryWavReceived: (meta: JSONObject, wavBytes: ByteArray, crcValid: Boolean) -> Unit = { _, _, _ -> },
     private val onUdpAudioTelemetry: (dbfs: Float, isClipping: Boolean, pcm16k: ShortArray) -> Unit,
     private val onPeerConnected: (peerName: String, peerRole: LinkRole) -> Unit,
     private val onPeerDisconnected: (reason: String) -> Unit,
     private val onRttUpdated: (rttMs: Int) -> Unit,
-    private val onReverseJoinInvited: ((inviterIp: String, inviterPort: Int) -> Unit)? = null
+    private val onReverseJoinInvited: ((inviterIp: String, inviterPort: Int) -> Unit)? = null,
+    private val onReverseJoinInvitedWithPin: ((inviterIp: String, inviterPort: Int, inviterPin: String) -> Unit)? = null,
+    private val canAcceptReverseInvite: (() -> Boolean)? = null,
+    // TODO(LINK-SEC-01): Flip default to true once WirelessLinkPairingDialog displays pairingPin & collects PIN input.
+    @Volatile var requirePinAuth: Boolean = false,
+    private val onBinaryFileReceived: ((meta: JSONObject, tempFile: File, crcValid: Boolean) -> Unit)? = null,
+    private val incomingTempDir: File? = null,
+    private val onLocalRoleAssigned: ((LinkRole) -> Unit)? = null
 ) {
     companion object {
         const val DISCOVERY_UDP_PORT = 41728
@@ -45,6 +64,38 @@ class WirelessLinkTransport(
         private const val FRAME_PONG: Byte = 0x05
 
         private const val UDP_AUDIO_MAGIC: Short = 0x5041 // 'PA'
+
+        private const val HANDSHAKE_TIMEOUT_MS = 8_000
+        private const val HANDSHAKE_MAX_FRAME_BYTES = 65_536
+        private const val SOCKET_READ_TIMEOUT_MS = 10_000
+        private const val HEARTBEAT_INTERVAL_MS = 2_500L
+        private const val HEARTBEAT_TIMEOUT_MS = 10_000L
+        private const val OUTBOUND_CHANNEL_CAPACITY = 256
+        private const val OUTBOUND_BINARY_CHANNEL_CAPACITY = 16
+        private const val STREAM_CHUNK_BYTES = 32 * 1024
+        private const val MAX_BINARY_FRAME_BYTES = 80_000_000L
+
+        private val cleanupExecutor: ExecutorService = ThreadPoolExecutor(
+            2,
+            4,
+            15L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue<Runnable>(32),
+            ThreadFactory { runnable ->
+                Thread(runnable, "PhonAcq-LinkCleanup").apply { isDaemon = true }
+            }
+        ).apply { allowCoreThreadTimeOut(true) }
+
+        private val connectExecutor: ExecutorService = ThreadPoolExecutor(
+            2,
+            8,
+            15L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue<Runnable>(32),
+            ThreadFactory { runnable ->
+                Thread(runnable, "PhonAcq-LinkConnect").apply { isDaemon = true }
+            }
+        ).apply { allowCoreThreadTimeOut(true) }
 
         fun listLocalIpv4Addresses(): List<String> {
             val result = linkedSetOf<String>()
@@ -88,6 +139,23 @@ class WirelessLinkTransport(
             crc.update(bytes)
             return crc.value
         }
+
+        fun computeCrc32Streaming(file: File): Pair<Long, Long> {
+            val crc = CRC32()
+            val buf = ByteArray(STREAM_CHUNK_BYTES)
+            var total = 0L
+            FileInputStream(file).use { fis ->
+                while (true) {
+                    val read = fis.read(buf)
+                    if (read < 0) break
+                    if (read > 0) {
+                        crc.update(buf, 0, read)
+                        total += read
+                    }
+                }
+            }
+            return crc.value to total
+        }
     }
 
     val hostId: String = UUID.randomUUID().toString().take(8)
@@ -108,12 +176,20 @@ class WirelessLinkTransport(
     @Volatile
     private var peerUdpAudioPort: Int = 0
 
+    private val sessionLock = Any()
+    private val sessionGen = AtomicLong(0L)
+    private val lastInboundElapsedMs = AtomicLong(0L)
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
+    @Volatile
     private var activeSocket: Socket? = null
     private var dataOut: DataOutputStream? = null
     private val writeLock = Any()
 
+    @Volatile
     private var udpAudioSocket: DatagramSocket? = null
+    @Volatile
     private var discoveryListenSocket: DatagramSocket? = null
 
     private var hostAcceptJob: Job? = null
@@ -121,7 +197,10 @@ class WirelessLinkTransport(
     private var discoveryListenJob: Job? = null
     private var tcpReaderJob: Job? = null
     private var tcpWriterJob: Job? = null
+    @Volatile
     private var outboundChannel: Channel<ByteArray>? = null
+    @Volatile
+    private var binaryOutboundChannel: Channel<OutboundBinaryTransfer>? = null
     private var udpAudioReaderJob: Job? = null
     private var heartbeatJob: Job? = null
 
@@ -131,6 +210,27 @@ class WirelessLinkTransport(
     private var localDeviceName: String = "PhonAcq"
     @Volatile
     private var localRole: LinkRole = LinkRole.STANDALONE
+
+    private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
+
+    private class OutboundBinaryTransfer(
+        val metaBytes: ByteArray,
+        val file: File,
+        val byteLength: Int,
+        val result: CompletableDeferred<Boolean> = CompletableDeferred()
+    ) {
+        @Volatile
+        var ioFailed: Boolean = false
+    }
+
+    private data class DetachedSessionHandles(
+        val hadActiveSocket: Boolean,
+        val dataOut: DataOutputStream?,
+        val activeSocket: Socket?,
+        val serverSocket: ServerSocket?,
+        val udpAudioSocket: DatagramSocket?,
+        val binaryChannel: Channel<OutboundBinaryTransfer>?
+    )
 
     fun startDiscoveryListener() {
         if (discoveryListenJob?.isActive == true) return
@@ -190,10 +290,17 @@ class WirelessLinkTransport(
     fun stopDiscoveryListener() {
         discoveryListenJob?.cancel()
         discoveryListenJob = null
-        try {
-            discoveryListenSocket?.close()
-        } catch (_: Exception) {}
+        val sockToClose = discoveryListenSocket
         discoveryListenSocket = null
+        if (sockToClose != null) {
+            try {
+                cleanupExecutor.execute {
+                    try { sockToClose.close() } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                try { sockToClose.close() } catch (_: Exception) {}
+            }
+        }
     }
 
     private fun updateDiscoveredPeer(peer: DiscoveredPeer) {
@@ -211,9 +318,31 @@ class WirelessLinkTransport(
         }
     }
 
+    private fun bindReusableServerSocket(preferredPort: Int): ServerSocket {
+        fun tryBind(port: Int): ServerSocket = ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(port))
+        }
+        return try {
+            if (preferredPort > 0) {
+                tryBind(preferredPort)
+            } else {
+                try {
+                    tryBind(DEFAULT_TCP_PORT)
+                } catch (_: Exception) {
+                    tryBind(0)
+                }
+            }
+        } catch (_: Exception) {
+            tryBind(0)
+        }
+    }
+
     /**
      * Starts hosting a wireless session on an available TCP port + UDP audio port,
      * broadcasting discovery beacons until a peer authenticates with [pin].
+     * Always executes socket cleanup and ServerSocket binding on [Dispatchers.IO]
+     * so calling from Android's Main thread never triggers NetworkOnMainThreadException.
      */
     fun startHosting(
         deviceName: String,
@@ -222,36 +351,72 @@ class WirelessLinkTransport(
         projectNameProvider: () -> String,
         preferredPort: Int = 0,
         hasActiveProjectProvider: () -> Boolean = { true }
+    ): Int = runBlocking(Dispatchers.IO) {
+        startHostingOnIo(
+            deviceName = deviceName,
+            role = role,
+            pin = pin,
+            projectNameProvider = projectNameProvider,
+            preferredPort = preferredPort,
+            hasActiveProjectProvider = hasActiveProjectProvider
+        )
+    }
+
+    suspend fun startHostingAsync(
+        deviceName: String,
+        role: LinkRole,
+        pin: String,
+        projectNameProvider: () -> String,
+        preferredPort: Int = 0,
+        hasActiveProjectProvider: () -> Boolean = { true }
+    ): Int = withContext(Dispatchers.IO) {
+        startHostingOnIo(
+            deviceName = deviceName,
+            role = role,
+            pin = pin,
+            projectNameProvider = projectNameProvider,
+            preferredPort = preferredPort,
+            hasActiveProjectProvider = hasActiveProjectProvider
+        )
+    }
+
+    private fun startHostingOnIo(
+        deviceName: String,
+        role: LinkRole,
+        pin: String,
+        projectNameProvider: () -> String,
+        preferredPort: Int = 0,
+        hasActiveProjectProvider: () -> Boolean = { true }
     ): Int {
-        closeSessionSilently()
+        closeSessionSilentlyOnIo()
+        val hostGen = sessionGen.get()
         localDeviceName = deviceName
         localRole = role
         expectedPin = pin
 
         val srv = try {
-            if (preferredPort > 0) {
-                ServerSocket(preferredPort)
-            } else {
-                try {
-                    ServerSocket(DEFAULT_TCP_PORT)
-                } catch (_: Exception) {
-                    ServerSocket(0)
-                }
-            }
+            bindReusableServerSocket(preferredPort)
         } catch (_: Exception) {
-            ServerSocket(0)
+            return 0
         }
-        boundTcpPort = srv.localPort
-        serverSocket = srv
+        val listeningPort = srv.localPort
+        synchronized(sessionLock) {
+            if (sessionGen.get() != hostGen) {
+                try { srv.close() } catch (_: Exception) {}
+                return 0
+            }
+            boundTcpPort = listeningPort
+            serverSocket = srv
+        }
 
         ensureUdpAudioSocketOpen()
 
         // Broadcast UDP discovery beacons every 1.2s across all LAN / Hotspot subnets
-        beaconBroadcastJob = scope.launch(Dispatchers.IO) {
+        val bcastJob = scope.launch(Dispatchers.IO) {
             var bcastSock: DatagramSocket? = null
             try {
                 bcastSock = DatagramSocket().apply { broadcast = true }
-                while (isActive && activeSocket == null) {
+                while (isActive && sessionGen.get() == hostGen && activeSocket == null) {
                     val payload = JSONObject().apply {
                         put("magic", BEACON_MAGIC)
                         put("hostId", hostId)
@@ -277,13 +442,13 @@ class WirelessLinkTransport(
             }
         }
 
-        hostAcceptJob = scope.launch(Dispatchers.IO) {
+        val acceptJob = scope.launch(Dispatchers.IO) {
             try {
-                while (isActive) {
+                while (isActive && sessionGen.get() == hostGen) {
                     val client = srv.accept()
                     client.tcpNoDelay = true
                     client.keepAlive = true
-                    if (!handleIncomingHandshake(client)) {
+                    if (!handleIncomingHandshake(client, hostGen)) {
                         try {
                             client.close()
                         } catch (_: Exception) {}
@@ -294,53 +459,94 @@ class WirelessLinkTransport(
             } catch (_: Exception) {}
         }
 
-        return boundTcpPort
+        synchronized(sessionLock) {
+            if (sessionGen.get() != hostGen) {
+                bcastJob.cancel()
+                acceptJob.cancel()
+            } else {
+                beaconBroadcastJob = bcastJob
+                hostAcceptJob = acceptJob
+            }
+        }
+
+        return listeningPort
     }
 
-    private fun handleIncomingHandshake(client: Socket): Boolean {
+    private fun isPinValid(submittedPin: String): Boolean {
+        val expected = expectedPin
+        if (expected.isEmpty()) return true
+        if (requirePinAuth) return submittedPin == expected
+        // Zero-PIN 1-tap compatibility while WirelessLinkPairingDialog omits PIN UI:
+        // still strictly reject any non-empty mismatched PIN.
+        return submittedPin.isEmpty() || submittedPin == expected
+    }
+
+    private fun sendHandshakeReject(dos: DataOutputStream, reason: String) {
+        val rejectBytes = JSONObject().apply {
+            put("type", "HELLO_REJECT")
+            put("reason", reason)
+        }.toString().toByteArray(Charsets.UTF_8)
+        dos.writeByte(FRAME_JSON.toInt())
+        dos.writeInt(rejectBytes.size)
+        dos.write(rejectBytes)
+        dos.flush()
+    }
+
+    private fun handleIncomingHandshake(client: Socket, hostGen: Long): Boolean {
         return try {
-            client.soTimeout = 8000
+            client.soTimeout = HANDSHAKE_TIMEOUT_MS
             val dis = DataInputStream(BufferedInputStream(client.getInputStream()))
             val dos = DataOutputStream(BufferedOutputStream(client.getOutputStream()))
 
             val frameType = dis.readByte()
             if (frameType != FRAME_JSON) return false
             val len = dis.readInt()
-            if (len <= 0 || len > 1_000_000) return false
+            if (len <= 0 || len > HANDSHAKE_MAX_FRAME_BYTES) return false
             val bytes = ByteArray(len)
             dis.readFully(bytes)
             val hello = JSONObject(String(bytes, Charsets.UTF_8))
             val msgType = hello.optString("type")
             if (msgType == "HELLO_INVITE_JOIN") {
+                if (canAcceptReverseInvite?.invoke() != true) {
+                    sendHandshakeReject(dos, S.wireless.pinMismatchReason)
+                    return false
+                }
                 val inviterPort = hello.optInt("inviterPort", 0)
-                val inviterIp = hello.optString("inviterIp", "").trim()
-                    .ifBlank { client.inetAddress?.hostAddress.orEmpty() }
-                if (inviterPort > 0 && inviterIp.isNotBlank()) {
-                    val ackBytes = JSONObject().apply {
-                        put("type", "INVITE_ACK")
-                    }.toString().toByteArray(Charsets.UTF_8)
-                    dos.writeByte(FRAME_JSON.toInt())
-                    dos.writeInt(ackBytes.size)
-                    dos.write(ackBytes)
-                    dos.flush()
-                    onReverseJoinInvited?.invoke(inviterIp, inviterPort)
+                // Always trust real TCP peer address; ignore untrusted JSON inviterIp to prevent SSRF/hijack.
+                val peerIp = client.inetAddress?.hostAddress.orEmpty()
+                if (inviterPort !in 1024..65535 || peerIp.isBlank()) {
+                    sendHandshakeReject(dos, S.wireless.handshakeInvalidFormat)
+                    return false
+                }
+                val submittedPin = hello.optString("pin", "").trim()
+                if (!isPinValid(submittedPin)) {
+                    sendHandshakeReject(dos, S.wireless.pinMismatchReason)
+                    return false
+                }
+                val inviterPin = hello.optString("inviterPin", "").trim()
+                val ackBytes = JSONObject().apply {
+                    put("type", "INVITE_ACK")
+                }.toString().toByteArray(Charsets.UTF_8)
+                dos.writeByte(FRAME_JSON.toInt())
+                dos.writeInt(ackBytes.size)
+                dos.write(ackBytes)
+                dos.flush()
+                if (onReverseJoinInvitedWithPin != null) {
+                    onReverseJoinInvitedWithPin.invoke(peerIp, inviterPort, inviterPin)
+                } else {
+                    onReverseJoinInvited?.invoke(peerIp, inviterPort)
                 }
                 return false
             }
             if (msgType != "HELLO_AUTH") return false
 
             val submittedPin = hello.optString("pin", "").trim()
-            if (submittedPin.isNotEmpty() && submittedPin != expectedPin) {
-                val rejectBytes = JSONObject().apply {
-                    put("type", "HELLO_REJECT")
-                    put("reason", S.wireless.pinMismatchReason)
-                }.toString().toByteArray(Charsets.UTF_8)
-                dos.writeByte(FRAME_JSON.toInt())
-                dos.writeInt(rejectBytes.size)
-                dos.write(rejectBytes)
-                dos.flush()
+            if (!isPinValid(submittedPin)) {
+                sendHandshakeReject(dos, S.wireless.pinMismatchReason)
                 return false
             }
+
+            if (sessionGen.get() != hostGen) return false
 
             val peerName = hello.optString("deviceName", S.wireless.transportGenericPeerFallback)
             val peerUdpPort = hello.optInt("udpAudioPort", 0)
@@ -363,21 +569,36 @@ class WirelessLinkTransport(
             dos.write(acceptBytes)
             dos.flush()
 
-            client.soTimeout = 0
-            peerIpAddress = client.inetAddress
-            peerUdpAudioPort = peerUdpPort
-            activeSocket = client
-            synchronized(writeLock) {
-                dataOut = dos
-            }
-            beaconBroadcastJob?.cancel()
-            try {
-                serverSocket?.close()
-            } catch (_: Exception) {}
-            serverSocket = null
+            client.soTimeout = SOCKET_READ_TIMEOUT_MS
+            lastInboundElapsedMs.set(monotonicMillis())
 
-            startConnectedLoops(dis)
+            val myGen: Long
+            val srvToClose: ServerSocket?
+            synchronized(sessionLock) {
+                if (sessionGen.get() != hostGen) return false
+                myGen = sessionGen.incrementAndGet()
+                peerIpAddress = client.inetAddress
+                peerUdpAudioPort = peerUdpPort
+                activeSocket = client
+                synchronized(writeLock) {
+                    dataOut = dos
+                }
+                beaconBroadcastJob?.cancel()
+                beaconBroadcastJob = null
+                srvToClose = serverSocket
+                serverSocket = null
+                startOutboundWriterLocked(myGen)
+            }
+            try {
+                srvToClose?.close()
+            } catch (_: Exception) {}
+
             onPeerConnected(peerName, assignedPeerRole)
+            synchronized(sessionLock) {
+                if (sessionGen.get() == myGen) {
+                    startInboundAndHeartbeatLocked(dis, myGen)
+                }
+            }
             true
         } catch (_: Exception) {
             false
@@ -386,7 +607,9 @@ class WirelessLinkTransport(
 
     /**
      * Connects as a joining client to [ip]:[port] using the 6-digit [pin].
-     * Returns `Result.success(assignedLocalRole)` or `Result.failure`.
+     * Properly cancellable: coroutine cancellation immediately closes the underlying [Socket]
+     * so no handshake completes in the background or strands a zombie session.
+     * Returns `Result.success(assignedLocalRole to hostDeviceName)` or `Result.failure`.
      */
     suspend fun connectToHost(
         ip: String,
@@ -394,69 +617,143 @@ class WirelessLinkTransport(
         pin: String,
         deviceName: String
     ): Result<Pair<LinkRole, String>> = withContext(Dispatchers.IO) {
-        closeSessionSilently()
+        closeSessionSilentlyOnIo()
+        val attemptGen = sessionGen.get()
         localDeviceName = deviceName
         ensureUdpAudioSocketOpen()
 
         val sock = Socket()
-        try {
-            sock.connect(InetSocketAddress(ip.trim(), port), 6000)
-            sock.tcpNoDelay = true
-            sock.keepAlive = true
-            sock.soTimeout = 8000
-
-            val dis = DataInputStream(BufferedInputStream(sock.getInputStream()))
-            val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-
-            val helloBytes = JSONObject().apply {
-                put("type", "HELLO_AUTH")
-                put("pin", pin.trim())
-                put("deviceName", deviceName)
-                put("udpAudioPort", boundUdpAudioPort)
-            }.toString().toByteArray(Charsets.UTF_8)
-
-            dos.writeByte(FRAME_JSON.toInt())
-            dos.writeInt(helloBytes.size)
-            dos.write(helloBytes)
-            dos.flush()
-
-            val respType = dis.readByte()
-            if (respType != FRAME_JSON) {
-                sock.close()
-                return@withContext Result.failure(IllegalStateException(S.wireless.handshakeInvalidFormat))
-            }
-            val respLen = dis.readInt()
-            val respBytes = ByteArray(respLen)
-            dis.readFully(respBytes)
-            val resp = JSONObject(String(respBytes, Charsets.UTF_8))
-
-            if (resp.optString("type") != "HELLO_ACCEPT") {
-                val reason = resp.optString("reason", S.wireless.pinWrongOrCancelled)
-                sock.close()
-                return@withContext Result.failure(IllegalArgumentException(reason))
+        val cancelled = AtomicBoolean(false)
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation {
+                cancelled.set(true)
+                runCatching { sock.close() }
+                try {
+                    cleanupExecutor.execute {
+                        runCatching { sock.close() }
+                    }
+                } catch (_: Exception) {}
             }
 
-            val assignedRole = LinkRole.valueOf(resp.getString("assignedRole"))
-            val hostRole = LinkRole.valueOf(resp.getString("hostRole"))
-            val hostName = resp.optString("hostDeviceName", S.wireless.hostDeviceFallback)
-            peerIpAddress = sock.inetAddress
-            peerUdpAudioPort = resp.optInt("udpAudioPort", 0)
-            localRole = assignedRole
-
-            sock.soTimeout = 0
-            activeSocket = sock
-            synchronized(writeLock) {
-                dataOut = dos
-            }
-
-            startConnectedLoops(dis)
-            onPeerConnected(hostName, hostRole)
-            Result.success(assignedRole to hostName)
-        } catch (e: Exception) {
             try {
-                sock.close()
-            } catch (_: Exception) {}
-            Result.failure(e)
+                connectExecutor.execute {
+                    if (cancelled.get() || !cont.isActive) {
+                        runCatching { sock.close() }
+                        return@execute
+                    }
+                    var installedGen: Long? = null
+                    val result: Result<Pair<LinkRole, String>> = try {
+                        sock.connect(InetSocketAddress(ip.trim(), port), 6000)
+                        if (cancelled.get() || !cont.isActive) {
+                            runCatching { sock.close() }
+                            return@execute
+                        }
+                        sock.tcpNoDelay = true
+                        sock.keepAlive = true
+                        sock.soTimeout = HANDSHAKE_TIMEOUT_MS
+
+                        val dis = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                        val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+
+                        val helloBytes = JSONObject().apply {
+                            put("type", "HELLO_AUTH")
+                            put("pin", pin.trim())
+                            put("deviceName", deviceName)
+                            put("udpAudioPort", boundUdpAudioPort)
+                        }.toString().toByteArray(Charsets.UTF_8)
+
+                        dos.writeByte(FRAME_JSON.toInt())
+                        dos.writeInt(helloBytes.size)
+                        dos.write(helloBytes)
+                        dos.flush()
+
+                        val respType = dis.readByte()
+                        if (respType != FRAME_JSON) {
+                            runCatching { sock.close() }
+                            Result.failure(IllegalStateException(S.wireless.handshakeInvalidFormat))
+                        } else {
+                            val respLen = dis.readInt()
+                            if (respLen <= 0 || respLen > HANDSHAKE_MAX_FRAME_BYTES) {
+                                runCatching { sock.close() }
+                                Result.failure(IllegalStateException(S.wireless.handshakeInvalidFormat))
+                            } else {
+                                val respBytes = ByteArray(respLen)
+                                dis.readFully(respBytes)
+                                val resp = JSONObject(String(respBytes, Charsets.UTF_8))
+
+                                if (resp.optString("type") != "HELLO_ACCEPT") {
+                                    val reason = resp.optString("reason", S.wireless.pinWrongOrCancelled)
+                                    runCatching { sock.close() }
+                                    Result.failure(IllegalArgumentException(reason))
+                                } else {
+                                    val assignedRole = LinkRole.valueOf(resp.getString("assignedRole"))
+                                    val hostRole = LinkRole.valueOf(resp.getString("hostRole"))
+                                    val hostName = resp.optString("hostDeviceName", S.wireless.hostDeviceFallback)
+                                    val hostUdpPort = resp.optInt("udpAudioPort", 0)
+
+                                    sock.soTimeout = SOCKET_READ_TIMEOUT_MS
+                                    lastInboundElapsedMs.set(monotonicMillis())
+
+                                    synchronized(sessionLock) {
+                                        if (!cancelled.get() && cont.isActive && sessionGen.get() == attemptGen) {
+                                            val myGen = sessionGen.incrementAndGet()
+                                            peerIpAddress = sock.inetAddress
+                                            peerUdpAudioPort = hostUdpPort
+                                            localRole = assignedRole
+                                            activeSocket = sock
+                                            synchronized(writeLock) {
+                                                dataOut = dos
+                                            }
+                                            startOutboundWriterLocked(myGen)
+                                            installedGen = myGen
+                                        }
+                                    }
+
+                                    val myGen = installedGen
+                                    if (myGen == null) {
+                                        runCatching { sock.close() }
+                                        if (cancelled.get() || !cont.isActive) {
+                                            return@execute
+                                        }
+                                        Result.failure(CancellationException("Connection cancelled"))
+                                    } else {
+                                        onLocalRoleAssigned?.invoke(assignedRole)
+                                        onPeerConnected(hostName, hostRole)
+                                        synchronized(sessionLock) {
+                                            if (sessionGen.get() == myGen) {
+                                                startInboundAndHeartbeatLocked(dis, myGen)
+                                            }
+                                        }
+                                        Result.success(assignedRole to hostName)
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runCatching { sock.close() }
+                        if (cancelled.get() || !cont.isActive) {
+                            return@execute
+                        }
+                        Result.failure(e)
+                    }
+
+                    if (!cancelled.get() && cont.isActive) {
+                        if (installedGen == null && result.isFailure) {
+                            closeSessionSilentlyOnIo(expectedGen = attemptGen)
+                        }
+                        cont.resumeWith(Result.success(result))
+                    } else if (installedGen != null) {
+                        closeSessionSilentlyOnIo(expectedGen = installedGen)
+                    } else {
+                        closeSessionSilentlyOnIo(expectedGen = attemptGen)
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { sock.close() }
+                if (cont.isActive) {
+                    cont.resumeWith(Result.success(Result.failure(e)))
+                }
+            }
         }
     }
 
@@ -467,118 +764,347 @@ class WirelessLinkTransport(
     suspend fun sendReverseJoinInvite(
         targetIp: String,
         targetPort: Int,
-        myHostingPort: Int
+        myHostingPort: Int,
+        targetPin: String = "",
+        inviterPin: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
         val sock = Socket()
-        try {
-            sock.connect(InetSocketAddress(targetIp.trim(), targetPort), 3500)
-            sock.tcpNoDelay = true
-            sock.soTimeout = 3500
-            val dis = DataInputStream(BufferedInputStream(sock.getInputStream()))
-            val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-            val localIp = sock.localAddress?.hostAddress?.takeIf { it != "0.0.0.0" }.orEmpty()
-            val reqBytes = JSONObject().apply {
-                put("type", "HELLO_INVITE_JOIN")
-                put("inviterIp", localIp)
-                put("inviterPort", myHostingPort)
-                put("deviceName", localDeviceName)
-            }.toString().toByteArray(Charsets.UTF_8)
-            dos.writeByte(FRAME_JSON.toInt())
-            dos.writeInt(reqBytes.size)
-            dos.write(reqBytes)
-            dos.flush()
-
-            val respType = dis.readByte()
-            if (respType != FRAME_JSON) return@withContext false
-            val respLen = dis.readInt()
-            if (respLen <= 0 || respLen > 65536) return@withContext false
-            val respBytes = ByteArray(respLen)
-            dis.readFully(respBytes)
-            val resp = JSONObject(String(respBytes, Charsets.UTF_8))
-            resp.optString("type") == "INVITE_ACK"
-        } catch (_: Exception) {
-            false
-        } finally {
+        val cancelled = AtomicBoolean(false)
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation {
+                cancelled.set(true)
+                runCatching { sock.close() }
+            }
             try {
-                sock.close()
-            } catch (_: Exception) {}
+                connectExecutor.execute {
+                    if (cancelled.get() || !cont.isActive) {
+                        runCatching { sock.close() }
+                        return@execute
+                    }
+                    val ok = try {
+                        sock.connect(InetSocketAddress(targetIp.trim(), targetPort), 3500)
+                        sock.tcpNoDelay = true
+                        sock.soTimeout = 3500
+                        val dis = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                        val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+                        val reqBytes = JSONObject().apply {
+                            put("type", "HELLO_INVITE_JOIN")
+                            put("inviterPort", myHostingPort)
+                            put("deviceName", localDeviceName)
+                            if (targetPin.isNotBlank()) put("pin", targetPin.trim())
+                            if (inviterPin.isNotBlank()) put("inviterPin", inviterPin.trim())
+                        }.toString().toByteArray(Charsets.UTF_8)
+                        dos.writeByte(FRAME_JSON.toInt())
+                        dos.writeInt(reqBytes.size)
+                        dos.write(reqBytes)
+                        dos.flush()
+
+                        val respType = dis.readByte()
+                        if (respType != FRAME_JSON) {
+                            false
+                        } else {
+                            val respLen = dis.readInt()
+                            if (respLen <= 0 || respLen > HANDSHAKE_MAX_FRAME_BYTES) {
+                                false
+                            } else {
+                                val respBytes = ByteArray(respLen)
+                                dis.readFully(respBytes)
+                                val resp = JSONObject(String(respBytes, Charsets.UTF_8))
+                                resp.optString("type") == "INVITE_ACK"
+                            }
+                        }
+                    } catch (_: Exception) {
+                        false
+                    } finally {
+                        try {
+                            sock.close()
+                        } catch (_: Exception) {}
+                    }
+                    if (!cancelled.get() && cont.isActive) {
+                        cont.resumeWith(Result.success(ok))
+                    }
+                }
+            } catch (_: Exception) {
+                runCatching { sock.close() }
+                if (cont.isActive) {
+                    cont.resumeWith(Result.success(false))
+                }
+            }
         }
     }
 
     private fun ensureUdpAudioSocketOpen() {
-        if (udpAudioSocket != null && udpAudioSocket?.isClosed == false) return
-        try {
-            val sock = DatagramSocket(0).apply {
-                soTimeout = 1500
-            }
-            boundUdpAudioPort = sock.localPort
-            udpAudioSocket = sock
-            udpAudioReaderJob?.cancel()
-            udpAudioReaderJob = scope.launch(Dispatchers.IO) {
-                val buf = ByteArray(4096)
-                while (isActive && !sock.isClosed) {
-                    try {
-                        val pkt = DatagramPacket(buf, buf.size)
-                        sock.receive(pkt)
-                        if (pkt.length < 10) continue
-                        val bb = ByteBuffer.wrap(pkt.data, 0, pkt.length).order(ByteOrder.LITTLE_ENDIAN)
-                        val magic = bb.short
-                        if (magic != UDP_AUDIO_MAGIC) continue
-                        val dbfs = bb.float
-                        val clipFlag = bb.get().toInt() != 0
-                        val sampleCount = bb.short.toInt().coerceAtLeast(0)
-                        val availableShorts = (pkt.length - 9) / 2
-                        val actualShorts = minOf(sampleCount, availableShorts)
-                        val shorts = ShortArray(actualShorts)
-                        for (i in 0 until actualShorts) {
-                            shorts[i] = bb.short
+        synchronized(sessionLock) {
+            if (udpAudioSocket != null && udpAudioSocket?.isClosed == false) return
+            try {
+                val sock = DatagramSocket(0).apply {
+                    soTimeout = 1500
+                }
+                boundUdpAudioPort = sock.localPort
+                udpAudioSocket = sock
+                udpAudioReaderJob?.cancel()
+                udpAudioReaderJob = scope.launch(Dispatchers.IO) {
+                    val buf = ByteArray(4096)
+                    while (isActive && !sock.isClosed) {
+                        try {
+                            val pkt = DatagramPacket(buf, buf.size)
+                            sock.receive(pkt)
+                            val activePeerIp = peerIpAddress?.hostAddress
+                            val senderIp = pkt.address?.hostAddress
+                            if (activePeerIp.isNullOrBlank() || senderIp != activePeerIp) continue
+                            if (pkt.length < 10) continue
+                            val bb = ByteBuffer.wrap(pkt.data, 0, pkt.length).order(ByteOrder.LITTLE_ENDIAN)
+                            val magic = bb.short
+                            if (magic != UDP_AUDIO_MAGIC) continue
+                            val dbfs = bb.float
+                            val clipFlag = bb.get().toInt() != 0
+                            val sampleCount = bb.short.toInt().coerceAtLeast(0)
+                            val availableShorts = (pkt.length - 9) / 2
+                            val actualShorts = minOf(sampleCount, availableShorts)
+                            val shorts = ShortArray(actualShorts)
+                            for (i in 0 until actualShorts) {
+                                shorts[i] = bb.short
+                            }
+                            onUdpAudioTelemetry(dbfs, clipFlag, shorts)
+                        } catch (_: SocketTimeoutException) {
+                        } catch (_: Exception) {
+                            if (!isActive || sock.isClosed) break
                         }
-                        onUdpAudioTelemetry(dbfs, clipFlag, shorts)
-                    } catch (_: SocketTimeoutException) {
-                    } catch (_: Exception) {
-                        if (!isActive || sock.isClosed) break
                     }
                 }
+            } catch (_: Exception) {
+                boundUdpAudioPort = 0
             }
-        } catch (_: Exception) {
-            boundUdpAudioPort = 0
         }
     }
 
-    private fun startConnectedLoops(dis: DataInputStream) {
+    private fun handleUnexpectedSessionDrop(
+        expectedGen: Long,
+        reason: String = S.wireless.linkDisconnectedReason
+    ) {
+        val wasActive = closeSessionSilentlyOnIo(expectedGen = expectedGen)
+        if (wasActive) {
+            onPeerDisconnected(reason)
+        }
+    }
+
+    private fun readFullyRefreshingInbound(dis: DataInputStream, target: ByteArray) {
+        var offset = 0
+        while (offset < target.size) {
+            val chunk = minOf(STREAM_CHUNK_BYTES, target.size - offset)
+            val read = dis.read(target, offset, chunk)
+            if (read < 0) throw EOFException("Unexpected EOF while reading frame payload")
+            offset += read
+            lastInboundElapsedMs.set(monotonicMillis())
+        }
+    }
+
+    private fun resolveIncomingTempDir(): File {
+        val dir = incomingTempDir ?: File(System.getProperty("java.io.tmpdir", "."))
+        if (!dir.exists()) {
+            runCatching { dir.mkdirs() }
+        }
+        return dir
+    }
+
+    private fun readWavToTempFileStreaming(
+        dis: DataInputStream,
+        wavLen: Int,
+        streamBuf: ByteArray
+    ): Pair<File, Long> {
+        val tempFile = File.createTempFile("phonacq_rx_", ".tmp", resolveIncomingTempDir())
+        val crc = CRC32()
+        try {
+            FileOutputStream(tempFile).use { fos ->
+                var remaining = wavLen
+                while (remaining > 0) {
+                    val toRead = minOf(streamBuf.size, remaining)
+                    val read = dis.read(streamBuf, 0, toRead)
+                    if (read < 0) throw EOFException("Unexpected EOF while streaming FRAME_WAV payload")
+                    if (read > 0) {
+                        fos.write(streamBuf, 0, read)
+                        crc.update(streamBuf, 0, read)
+                        remaining -= read
+                        lastInboundElapsedMs.set(monotonicMillis())
+                    }
+                }
+                fos.flush()
+            }
+            return tempFile to crc.value
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
+        }
+    }
+
+    private fun writeRawFrameBytes(myGen: Long, framedBytes: ByteArray): Boolean = synchronized(writeLock) {
+        if (sessionGen.get() != myGen) return@synchronized false
+        val out = dataOut ?: return@synchronized false
+        try {
+            out.write(framedBytes)
+            out.flush()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun streamBinaryTransfer(
+        myGen: Long,
+        transfer: OutboundBinaryTransfer,
+        streamBuf: ByteArray
+    ): Boolean {
+        if (sessionGen.get() != myGen) return false
+        if (!transfer.file.exists() || transfer.file.length() < transfer.byteLength.toLong()) {
+            return false
+        }
+        return synchronized(writeLock) {
+            if (sessionGen.get() != myGen) return@synchronized false
+            val out = dataOut ?: return@synchronized false
+            try {
+                FileInputStream(transfer.file).use { fis ->
+                    out.writeByte(FRAME_WAV.toInt())
+                    out.writeInt(transfer.metaBytes.size)
+                    out.write(transfer.metaBytes)
+                    out.writeInt(transfer.byteLength)
+
+                    var remaining = transfer.byteLength
+                    while (remaining > 0) {
+                        if (sessionGen.get() != myGen) {
+                            transfer.ioFailed = true
+                            return@synchronized false
+                        }
+                        val toRead = minOf(streamBuf.size, remaining)
+                        val read = fis.read(streamBuf, 0, toRead)
+                        if (read <= 0) {
+                            // Partial frame already written on the wire; fail socket to prevent framing desync.
+                            transfer.ioFailed = true
+                            return@synchronized false
+                        }
+                        out.write(streamBuf, 0, read)
+                        remaining -= read
+                    }
+                    out.flush()
+                    true
+                }
+            } catch (_: Exception) {
+                transfer.ioFailed = true
+                false
+            }
+        }
+    }
+
+    private fun failPendingBinaryTransfers(binCh: Channel<OutboundBinaryTransfer>?) {
+        if (binCh == null) return
+        binCh.close()
+        while (true) {
+            val pending = binCh.tryReceive().getOrNull() ?: break
+            pending.result.complete(false)
+        }
+    }
+
+    private fun startOutboundWriterLocked(myGen: Long) {
         outboundChannel?.close()
-        val ch = Channel<ByteArray>(Channel.UNLIMITED)
-        outboundChannel = ch
+        failPendingBinaryTransfers(binaryOutboundChannel)
+
+        val ctrlCh = Channel<ByteArray>(capacity = OUTBOUND_CHANNEL_CAPACITY)
+        val binCh = Channel<OutboundBinaryTransfer>(capacity = OUTBOUND_BINARY_CHANNEL_CAPACITY)
+        outboundChannel = ctrlCh
+        binaryOutboundChannel = binCh
 
         tcpWriterJob?.cancel()
         tcpWriterJob = scope.launch(Dispatchers.IO) {
-            for (framedBytes in ch) {
-                if (!isActive) break
-                val wroteOk = synchronized(writeLock) {
-                    val out = dataOut ?: return@synchronized false
-                    try {
-                        out.write(framedBytes)
-                        out.flush()
-                        true
-                    } catch (_: Exception) {
-                        false
+            val streamBuf = ByteArray(STREAM_CHUNK_BYTES)
+            var failed = false
+            try {
+                while (isActive && sessionGen.get() == myGen) {
+                    // 1. Always prioritize control/heartbeat frames so queued binary transfers never invert order or starve control.
+                    val urgentCtrl = ctrlCh.tryReceive().getOrNull()
+                    if (urgentCtrl != null) {
+                        if (!writeRawFrameBytes(myGen, urgentCtrl)) {
+                            failed = true
+                            break
+                        }
+                        continue
                     }
+
+                    // 2. Only start a queued binary transfer after all pending control frames are drained.
+                    val queuedTransfer = binCh.tryReceive().getOrNull()
+                    if (queuedTransfer != null) {
+                        val ok = streamBinaryTransfer(myGen, queuedTransfer, streamBuf)
+                        queuedTransfer.result.complete(ok)
+                        if (!ok && queuedTransfer.ioFailed && sessionGen.get() == myGen) {
+                            failed = true
+                            break
+                        }
+                        continue
+                    }
+
+                    // 3. Both channels are empty: suspend until either control or binary arrives (control biased first).
+                    val shouldStop = select<Boolean> {
+                        ctrlCh.onReceiveCatching { res ->
+                            val framedBytes = res.getOrNull() ?: return@onReceiveCatching true
+                            if (!writeRawFrameBytes(myGen, framedBytes)) {
+                                failed = true
+                                return@onReceiveCatching true
+                            }
+                            false
+                        }
+                        binCh.onReceiveCatching { res ->
+                            val transfer = res.getOrNull() ?: return@onReceiveCatching true
+                            // Drain any control frame that raced in before starting binary streaming.
+                            while (true) {
+                                val racedCtrl = ctrlCh.tryReceive().getOrNull() ?: break
+                                if (!writeRawFrameBytes(myGen, racedCtrl)) {
+                                    transfer.result.complete(false)
+                                    failed = true
+                                    return@onReceiveCatching true
+                                }
+                            }
+                            val ok = streamBinaryTransfer(myGen, transfer, streamBuf)
+                            transfer.result.complete(ok)
+                            if (!ok && transfer.ioFailed && sessionGen.get() == myGen) {
+                                failed = true
+                                return@onReceiveCatching true
+                            }
+                            false
+                        }
+                    }
+                    if (shouldStop) break
                 }
-                if (!wroteOk) break
+            } finally {
+                ctrlCh.close()
+                failPendingBinaryTransfers(binCh)
+                if (failed && sessionGen.get() == myGen) {
+                    handleUnexpectedSessionDrop(myGen)
+                }
             }
         }
+    }
 
+    private fun startInboundAndHeartbeatLocked(dis: DataInputStream, myGen: Long) {
         tcpReaderJob?.cancel()
         tcpReaderJob = scope.launch(Dispatchers.IO) {
+            val streamBuf = ByteArray(STREAM_CHUNK_BYTES)
             try {
-                while (isActive) {
-                    val frameType = dis.readByte()
+                while (isActive && sessionGen.get() == myGen) {
+                    val frameType = try {
+                        dis.readByte()
+                    } catch (_: SocketTimeoutException) {
+                        val idleMs = monotonicMillis() - lastInboundElapsedMs.get()
+                        if (idleMs >= HEARTBEAT_TIMEOUT_MS - 250L) {
+                            break
+                        }
+                        continue
+                    }
+                    lastInboundElapsedMs.set(monotonicMillis())
                     when (frameType) {
                         FRAME_JSON -> {
                             val len = dis.readInt()
                             if (len <= 0 || len > 8_000_000) break
                             val payload = ByteArray(len)
-                            dis.readFully(payload)
+                            readFullyRefreshingInbound(dis, payload)
+                            lastInboundElapsedMs.set(monotonicMillis())
                             val json = JSONObject(String(payload, Charsets.UTF_8))
                             onJsonMessage(json)
                         }
@@ -586,22 +1112,38 @@ class WirelessLinkTransport(
                             val metaLen = dis.readInt()
                             if (metaLen <= 0 || metaLen > 512_000) break
                             val metaBytes = ByteArray(metaLen)
-                            dis.readFully(metaBytes)
+                            readFullyRefreshingInbound(dis, metaBytes)
                             val meta = JSONObject(String(metaBytes, Charsets.UTF_8))
                             val wavLen = dis.readInt()
-                            if (wavLen < 0 || wavLen > 80_000_000) break
-                            val wavBytes = ByteArray(wavLen)
-                            dis.readFully(wavBytes)
+                            if (wavLen < 0 || wavLen.toLong() > MAX_BINARY_FRAME_BYTES) break
+                            val (tempFile, actualCrc) = readWavToTempFileStreaming(dis, wavLen, streamBuf)
+                            lastInboundElapsedMs.set(monotonicMillis())
                             val expectedCrc = meta.optLong("crc32", -1L)
-                            val actualCrc = computeCrc32(wavBytes)
-                            onBinaryWavReceived(meta, wavBytes, expectedCrc == -1L || expectedCrc == actualCrc)
+                            val crcValid = expectedCrc >= 0L && expectedCrc == actualCrc
+                            val fileCallback = onBinaryFileReceived
+                            if (fileCallback != null) {
+                                try {
+                                    fileCallback(meta, tempFile, crcValid)
+                                } catch (_: Exception) {
+                                    runCatching { tempFile.delete() }
+                                }
+                            } else {
+                                try {
+                                    val wavBytes = tempFile.readBytes()
+                                    onBinaryWavReceived(meta, wavBytes, crcValid)
+                                } finally {
+                                    runCatching { tempFile.delete() }
+                                }
+                            }
                         }
                         FRAME_PING -> {
                             val sentTs = dis.readLong()
+                            lastInboundElapsedMs.set(monotonicMillis())
                             sendRawPong(sentTs)
                         }
                         FRAME_PONG -> {
                             val sentTs = dis.readLong()
+                            lastInboundElapsedMs.set(monotonicMillis())
                             val rtt = (System.currentTimeMillis() - sentTs).toInt().coerceIn(1, 9999)
                             onRttUpdated(rtt)
                         }
@@ -610,19 +1152,19 @@ class WirelessLinkTransport(
                 }
             } catch (_: Exception) {
             } finally {
-                val hadActive = activeSocket != null
-                closeSessionSilently()
-                if (hadActive) {
-                    onPeerDisconnected(S.wireless.linkDisconnectedReason)
-                }
+                handleUnexpectedSessionDrop(myGen)
             }
         }
 
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
-            while (isActive && activeSocket != null) {
+            while (isActive && sessionGen.get() == myGen) {
+                if (monotonicMillis() - lastInboundElapsedMs.get() > HEARTBEAT_TIMEOUT_MS) {
+                    handleUnexpectedSessionDrop(myGen)
+                    break
+                }
                 sendRawPing()
-                delay(2500L)
+                delay(HEARTBEAT_INTERVAL_MS)
             }
         }
     }
@@ -638,29 +1180,51 @@ class WirelessLinkTransport(
         return ch.trySend(framed).isSuccess
     }
 
-    fun sendWavFile(meta: JSONObject, wavFile: File): Boolean {
-        if (!wavFile.exists() || wavFile.length() <= 44L) return false
-        return try {
-            val wavBytes = wavFile.readBytes()
-            val crc = computeCrc32(wavBytes)
-            val enrichedMeta = JSONObject(meta.toString()).apply {
-                put("crc32", crc)
-                put("byteLength", wavBytes.size)
-            }
-            val metaBytes = enrichedMeta.toString().toByteArray(Charsets.UTF_8)
-            synchronized(writeLock) {
-                val out = dataOut ?: return false
-                out.writeByte(FRAME_WAV.toInt())
-                out.writeInt(metaBytes.size)
-                out.write(metaBytes)
-                out.writeInt(wavBytes.size)
-                out.write(wavBytes)
-                out.flush()
-                true
-            }
-        } catch (_: Exception) {
-            false
+    /**
+     * Streams [wavFile] in 32 KB chunks through the unified single-writer loop (after draining any
+     * earlier control frames), computing CRC32 on the fly without loading the file into heap RAM.
+     */
+    suspend fun sendWavFileAsync(meta: JSONObject, wavFile: File): Boolean = withContext(Dispatchers.IO) {
+        val minBytes = if (meta.optString("purpose") == "WORD_IMAGE_SYNC") 1L else 45L
+        if (!wavFile.exists() || wavFile.length() < minBytes || wavFile.length() > MAX_BINARY_FRAME_BYTES) {
+            return@withContext false
         }
+        val (crc, byteLengthLong) = try {
+            computeCrc32Streaming(wavFile)
+        } catch (_: Exception) {
+            return@withContext false
+        }
+        if (byteLengthLong < minBytes || byteLengthLong > MAX_BINARY_FRAME_BYTES) {
+            return@withContext false
+        }
+        val binCh = binaryOutboundChannel ?: return@withContext false
+        val enrichedMeta = JSONObject(meta.toString()).apply {
+            put("crc32", crc)
+            put("byteLength", byteLengthLong)
+        }
+        val metaBytes = enrichedMeta.toString().toByteArray(Charsets.UTF_8)
+        val transfer = OutboundBinaryTransfer(
+            metaBytes = metaBytes,
+            file = wavFile,
+            byteLength = byteLengthLong.toInt()
+        )
+        try {
+            binCh.send(transfer)
+        } catch (_: ClosedSendChannelException) {
+            transfer.result.complete(false)
+            return@withContext false
+        } catch (e: CancellationException) {
+            transfer.result.complete(false)
+            throw e
+        } catch (_: Exception) {
+            transfer.result.complete(false)
+            return@withContext false
+        }
+        transfer.result.await()
+    }
+
+    fun sendWavFile(meta: JSONObject, wavFile: File): Boolean = runBlocking(Dispatchers.IO) {
+        sendWavFileAsync(meta, wavFile)
     }
 
     fun sendUdpAudioTelemetry(dbfs: Float, isClipping: Boolean, pcm16k: ShortArray) {
@@ -703,31 +1267,17 @@ class WirelessLinkTransport(
         ch.trySend(framed)
     }
 
-    fun disconnect(notifyPeer: Boolean = true) {
-        val activeOut = synchronized(writeLock) { dataOut }
-        if (notifyPeer && activeOut != null) {
-            scope.launch(Dispatchers.IO) {
-                runCatching {
-                    val payload = JSONObject().put("type", "BYE").toString().toByteArray(Charsets.UTF_8)
-                    synchronized(writeLock) {
-                        dataOut?.let { out ->
-                            out.writeByte(FRAME_JSON.toInt())
-                            out.writeInt(payload.size)
-                            out.write(payload)
-                            out.flush()
-                        }
-                    }
-                }
-                closeSessionSilently()
-            }
-        } else {
-            closeSessionSilently()
+    private fun detachSessionHandlesLocked(expectedGen: Long?): DetachedSessionHandles? {
+        if (expectedGen != null && sessionGen.get() != expectedGen) {
+            return null
         }
-    }
-
-    private fun closeSessionSilently() {
+        sessionGen.incrementAndGet()
+        val hadActive = activeSocket != null
         outboundChannel?.close()
         outboundChannel = null
+        val binToClose = binaryOutboundChannel
+        binaryOutboundChannel = null
+        binToClose?.close()
         tcpWriterJob?.cancel()
         tcpWriterJob = null
         hostAcceptJob?.cancel()
@@ -741,30 +1291,86 @@ class WirelessLinkTransport(
         udpAudioReaderJob?.cancel()
         udpAudioReaderJob = null
 
-        synchronized(writeLock) {
-            try {
-                dataOut?.close()
-            } catch (_: Exception) {}
+        val outToClose = synchronized(writeLock) {
+            val o = dataOut
             dataOut = null
+            o
         }
-        try {
-            activeSocket?.close()
-        } catch (_: Exception) {}
+        val sockToClose = activeSocket
         activeSocket = null
-
-        try {
-            serverSocket?.close()
-        } catch (_: Exception) {}
+        val srvToClose = serverSocket
         serverSocket = null
-
-        try {
-            udpAudioSocket?.close()
-        } catch (_: Exception) {}
+        val udpToClose = udpAudioSocket
         udpAudioSocket = null
 
         peerIpAddress = null
         peerUdpAudioPort = 0
         boundTcpPort = 0
         boundUdpAudioPort = 0
+        lastInboundElapsedMs.set(0L)
+
+        return DetachedSessionHandles(
+            hadActiveSocket = hadActive,
+            dataOut = outToClose,
+            activeSocket = sockToClose,
+            serverSocket = srvToClose,
+            udpAudioSocket = udpToClose,
+            binaryChannel = binToClose
+        )
+    }
+
+    private fun closeDetachedHandlesSync(detached: DetachedSessionHandles) {
+        failPendingBinaryTransfers(detached.binaryChannel)
+        try { detached.dataOut?.close() } catch (_: Exception) {}
+        try { detached.activeSocket?.close() } catch (_: Exception) {}
+        try { detached.serverSocket?.close() } catch (_: Exception) {}
+        try { detached.udpAudioSocket?.close() } catch (_: Exception) {}
+    }
+
+    fun disconnect(notifyPeer: Boolean = true) {
+        val detached = synchronized(sessionLock) {
+            detachSessionHandlesLocked(expectedGen = null)
+        } ?: return
+
+        failPendingBinaryTransfers(detached.binaryChannel)
+
+        val outToNotify = detached.dataOut
+        val sockToClose = detached.activeSocket
+        val srvToClose = detached.serverSocket
+        val udpToClose = detached.udpAudioSocket
+        val sendBye = notifyPeer && outToNotify != null && scope.isActive
+
+        // Always perform socket/stream close & optional BYE flush off the Main thread via daemon cleanupExecutor
+        // (independent of viewModelScope so ViewModel.onCleared() never leaks sockets!).
+        try {
+            cleanupExecutor.execute {
+                try { srvToClose?.close() } catch (_: Exception) {}
+                try { udpToClose?.close() } catch (_: Exception) {}
+                if (sendBye && outToNotify != null) {
+                    try {
+                        val payload = JSONObject().put("type", "BYE").toString().toByteArray(Charsets.UTF_8)
+                        synchronized(writeLock) {
+                            outToNotify.writeByte(FRAME_JSON.toInt())
+                            outToNotify.writeInt(payload.size)
+                            outToNotify.write(payload)
+                            outToNotify.flush()
+                        }
+                    } catch (_: Exception) {}
+                }
+                try { outToNotify?.close() } catch (_: Exception) {}
+                try { sockToClose?.close() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+            closeDetachedHandlesSync(detached)
+        }
+    }
+
+    private fun closeSessionSilentlyOnIo(expectedGen: Long? = null): Boolean {
+        val detached = synchronized(sessionLock) {
+            detachSessionHandlesLocked(expectedGen = expectedGen)
+        } ?: return false
+
+        closeDetachedHandlesSync(detached)
+        return detached.hadActiveSocket
     }
 }

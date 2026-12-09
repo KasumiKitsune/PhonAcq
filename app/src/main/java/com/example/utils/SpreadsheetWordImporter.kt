@@ -3,13 +3,15 @@ package com.example.utils
 import com.example.data.ParsedWord
 import com.example.i18n.S
 import com.example.i18n.withArgs
-import org.w3c.dom.Element
-import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.charset.Charset
 import java.util.Locale
-import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.XMLConstants
+import javax.xml.parsers.SAXParserFactory
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
 
 /**
  * Zero-dependency wordlist file importer designed for humanities & linguistics users:
@@ -43,6 +45,12 @@ object SpreadsheetWordImporter {
         "古音", "古音地位", "普通话", "引导语", "注解", "例句", "note", "notes", "remark",
         "ipa", "gloss", "meaning", "pinyin", "hint", "description", "comment"
     )
+
+    private const val MAX_EXCEL_COL_INDEX = 16383 // Excel XFD (0-based)
+    private const val MAX_ZIP_TOTAL_DECOMPRESSED_BYTES = 24L * 1024L * 1024L // 24 MB
+    private const val MAX_ZIP_ENTRY_COUNT = 512
+    private const val MAX_SHARED_STRINGS = 500_000
+    private const val MAX_WORKSHEET_ROWS = 200_000
 
     private val PURE_NUMBER_INDEX_REGEX = Regex("^#?\\d{1,5}[.、)）]?$")
 
@@ -139,6 +147,23 @@ object SpreadsheetWordImporter {
         return fallbackTextParser(clean)
     }
 
+    private fun readZipEntryWithinBudget(input: InputStream, maxBytes: Long): ByteArray {
+        val cap = maxBytes.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val baos = ByteArrayOutputStream(minOf(cap, 65536))
+        val buf = ByteArray(16384)
+        var total = 0L
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalStateException("压缩包解压体积超出安全上限 (24 MB)")
+            }
+            baos.write(buf, 0, read)
+        }
+        return baos.toByteArray()
+    }
+
     private fun parseZipContainer(
         bytes: ByteArray,
         fallbackTextParser: (String) -> List<ParsedWord>
@@ -148,6 +173,8 @@ object SpreadsheetWordImporter {
         var teprojDepth = Int.MAX_VALUE
         var wordListTxtBytes: ByteArray? = null
         var wordListDepth = Int.MAX_VALUE
+        var totalDecompressedBytes = 0L
+        var entryCount = 0
 
         try {
             TeprojParser.forEachZipBytesResilient(
@@ -158,31 +185,44 @@ object SpreadsheetWordImporter {
                     teprojDepth = Int.MAX_VALUE
                     wordListTxtBytes = null
                     wordListDepth = Int.MAX_VALUE
+                    totalDecompressedBytes = 0L
+                    entryCount = 0
                 }
             ) { entry, zis ->
+                if (++entryCount > MAX_ZIP_ENTRY_COUNT) {
+                    throw IllegalStateException("压缩包条目数量超出安全上限 ($MAX_ZIP_ENTRY_COUNT)")
+                }
                 if (entry.isDirectory) return@forEachZipBytesResilient
                 val name = TeprojParser.normalizeArchivePath(entry.name)
                 if (name.isEmpty()) return@forEachZipBytesResilient
                 val base = name.substringAfterLast('/')
                 if (base.startsWith("._") || name.startsWith("__MACOSX/")) return@forEachZipBytesResilient
                 val depth = name.count { it == '/' }
+                val remainingBudget = (MAX_ZIP_TOTAL_DECOMPRESSED_BYTES - totalDecompressedBytes).coerceAtLeast(0L)
+                val entryMax = minOf(TeprojParser.MAX_METADATA_ENTRY_BYTES.toLong(), remainingBudget)
                 when {
                     name == "xl/workbook.xml" ||
                         name == "xl/sharedStrings.xml" ||
                         (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) ||
                         name == "word/document.xml" -> {
-                        entries[name] = TeprojParser.readBytesBounded(zis, TeprojParser.MAX_METADATA_ENTRY_BYTES)
+                        val read = readZipEntryWithinBudget(zis, entryMax)
+                        totalDecompressedBytes += read.size
+                        entries[name] = read
                     }
                     base.equals("project.json", ignoreCase = true) -> {
                         if (depth < teprojDepth || teprojJsonBytes == null) {
+                            val read = readZipEntryWithinBudget(zis, entryMax)
+                            totalDecompressedBytes += read.size
                             teprojDepth = depth
-                            teprojJsonBytes = TeprojParser.readBytesBounded(zis, TeprojParser.MAX_METADATA_ENTRY_BYTES)
+                            teprojJsonBytes = read
                         }
                     }
                     base.equals("word_list.txt", ignoreCase = true) -> {
                         if (depth < wordListDepth || wordListTxtBytes == null) {
+                            val read = readZipEntryWithinBudget(zis, entryMax)
+                            totalDecompressedBytes += read.size
                             wordListDepth = depth
-                            wordListTxtBytes = TeprojParser.readBytesBounded(zis, TeprojParser.MAX_METADATA_ENTRY_BYTES)
+                            wordListTxtBytes = read
                         }
                     }
                 }
@@ -269,21 +309,25 @@ object SpreadsheetWordImporter {
 
     private fun parseXlsxSheetNames(workbookXmlBytes: ByteArray): List<String> {
         return try {
-            val doc = createSafeDocumentBuilder().parse(ByteArrayInputStream(workbookXmlBytes))
-            val sheetNodes = doc.getElementsByTagName("sheet")
-            val names = ArrayList<String>(sheetNodes.length)
-            for (i in 0 until sheetNodes.length) {
-                val el = sheetNodes.item(i) as? Element ?: continue
-                names.add(el.getAttribute("name").orEmpty().trim())
-            }
+            val names = ArrayList<String>()
+            createSafeSaxParser().parse(ByteArrayInputStream(workbookXmlBytes), object : DefaultHandler() {
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    if (qName.substringAfter(':') == "sheet") {
+                        names.add(attributes.getValue("name").orEmpty().trim())
+                    }
+                }
+            })
             names
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    private fun createSafeDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
+    private fun createSafeSaxParser() = SAXParserFactory.newInstance().apply {
         isNamespaceAware = false
+        try {
+            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        } catch (_: Exception) {}
         try {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         } catch (_: Exception) {}
@@ -293,115 +337,177 @@ object SpreadsheetWordImporter {
         try {
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
         } catch (_: Exception) {}
-    }.newDocumentBuilder()
+    }.newSAXParser()
 
     private fun parseXlsxSharedStrings(xmlBytes: ByteArray): List<String> {
         return try {
-            val doc = createSafeDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
-            val siNodes = doc.getElementsByTagName("si")
-            val result = ArrayList<String>(siNodes.length)
-            for (i in 0 until siNodes.length) {
-                val si = siNodes.item(i)
-                val sb = StringBuilder()
-                collectSharedStringText(si, sb)
-                result.add(sb.toString())
-            }
+            val result = ArrayList<String>()
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                private var inSi = false
+                private var skipDepth = 0
+                private var inT = false
+                private val sb = StringBuilder()
+
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    val local = qName.substringAfter(':')
+                    if (local == "si") {
+                        inSi = true
+                        skipDepth = 0
+                        inT = false
+                        sb.setLength(0)
+                    } else if (inSi) {
+                        if (local == "rPh" || local == "phoneticPr") {
+                            skipDepth++
+                        } else if (skipDepth == 0 && local == "t") {
+                            inT = true
+                        }
+                    }
+                }
+
+                override fun characters(ch: CharArray, start: Int, length: Int) {
+                    if (inSi && skipDepth == 0 && inT) {
+                        sb.append(ch, start, length)
+                    }
+                }
+
+                override fun endElement(uri: String?, localName: String?, qName: String) {
+                    val local = qName.substringAfter(':')
+                    if (local == "t") {
+                        inT = false
+                    } else if (skipDepth > 0 && (local == "rPh" || local == "phoneticPr")) {
+                        skipDepth--
+                    } else if (local == "si" && inSi) {
+                        inSi = false
+                        if (result.size < MAX_SHARED_STRINGS) {
+                            result.add(sb.toString())
+                        }
+                    }
+                }
+            })
             result
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    private fun collectSharedStringText(node: Node, out: StringBuilder) {
-        val nodeName = node.nodeName.substringAfter(':')
-        // Skip phonetic reading furigana (<rPh>) inside Excel cells
-        if (nodeName == "rPh" || nodeName == "phoneticPr") return
-        if (nodeName == "t") {
-            out.append(node.textContent.orEmpty())
-            return
-        }
-        val children = node.childNodes
-        for (i in 0 until children.length) {
-            collectSharedStringText(children.item(i), out)
-        }
-    }
-
     private fun parseXlsxWorksheetRows(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
         return try {
-            val doc = createSafeDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
-            val rowNodes = doc.getElementsByTagName("row")
-            val rows = ArrayList<List<String>>(rowNodes.length)
-            for (rIdx in 0 until rowNodes.length) {
-                val rowEl = rowNodes.item(rIdx) as? Element ?: continue
-                val cellNodes = rowEl.childNodes
-                val rowMap = LinkedHashMap<Int, String>()
-                var maxCol = -1
-                var sequentialCol = 0
+            val rows = ArrayList<List<String>>()
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                private var inRow = false
+                private var inCell = false
+                private var skipDepth = 0
+                private var inV = false
+                private var inT = false
+                private var cellColIdx = -1
+                private var cellType = ""
+                private var sequentialCol = 0
+                private var maxCol = -1
+                private val rowMap = LinkedHashMap<Int, String>()
+                private val valBuf = StringBuilder()
 
-                for (cIdx in 0 until cellNodes.length) {
-                    val cellEl = cellNodes.item(cIdx) as? Element ?: continue
-                    if (cellEl.tagName.substringAfter(':') != "c") continue
-                    val ref = cellEl.getAttribute("r")
-                    val colIndex = if (ref.isNotEmpty()) {
-                        colRefToIndex(ref).takeIf { it >= 0 } ?: sequentialCol
-                    } else {
-                        sequentialCol
-                    }
-                    sequentialCol = colIndex + 1
-                    val cellType = cellEl.getAttribute("t")
-                    val rawVal = extractXlsxCellValue(cellEl, cellType, sharedStrings).trim()
-                    if (rawVal.isNotEmpty()) {
-                        rowMap[colIndex] = rawVal
-                        if (colIndex > maxCol) maxCol = colIndex
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    val local = qName.substringAfter(':')
+                    when (local) {
+                        "row" -> {
+                            inRow = true
+                            rowMap.clear()
+                            maxCol = -1
+                            sequentialCol = 0
+                        }
+                        "c" -> if (inRow) {
+                            val ref = attributes.getValue("r").orEmpty()
+                            val colIndex = if (ref.isNotEmpty()) {
+                                colRefToIndex(ref)
+                            } else {
+                                sequentialCol
+                            }
+                            if (colIndex !in 0..MAX_EXCEL_COL_INDEX) {
+                                cellColIdx = -1
+                                inCell = false
+                                return
+                            }
+                            cellColIdx = colIndex
+                            sequentialCol = colIndex + 1
+                            cellType = attributes.getValue("t").orEmpty()
+                            inCell = true
+                            skipDepth = 0
+                            inV = false
+                            inT = false
+                            valBuf.setLength(0)
+                        }
+                        "rPh", "phoneticPr" -> if (inCell && cellColIdx >= 0) {
+                            skipDepth++
+                        }
+                        "v" -> if (inCell && cellColIdx >= 0 && skipDepth == 0) {
+                            inV = true
+                            valBuf.setLength(0)
+                        }
+                        "t" -> if (inCell && cellColIdx >= 0 && skipDepth == 0 && cellType == "inlineStr") {
+                            inT = true
+                        }
                     }
                 }
 
-                if (maxCol >= 0) {
-                    val rowCells = MutableList(maxCol + 1) { col -> rowMap[col] ?: "" }
-                    rows.add(rowCells)
+                override fun characters(ch: CharArray, start: Int, length: Int) {
+                    if (inCell && cellColIdx >= 0 && skipDepth == 0 && (inV || (inT && cellType == "inlineStr"))) {
+                        valBuf.append(ch, start, length)
+                    }
                 }
-            }
+
+                override fun endElement(uri: String?, localName: String?, qName: String) {
+                    val local = qName.substringAfter(':')
+                    when (local) {
+                        "v" -> inV = false
+                        "t" -> inT = false
+                        "rPh", "phoneticPr" -> if (skipDepth > 0) skipDepth--
+                        "c" -> {
+                            if (inCell && cellColIdx in 0..MAX_EXCEL_COL_INDEX) {
+                                val rawVal = resolveXlsxCellValue(valBuf.toString(), cellType, sharedStrings).trim()
+                                if (rawVal.isNotEmpty()) {
+                                    rowMap[cellColIdx] = rawVal
+                                    if (cellColIdx > maxCol) maxCol = cellColIdx
+                                }
+                            }
+                            inCell = false
+                            cellColIdx = -1
+                            skipDepth = 0
+                            inV = false
+                            inT = false
+                        }
+                        "row" -> {
+                            if (inRow && maxCol in 0..MAX_EXCEL_COL_INDEX && rows.size < MAX_WORKSHEET_ROWS) {
+                                val rowCells = MutableList(maxCol + 1) { col -> rowMap[col] ?: "" }
+                                rows.add(rowCells)
+                            }
+                            inRow = false
+                        }
+                    }
+                }
+            })
             rows
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    private fun extractXlsxCellValue(cellEl: Element, cellType: String, sharedStrings: List<String>): String {
-        if (cellType == "inlineStr") {
-            val sb = StringBuilder()
-            val children = cellEl.childNodes
-            for (i in 0 until children.length) {
-                collectSharedStringText(children.item(i), sb)
-            }
-            return sb.toString()
-        }
-
-        var vText = ""
-        val children = cellEl.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i)
-            if (child.nodeName.substringAfter(':') == "v") {
-                vText = child.textContent.orEmpty()
-                break
-            }
-        }
-        if (vText.isEmpty()) return ""
-
+    private fun resolveXlsxCellValue(rawText: String, cellType: String, sharedStrings: List<String>): String {
+        if (cellType == "inlineStr") return rawText
+        if (rawText.isEmpty()) return ""
         return when (cellType) {
             "s" -> {
-                val idx = vText.trim().toIntOrNull()
+                val idx = rawText.trim().toIntOrNull()
                 if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else ""
             }
-            "b" -> if (vText == "1") "TRUE" else "FALSE"
+            "b" -> if (rawText == "1") "TRUE" else "FALSE"
             "e" -> ""
-            "str" -> vText
+            "str" -> rawText
             else -> {
                 // Numeric cell: clean trailing ".0" on integer numbers (e.g., 1.0 -> 1)
-                if (vText.endsWith(".0") && vText.dropLast(2).all { it.isDigit() || it == '-' }) {
-                    vText.dropLast(2)
+                if (rawText.endsWith(".0") && rawText.dropLast(2).all { it.isDigit() || it == '-' }) {
+                    rawText.dropLast(2)
                 } else {
-                    vText
+                    rawText
                 }
             }
         }
@@ -411,17 +517,20 @@ object SpreadsheetWordImporter {
         var col = 0
         var hasLetters = false
         for (ch in cellRef) {
-            if (ch in 'A'..'Z') {
-                col = col * 26 + (ch - 'A' + 1)
-                hasLetters = true
-            } else if (ch in 'a'..'z') {
-                col = col * 26 + (ch - 'a' + 1)
-                hasLetters = true
-            } else {
-                break
+            val digit = when (ch) {
+                in 'A'..'Z' -> ch - 'A' + 1
+                in 'a'..'z' -> ch - 'a' + 1
+                else -> break
             }
+            hasLetters = true
+            if (col > (MAX_EXCEL_COL_INDEX + 1 - digit) / 26) {
+                return -1
+            }
+            col = col * 26 + digit
         }
-        return if (hasLetters) col - 1 else -1
+        if (!hasLetters) return -1
+        val zeroBased = col - 1
+        return if (zeroBased in 0..MAX_EXCEL_COL_INDEX) zeroBased else -1
     }
 
     private fun parseDocxDocument(
@@ -429,66 +538,95 @@ object SpreadsheetWordImporter {
         fallbackTextParser: (String) -> List<ParsedWord>
     ): List<ParsedWord> {
         return try {
-            val doc = createSafeDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
-            // First check if the Word document contains tables (<w:tbl>)
-            val trNodes = doc.getElementsByTagName("w:tr").let {
-                if (it.length > 0) it else doc.getElementsByTagName("tr")
-            }
-            if (trNodes.length >= 2) {
-                val rows = ArrayList<List<String>>(trNodes.length)
-                for (i in 0 until trNodes.length) {
-                    val tr = trNodes.item(i) as? Element ?: continue
-                    val cells = ArrayList<String>()
-                    val childNodes = tr.childNodes
-                    for (j in 0 until childNodes.length) {
-                        val tc = childNodes.item(j)
-                        if (tc.nodeName.substringAfter(':') == "tc") {
-                            cells.add(extractWordNodeText(tc).trim())
+            var totalTrCount = 0
+            val tableRows = ArrayList<List<String>>()
+            val paragraphsSb = StringBuilder()
+
+            createSafeSaxParser().parse(ByteArrayInputStream(xmlBytes), object : DefaultHandler() {
+                private var trDepth = 0
+                private var tcDepth = 0
+                private var pDepth = 0
+                private var tDepth = 0
+                private val currentCells = ArrayList<String>()
+                private val tcBuf = StringBuilder()
+                private val pBuf = StringBuilder()
+
+                override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes) {
+                    when (qName.substringAfter(':')) {
+                        "tr" -> {
+                            trDepth++
+                            if (trDepth == 1) {
+                                totalTrCount++
+                                currentCells.clear()
+                            }
+                        }
+                        "tc" -> {
+                            tcDepth++
+                            if (trDepth == 1 && tcDepth == 1) {
+                                tcBuf.setLength(0)
+                            }
+                        }
+                        "p" -> {
+                            pDepth++
+                            if (pDepth == 1) {
+                                pBuf.setLength(0)
+                            }
+                        }
+                        "t" -> tDepth++
+                        "tab" -> {
+                            if (trDepth == 1 && tcDepth == 1) tcBuf.append('\t')
+                            if (pDepth >= 1) pBuf.append('\t')
                         }
                     }
-                    if (cells.any { it.isNotEmpty() }) {
-                        rows.add(cells)
+                }
+
+                override fun characters(ch: CharArray, start: Int, length: Int) {
+                    if (tDepth > 0) {
+                        if (trDepth == 1 && tcDepth == 1) tcBuf.append(ch, start, length)
+                        if (pDepth >= 1) pBuf.append(ch, start, length)
                     }
                 }
-                val fromTable = parseTabularRowsToParsedWords(rows)
+
+                override fun endElement(uri: String?, localName: String?, qName: String) {
+                    when (qName.substringAfter(':')) {
+                        "t" -> if (tDepth > 0) tDepth--
+                        "p" -> {
+                            if (pDepth == 1) {
+                                val line = pBuf.toString().trim()
+                                if (line.isNotEmpty()) {
+                                    paragraphsSb.append(line).append('\n')
+                                }
+                            }
+                            if (pDepth > 0) pDepth--
+                        }
+                        "tc" -> {
+                            if (trDepth == 1 && tcDepth == 1) {
+                                currentCells.add(tcBuf.toString().trim())
+                            }
+                            if (tcDepth > 0) tcDepth--
+                        }
+                        "tr" -> {
+                            if (trDepth == 1 &&
+                                currentCells.any { it.isNotEmpty() } &&
+                                tableRows.size < MAX_WORKSHEET_ROWS
+                            ) {
+                                tableRows.add(currentCells.toList())
+                            }
+                            if (trDepth > 0) trDepth--
+                        }
+                    }
+                }
+            })
+
+            if (totalTrCount >= 2) {
+                val fromTable = parseTabularRowsToParsedWords(tableRows)
                 if (fromTable.isNotEmpty()) return fromTable
             }
 
-            // Otherwise extract paragraph lines (<w:p>)
-            val pNodes = doc.getElementsByTagName("w:p").let {
-                if (it.length > 0) it else doc.getElementsByTagName("p")
-            }
-            val sb = StringBuilder()
-            for (i in 0 until pNodes.length) {
-                val line = extractWordNodeText(pNodes.item(i)).trim()
-                if (line.isNotEmpty()) {
-                    sb.append(line).append('\n')
-                }
-            }
-            fallbackTextParser(sb.toString())
+            fallbackTextParser(paragraphsSb.toString())
         } catch (_: Exception) {
             emptyList()
         }
-    }
-
-    private fun extractWordNodeText(node: Node): String {
-        val sb = StringBuilder()
-        fun walk(n: Node) {
-            val local = n.nodeName.substringAfter(':')
-            if (local == "t") {
-                sb.append(n.textContent.orEmpty())
-                return
-            } else if (local == "tab") {
-                sb.append('\t')
-                return
-            }
-            val kids = n.childNodes
-            for (i in 0 until kids.length) {
-                walk(kids.item(i))
-            }
-        }
-        walk(node)
-        return sb.toString()
     }
 
     fun decodeTextSmart(bytes: ByteArray): String {

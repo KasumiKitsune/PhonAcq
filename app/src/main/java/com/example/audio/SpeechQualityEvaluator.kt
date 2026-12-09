@@ -2,9 +2,6 @@ package com.example.audio
 
 import com.example.i18n.S
 import java.io.File
-import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
@@ -14,6 +11,7 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -325,30 +323,51 @@ object SpeechQualityEvaluator {
         }
         cacheMissesForTest.incrementAndGet()
 
-        val parsed = readMono16BitWav(wavFile)
+        val header = WavPcmDecoder.readHeader(wavFile)
             ?: return emptyReport("极短/空音")
-
-        val samples = parsed.samples
-        val sampleRate = parsed.sampleRate.coerceIn(8000, 192000)
-        if (samples.isEmpty()) return emptyReport("极短/空音")
-
-        val totalDurationMs = ((samples.size * 1000L) / sampleRate).toInt()
-        val posteriors = if (totalDurationMs in 220..25_000 && smartActive) {
-            val pcmFloat = FloatArray(samples.size) { i -> samples[i].toFloat() / 32768.0f }
-            runCatching {
-                AcousticAlignPlatformBridge.extractVadPosteriorsV2(pcmFloat, sampleRate)
-            }.getOrNull()
-        } else {
-            null
+        if (!header.isSupportedPcmOrFloat || header.totalFrames < 2L) {
+            return emptyReport("极短/空音")
         }
 
-        val report = evaluatePcmInternal(
-            samples = samples,
-            sampleRate = sampleRate,
-            lowVolumeRmsThreshold = lowVolumeRmsThreshold,
-            posteriors = posteriors,
-            useNeural = posteriors != null
-        )
+        val sampleRate = header.sampleRate.coerceIn(8000, 192000)
+        val headerDurationMs = ((header.totalFrames * 1000L) / sampleRate.toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+        val report = if (headerDurationMs > 25_000) {
+            // Long recording (>25s): chunked 64 KB streaming scan across the entire file to avoid OOM
+            // and eliminate false-positive offset truncation from the legacy 2.4 MB read cap.
+            evaluateLongWavStreaming(
+                wavFile = wavFile,
+                header = header,
+                sampleRate = sampleRate,
+                lowVolumeRmsThreshold = lowVolumeRmsThreshold
+            ) ?: return emptyReport("极短/空音")
+        } else {
+            val decoded = WavPcmDecoder.decodeMonoFloat(wavFile)
+                ?: return emptyReport("极短/空音")
+            val pcmFloat = decoded.samples
+            if (pcmFloat.isEmpty()) return emptyReport("极短/空音")
+
+            val samples = ShortArray(pcmFloat.size) { i ->
+                (pcmFloat[i] * 32768f).roundToInt().coerceIn(-32768, 32767).toShort()
+            }
+            val totalDurationMs = ((samples.size * 1000L) / sampleRate).toInt()
+            val posteriors = if (totalDurationMs in 220..25_000 && smartActive) {
+                runCatching {
+                    AcousticAlignPlatformBridge.extractVadPosteriorsV2(pcmFloat, sampleRate)
+                }.getOrNull()
+            } else {
+                null
+            }
+
+            evaluatePcmInternal(
+                samples = samples,
+                sampleRate = sampleRate,
+                lowVolumeRmsThreshold = lowVolumeRmsThreshold,
+                posteriors = posteriors,
+                useNeural = posteriors != null
+            )
+        }
 
         reportCache[cacheKey] = report
         return report
@@ -1583,95 +1602,258 @@ object SpeechQualityEvaluator {
         transientEventCount = 0
     )
 
-    private class ParsedWavData(
-        val sampleRate: Int,
-        val samples: ShortArray
-    )
+    private fun evaluateLongWavStreaming(
+        wavFile: File,
+        header: WavPcmDecoder.WavHeaderInfo,
+        sampleRate: Int,
+        lowVolumeRmsThreshold: Float
+    ): SpeechQualityReport? {
+        val totalFramesExpected = header.totalFrames
+        if (totalFramesExpected < 2L) return null
 
-    private fun readMono16BitWav(file: File): ParsedWavData? {
-        if (!file.exists() || file.length() <= 44L) return null
-        return try {
-            RandomAccessFile(file, "r").use { raf ->
-                val fileLen = raf.length()
-                val headerHead = ByteArray(12)
-                if (raf.read(headerHead) < 12) return null
-                val riff = String(headerHead, 0, 4, Charsets.US_ASCII)
-                val wave = String(headerHead, 8, 4, Charsets.US_ASCII)
-                if (riff != "RIFF" || wave != "WAVE") return null
-
-                var sampleRate = 44100
-                var channels = 1
-                var bitsPerSample = 16
-                var dataOffset = 44L
-                var dataByteLen = (fileLen - 44L).coerceAtLeast(0L)
-                var foundData = false
-
-                val chunkHeader = ByteArray(8)
-                while (raf.filePointer + 8L <= fileLen) {
-                    if (raf.read(chunkHeader) < 8) break
-                    val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
-                    val chunkSize = ByteBuffer.wrap(chunkHeader, 4, 4)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .int
-                        .toLong() and 0xFFFFFFFFL
-
-                    val chunkStart = raf.filePointer
-                    if (chunkId == "fmt " && chunkSize >= 16L && chunkStart + 16L <= fileLen) {
-                        val fmtBuf = ByteArray(16)
-                        raf.readFully(fmtBuf)
-                        val bb = ByteBuffer.wrap(fmtBuf).order(ByteOrder.LITTLE_ENDIAN)
-                        bb.short // audioFormat
-                        channels = bb.short.toInt().coerceAtLeast(1)
-                        sampleRate = bb.int.coerceIn(8000, 192000)
-                        bb.int // byteRate
-                        bb.short // blockAlign
-                        bitsPerSample = bb.short.toInt()
-                    } else if (chunkId == "data") {
-                        dataOffset = chunkStart
-                        dataByteLen = min(chunkSize, fileLen - chunkStart).coerceAtLeast(0L)
-                        foundData = true
-                        break
-                    }
-
-                    val paddedSize = chunkSize + (chunkSize and 1L)
-                    val nextPos = chunkStart + paddedSize
-                    if (nextPos <= chunkStart || nextPos > fileLen) break
-                    raf.seek(nextPos)
-                }
-
-                if (!foundData) {
-                    dataOffset = 44L
-                    dataByteLen = (fileLen - 44L).coerceAtLeast(0L)
-                }
-                if (bitsPerSample != 16 || dataByteLen < 4L) return null
-
-                // Cap analysis read at ~25 seconds mono 48kHz (~2.4 MB) to prevent OOM on abnormally huge files
-                val maxBytesToRead = min(dataByteLen, 2_400_000L).toInt() and -2
-                raf.seek(dataOffset)
-                val rawBytes = ByteArray(maxBytesToRead)
-                raf.readFully(rawBytes)
-
-                val shortBuf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                val totalShorts = shortBuf.remaining()
-                if (channels <= 1) {
-                    val mono = ShortArray(totalShorts)
-                    shortBuf.get(mono)
-                    ParsedWavData(sampleRate, mono)
-                } else {
-                    val frames = totalShorts / channels
-                    val mono = ShortArray(frames)
-                    for (f in 0 until frames) {
-                        var acc = 0
-                        for (c in 0 until channels) {
-                            acc += shortBuf.get(f * channels + c).toInt()
-                        }
-                        mono[f] = (acc / channels).toShort()
-                    }
-                    ParsedWavData(sampleRate, mono)
-                }
-            }
-        } catch (_: Exception) {
-            null
+        val winLen = ((sampleRate * 10) / 1000).coerceAtLeast(80)
+        val hopLen = ((sampleRate * 5) / 1000).coerceAtLeast(40)
+        val expectedNumFramesLong = if (totalFramesExpected >= winLen.toLong()) {
+            1L + (totalFramesExpected - winLen.toLong()) / hopLen.toLong()
+        } else {
+            1L
         }
+        if (expectedNumFramesLong <= 0L || expectedNumFramesLong > Int.MAX_VALUE.toLong()) return null
+        val maxFrameSlots = expectedNumFramesLong.toInt()
+
+        val frameRms = FloatArray(maxFrameSlots)
+        val frameDbfs = FloatArray(maxFrameSlots)
+        val frameHfDbfs = FloatArray(maxFrameSlots)
+        val frameZcrPerMs = FloatArray(maxFrameSlots)
+        val frameDurationMs = (winLen * 1000f) / sampleRate
+
+        // 2nd-order 95 Hz Butterworth HPF state (identical coefficients to applyButterworthHighPass95Hz)
+        val w0 = 2.0 * PI * 95.0 / sampleRate
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / sqrt(2.0)
+        val a0 = 1.0 + alpha
+        val b0 = ((1.0 + cosW0) * 0.5) / a0
+        val b1 = (-(1.0 + cosW0)) / a0
+        val b2 = b0
+        val a1 = (-2.0 * cosW0) / a0
+        val a2 = (1.0 - alpha) / a0
+        var x1 = 0.0
+        var x2 = 0.0
+        var y1 = 0.0
+        var y2 = 0.0
+
+        // Sample-level peak/saturation/flat-top state
+        var maxAbsSample = 0
+        var clippedSamples = 0
+        var consecSaturatedPairs = 0
+        var flatTopRuns = 0
+        var currentFlatRun = 1
+        var hasPrevSample = false
+        var prevSample = 0
+        var totalSamplesRead = 0L
+
+        var peakFrameDbfs = -90f
+        var peakHfDbfs = -90f
+
+        var hpBuf = FloatArray(winLen + 32_768)
+        var bufStartGlobalIdx = 0L
+        var bufLen = 0
+        var prevBeforeBuf = 0f
+        var nextFrame = 0
+
+        WavPcmDecoder.streamMonoFloat(wavFile) { chunk, count ->
+            if (bufLen + count > hpBuf.size) {
+                hpBuf = hpBuf.copyOf(max(hpBuf.size * 2, bufLen + count))
+            }
+            for (i in 0 until count) {
+                val v = (chunk[i] * 32768f).roundToInt().coerceIn(-32768, 32767)
+                val absV = abs(v)
+                if (absV > maxAbsSample) maxAbsSample = absV
+                if (absV >= 32500) clippedSamples++
+                if (hasPrevSample) {
+                    val sameSign = (v > 0 && prevSample > 0) || (v < 0 && prevSample < 0)
+                    if (absV >= 32600 && abs(prevSample) >= 32600 && sameSign) {
+                        consecSaturatedPairs++
+                    }
+                    if (absV >= 29500 && abs(v - prevSample) <= 2 && sameSign) {
+                        currentFlatRun++
+                        if (currentFlatRun == 3) flatTopRuns++
+                    } else {
+                        currentFlatRun = 1
+                    }
+                }
+                prevSample = v
+                hasPrevSample = true
+
+                val x0 = v.toDouble()
+                val y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                hpBuf[bufLen++] = y0.toFloat()
+                x2 = x1
+                x1 = x0
+                y2 = y1
+                y1 = y0
+            }
+            totalSamplesRead += count.toLong()
+
+            while (nextFrame < maxFrameSlots) {
+                val frameGlobalStart = nextFrame.toLong() * hopLen.toLong()
+                val relStart = (frameGlobalStart - bufStartGlobalIdx).toInt()
+                if (relStart + winLen > bufLen) break
+
+                var sqSum = 0.0
+                var hfSqSum = 0.0
+                var zeroCrossings = 0
+                var prevCentered = hpBuf[relStart]
+                val prevRawAtStart = if (frameGlobalStart == 0L) {
+                    prevCentered
+                } else if (relStart > 0) {
+                    hpBuf[relStart - 1]
+                } else {
+                    prevBeforeBuf
+                }
+
+                for (k in 0 until winLen) {
+                    val centered = hpBuf[relStart + k]
+                    sqSum += centered.toDouble() * centered.toDouble()
+                    val preEmph = if (k == 0) {
+                        centered - 0.97f * prevRawAtStart
+                    } else {
+                        centered - 0.97f * prevCentered
+                    }
+                    hfSqSum += preEmph.toDouble() * preEmph.toDouble()
+                    if (k > 0 && ((centered >= 0f && prevCentered < 0f) || (centered < 0f && prevCentered >= 0f))) {
+                        zeroCrossings++
+                    }
+                    prevCentered = centered
+                }
+
+                val rms = sqrt(sqSum / winLen).toFloat()
+                val hfRms = sqrt(hfSqSum / winLen).toFloat()
+                val db = amplitudeToDbfs(rms)
+                val hfDb = amplitudeToDbfs(hfRms)
+
+                frameRms[nextFrame] = rms
+                frameDbfs[nextFrame] = db
+                frameHfDbfs[nextFrame] = hfDb
+                frameZcrPerMs[nextFrame] = zeroCrossings / frameDurationMs.coerceAtLeast(1f)
+
+                if (db > peakFrameDbfs) peakFrameDbfs = db
+                if (hfDb > peakHfDbfs) peakHfDbfs = hfDb
+                nextFrame++
+            }
+
+            val nextNeededGlobal = nextFrame.toLong() * hopLen.toLong()
+            val drop = (nextNeededGlobal - bufStartGlobalIdx).toInt().coerceIn(0, bufLen)
+            if (drop > 0) {
+                prevBeforeBuf = hpBuf[drop - 1]
+                val keep = bufLen - drop
+                if (keep > 0) {
+                    System.arraycopy(hpBuf, drop, hpBuf, 0, keep)
+                }
+                bufStartGlobalIdx += drop.toLong()
+                bufLen = keep
+            }
+        } ?: return null
+
+        if (totalSamplesRead < 2L || nextFrame <= 0) return null
+
+        val totalDurationMs = ((totalSamplesRead * 1000L) / sampleRate.toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val isClipped = clippedSamples >= 8 || flatTopRuns >= 2 || consecSaturatedPairs >= 2
+        val peakDbfs = amplitudeToDbfs(maxAbsSample.toFloat())
+        if (totalDurationMs < 220) {
+            val status = if (isClipped) "削波/过载" else "极短/空音"
+            return SpeechQualityReport(
+                primaryStatus = status,
+                allIssues = listOf(status),
+                peakAmplitude = maxAbsSample,
+                peakDbfs = peakDbfs,
+                avgSpeechRms = 0f,
+                speechP85Dbfs = -60f,
+                noiseFloorDbfs = -60f,
+                snrDb = 0f,
+                totalDurationMs = totalDurationMs,
+                activeSpeechDurationMs = 0,
+                onsetMarginMs = 0,
+                offsetMarginMs = 0,
+                clippedSampleCount = clippedSamples,
+                flatTopRunCount = flatTopRuns
+            )
+        }
+
+        val numFrames = nextFrame
+        val fRms = if (numFrames == maxFrameSlots) frameRms else frameRms.copyOf(numFrames)
+        val fDbfs = if (numFrames == maxFrameSlots) frameDbfs else frameDbfs.copyOf(numFrames)
+        val fHfDbfs = if (numFrames == maxFrameSlots) frameHfDbfs else frameHfDbfs.copyOf(numFrames)
+        val fZcr = if (numFrames == maxFrameSlots) frameZcrPerMs else frameZcrPerMs.copyOf(numFrames)
+
+        val sortedDb = fDbfs.copyOf().apply { sort() }
+        val sortedHfDb = fHfDbfs.copyOf().apply { sort() }
+        val sortedZcr = fZcr.copyOf().apply { sort() }
+        val p10Index = ((numFrames - 1) * 0.10f).toInt().coerceIn(0, numFrames - 1)
+        val p20Index = ((numFrames - 1) * 0.20f).toInt().coerceIn(0, numFrames - 1)
+        val p95Index = ((numFrames - 1) * 0.95f).toInt().coerceIn(0, numFrames - 1)
+        val initNoiseFloorDbfs = sortedDb[p10Index].coerceIn(-78f, -12f)
+        val initHfNoiseFloorDbfs = sortedHfDb[p10Index].coerceIn(-80f, -14f)
+        val dynamicRangeDb = sortedDb[p95Index] - sortedDb[p20Index]
+        val medianZcrPerMs = sortedZcr[numFrames / 2]
+
+        val headCheckCount = min(3, numFrames)
+        var initHeadMeanDb = 0f
+        for (i in 0 until headCheckCount) initHeadMeanDb += fDbfs[i]
+        initHeadMeanDb /= headCheckCount.coerceAtLeast(1)
+
+        val tailCheckCount = min(4, numFrames)
+        var initTailMeanDb = 0f
+        for (i in (numFrames - tailCheckCount) until numFrames) initTailMeanDb += fDbfs[i]
+        initTailMeanDb /= tailCheckCount.coerceAtLeast(1)
+
+        val wallToWallSpeech = initNoiseFloorDbfs > -36.0f &&
+            peakFrameDbfs > -25.0f &&
+            initHeadMeanDb > -34.0f &&
+            initTailMeanDb > -34.0f &&
+            medianZcrPerMs < 4.5f &&
+            (dynamicRangeDb >= 4.0f || peakFrameDbfs > -18.0f)
+
+        val cleanMask = buildClassicSpeechMask(
+            numFrames = numFrames,
+            sampleRate = sampleRate,
+            hopLen = hopLen,
+            frameDbfs = fDbfs,
+            frameHfDbfs = fHfDbfs,
+            frameZcrPerMs = fZcr,
+            initNoiseFloorDbfs = initNoiseFloorDbfs,
+            initHfNoiseFloorDbfs = initHfNoiseFloorDbfs,
+            peakFrameDbfs = peakFrameDbfs,
+            peakHfDbfs = peakHfDbfs,
+            wallToWallSpeech = wallToWallSpeech
+        )
+
+        val hopMs = (hopLen * 1000f) / sampleRate
+        val winMs = (winLen * 1000f) / sampleRate
+
+        return finalizeClassicEvaluation(
+            totalDurationMs = totalDurationMs,
+            maxAbsSample = maxAbsSample,
+            peakDbfs = peakDbfs,
+            clippedSamples = clippedSamples,
+            flatTopRuns = flatTopRuns,
+            isClipped = isClipped,
+            lowVolumeRmsThreshold = lowVolumeRmsThreshold,
+            numFrames = numFrames,
+            hopMs = hopMs,
+            winMs = winMs,
+            frameRms = fRms,
+            frameDbfs = fDbfs,
+            frameHfDbfs = fHfDbfs,
+            frameZcrPerMs = fZcr,
+            peakFrameDbfs = peakFrameDbfs,
+            peakHfDbfs = peakHfDbfs,
+            initNoiseFloorDbfs = initNoiseFloorDbfs,
+            initHfNoiseFloorDbfs = initHfNoiseFloorDbfs,
+            dynamicRangeDb = dynamicRangeDb,
+            wallToWallSpeech = wallToWallSpeech,
+            effectiveMask = cleanMask
+        )
     }
 }

@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -137,7 +138,7 @@ fun WordListEditorScreen(
     val isSimpleMode by viewModel.isSimpleMode.collectAsState()
 
     // null = Create New Project; non-null = Edit Existing Project
-    var targetProject by remember(initialProject?.id) { mutableStateOf(initialProject) }
+    var targetProject by remember(initialProject) { mutableStateOf(initialProject) }
     val liveTargetProject = remember(targetProject, allProjects) {
         targetProject?.let { tp -> allProjects.firstOrNull { it.id == tp.id } ?: tp }
     }
@@ -152,6 +153,7 @@ fun WordListEditorScreen(
 
     val draftItems = remember { mutableStateListOf<WordEditorUiItem>() }
     var isLoadingProjectWords by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
     var hasUnsavedChanges by remember { mutableStateOf(false) }
 
     // 0 = 列表编辑, 1 = TXT 文本粘贴/批量编辑
@@ -169,13 +171,14 @@ fun WordListEditorScreen(
     var pendingTemplateMeta by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showAddOrEditWordDialog by remember { mutableStateOf(false) }
     var editingWordIndex by remember { mutableStateOf<Int?>(null) }
+    var wordDialogSessionSeq by remember { mutableIntStateOf(0) }
     var showFormatHelpDialog by remember { mutableStateOf(false) }
     var showDiscardConfirmDialog by remember { mutableStateOf(false) }
     var pendingSwitchTargetProject by remember { mutableStateOf<Pair< Boolean, Project? >?>(null) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     // Picture Wordlist states
-    var activeImageMenuRowIndex by remember { mutableStateOf<Int?>(null) }
+    var activeImageMenuRowKey by remember { mutableStateOf<String?>(null) }
     var previewImageTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingSingleImageCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var pendingCameraTempFile by remember { mutableStateOf<File?>(null) }
@@ -258,7 +261,9 @@ fun WordListEditorScreen(
         targetProject = proj
         searchQuery = ""
         selectedGroupFilter = "ALL"
+        activeImageMenuRowKey = null
         if (proj == null) {
+            isLoadingProjectWords = false
             projectName = ""
             projectDesc = ""
             speakerGroupName = ""
@@ -309,7 +314,7 @@ fun WordListEditorScreen(
         }
     }
 
-    LaunchedEffect(initialProject?.id) {
+    LaunchedEffect(initialProject) {
         loadTargetProject(initialProject)
     }
 
@@ -597,6 +602,7 @@ fun WordListEditorScreen(
     }
 
     fun handleSave(openRecordingAfterSave: Boolean) {
+        if (isSaving) return
         if (editTab == 1 && rawTxtDirty) {
             syncTxtToDrafts(rawTxtContent)
         }
@@ -617,6 +623,7 @@ fun WordListEditorScreen(
             return
         }
 
+        isSaving = true
         val finalName = projectName.trim().ifEmpty {
             targetProject?.name ?: S.wordEditor.newWordListDefaultName.withArgs("count" to validDrafts.size)
         }
@@ -636,6 +643,7 @@ fun WordListEditorScreen(
                 enablePicturePrompts = enablePicturePrompts,
                 assignedSpeakerIds = resolvedDraftAssigned
             ) { created ->
+                isSaving = false
                 hasUnsavedChanges = false
                 Toast.makeText(
                     context,
@@ -658,6 +666,7 @@ fun WordListEditorScreen(
                 enablePicturePrompts = enablePicturePrompts,
                 assignedSpeakerIds = existingProj.assignedSpeakerIds
             ) { updated ->
+                isSaving = false
                 hasUnsavedChanges = false
                 Toast.makeText(
                     context,
@@ -790,6 +799,7 @@ fun WordListEditorScreen(
                     val isCompactTopBar = LocalAppWindowMetrics.current.widthDp < 460.dp
                     TextButton(
                         onClick = { handleSave(openRecordingAfterSave = false) },
+                        enabled = !isSaving,
                         contentPadding = PaddingValues(horizontal = if (isCompactTopBar) 8.dp else 10.dp, vertical = 6.dp),
                         modifier = Modifier
                             .defaultMinSize(minWidth = 44.dp, minHeight = 38.dp)
@@ -800,6 +810,7 @@ fun WordListEditorScreen(
                     if (isCompactTopBar) {
                         Button(
                             onClick = { handleSave(openRecordingAfterSave = true) },
+                            enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -816,6 +827,7 @@ fun WordListEditorScreen(
                     } else {
                         Button(
                             onClick = { handleSave(openRecordingAfterSave = true) },
+                            enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -1324,6 +1336,7 @@ fun WordListEditorScreen(
                                 Button(
                                     onClick = {
                                         editingWordIndex = null
+                                        wordDialogSessionSeq++
                                         showAddOrEditWordDialog = true
                                     },
                                     shape = RoundedCornerShape(12.dp),
@@ -1568,32 +1581,46 @@ fun WordListEditorScreen(
                                         }
                                     }
                                 } else {
+                                    val latestFilteredItems by rememberUpdatedState(filteredIndexedItems)
                                     val onEditRow = remember {
                                         { idx: Int ->
                                             editingWordIndex = idx
+                                            wordDialogSessionSeq++
                                             showAddOrEditWordDialog = true
                                         }
                                     }
                                     val onClickImageSlotRow = remember {
-                                        { idx: Int ->
-                                            activeImageMenuRowIndex = idx
+                                        { localKey: String ->
+                                            activeImageMenuRowKey = localKey
                                         }
                                     }
                                     val onMoveUpRow = remember {
                                         { idx: Int ->
-                                            if (idx > 0 && idx < draftItems.size) {
-                                                val removed = draftItems.removeAt(idx)
-                                                draftItems.add(idx - 1, removed)
-                                                hasUnsavedChanges = true
+                                            val visible = latestFilteredItems
+                                            val visPos = visible.indexOfFirst { it.first == idx }
+                                            if (visPos > 0) {
+                                                val targetIdx = visible[visPos - 1].first
+                                                if (idx in draftItems.indices && targetIdx in draftItems.indices) {
+                                                    val tmp = draftItems[idx]
+                                                    draftItems[idx] = draftItems[targetIdx]
+                                                    draftItems[targetIdx] = tmp
+                                                    hasUnsavedChanges = true
+                                                }
                                             }
                                         }
                                     }
                                     val onMoveDownRow = remember {
                                         { idx: Int ->
-                                            if (idx >= 0 && idx < draftItems.size - 1) {
-                                                val removed = draftItems.removeAt(idx)
-                                                draftItems.add(idx + 1, removed)
-                                                hasUnsavedChanges = true
+                                            val visible = latestFilteredItems
+                                            val visPos = visible.indexOfFirst { it.first == idx }
+                                            if (visPos >= 0 && visPos < visible.lastIndex) {
+                                                val targetIdx = visible[visPos + 1].first
+                                                if (idx in draftItems.indices && targetIdx in draftItems.indices) {
+                                                    val tmp = draftItems[idx]
+                                                    draftItems[idx] = draftItems[targetIdx]
+                                                    draftItems[targetIdx] = tmp
+                                                    hasUnsavedChanges = true
+                                                }
                                             }
                                         }
                                     }
@@ -1627,11 +1654,13 @@ fun WordListEditorScreen(
                                     }
                                     val gridEntries: List<WordEditorGridEntry> = remember(filteredIndexedItems, showGroupPinHeaders) {
                                         if (!showGroupPinHeaders) {
-                                            filteredIndexedItems.map { (realIdx, item) ->
+                                            filteredIndexedItems.mapIndexed { visibleIdx, (realIdx, item) ->
                                                 WordEditorGridEntry.WordCell(
                                                     realIndex = realIdx,
                                                     item = item,
-                                                    showInlineGroupBadge = item.groupName.isNotBlank() && selectedGroupFilter == "ALL"
+                                                    showInlineGroupBadge = item.groupName.isNotBlank() && selectedGroupFilter == "ALL",
+                                                    canMoveUp = visibleIdx > 0,
+                                                    canMoveDown = visibleIdx < filteredIndexedItems.lastIndex
                                                 )
                                             }
                                         } else {
@@ -1659,7 +1688,9 @@ fun WordListEditorScreen(
                                                             WordEditorGridEntry.WordCell(
                                                                 realIndex = realIdx,
                                                                 item = item,
-                                                                showInlineGroupBadge = false
+                                                                showInlineGroupBadge = false,
+                                                                canMoveUp = i > 0,
+                                                                canMoveDown = i < filteredIndexedItems.lastIndex
                                                             )
                                                         )
                                                     }
@@ -1673,19 +1704,65 @@ fun WordListEditorScreen(
                                     val gridDensity = LocalDensity.current
                                     var draggingLocalKey by remember { mutableStateOf<String?>(null) }
                                     var dragStartItemOffset by remember { mutableStateOf(IntOffset.Zero) }
+                                    var lastDraggedItemSize by remember { mutableStateOf(IntSize.Zero) }
                                     var accumulatedDragDelta by remember { mutableStateOf(Offset.Zero) }
                                     var activeDragPointerY by remember { mutableFloatStateOf(0f) }
                                     var lastSwapLayoutInfo by remember { mutableStateOf<Any?>(null) }
 
                                     val latestGridEntries by rememberUpdatedState(gridEntries)
                                     val latestAllowCrossGroupAdopt by rememberUpdatedState(selectedGroupFilter == "ALL" && showGroupPinHeaders)
+                                    val latestOnDragMoveItem by rememberUpdatedState(onDragMoveItem)
+
+                                    fun checkAndSwapDraggedItem(draggedKey: String) {
+                                        val layout = wordGridState.layoutInfo
+                                        val visible = layout.visibleItemsInfo
+                                        val draggedInfo = visible.firstOrNull { it.key == draggedKey }
+                                        val itemSize = draggedInfo?.size ?: lastDraggedItemSize
+                                        if (draggedInfo != null) {
+                                            lastDraggedItemSize = draggedInfo.size
+                                        }
+                                        if (itemSize.width <= 0 || itemSize.height <= 0) return
+
+                                        val desiredX = dragStartItemOffset.x + accumulatedDragDelta.x
+                                        val desiredY = dragStartItemOffset.y + accumulatedDragDelta.y
+                                        val centerX = desiredX + itemSize.width / 2f
+                                        val centerY = desiredY + itemSize.height / 2f
+                                        activeDragPointerY = centerY
+
+                                        if (layout === lastSwapLayoutInfo) return
+                                        val targetInfo = visible.firstOrNull { info ->
+                                            info.key != draggedKey &&
+                                                (info.key as? String)?.startsWith("word_") == true &&
+                                                centerX >= info.offset.x &&
+                                                centerX <= info.offset.x + info.size.width &&
+                                                centerY >= info.offset.y &&
+                                                centerY <= info.offset.y + info.size.height
+                                        } ?: return
+
+                                        val currentEntries = latestGridEntries
+                                        val fromCell = currentEntries.firstOrNull {
+                                            it is WordEditorGridEntry.WordCell && it.key == draggedKey
+                                        } as? WordEditorGridEntry.WordCell
+                                        val toCell = currentEntries.firstOrNull {
+                                            it is WordEditorGridEntry.WordCell && it.key == targetInfo.key
+                                        } as? WordEditorGridEntry.WordCell
+                                        if (fromCell != null && toCell != null && fromCell.realIndex != toCell.realIndex) {
+                                            val adoptGrp = if (latestAllowCrossGroupAdopt) {
+                                                toCell.item.groupName
+                                            } else {
+                                                null
+                                            }
+                                            lastSwapLayoutInfo = layout
+                                            latestOnDragMoveItem(fromCell.realIndex, toCell.realIndex, adoptGrp)
+                                        }
+                                    }
 
                                     // Edge auto-scroll while dragging near viewport top/bottom
                                     LaunchedEffect(draggingLocalKey) {
-                                        if (draggingLocalKey == null) return@LaunchedEffect
+                                        val activeLocalKey = draggingLocalKey ?: return@LaunchedEffect
                                         val edgePx = with(gridDensity) { 48.dp.toPx() }
                                         val maxStepPx = with(gridDensity) { 14.dp.toPx() }
-                                        while (draggingLocalKey != null) {
+                                        while (draggingLocalKey == activeLocalKey) {
                                             val layout = wordGridState.layoutInfo
                                             val vpTop = layout.viewportStartOffset.toFloat()
                                             val vpBottom = layout.viewportEndOffset.toFloat()
@@ -1702,7 +1779,10 @@ fun WordListEditorScreen(
                                                 else -> 0f
                                             }
                                             if (delta != 0f) {
-                                                wordGridState.scrollBy(delta)
+                                                val scrolled = wordGridState.scrollBy(delta)
+                                                if (scrolled != 0f) {
+                                                    checkAndSwapDraggedItem("word_$activeLocalKey")
+                                                }
                                             }
                                             delay(16L)
                                         }
@@ -1779,55 +1859,21 @@ fun WordListEditorScreen(
                                                                         .firstOrNull { it.key == entry.key }
                                                                     if (info != null) {
                                                                         dragStartItemOffset = info.offset
+                                                                        lastDraggedItemSize = info.size
                                                                         activeDragPointerY = info.offset.y + info.size.height / 2f
                                                                     } else {
                                                                         dragStartItemOffset = IntOffset.Zero
+                                                                        lastDraggedItemSize = IntSize.Zero
                                                                     }
                                                                 }
                                                                 val handleDragDelta: (Offset) -> Unit = { delta ->
                                                                     accumulatedDragDelta += delta
-                                                                    val layout = wordGridState.layoutInfo
-                                                                    val visible = layout.visibleItemsInfo
-                                                                    val draggedInfo = visible.firstOrNull { it.key == entry.key }
-                                                                    if (draggedInfo != null) {
-                                                                        val desiredX = dragStartItemOffset.x + accumulatedDragDelta.x
-                                                                        val desiredY = dragStartItemOffset.y + accumulatedDragDelta.y
-                                                                        val centerX = desiredX + draggedInfo.size.width / 2f
-                                                                        val centerY = desiredY + draggedInfo.size.height / 2f
-                                                                        activeDragPointerY = centerY
-                                                                        if (layout !== lastSwapLayoutInfo) {
-                                                                            val targetInfo = visible.firstOrNull { info ->
-                                                                                info.key != entry.key &&
-                                                                                    (info.key as? String)?.startsWith("word_") == true &&
-                                                                                    centerX >= info.offset.x &&
-                                                                                    centerX <= info.offset.x + info.size.width &&
-                                                                                    centerY >= info.offset.y &&
-                                                                                    centerY <= info.offset.y + info.size.height
-                                                                            }
-                                                                            if (targetInfo != null) {
-                                                                                val currentEntries = latestGridEntries
-                                                                                val fromCell = currentEntries.firstOrNull {
-                                                                                    it is WordEditorGridEntry.WordCell && it.key == entry.key
-                                                                                } as? WordEditorGridEntry.WordCell
-                                                                                val toCell = currentEntries.firstOrNull {
-                                                                                    it is WordEditorGridEntry.WordCell && it.key == targetInfo.key
-                                                                                } as? WordEditorGridEntry.WordCell
-                                                                                if (fromCell != null && toCell != null && fromCell.realIndex != toCell.realIndex) {
-                                                                                    val adoptGrp = if (latestAllowCrossGroupAdopt) {
-                                                                                        toCell.item.groupName
-                                                                                    } else {
-                                                                                        null
-                                                                                    }
-                                                                                    lastSwapLayoutInfo = layout
-                                                                                    onDragMoveItem(fromCell.realIndex, toCell.realIndex, adoptGrp)
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
+                                                                    checkAndSwapDraggedItem(entry.key)
                                                                 }
                                                                 val handleDragEnd: () -> Unit = {
                                                                     draggingLocalKey = null
                                                                     accumulatedDragDelta = Offset.Zero
+                                                                    lastDraggedItemSize = IntSize.Zero
                                                                     lastSwapLayoutInfo = null
                                                                 }
                                                                 if (DesktopAdaptiveState.isDesktopPlatform) {
@@ -1866,6 +1912,8 @@ fun WordListEditorScreen(
                                                             showInlineGroupBadge = entry.showInlineGroupBadge,
                                                             isDragging = isDragging,
                                                             dragEnabled = dragEnabled,
+                                                            canMoveUp = entry.canMoveUp,
+                                                            canMoveDown = entry.canMoveDown,
                                                             onEdit = onEditRow,
                                                             onClickImageSlot = onClickImageSlotRow,
                                                             onMoveUp = onMoveUpRow,
@@ -2482,15 +2530,15 @@ fun WordListEditorScreen(
     com.example.ui.components.AnimatedDialogVisibility(visible = showAddOrEditWordDialog) {
         val idx = editingWordIndex
         val existingItem = idx?.let { draftItems.getOrNull(it) }
-        var wordText by remember(existingItem) { mutableStateOf(existingItem?.text ?: "") }
-        var wordRemark by remember(existingItem) { mutableStateOf(existingItem?.remark ?: "") }
-        var wordGroup by remember(existingItem) {
+        var wordText by remember(wordDialogSessionSeq, existingItem) { mutableStateOf(existingItem?.text ?: "") }
+        var wordRemark by remember(wordDialogSessionSeq, existingItem) { mutableStateOf(existingItem?.remark ?: "") }
+        var wordGroup by remember(wordDialogSessionSeq, existingItem) {
             mutableStateOf(
                 existingItem?.groupName
                     ?: (selectedGroupFilter.takeIf { it != "ALL" && it != "UNGROUPED" } ?: "")
             )
         }
-        var wordImagePath by remember(existingItem) { mutableStateOf(existingItem?.imagePath ?: "") }
+        var wordImagePath by remember(wordDialogSessionSeq, existingItem) { mutableStateOf(existingItem?.imagePath ?: "") }
 
         com.example.ui.components.StudioAlertDialog(
             onDismissRequest = { showAddOrEditWordDialog = false },
@@ -2556,7 +2604,7 @@ fun WordListEditorScreen(
                     }
                     if (enablePicturePrompts) {
                         val dialogImgFile = remember(wordImagePath, targetProject?.id) {
-                            WordImageManager.resolveWordImageFile(context, targetProject?.id ?: 0L, wordImagePath)
+                            WordImageManager.buildWordImageFilePath(context, targetProject?.id ?: 0L, wordImagePath)
                         }
                         val dialogBitmap by rememberWordImageBitmap(dialogImgFile, maxEdgePx = 512)
                         Surface(
@@ -2696,66 +2744,97 @@ fun WordListEditorScreen(
     }
 
     // 3b. Per-Row Quick Image Assignment Menu Dialog
-    if (activeImageMenuRowIndex != null) {
-        val rowIdx = activeImageMenuRowIndex!!
-        val rowItem = draftItems.getOrNull(rowIdx)
-        if (rowItem == null) {
-            activeImageMenuRowIndex = null
-        } else {
-            val rowImgFile = remember(rowItem.imagePath, targetProject?.id) {
-                WordImageManager.resolveWordImageFile(context, targetProject?.id ?: 0L, rowItem.imagePath)
-            }
-            val rowBitmap by rememberWordImageBitmap(rowImgFile, maxEdgePx = 720)
-            com.example.ui.components.StudioAlertDialog(
-                onDismissRequest = { activeImageMenuRowIndex = null },
-                title = {
-                    Text(
-                        text = S.wordEditor.configImageForWordTitle.withArgs("word" to rowItem.text),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (rowBitmap != null) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    val activeImageMenuKey = activeImageMenuRowKey
+    val activeImageMenuItem = activeImageMenuKey?.let { key ->
+        draftItems.firstOrNull { it.localKey == key }
+    }
+    LaunchedEffect(activeImageMenuKey, activeImageMenuItem == null) {
+        if (activeImageMenuKey != null && activeImageMenuItem == null) {
+            activeImageMenuRowKey = null
+        }
+    }
+    com.example.ui.components.AnimatedNullableDialogVisibility(value = activeImageMenuItem) { rowItem ->
+        val rowImgFile = remember(rowItem.imagePath, targetProject?.id) {
+            WordImageManager.buildWordImageFilePath(context, targetProject?.id ?: 0L, rowItem.imagePath)
+        }
+        val rowBitmap by rememberWordImageBitmap(rowImgFile, maxEdgePx = 720)
+        com.example.ui.components.StudioAlertDialog(
+            onDismissRequest = { activeImageMenuRowKey = null },
+            title = {
+                Text(
+                    text = S.wordEditor.configImageForWordTitle.withArgs("word" to rowItem.text),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (rowBitmap != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(170.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    activeImageMenuRowKey = null
+                                    previewImageTarget = rowItem.text to rowItem.imagePath
+                                }
+                        ) {
+                            Image(
+                                bitmap = rowBitmap!!,
+                                contentDescription = S.wordEditor.wordImagePreviewForWordDesc.withArgs("word" to rowItem.text),
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(170.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        activeImageMenuRowIndex = null
-                                        previewImageTarget = rowItem.text to rowItem.imagePath
-                                    }
-                            ) {
-                                Image(
-                                    bitmap = rowBitmap!!,
-                                    contentDescription = S.wordEditor.wordImagePreviewForWordDesc.withArgs("word" to rowItem.text),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(8.dp)
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = S.wordEditor.configImageGuideBody,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                lineHeight = 18.sp
+                                    .fillMaxSize()
+                                    .padding(8.dp)
                             )
                         }
+                    } else {
+                        Text(
+                            text = S.wordEditor.configImageGuideBody,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp
+                        )
+                    }
 
-                        Button(
+                    Button(
+                        onClick = {
+                            val targetKey = rowItem.localKey
+                            activeImageMenuRowKey = null
+                            launchSinglePhotoPick { staged ->
+                                val targetIdx = draftItems.indexOfFirst { it.localKey == targetKey }
+                                if (targetIdx in draftItems.indices) {
+                                    draftItems[targetIdx] = draftItems[targetIdx].copy(imagePath = staged)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("pick_word_image_from_gallery_button")
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (rowItem.imagePath.isNotBlank()) S.wordEditor.replaceImageFromAlbum else S.wordEditor.pickImageFromAlbum,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (!DesktopAdaptiveState.isDesktopPlatform) {
+                        FilledTonalButton(
                             onClick = {
-                                val targetIdx = rowIdx
-                                activeImageMenuRowIndex = null
-                                launchSinglePhotoPick { staged ->
+                                val targetKey = rowItem.localKey
+                                activeImageMenuRowKey = null
+                                launchCameraPhotoCapture { staged ->
+                                    val targetIdx = draftItems.indexOfFirst { it.localKey == targetKey }
                                     if (targetIdx in draftItems.indices) {
                                         draftItems[targetIdx] = draftItems[targetIdx].copy(imagePath = staged)
                                     }
@@ -2765,94 +2844,69 @@ fun WordListEditorScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("pick_word_image_from_gallery_button")
+                                .testTag("capture_word_image_with_camera_button")
                         ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (rowItem.imagePath.isNotBlank()) S.wordEditor.replaceImageFromAlbum else S.wordEditor.pickImageFromAlbum,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text(S.wordEditor.takePhotoForWord, fontWeight = FontWeight.Bold)
                         }
+                    }
 
-                        if (!DesktopAdaptiveState.isDesktopPlatform) {
-                            FilledTonalButton(
+                    if (rowItem.imagePath.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
                                 onClick = {
-                                    val targetIdx = rowIdx
-                                    activeImageMenuRowIndex = null
-                                    launchCameraPhotoCapture { staged ->
-                                        if (targetIdx in draftItems.indices) {
-                                            draftItems[targetIdx] = draftItems[targetIdx].copy(imagePath = staged)
-                                        }
-                                    }
+                                    activeImageMenuRowKey = null
+                                    previewImageTarget = rowItem.text to rowItem.imagePath
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("capture_word_image_with_camera_button")
+                                    .weight(1f)
+                                    .height(44.dp)
                             ) {
-                                Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(S.wordEditor.takePhotoForWord, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Default.ZoomIn, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(S.wordEditor.viewLargeImage, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val targetIdx = draftItems.indexOfFirst { it.localKey == rowItem.localKey }
+                                    if (targetIdx in draftItems.indices) {
+                                        draftItems[targetIdx] = draftItems[targetIdx].copy(imagePath = "")
+                                        hasUnsavedChanges = true
+                                    }
+                                    activeImageMenuRowKey = null
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("remove_word_image_button")
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(S.wordEditor.removeImage, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-
-                        if (rowItem.imagePath.isNotBlank()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        activeImageMenuRowIndex = null
-                                        previewImageTarget = rowItem.text to rowItem.imagePath
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
-                                ) {
-                                    Icon(Icons.Default.ZoomIn, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(S.wordEditor.viewLargeImage, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        if (rowIdx in draftItems.indices) {
-                                            draftItems[rowIdx] = draftItems[rowIdx].copy(imagePath = "")
-                                            hasUnsavedChanges = true
-                                        }
-                                        activeImageMenuRowIndex = null
-                                    },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
-                                        .testTag("remove_word_image_button")
-                                ) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(S.wordEditor.removeImage, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { activeImageMenuRowIndex = null }) {
-                        Text(S.common.close)
                     }
                 }
-            )
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { activeImageMenuRowKey = null }) {
+                    Text(S.common.close)
+                }
+            }
+        )
     }
 
     // 3c. Full-Size Image Preview Dialog (supports two-finger pinch-to-zoom & pan)
     com.example.ui.components.AnimatedNullableDialogVisibility(value = previewImageTarget) { (titleText, imgPath) ->
         val fullFile = remember(imgPath, targetProject?.id) {
-            WordImageManager.resolveWordImageFile(context, targetProject?.id ?: 0L, imgPath)
+            WordImageManager.buildWordImageFilePath(context, targetProject?.id ?: 0L, imgPath)
         }
         val fullBitmap by rememberWordImageBitmap(fullFile, maxEdgePx = 1280)
         com.example.ui.components.StudioAlertDialog(
@@ -3044,7 +3098,9 @@ private sealed class WordEditorGridEntry {
     data class WordCell(
         val realIndex: Int,
         val item: WordEditorUiItem,
-        val showInlineGroupBadge: Boolean
+        val showInlineGroupBadge: Boolean,
+        val canMoveUp: Boolean = true,
+        val canMoveDown: Boolean = true
     ) : WordEditorGridEntry() {
         override val key: String = "word_${item.localKey}"
     }
@@ -3159,8 +3215,10 @@ private fun WordEditorDraftRow(
     showInlineGroupBadge: Boolean = true,
     isDragging: Boolean = false,
     dragEnabled: Boolean = true,
+    canMoveUp: Boolean = realIndex > 0,
+    canMoveDown: Boolean = realIndex < totalCount - 1,
     onEdit: (Int) -> Unit,
-    onClickImageSlot: (Int) -> Unit,
+    onClickImageSlot: (String) -> Unit,
     onMoveUp: (Int) -> Unit,
     onMoveDown: (Int) -> Unit,
     onDelete: (Int) -> Unit,
@@ -3257,7 +3315,7 @@ private fun WordEditorDraftRow(
                 if (enablePicturePrompts) {
                     val imgFile = remember(item.imagePath, projectId) {
                         if (item.imagePath.isNotBlank()) {
-                            WordImageManager.resolveWordImageFile(context, projectId, item.imagePath)
+                            WordImageManager.buildWordImageFilePath(context, projectId, item.imagePath)
                         } else null
                     }
                     val thumbBitmap by rememberWordImageBitmap(imgFile, maxEdgePx = 256)
@@ -3281,7 +3339,7 @@ private fun WordEditorDraftRow(
                             .size(imgSize)
                             .clip(RoundedCornerShape(9.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onClickImageSlot(realIndex) }
+                            .clickable { onClickImageSlot(item.localKey) }
                             .testTag("word_row_image_slot_$realIndex")
                     ) {
                         if (thumbBitmap != null) {
@@ -3388,10 +3446,10 @@ private fun WordEditorDraftRow(
                 if (!compactGridCard) {
                     IconButton(
                         onClick = { onMoveUp(realIndex) },
-                        enabled = realIndex > 0,
+                        enabled = canMoveUp,
                         modifier = Modifier
                             .size(32.dp)
-                            .pointerHoverIcon(if (realIndex > 0) PointerIcon.Hand else PointerIcon.Default)
+                            .pointerHoverIcon(if (canMoveUp) PointerIcon.Hand else PointerIcon.Default)
                     ) {
                         Icon(
                             Icons.Default.KeyboardArrowUp,
@@ -3401,10 +3459,10 @@ private fun WordEditorDraftRow(
                     }
                     IconButton(
                         onClick = { onMoveDown(realIndex) },
-                        enabled = realIndex < totalCount - 1,
+                        enabled = canMoveDown,
                         modifier = Modifier
                             .size(32.dp)
-                            .pointerHoverIcon(if (realIndex < totalCount - 1) PointerIcon.Hand else PointerIcon.Default)
+                            .pointerHoverIcon(if (canMoveDown) PointerIcon.Hand else PointerIcon.Default)
                     ) {
                         Icon(
                             Icons.Default.KeyboardArrowDown,

@@ -271,9 +271,18 @@ fun MainScreen(
         }
 
         // Cache last non-null docked inspector payload so the 145ms exit slide never flashes empty white
-        var cachedSideOverlay by remember { mutableStateOf<Pair<Boolean, Word?>>(false to null) }
-        if (hasDockedSideOverlay) {
-            cachedSideOverlay = showGlobalManagement to showPhoneticWord
+        val cachedSideOverlayRef = remember {
+            object { var value: Pair<Boolean, Word?> = false to null }
+        }
+        val cachedSideOverlay = if (hasDockedSideOverlay) {
+            showGlobalManagement to showPhoneticWord
+        } else {
+            cachedSideOverlayRef.value
+        }
+        SideEffect {
+            if (hasDockedSideOverlay) {
+                cachedSideOverlayRef.value = showGlobalManagement to showPhoneticWord
+            }
         }
 
         CompositionLocalProvider(LocalAppWindowMetrics provides windowMetrics) {
@@ -362,9 +371,18 @@ fun MainScreen(
                             )
                         }
                     ) {
-                        var lastCompactTabScreen by remember { mutableStateOf<AppScreen>(AppScreen.ProjectList) }
-                        if (currentScreen != AppScreen.Settings) {
-                            lastCompactTabScreen = currentScreen
+                        val lastCompactTabScreenRef = remember {
+                            object { var value: AppScreen = AppScreen.ProjectList }
+                        }
+                        val lastCompactTabScreen = if (currentScreen != AppScreen.Settings) {
+                            currentScreen
+                        } else {
+                            lastCompactTabScreenRef.value
+                        }
+                        SideEffect {
+                            if (currentScreen != AppScreen.Settings) {
+                                lastCompactTabScreenRef.value = currentScreen
+                            }
                         }
 
                         Row(
@@ -1798,7 +1816,8 @@ private data class LoadedViewerDocumentPayload(
     val anomalies: List<TextGridAnomaly>,
     val rawSource: String,
     val formatVariant: TextGridFormatVariant,
-    val timeDecimals: Int?
+    val timeDecimals: Int?,
+    val spanMap: com.example.textgrid.model.SourceSpanMap? = null
 )
 
 @Composable
@@ -1818,9 +1837,13 @@ private fun TextGridViewerHostOverlay(
     val currentSpeaker by viewModel.currentSpeaker.collectAsState()
     val playingWordId by viewModel.playingWordId.collectAsState()
     val isRangePlaybackActive by viewModel.isRangePlaybackActive.collectAsState()
-    val playbackCurrentTimeSec by viewModel.playbackCurrentTimeSec.collectAsState()
+    val playbackCurrentTimeSecState = viewModel.playbackCurrentTimeSec.collectAsState()
 
     val isPlayingViewerAudio = playingWordId == RecordingViewModel.TEXTGRID_PLAYBACK_TAG_ID && isRangePlaybackActive
+    val currentIsPlayingViewerAudio by rememberUpdatedState(isPlayingViewerAudio)
+    val viewerPlayheadProvider = remember(playbackCurrentTimeSecState) {
+        { if (currentIsPlayingViewerAudio) playbackCurrentTimeSecState.value else null }
+    }
 
     val sessionKey = remember(session) {
         when (session) {
@@ -1862,7 +1885,8 @@ private fun TextGridViewerHostOverlay(
                             anomalies = parsed.anomalies,
                             rawSource = rawSrc,
                             formatVariant = parsed.detectedVariant,
-                            timeDecimals = null
+                            timeDecimals = null,
+                            spanMap = parsed.spanMap
                         )
                     } else {
                         val errMsg = parsed.fatalDiagnostics.firstOrNull()?.message ?: S.common.unknownError
@@ -1974,6 +1998,40 @@ private fun TextGridViewerHostOverlay(
         return
     }
 
+    fun shareExportedCacheFile(
+        fileName: String,
+        content: String,
+        mimeType: String,
+        chooserTitle: String
+    ) {
+        scope.launch {
+            runCatching {
+                val uri = withContext(Dispatchers.IO) {
+                    val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val outFile = File(cacheDir, fileName)
+                    outFile.writeText(content, Charsets.UTF_8)
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        outFile
+                    )
+                }
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+            }.onFailure { e ->
+                Toast.makeText(
+                    context,
+                    S.archive.exportFailedMsgToast.withArgs("msg" to e.message),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun exportTextGridSource(src: String) {
         val safeStem = session.title.replace(Regex("[/\\\\:*?\"<>|\\s]+"), "_").ifBlank { "annotation" }.take(32)
         val fileName = if (safeStem.endsWith(".TextGrid", ignoreCase = true)) safeStem else "$safeStem.TextGrid"
@@ -1981,24 +2039,12 @@ private fun TextGridViewerHostOverlay(
             pendingExportTextGridContent = src
             saveTextGridLauncher.launch(fileName)
         } else {
-            try {
-                val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                val tgFile = File(cacheDir, fileName)
-                tgFile.writeText(src, Charsets.UTF_8)
-                val uri = androidx.core.content.FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    tgFile
-                )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, S.archive.shareSingleTextGridTitle))
-            } catch (e: Exception) {
-                Toast.makeText(context, S.archive.exportFailedMsgToast.withArgs("msg" to e.message), Toast.LENGTH_SHORT).show()
-            }
+            shareExportedCacheFile(
+                fileName = fileName,
+                content = src,
+                mimeType = "text/plain",
+                chooserTitle = S.archive.shareSingleTextGridTitle
+            )
         }
     }
 
@@ -2009,24 +2055,12 @@ private fun TextGridViewerHostOverlay(
             pendingExportSvgContent = svg
             saveSvgLauncher.launch(fileName)
         } else {
-            try {
-                val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
-                val svgFile = File(cacheDir, fileName)
-                svgFile.writeText(svg, Charsets.UTF_8)
-                val uri = androidx.core.content.FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    svgFile
-                )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/svg+xml"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, tgVis.exportSvg))
-            } catch (e: Exception) {
-                Toast.makeText(context, S.archive.exportFailedMsgToast.withArgs("msg" to e.message), Toast.LENGTH_SHORT).show()
-            }
+            shareExportedCacheFile(
+                fileName = fileName,
+                content = svg,
+                mimeType = "image/svg+xml",
+                chooserTitle = tgVis.exportSvg
+            )
         }
     }
 
@@ -2045,8 +2079,9 @@ private fun TextGridViewerHostOverlay(
             timeDecimals = payload.timeDecimals,
             formatVariant = payload.formatVariant,
             rawSourceOverride = payload.rawSource,
+            precomputedSpanMap = payload.spanMap,
             isPlaying = isPlayingViewerAudio,
-            playheadTimeSec = if (isPlayingViewerAudio) playbackCurrentTimeSec else null,
+            playheadTimeProvider = viewerPlayheadProvider,
             onVisualConfigChange = { viewModel.setTextGridVisualConfig(it) },
             onPlayRange = { startSec, endSec, speed, loop ->
                 viewModel.playAudioRange(

@@ -6,7 +6,10 @@ import com.example.i18n.withArgs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.atan2
@@ -24,6 +27,7 @@ object VowelGlideOverrideStore {
 
     private const val PREFS_NAME = "phonacq_vowel_glide_overrides"
     private const val KEY_JSON = "overrides_json"
+    private const val OVERRIDES_FILE_NAME = "phonacq_vowel_glide_overrides.json"
     private val cache = ConcurrentHashMap<String, VowelGlideType>()
     @Volatile
     private var loadedFromPrefs = false
@@ -31,20 +35,58 @@ object VowelGlideOverrideStore {
     private val _overrideRevision = MutableStateFlow(0)
     val overrideRevision: StateFlow<Int> = _overrideRevision.asStateFlow()
 
+    private fun parseOverridesJson(rawJson: String?) {
+        if (rawJson.isNullOrBlank()) return
+        val obj = JSONObject(rawJson)
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val code = obj.optString(k, "")
+            parseType(code)?.let { cache[k] = it }
+        }
+    }
+
+    private fun persistJsonToDiskLocked(context: Context, jsonStr: String) {
+        val filesDir = runCatching { context.filesDir }.getOrNull()
+        if (filesDir != null) {
+            filesDir.mkdirs()
+            val targetFile = File(filesDir, OVERRIDES_FILE_NAME)
+            val tmpFile = File(filesDir, "$OVERRIDES_FILE_NAME.tmp")
+            try {
+                FileOutputStream(tmpFile).use { fos ->
+                    fos.write(jsonStr.toByteArray(Charsets.UTF_8))
+                    fos.flush()
+                }
+                atomicWriteFile(targetFile, tmpFile)
+            } catch (e: Exception) {
+                try {
+                    tmpFile.delete()
+                } catch (_: Exception) {
+                }
+                throw e
+            }
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_JSON, jsonStr)
+            .apply()
+    }
+
     private fun ensureLoaded(context: Context?) {
         if (loadedFromPrefs || context == null) return
         synchronized(this) {
             if (loadedFromPrefs) return
             try {
-                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val rawJson = prefs.getString(KEY_JSON, null)
-                if (!rawJson.isNullOrBlank()) {
-                    val obj = JSONObject(rawJson)
-                    val keys = obj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        val code = obj.optString(k, "")
-                        parseType(code)?.let { cache[k] = it }
+                val filesDir = runCatching { context.filesDir }.getOrNull()
+                val overrideFile = filesDir?.let { File(it, OVERRIDES_FILE_NAME) }
+                if (overrideFile != null && overrideFile.isFile) {
+                    parseOverridesJson(overrideFile.readText(Charsets.UTF_8))
+                } else {
+                    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    val rawJson = prefs.getString(KEY_JSON, null)
+                    parseOverridesJson(rawJson)
+                    if (cache.isNotEmpty() && filesDir != null && !rawJson.isNullOrBlank()) {
+                        runCatching { persistJsonToDiskLocked(context, rawJson) }
                     }
                 }
                 loadedFromPrefs = true
@@ -131,24 +173,24 @@ object VowelGlideOverrideStore {
     }
 
     private fun updateEntry(context: Context, key: String, overrideType: VowelGlideType?) {
-        if (overrideType == null) {
-            cache.remove(key)
-        } else {
-            cache[key] = overrideType
-        }
-        try {
-            val obj = JSONObject()
-            for ((k, v) in cache.entries) {
-                obj.put(k, v.csvCode)
+        synchronized(this) {
+            ensureLoaded(context)
+            if (overrideType == null) {
+                cache.remove(key)
+            } else {
+                cache[key] = overrideType
             }
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_JSON, obj.toString())
-                .apply()
-        } catch (_: Exception) {
+            try {
+                val obj = JSONObject()
+                for ((k, v) in cache.entries) {
+                    obj.put(k, v.csvCode)
+                }
+                persistJsonToDiskLocked(context, obj.toString())
+            } catch (_: Exception) {
+            }
+            CorpusPhonologyAnalyzer.clearCache()
+            _overrideRevision.update { it + 1 }
         }
-        CorpusPhonologyAnalyzer.clearCache()
-        _overrideRevision.value = _overrideRevision.value + 1
     }
 
     /**

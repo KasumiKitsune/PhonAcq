@@ -9,12 +9,11 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Composable
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.roundToInt
+import kotlin.math.min
 
 data class PlatformScannedDocument(
     val uri: Uri,
@@ -155,6 +154,14 @@ object SmartImportPlatformBridge {
         }.getOrDefault("")
     }
 
+    // API 31+ AudioFormat PCM constants defined explicitly for minSdk = 24 compatibility
+    private const val PCM_ENCODING_24BIT_PACKED = 21 // AudioFormat.ENCODING_PCM_24BIT_PACKED
+    private const val PCM_ENCODING_32BIT = 22        // AudioFormat.ENCODING_PCM_32BIT
+    private const val STREAM_CHUNK_FRAMES = 4096
+    private const val MAX_CODEC_OUTPUT_BUFFER_BYTES = 8 * 1024 * 1024
+    private const val MAX_CONSECUTIVE_TRY_AGAIN_AFTER_EOS = 200
+    private const val MAX_CONSECUTIVE_IDLE_LOOPS = 500
+
     /**
      * Normalizes or transcodes any supported audio file (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`)
      * into a canonical 44-byte 16-bit mono PCM `.wav` file on Android.
@@ -174,6 +181,13 @@ object SmartImportPlatformBridge {
         // 2. Decode compressed formats (MP3, M4A/AAC, FLAC, OGG/Opus, AMR) via Android MediaExtractor + MediaCodec
         var extractor: MediaExtractor? = null
         var codec: MediaCodec? = null
+        var writer: AudioWavNormalizer.StreamingMono16WavWriter? = null
+        var succeeded = false
+        val sameFile = runCatching {
+            inputFile.canonicalPath == outputWavFile.canonicalPath
+        }.getOrDefault(false)
+        if (sameFile) return false
+
         return try {
             extractor = MediaExtractor()
             extractor.setDataSource(inputFile.absolutePath)
@@ -194,27 +208,38 @@ object SmartImportPlatformBridge {
             extractor.selectTrack(audioTrackIndex)
             val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return false
             var sampleRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
             } else 44100
             var channelCount = if (trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 64)
             } else 1
-            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+            var pcmEncoding = if (trackFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                trackFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else AudioFormat.ENCODING_PCM_16BIT
 
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(trackFormat, null, null, 0)
             codec.start()
 
             val bufferInfo = MediaCodec.BufferInfo()
-            val monoPcmBytes = ByteArrayOutputStream(256 * 1024)
+            var scratchRawBuf = ByteArray(32768)
+            var scratchBb = ByteBuffer.wrap(scratchRawBuf).order(ByteOrder.LITTLE_ENDIAN)
+            val monoChunk = FloatArray(STREAM_CHUNK_FRAMES)
+
             var inputDone = false
             var outputDone = false
-            val maxMonoBytes = 48000 * 2 * 60 * 25 // ~25 min safety cap
+            var stalledBeforeEos = false
+            var consecutiveNoOutputAfterEos = 0
+            var consecutiveIdleLoops = 0
 
-            while (!outputDone && monoPcmBytes.size() < maxMonoBytes) {
+            while (!outputDone && !Thread.currentThread().isInterrupted) {
+                if (writer != null && !writer.canAcceptMore()) break
+
+                var madeProgress = false
                 if (!inputDone) {
                     val inBufIdx = codec.dequeueInputBuffer(10_000L)
                     if (inBufIdx >= 0) {
+                        madeProgress = true
                         val inBuf = codec.getInputBuffer(inBufIdx)
                         if (inBuf != null) {
                             val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -232,6 +257,8 @@ object SmartImportPlatformBridge {
                                 codec.queueInputBuffer(inBufIdx, 0, sampleSize, pts, 0)
                                 extractor.advance()
                             }
+                        } else {
+                            codec.queueInputBuffer(inBufIdx, 0, 0, 0L, 0)
                         }
                     }
                 }
@@ -244,106 +271,185 @@ object SmartImportPlatformBridge {
                             sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                            channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 64)
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                             pcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
                         }
+                        consecutiveNoOutputAfterEos = 0
                     }
                     outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            appendDownmixedMono16Le(outBuf, bufferInfo.size, channelCount, pcmEncoding, monoPcmBytes)
+                        madeProgress = true
+                        consecutiveNoOutputAfterEos = 0
+                        var streamOk = true
+                        try {
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            val sizeBytes = bufferInfo.size
+                            val isCodecConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (outBuf != null && sizeBytes > 0 && !isCodecConfig) {
+                                val bytesPerSample = pcmBytesPerSample(pcmEncoding)
+                                if (bytesPerSample <= 0 || sizeBytes > MAX_CODEC_OUTPUT_BUFFER_BYTES) {
+                                    streamOk = false
+                                } else {
+                                    val activeBufWriter = writer ?: AudioWavNormalizer.StreamingMono16WavWriter(
+                                        outputWavFile,
+                                        sampleRate
+                                    ).also { writer = it }
+                                    if (sizeBytes > scratchRawBuf.size) {
+                                        scratchRawBuf = ByteArray(sizeBytes)
+                                        scratchBb = ByteBuffer.wrap(scratchRawBuf).order(ByteOrder.LITTLE_ENDIAN)
+                                    }
+                                    outBuf.position(bufferInfo.offset)
+                                    outBuf.limit(bufferInfo.offset + sizeBytes)
+                                    outBuf.get(scratchRawBuf, 0, sizeBytes)
+
+                                    streamOk = streamDecodedBufferToWriter(
+                                        rawBytes = scratchRawBuf,
+                                        sizeBytes = sizeBytes,
+                                        channels = channelCount,
+                                        pcmEncoding = pcmEncoding,
+                                        bb = scratchBb,
+                                        monoChunk = monoChunk,
+                                        writer = activeBufWriter
+                                    )
+                                }
+                            }
+                        } finally {
+                            codec.releaseOutputBuffer(outIdx, false)
                         }
-                        codec.releaseOutputBuffer(outIdx, false)
+                        if (!streamOk) return false
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             outputDone = true
                         }
                     }
+                    else -> {
+                        if (inputDone) {
+                            consecutiveNoOutputAfterEos++
+                            if (consecutiveNoOutputAfterEos >= MAX_CONSECUTIVE_TRY_AGAIN_AFTER_EOS) {
+                                break
+                            }
+                        }
+                    }
+                }
+
+                if (madeProgress) {
+                    consecutiveIdleLoops = 0
+                } else {
+                    consecutiveIdleLoops++
+                    if (consecutiveIdleLoops >= MAX_CONSECUTIVE_IDLE_LOOPS) {
+                        if (!inputDone) stalledBeforeEos = true
+                        break
+                    }
                 }
             }
 
-            val rawMonoLe = monoPcmBytes.toByteArray()
-            if (rawMonoLe.size < 4) return false
-
-            if (sampleRate in 16000..48000) {
-                outputWavFile.parentFile?.mkdirs()
-                val header = AudioWavNormalizer.buildCanonicalWavHeader(rawMonoLe.size, sampleRate)
-                FileOutputStream(outputWavFile).use { fos ->
-                    fos.write(header)
-                    fos.write(rawMonoLe)
-                }
-                outputWavFile.exists() && outputWavFile.length() > 44L
-            } else {
-                val sampleCount = rawMonoLe.size / 2
-                val floats = FloatArray(sampleCount)
-                val bb = ByteBuffer.wrap(rawMonoLe).order(ByteOrder.LITTLE_ENDIAN)
-                for (i in 0 until sampleCount) {
-                    floats[i] = bb.short.toFloat() / 32768f
-                }
-                val (resampled, finalRate) = AudioWavNormalizer.resampleIfOutOfBounds(floats, sampleRate)
-                AudioWavNormalizer.writeMono16BitWavFromFloats(outputWavFile, resampled, finalRate)
-            }
+            if (stalledBeforeEos || Thread.currentThread().isInterrupted) return false
+            val activeWriter = writer ?: return false
+            if (activeWriter.totalDataBytes < 4L) return false
+            succeeded = activeWriter.finish()
+            succeeded
         } catch (_: Exception) {
             false
         } finally {
+            runCatching { writer?.close() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { extractor?.release() }
+            if (!succeeded) {
+                runCatching { outputWavFile.delete() }
+            }
         }
     }
 
-    private fun appendDownmixedMono16Le(
-        buf: ByteBuffer,
+    internal fun pcmBytesPerSample(pcmEncoding: Int): Int = when (pcmEncoding) {
+        AudioFormat.ENCODING_PCM_8BIT -> 1
+        AudioFormat.ENCODING_PCM_16BIT -> 2
+        PCM_ENCODING_24BIT_PACKED -> 3
+        PCM_ENCODING_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 4
+        else -> -1
+    }
+
+    internal fun downmixInterleavedPcmChunkToMonoFloats(
+        rawBytes: ByteArray,
+        byteOffset: Int,
+        frameOffset: Int,
+        framesToDecode: Int,
+        channels: Int,
+        pcmEncoding: Int,
+        bb: ByteBuffer,
+        monoOut: FloatArray
+    ): Boolean {
+        val bytesPerSample = pcmBytesPerSample(pcmEncoding)
+        if (bytesPerSample <= 0 || channels <= 0 || framesToDecode <= 0) return false
+        val frameSize = channels * bytesPerSample
+        val invChannels = 1f / channels.toFloat()
+        for (f in 0 until framesToDecode) {
+            val frameBase = byteOffset + (frameOffset + f) * frameSize
+            var sum = 0f
+            for (ch in 0 until channels) {
+                val base = frameBase + ch * bytesPerSample
+                val sampleVal = when (pcmEncoding) {
+                    AudioFormat.ENCODING_PCM_8BIT -> {
+                        val u = rawBytes[base].toInt() and 0xFF
+                        (u - 128) / 128f
+                    }
+                    AudioFormat.ENCODING_PCM_16BIT -> bb.getShort(base).toFloat() / 32768f
+                    PCM_ENCODING_24BIT_PACKED -> {
+                        val b0 = rawBytes[base].toInt() and 0xFF
+                        val b1 = rawBytes[base + 1].toInt() and 0xFF
+                        val b2 = rawBytes[base + 2].toInt() // sign-extended
+                        val v24 = (b2 shl 16) or (b1 shl 8) or b0
+                        v24.toFloat() / 8388608f
+                    }
+                    PCM_ENCODING_32BIT -> (bb.getInt(base).toDouble() / 2147483648.0).toFloat()
+                    AudioFormat.ENCODING_PCM_FLOAT -> bb.getFloat(base)
+                    else -> return false
+                }
+                sum += if (sampleVal.isFinite()) sampleVal else 0f
+            }
+            monoOut[f] = (sum * invChannels).coerceIn(-1f, 1f)
+        }
+        return true
+    }
+
+    private fun streamDecodedBufferToWriter(
+        rawBytes: ByteArray,
         sizeBytes: Int,
         channels: Int,
         pcmEncoding: Int,
-        out: ByteArrayOutputStream
-    ) {
-        val raw = ByteArray(sizeBytes)
-        buf.get(raw)
-        if (channels == 1 && pcmEncoding == AudioFormat.ENCODING_PCM_16BIT) {
-            out.write(raw)
-            return
+        bb: ByteBuffer,
+        monoChunk: FloatArray,
+        writer: AudioWavNormalizer.StreamingMono16WavWriter
+    ): Boolean {
+        val bytesPerSample = pcmBytesPerSample(pcmEncoding)
+        if (bytesPerSample <= 0 || channels <= 0) return false
+        val frameSize = channels * bytesPerSample
+        val totalFrames = sizeBytes / frameSize
+        if (totalFrames <= 0) return true
+
+        if (channels == 1 && pcmEncoding == AudioFormat.ENCODING_PCM_16BIT && !writer.needsResample) {
+            writer.writeRawMono16Le(rawBytes, 0, totalFrames * 2)
+            return true
         }
-        val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
-        val chCount = channels.coerceAtLeast(1)
-        if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-            val frameSize = chCount * 4
-            val frames = sizeBytes / frameSize
-            val monoBytes = ByteArray(frames * 2)
-            var wp = 0
-            for (f in 0 until frames) {
-                var sum = 0f
-                for (c in 0 until chCount) {
-                    val v = bb.getFloat((f * chCount + c) * 4)
-                    if (v.isFinite()) sum += v
-                }
-                val avg = if (chCount > 0) sum / chCount else 0f
-                val safeAvg = if (avg.isFinite()) avg.coerceIn(-1f, 1f) else 0f
-                val s16 = (safeAvg * 32767f).roundToInt().coerceIn(-32768, 32767)
-                monoBytes[wp++] = (s16 and 0xFF).toByte()
-                monoBytes[wp++] = ((s16 ushr 8) and 0xFF).toByte()
-            }
-            out.write(monoBytes, 0, wp)
-        } else {
-            val frameSize = chCount * 2
-            val frames = sizeBytes / frameSize
-            val monoBytes = ByteArray(frames * 2)
-            var wp = 0
-            for (f in 0 until frames) {
-                var sum = 0
-                for (c in 0 until chCount) {
-                    sum += bb.getShort((f * chCount + c) * 2).toInt()
-                }
-                val s16 = (sum / chCount).coerceIn(-32768, 32767)
-                monoBytes[wp++] = (s16 and 0xFF).toByte()
-                monoBytes[wp++] = ((s16 ushr 8) and 0xFF).toByte()
-            }
-            out.write(monoBytes, 0, wp)
+
+        var processedFrames = 0
+        while (processedFrames < totalFrames && writer.canAcceptMore()) {
+            val batchFrames = min(monoChunk.size, totalFrames - processedFrames)
+            val ok = downmixInterleavedPcmChunkToMonoFloats(
+                rawBytes = rawBytes,
+                byteOffset = 0,
+                frameOffset = processedFrames,
+                framesToDecode = batchFrames,
+                channels = channels,
+                pcmEncoding = pcmEncoding,
+                bb = bb,
+                monoOut = monoChunk
+            )
+            if (!ok) return false
+            writer.writeMonoFloats(monoChunk, batchFrames)
+            processedFrames += batchFrames
         }
+        return true
     }
 }
 

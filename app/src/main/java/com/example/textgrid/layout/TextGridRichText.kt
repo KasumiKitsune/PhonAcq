@@ -239,6 +239,8 @@ object PraatTrigraphDecoder {
 
 object TextGridRichText {
 
+    private val NEG_ZERO_FIXED_REGEX = Regex("^-0\\.0+$")
+
     fun formatPraatDouble(value: Double): String {
         if (!value.isFinite()) return "--undefined--"
         if (value == 0.0) return "0"
@@ -257,7 +259,7 @@ object TextGridRichText {
         val clean = if (abs(value) < 1e-12) 0.0 else value
         if (fixedDecimals) {
             val formatted = String.format(Locale.US, "%.${digits}f", clean)
-            return if (formatted == "-0" || formatted.matches(Regex("^-0\\.0+$"))) {
+            return if (formatted == "-0" || NEG_ZERO_FIXED_REGEX.matches(formatted)) {
                 String.format(Locale.US, "%.${digits}f", 0.0)
             } else {
                 formatted
@@ -597,14 +599,30 @@ object TextGridRichText {
     ): String {
         if (!maxWidthPx.isFinite() || maxWidthPx <= 0f) return text
         if (measureGlossPx(text, glossRole, fontScale, measurer) <= maxWidthPx) return text
-        val atoms = splitTextAtoms(text, isRaw).toMutableList()
+        val atoms = splitTextAtoms(text, isRaw)
         val ell = "…"
-        while (atoms.size > 1 && measureGlossPx(atoms.joinToString("") + ell, glossRole, fontScale, measurer) > maxWidthPx) {
-            atoms.removeAt(atoms.lastIndex)
-        }
         if (atoms.isEmpty()) return ell
-        val cand = atoms.joinToString("") + ell
-        return if (measureGlossPx(cand, glossRole, fontScale, measurer) <= maxWidthPx) cand else ell
+        val prefixEnd = IntArray(atoms.size + 1)
+        val joined = buildString(text.length) {
+            for (i in atoms.indices) {
+                append(atoms[i])
+                prefixEnd[i + 1] = length
+            }
+        }
+        var lo = 1
+        var hi = atoms.size
+        var best: String? = null
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val cand = joined.substring(0, prefixEnd[mid]) + ell
+            if (measureGlossPx(cand, glossRole, fontScale, measurer) <= maxWidthPx) {
+                best = cand
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return best ?: ell
     }
 
     /**
@@ -662,27 +680,66 @@ object TextGridRichText {
 
             if (cur.isEmpty() && measureGlossPx(part, glossRole, fontScale, measurer) > maxWidthPx) {
                 val atoms = splitTextAtoms(part, isRaw)
-                var chunk = ""
-                var stopAll = false
-                for (ai in atoms.indices) {
-                    val a = atoms[ai]
-                    if (chunk.isNotEmpty() && measureGlossPx(chunk + a, glossRole, fontScale, measurer) > maxWidthPx) {
-                        if (lines.size + 1 >= maxLines) {
-                            val tail = chunk +
-                                atoms.subList(ai, atoms.size).joinToString("") +
-                                parts.subList(pi + 1, parts.size).joinToString("")
-                            lines.add(truncateGlossLine(tail, maxWidthPx, glossRole, fontScale, measurer, isRaw))
-                            chunk = ""
-                            stopAll = true
-                            break
-                        }
-                        lines.add(chunk)
-                        chunk = a
-                    } else {
-                        chunk += a
+                val prefixEnd = IntArray(atoms.size + 1)
+                val fullPart = buildString(part.length) {
+                    for (i in atoms.indices) {
+                        append(atoms[i])
+                        prefixEnd[i + 1] = length
                     }
                 }
-                cur = chunk
+                var startIdx = 0
+                var stopAll = false
+                while (startIdx < atoms.size) {
+                    if (startIdx > 0) {
+                        val rem = fullPart.substring(prefixEnd[startIdx])
+                        if (measureGlossPx(rem, glossRole, fontScale, measurer) <= maxWidthPx) {
+                            cur = rem
+                            break
+                        }
+                    }
+                    if (lines.size + 1 >= maxLines) {
+                        val tail = fullPart.substring(prefixEnd[startIdx]) +
+                            parts.subList(pi + 1, parts.size).joinToString("")
+                        lines.add(truncateGlossLine(tail, maxWidthPx, glossRole, fontScale, measurer, isRaw))
+                        cur = ""
+                        stopAll = true
+                        break
+                    }
+                    // Exponential probe + binary search for largest fitting atom range [startIdx, bestEnd)
+                    var lo = startIdx + 1
+                    var hi = atoms.size - 1
+                    var step = 1
+                    while (lo + step <= hi) {
+                        val probe = lo + step
+                        val sub = fullPart.substring(prefixEnd[startIdx], prefixEnd[probe])
+                        if (measureGlossPx(sub, glossRole, fontScale, measurer) <= maxWidthPx) {
+                            lo = probe
+                            step = step shl 1
+                        } else {
+                            hi = probe - 1
+                            break
+                        }
+                    }
+                    var bestEnd = lo
+                    var bLo = lo + 1
+                    var bHi = hi
+                    while (bLo <= bHi) {
+                        val mid = (bLo + bHi) ushr 1
+                        val sub = fullPart.substring(prefixEnd[startIdx], prefixEnd[mid])
+                        if (measureGlossPx(sub, glossRole, fontScale, measurer) <= maxWidthPx) {
+                            bestEnd = mid
+                            bLo = mid + 1
+                        } else {
+                            bHi = mid - 1
+                        }
+                    }
+                    if (bestEnd >= atoms.size) {
+                        cur = fullPart.substring(prefixEnd[startIdx])
+                        break
+                    }
+                    lines.add(fullPart.substring(prefixEnd[startIdx], prefixEnd[bestEnd]))
+                    startIdx = bestEnd
+                }
                 if (stopAll) break
             } else {
                 cur += part
@@ -841,40 +898,109 @@ object TextGridRichText {
                     ) {
                         val atoms = splitTextAtoms(tok.str, preservePraatTrigraphs = true)
                         if (atoms.size > 1) {
-                            val piece = StringBuilder()
-                            for (atom in atoms) {
-                                val nextPiece = piece.toString() + atom
-                                val testW = measureTokensWidthInternal(
-                                    curTokens,
-                                    RichToken(RichTokenKind.TEXT, nextPiece),
-                                    role,
-                                    fontScale,
-                                    measurer
-                                )
-                                val pieceTailExtra = if (
-                                    piece.isEmpty() &&
-                                    !hideMeta &&
-                                    curTokens.isNotEmpty() &&
-                                    curTokens[curTokens.lastIndex].kind == RichTokenKind.TEXT &&
-                                    curTokens[curTokens.lastIndex].str == " "
-                                ) {
-                                    spaceUpgradeExtra
-                                } else {
-                                    0f
+                            val prefixEnd = IntArray(atoms.size + 1)
+                            val fullTok = buildString(tok.str.length) {
+                                for (i in atoms.indices) {
+                                    append(atoms[i])
+                                    prefixEnd[i + 1] = length
                                 }
-                                if (testW + pieceTailExtra > safeMaxWidthPx && (curTokens.isNotEmpty() || piece.isNotEmpty())) {
-                                    if (piece.isNotEmpty()) {
-                                        curTokens.add(RichToken(RichTokenKind.TEXT, piece.toString()))
-                                        piece.setLength(0)
-                                    }
-                                    pushCurrentLine()
-                                    curTokens = ArrayList()
-                                    if (!hideMeta) curTokens.add(wrapToken)
-                                }
-                                piece.append(atom)
                             }
-                            if (piece.isNotEmpty()) {
-                                curTokens.add(RichToken(RichTokenKind.TEXT, piece.toString()))
+                            var startIdx = 0
+                            while (startIdx < atoms.size) {
+                                if (startIdx == 0 && curTokens.isNotEmpty()) {
+                                    val firstPieceW = measureTokensWidthInternal(
+                                        curTokens,
+                                        RichToken(RichTokenKind.TEXT, atoms[0]),
+                                        role,
+                                        fontScale,
+                                        measurer
+                                    )
+                                    val pieceTailExtra = if (
+                                        !hideMeta &&
+                                        curTokens[curTokens.lastIndex].kind == RichTokenKind.TEXT &&
+                                        curTokens[curTokens.lastIndex].str == " "
+                                    ) {
+                                        spaceUpgradeExtra
+                                    } else {
+                                        0f
+                                    }
+                                    if (firstPieceW + pieceTailExtra > safeMaxWidthPx) {
+                                        pushCurrentLine()
+                                        curTokens = ArrayList()
+                                        if (!hideMeta) curTokens.add(wrapToken)
+                                    }
+                                }
+
+                                val remStr = fullTok.substring(prefixEnd[startIdx])
+                                val remKnownOverflow = startIdx == 0 && curTokens.isEmpty()
+                                if (!remKnownOverflow &&
+                                    measureTokensWidthInternal(
+                                        curTokens,
+                                        RichToken(RichTokenKind.TEXT, remStr),
+                                        role,
+                                        fontScale,
+                                        measurer
+                                    ) <= safeMaxWidthPx
+                                ) {
+                                    curTokens.add(RichToken(RichTokenKind.TEXT, remStr))
+                                    break
+                                }
+
+                                // Exponential probe + binary search for largest fitting slice [startIdx, bestEnd)
+                                var lo = startIdx + 1
+                                var hi = atoms.size - 1
+                                var step = 1
+                                while (lo + step <= hi) {
+                                    val probe = lo + step
+                                    val sub = fullTok.substring(prefixEnd[startIdx], prefixEnd[probe])
+                                    if (measureTokensWidthInternal(
+                                            curTokens,
+                                            RichToken(RichTokenKind.TEXT, sub),
+                                            role,
+                                            fontScale,
+                                            measurer
+                                        ) <= safeMaxWidthPx
+                                    ) {
+                                        lo = probe
+                                        step = step shl 1
+                                    } else {
+                                        hi = probe - 1
+                                        break
+                                    }
+                                }
+                                var bestEnd = lo
+                                var bLo = lo + 1
+                                var bHi = hi
+                                while (bLo <= bHi) {
+                                    val mid = (bLo + bHi) ushr 1
+                                    val sub = fullTok.substring(prefixEnd[startIdx], prefixEnd[mid])
+                                    if (measureTokensWidthInternal(
+                                            curTokens,
+                                            RichToken(RichTokenKind.TEXT, sub),
+                                            role,
+                                            fontScale,
+                                            measurer
+                                        ) <= safeMaxWidthPx
+                                    ) {
+                                        bestEnd = mid
+                                        bLo = mid + 1
+                                    } else {
+                                        bHi = mid - 1
+                                    }
+                                }
+                                curTokens.add(
+                                    RichToken(
+                                        RichTokenKind.TEXT,
+                                        fullTok.substring(prefixEnd[startIdx], prefixEnd[bestEnd])
+                                    )
+                                )
+                                if (bestEnd >= atoms.size) {
+                                    break
+                                }
+                                pushCurrentLine()
+                                curTokens = ArrayList()
+                                if (!hideMeta) curTokens.add(wrapToken)
+                                startIdx = bestEnd
                             }
                             continue
                         }

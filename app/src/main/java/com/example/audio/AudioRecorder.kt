@@ -15,6 +15,8 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.log10
@@ -261,6 +263,22 @@ internal class SpeechTurnVadTracker(
 class AudioRecorder {
     private val tag = "AudioRecorder"
 
+    companion object {
+        // Maximum PCM payload bytes that still keep RIFF chunkSize (36 + pcmBytes) within unsigned 32-bit range
+        private const val MAX_RIFF_PCM_BYTES = 0xFFFF_FFD0L
+        private const val STANDBY_STATE_RUNNING = 0
+        private const val STANDBY_STATE_HANDED_OFF = 1
+        private const val STANDBY_STATE_RELEASED = 2
+    }
+
+    private val configLock = Any()
+    @Volatile
+    private var configuredSampleRate = 44100
+    @Volatile
+    private var configuredSourceStrategy = "VOICE_RECOGNITION" // "UNPROCESSED", "VOICE_RECOGNITION", "MIC"
+    @Volatile
+    private var configuredPreRollEnabled = true
+
     @Volatile
     private var sampleRate = 44100
     @Volatile
@@ -283,6 +301,7 @@ class AudioRecorder {
     private var audioRecord: AudioRecord? = null
     private var activeWriterJob: Job? = null
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val released = AtomicBoolean(false)
 
     // State Flows for UI monitoring
     private val _isRecording = MutableStateFlow(false)
@@ -325,15 +344,22 @@ class AudioRecorder {
     private var sessionMaxPeak = 0
     @Volatile
     private var activeOutputFile: File? = null
+    @Volatile
+    private var activeSessionSampleRate = 44100
 
     // Isolated Standby Pre-Roll Buffer (~110ms max, gated on post-stop cooldown & ambient silence)
     private val preRollGate = PreRollIsolationGate()
+    private val standbyStateLock = Any()
+    private val standbyTokenGenerator = AtomicLong(0L)
+    @Volatile
+    private var activeStandbyToken = 0L
     @Volatile
     private var standbyDesired = false
     @Volatile
     private var standbyHandoffRequested = false
     private var standbyJob: Job? = null
     private var standbyAudioRecord: AudioRecord? = null
+    private var standbyOwnershipState: AtomicInteger? = null
     @Volatile
     private var standbyLabel: String = S.soundCheck.audioSourceHdOriginal
 
@@ -363,29 +389,56 @@ class AudioRecorder {
         sourceStrategy: String,
         enablePreRoll: Boolean
     ) {
+        if (released.get()) return
         val normalizedRate = if (targetSampleRate in listOf(22050, 44100, 48000)) targetSampleRate else 44100
-        val changed = sampleRate != normalizedRate ||
-            audioSourceStrategy != sourceStrategy ||
-            preRollEnabled != enablePreRoll
-        sampleRate = normalizedRate
-        audioSourceStrategy = sourceStrategy
-        preRollEnabled = enablePreRoll
-        if (!enablePreRoll) {
-            coroutineScope.launch {
-                lifecycleMutex.withLock {
-                    stopStandbyLoopLocked()
+        synchronized(configLock) {
+            configuredSampleRate = normalizedRate
+            configuredSourceStrategy = sourceStrategy
+            configuredPreRollEnabled = enablePreRoll
+        }
+        coroutineScope.launch {
+            lifecycleMutex.withLock {
+                if (released.get()) return@withLock
+                val targetRate: Int
+                val targetStrategy: String
+                val targetPreRoll: Boolean
+                synchronized(configLock) {
+                    targetRate = configuredSampleRate
+                    targetStrategy = configuredSourceStrategy
+                    targetPreRoll = configuredPreRollEnabled
                 }
-            }
-        } else if (changed && standbyDesired && !_isRecording.value) {
-            coroutineScope.launch {
-                lifecycleMutex.withLock {
-                    if (!_isRecording.value && activeCaptureToken == 0L) {
-                        stopStandbyLoopLocked()
-                        startStandbyLoopLocked()
-                    }
+                // Never mutate active session parameters while a recording or writer is in flight
+                if (_isRecording.value || activeCaptureToken != 0L || activeWriterJob != null) {
+                    return@withLock
+                }
+                val changed = sampleRate != targetRate ||
+                    audioSourceStrategy != targetStrategy ||
+                    preRollEnabled != targetPreRoll
+                sampleRate = targetRate
+                audioSourceStrategy = targetStrategy
+                preRollEnabled = targetPreRoll
+                if (!targetPreRoll) {
+                    stopStandbyLoopLocked()
+                } else if (changed && standbyDesired) {
+                    stopStandbyLoopLocked()
+                    startStandbyLoopLocked()
                 }
             }
         }
+    }
+
+    private fun syncConfiguredHardwareLocked() {
+        val targetRate: Int
+        val targetStrategy: String
+        val targetPreRoll: Boolean
+        synchronized(configLock) {
+            targetRate = configuredSampleRate
+            targetStrategy = configuredSourceStrategy
+            targetPreRoll = configuredPreRollEnabled
+        }
+        sampleRate = targetRate
+        audioSourceStrategy = targetStrategy
+        preRollEnabled = targetPreRoll
     }
 
     /**
@@ -394,12 +447,17 @@ class AudioRecorder {
      * plosive/sibilant loss without ever bleeding previous-word audio into the next word.
      */
     fun setStandbyPreRollActive(active: Boolean) {
+        if (released.get()) {
+            standbyDesired = false
+            return
+        }
         standbyDesired = active
         coroutineScope.launch {
             lifecycleMutex.withLock {
-                if (!active || !preRollEnabled) {
+                syncConfiguredHardwareLocked()
+                if (released.get() || !standbyDesired || !preRollEnabled) {
                     stopStandbyLoopLocked()
-                } else if (!_isRecording.value && activeCaptureToken == 0L) {
+                } else if (!_isRecording.value && activeCaptureToken == 0L && activeWriterJob == null) {
                     startStandbyLoopLocked()
                 }
             }
@@ -409,9 +467,16 @@ class AudioRecorder {
     private fun quietCeilingForStandby(): Float = maxOf(lowVolumeThreshold * 1.35f, 420f)
 
     private fun startStandbyLoopLocked() {
-        if (!standbyDesired || !preRollEnabled || _isRecording.value || activeCaptureToken != 0L) return
+        if (released.get() || !standbyDesired || !preRollEnabled || _isRecording.value || activeCaptureToken != 0L || activeWriterJob != null) return
         if (standbyJob?.isActive == true) return
-        standbyHandoffRequested = false
+        val myStandbyToken = standbyTokenGenerator.incrementAndGet()
+        val requestedRate = sampleRate
+        val ownershipState = AtomicInteger(STANDBY_STATE_RUNNING)
+        synchronized(standbyStateLock) {
+            activeStandbyToken = myStandbyToken
+            standbyHandoffRequested = false
+            standbyOwnershipState = ownershipState
+        }
         preRollGate.resetForFreshStandby(System.currentTimeMillis())
 
         standbyJob = coroutineScope.launch {
@@ -422,21 +487,46 @@ class AudioRecorder {
                     try { created?.release() } catch (_: Exception) {}
                     return@launch
                 }
-                rec = created
-                standbyAudioRecord = created
-                standbyLabel = label
-                val negotiated = created.sampleRate
-                if (negotiated in 8000..192000) sampleRate = negotiated
+                val accepted = synchronized(standbyStateLock) {
+                    val stillValid = isActive &&
+                        !released.get() &&
+                        !standbyHandoffRequested &&
+                        activeStandbyToken == myStandbyToken &&
+                        standbyDesired &&
+                        preRollEnabled &&
+                        !_isRecording.value &&
+                        activeCaptureToken == 0L
+                    if (stillValid) {
+                        rec = created
+                        standbyAudioRecord = created
+                        standbyLabel = label
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!accepted) {
+                    try { created.stop() } catch (_: Exception) {}
+                    try { created.release() } catch (_: Exception) {}
+                    return@launch
+                }
 
+                val standbySampleRate = created.sampleRate.takeIf { it in 8000..192000 } ?: requestedRate
                 val buf = ShortArray(512) // ~11.6ms at 44.1kHz for fine-grained pre-roll & fast handoff
-                while (isActive && standbyDesired && preRollEnabled && !standbyHandoffRequested) {
-                    val activeStandby = standbyAudioRecord ?: break
+                while (isActive &&
+                    standbyDesired &&
+                    preRollEnabled &&
+                    !standbyHandoffRequested &&
+                    activeStandbyToken == myStandbyToken &&
+                    ownershipState.get() == STANDBY_STATE_RUNNING
+                ) {
+                    val activeStandby = synchronized(standbyStateLock) { standbyAudioRecord } ?: break
                     val n = activeStandby.read(buf, 0, buf.size)
                     if (n > 0) {
                         preRollGate.offerStandbyChunk(
                             samples = buf,
                             count = n,
-                            sampleRate = sampleRate,
+                            sampleRate = standbySampleRate,
                             nowMs = System.currentTimeMillis(),
                             quietRmsCeiling = quietCeilingForStandby()
                         )
@@ -452,13 +542,22 @@ class AudioRecorder {
                 Log.w(tag, "Standby pre-roll stopped: ${e.message}")
             } finally {
                 val currentStandby = rec
-                if (currentStandby != null && currentStandby !== audioRecord) {
-                    try {
-                        currentStandby.stop()
-                        currentStandby.release()
-                    } catch (_: Exception) {}
-                    if (standbyAudioRecord === currentStandby) {
-                        standbyAudioRecord = null
+                if (currentStandby != null) {
+                    synchronized(standbyStateLock) {
+                        if (standbyAudioRecord === currentStandby) {
+                            standbyAudioRecord = null
+                        }
+                        if (standbyOwnershipState === ownershipState) {
+                            standbyOwnershipState = null
+                        }
+                        if (activeStandbyToken == myStandbyToken) {
+                            activeStandbyToken = 0L
+                        }
+                    }
+                    // Only release here if ownership was NOT handed off to active capture
+                    if (ownershipState.compareAndSet(STANDBY_STATE_RUNNING, STANDBY_STATE_RELEASED)) {
+                        try { currentStandby.stop() } catch (_: Exception) {}
+                        try { currentStandby.release() } catch (_: Exception) {}
                     }
                 }
             }
@@ -466,11 +565,15 @@ class AudioRecorder {
     }
 
     private suspend fun stopStandbyLoopLocked() {
-        standbyHandoffRequested = true
         val job = standbyJob
         standbyJob = null
-        val rec = standbyAudioRecord
-        standbyAudioRecord = null
+        val rec: AudioRecord?
+        synchronized(standbyStateLock) {
+            standbyHandoffRequested = true
+            activeStandbyToken = 0L
+            rec = standbyAudioRecord
+            standbyAudioRecord = null
+        }
         preRollGate.clear()
         job?.cancel()
         if (rec != null && rec !== audioRecord) {
@@ -483,11 +586,7 @@ class AudioRecorder {
                 job?.join()
             }
         } catch (_: Exception) {}
-        if (rec != null && rec !== audioRecord) {
-            try {
-                rec.release()
-            } catch (_: Exception) {}
-        }
+        // Never release rec concurrently if standbyJob timed out; standbyJob's finally owns release().
     }
 
     /**
@@ -579,6 +678,36 @@ class AudioRecorder {
         return null to S.soundCheck.micNotReady
     }
 
+    private suspend fun stopAndAwaitWriterLocked(timeoutMs: Long): Boolean {
+        val writer = activeWriterJob
+        activeWriterJob = null
+        activeHardwareToken = 0L
+        val rec = audioRecord
+        audioRecord = null
+
+        try {
+            rec?.stop()
+        } catch (_: Exception) {}
+
+        val finished = if (writer != null) {
+            try {
+                withTimeoutOrNull(timeoutMs) {
+                    writer.join()
+                    true
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            // Only release directly if no writer coroutine owns this AudioRecord
+            try {
+                rec?.release()
+            } catch (_: Exception) {}
+            true
+        }
+        return finished
+    }
+
     @SuppressLint("MissingPermission")
     fun startRecording(
         outputFile: File,
@@ -587,6 +716,7 @@ class AudioRecorder {
         silenceDurationMs: Long,
         onAutoNextTriggered: () -> Unit
     ): Long {
+        if (released.get()) return 0L
         val existingToken = activeCaptureToken
         if (_isRecording.value && existingToken != 0L) return existingToken
 
@@ -602,22 +732,18 @@ class AudioRecorder {
 
         coroutineScope.launch {
             lifecycleMutex.withLock {
-                // Ensure any leftover writer from a just-ended previous session is completely flushed first
-                val staleWriter = activeWriterJob
-                if (staleWriter != null) {
-                    activeWriterJob = null
-                    activeHardwareToken = 0L
-                    try { audioRecord?.stop() } catch (_: Exception) {}
-                    try { withTimeoutOrNull(1200L) { staleWriter.join() } } catch (_: Exception) {}
-                    try { audioRecord?.release() } catch (_: Exception) {}
-                    audioRecord = null
+                // Ensure any leftover writer from a just-ended previous session is stopped & awaited first
+                if (activeWriterJob != null || audioRecord != null) {
+                    stopAndAwaitWriterLocked(1200L)
                     preRollGate.onRecordingStopped(System.currentTimeMillis())
                 }
 
+                syncConfiguredHardwareLocked()
+
                 // If user already tapped Stop or switched words while waiting on previous teardown, abort cleanly
-                if (activeCaptureToken != myToken || !_isRecording.value) {
+                if (released.get() || activeCaptureToken != myToken || !_isRecording.value) {
                     stopStandbyLoopLocked()
-                    if (standbyDesired && preRollEnabled) {
+                    if (!released.get() && standbyDesired && preRollEnabled && !_isRecording.value && activeCaptureToken == 0L) {
                         startStandbyLoopLocked()
                     }
                     return@withLock
@@ -628,20 +754,31 @@ class AudioRecorder {
                 activeOutputFile = outputFile
 
                 // Coordinate zero-bleed handoff from live standby AudioRecord
-                standbyHandoffRequested = true
-                val handedOffStandby = standbyAudioRecord
-                standbyAudioRecord = null
                 val prevStandbyJob = standbyJob
                 standbyJob = null
+                val handedOffStandby: AudioRecord?
+                val handedOffState: AtomicInteger?
+                synchronized(standbyStateLock) {
+                    standbyHandoffRequested = true
+                    activeStandbyToken = 0L
+                    handedOffStandby = standbyAudioRecord
+                    handedOffState = standbyOwnershipState
+                    standbyAudioRecord = null
+                    standbyOwnershipState = null
+                }
 
-                if (handedOffStandby != null) {
-                    // Promote reference BEFORE joining standbyJob so its finally-block won't stop/release it
-                    if (preRollEnabled &&
-                        handedOffStandby.state == AudioRecord.STATE_INITIALIZED &&
-                        handedOffStandby.recordingState == AudioRecord.RECORDSTATE_RECORDING
-                    ) {
-                        audioRecord = handedOffStandby
-                    }
+                val canTryAdopt = preRollEnabled &&
+                    handedOffStandby != null &&
+                    handedOffState != null &&
+                    handedOffStandby.state == AudioRecord.STATE_INITIALIZED &&
+                    handedOffStandby.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                var adopted = canTryAdopt &&
+                    handedOffState!!.compareAndSet(STANDBY_STATE_RUNNING, STANDBY_STATE_HANDED_OFF)
+
+                if (!adopted) {
+                    try {
+                        handedOffStandby?.stop()
+                    } catch (_: Exception) {}
                 }
 
                 try {
@@ -650,35 +787,59 @@ class AudioRecorder {
                     }
                 } catch (_: Exception) {}
 
-                val livePreRollChunks: List<ShortArray>
-                val preparedRec = audioRecord
-                if (preRollEnabled &&
-                    preparedRec != null &&
-                    preparedRec === handedOffStandby &&
-                    preparedRec.state == AudioRecord.STATE_INITIALIZED &&
-                    preparedRec.recordingState == AudioRecord.RECORDSTATE_RECORDING
-                ) {
-                    _activeSourceLabel.value = standbyLabel
-                    val negotiated = preparedRec.sampleRate
-                    if (negotiated in 8000..192000) sampleRate = negotiated
-                    // Drain any kernel-buffered frames through the post-stop silence gate & cap at 110ms
-                    drainHardwareBacklogIntoGate(preparedRec, sampleRate)
-                    livePreRollChunks = preRollGate.consumeForRecordingStart(sampleRate)
-                } else {
+                val standbyFinished = prevStandbyJob == null || prevStandbyJob.isCompleted
+                if (adopted && !standbyFinished && handedOffStandby != null && handedOffState != null) {
+                    // Standby read loop timed out; never share AudioRecord across two readers
                     try {
-                        handedOffStandby?.stop()
-                        handedOffStandby?.release()
+                        handedOffStandby.stop()
                     } catch (_: Exception) {}
-                    preRollGate.clear()
-                    audioRecord = null
+                    handedOffState.compareAndSet(STANDBY_STATE_HANDED_OFF, STANDBY_STATE_RUNNING)
+                    if (prevStandbyJob != null && prevStandbyJob.isCompleted &&
+                        handedOffState.compareAndSet(STANDBY_STATE_RUNNING, STANDBY_STATE_RELEASED)
+                    ) {
+                        try {
+                            handedOffStandby.release()
+                        } catch (_: Exception) {}
+                    }
+                    adopted = false
+                }
 
+                var activeRec: AudioRecord? = null
+                var livePreRollChunks: List<ShortArray> = emptyList()
+                if (adopted && handedOffStandby != null) {
+                    val handoffRate = handedOffStandby.sampleRate.takeIf { it in 8000..192000 } ?: sampleRate
+                    if (handoffRate == sampleRate &&
+                        handedOffStandby.state == AudioRecord.STATE_INITIALIZED &&
+                        handedOffStandby.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                    ) {
+                        activeRec = handedOffStandby
+                        _activeSourceLabel.value = standbyLabel
+                        drainHardwareBacklogIntoGate(handedOffStandby, handoffRate)
+                        livePreRollChunks = preRollGate.consumeForRecordingStart(handoffRate)
+                    } else {
+                        try {
+                            handedOffStandby.stop()
+                            handedOffStandby.release()
+                        } catch (_: Exception) {}
+                        preRollGate.clear()
+                    }
+                } else {
+                    preRollGate.clear()
+                }
+
+                if (activeRec == null) {
+                    if (released.get() || activeCaptureToken != myToken || !_isRecording.value) {
+                        if (!released.get() && standbyDesired && preRollEnabled && !_isRecording.value && activeCaptureToken == 0L) {
+                            startStandbyLoopLocked()
+                        }
+                        return@withLock
+                    }
                     val (freshRec, label) = createAndStartAudioRecord()
-                    audioRecord = freshRec
+                    activeRec = freshRec
                     _activeSourceLabel.value = label
                     livePreRollChunks = emptyList()
                 }
 
-                val activeRec = audioRecord
                 if (activeRec == null ||
                     activeRec.state != AudioRecord.STATE_INITIALIZED ||
                     activeRec.recordingState != AudioRecord.RECORDSTATE_RECORDING
@@ -694,16 +855,28 @@ class AudioRecorder {
                     return@withLock
                 }
 
-                val negotiatedRate = activeRec.sampleRate
-                if (negotiatedRate in 8000..192000) {
-                    sampleRate = negotiatedRate
+                // Re-verify capture token AFTER potentially slow hardware open before writing any file
+                if (released.get() || activeCaptureToken != myToken || !_isRecording.value) {
+                    try { activeRec.stop() } catch (_: Exception) {}
+                    try { activeRec.release() } catch (_: Exception) {}
+                    audioRecord = null
+                    activeHardwareToken = 0L
+                    preRollGate.clear()
+                    if (!released.get() && standbyDesired && preRollEnabled && !_isRecording.value && activeCaptureToken == 0L) {
+                        startStandbyLoopLocked()
+                    }
+                    return@withLock
                 }
 
+                val sessionSampleRate = activeRec.sampleRate.takeIf { it in 8000..192000 } ?: sampleRate
+                activeSessionSampleRate = sessionSampleRate
+                audioRecord = activeRec
                 activeHardwareToken = myToken
-                activeWriterJob = coroutineScope.launch {
+                activeWriterJob = coroutineScope.launch(Dispatchers.IO) {
                     writePcmAndMonitor(
                         sessionToken = myToken,
                         rec = activeRec,
+                        sessionSampleRate = sessionSampleRate,
                         outputFile = outputFile,
                         livePreRollChunks = livePreRollChunks,
                         autoNextEnabled = autoNextEnabled,
@@ -720,15 +893,27 @@ class AudioRecorder {
     private suspend fun writePcmAndMonitor(
         sessionToken: Long,
         rec: AudioRecord,
+        sessionSampleRate: Int,
         outputFile: File,
         livePreRollChunks: List<ShortArray>,
         autoNextEnabled: Boolean,
         vadThreshold: Float,
         silenceDurationMs: Long,
         onAutoNextTriggered: () -> Unit
-    ) = withContext(Dispatchers.IO) {
+    ) {
         var raf: RandomAccessFile? = null
+        var totalBytesWritten = 0L
+        var headerWritten = false
         try {
+            // Re-verify capture token before deleting or overwriting destination file
+            if (!currentCoroutineContext().isActive ||
+                released.get() ||
+                activeCaptureToken != sessionToken ||
+                !_isRecording.value
+            ) {
+                return
+            }
+
             if (outputFile.exists()) {
                 outputFile.delete()
             }
@@ -741,12 +926,11 @@ class AudioRecorder {
             val shortBuffer = ShortArray(readChunkShorts)
             val byteBuffer = ByteBuffer.allocate(readChunkShorts * 2).order(ByteOrder.LITTLE_ENDIAN)
             val byteBufferArray = byteBuffer.array()
-            var totalBytesWritten = 0L
 
             var isFirstWrittenChunk = true
             if (livePreRollChunks.isNotEmpty()) {
                 for (chunk in livePreRollChunks) {
-                    if (chunk.isEmpty()) continue
+                    if (chunk.isEmpty() || totalBytesWritten >= MAX_RIFF_PCM_BYTES) continue
                     val work = if (isFirstWrittenChunk) {
                         isFirstWrittenChunk = false
                         chunk.copyOf().also { arr ->
@@ -766,15 +950,19 @@ class AudioRecorder {
                     if (chunkPeak > sessionMaxPeak) sessionMaxPeak = chunkPeak
 
                     var offset = 0
-                    while (offset < work.size) {
+                    while (offset < work.size && totalBytesWritten < MAX_RIFF_PCM_BYTES) {
                         val n = minOf(readChunkShorts, work.size - offset)
+                        val remainingBytes = (MAX_RIFF_PCM_BYTES - totalBytesWritten) and -2L
+                        val writeBytes = minOf(n * 2L, remainingBytes).toInt()
+                        if (writeBytes <= 0) break
+                        val writeShorts = writeBytes / 2
                         byteBuffer.clear()
-                        for (i in 0 until n) {
+                        for (i in 0 until writeShorts) {
                             byteBuffer.putShort(work[offset + i])
                         }
-                        raf.write(byteBufferArray, 0, n * 2)
-                        totalBytesWritten += n * 2L
-                        offset += n
+                        raf.write(byteBufferArray, 0, writeBytes)
+                        totalBytesWritten += writeBytes.toLong()
+                        offset += writeShorts
                     }
                 }
                 totalRecordedBytes = totalBytesWritten
@@ -789,7 +977,11 @@ class AudioRecorder {
             var consecutiveErrors = 0
             var lastUiEmitMs = 0L
 
-            while (isActive && activeCaptureToken == sessionToken && _isRecording.value) {
+            while (currentCoroutineContext().isActive &&
+                activeCaptureToken == sessionToken &&
+                _isRecording.value &&
+                totalBytesWritten < MAX_RIFF_PCM_BYTES
+            ) {
                 if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     break
                 }
@@ -817,10 +1009,15 @@ class AudioRecorder {
                     }
                 }
 
+                val remainingBytes = (MAX_RIFF_PCM_BYTES - totalBytesWritten) and -2L
+                val writeBytes = minOf(readResult * 2L, remainingBytes).toInt()
+                if (writeBytes <= 0) break
+                val writeShorts = writeBytes / 2
+
                 val nowMs = System.currentTimeMillis()
                 var sumSquares = 0.0
                 var currentBlockMax = 0
-                for (i in 0 until readResult) {
+                for (i in 0 until writeShorts) {
                     val sample = shortBuffer[i].toInt()
                     val absSample = abs(sample)
                     if (absSample > currentBlockMax) {
@@ -829,7 +1026,7 @@ class AudioRecorder {
                     sumSquares += sample.toDouble() * sample.toDouble()
                 }
 
-                val rms = sqrt(sumSquares / readResult).toFloat()
+                val rms = sqrt(sumSquares / writeShorts).toFloat()
                 _currentRms.value = rms
                 _peakAmplitude.value = currentBlockMax
                 if (currentBlockMax > sessionMaxPeak) {
@@ -845,11 +1042,11 @@ class AudioRecorder {
                 }
 
                 byteBuffer.clear()
-                for (i in 0 until readResult) {
+                for (i in 0 until writeShorts) {
                     byteBuffer.putShort(shortBuffer[i])
                 }
-                raf.write(byteBufferArray, 0, readResult * 2)
-                totalBytesWritten += readResult * 2L
+                raf.write(byteBufferArray, 0, writeBytes)
+                totalBytesWritten += writeBytes.toLong()
                 totalRecordedBytes = totalBytesWritten
 
                 val normRms = (rms / 32768f).coerceAtLeast(1e-5f)
@@ -862,18 +1059,18 @@ class AudioRecorder {
                     _isClipping.value = frameClip
                     _isTooQuiet.value = rms < lowVolumeThreshold
                     _waveformPoints.value = visualPoints.toList()
-                    _elapsedMs.value = (totalBytesWritten * 1000L) / (sampleRate * 2L)
+                    _elapsedMs.value = (totalBytesWritten * 1000L) / (sessionSampleRate * 2L)
                 }
 
                 onLivePcmFrame?.let { cb ->
                     try {
-                        cb(shortBuffer, readResult, sampleRate, frameDbfs, frameClip)
+                        cb(shortBuffer, writeShorts, sessionSampleRate, frameDbfs, frameClip)
                     } catch (_: Exception) {}
                 }
 
                 // Voice Activity Detection & Auto-Next with dual-threshold hysteresis
                 if (autoNextEnabled) {
-                    val frameMs = ((readResult * 1000L) / sampleRate.coerceAtLeast(8000)).coerceAtLeast(10L)
+                    val frameMs = ((writeShorts * 1000L) / sessionSampleRate.coerceAtLeast(8000)).coerceAtLeast(10L)
                     val reachedEndSilence = vadTracker.step(rms = rms, frameDurationMs = frameMs, nowMs = nowMs)
                     val progress = vadTracker.silenceProgress
                     if (shouldEmitUi || progress >= 1f || progress == 0f) {
@@ -893,13 +1090,37 @@ class AudioRecorder {
 
             // Always write a valid RIFF WAVE header so the file is playable even if short
             raf.seek(0)
-            writeWavHeader(raf, totalBytesWritten)
+            writeWavHeader(raf, totalBytesWritten, sessionSampleRate)
+            headerWritten = true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Recording background thread loop crashed: ${e.message}", e)
         } finally {
+            if (raf != null) {
+                try {
+                    if (!headerWritten && totalBytesWritten >= 0L) {
+                        raf.seek(0)
+                        writeWavHeader(raf, totalBytesWritten, sessionSampleRate)
+                        headerWritten = true
+                    }
+                } catch (e: Exception) {
+                    Log.e(tag, "Failed to finalize WAV header: ${e.message}", e)
+                } finally {
+                    try {
+                        raf.close()
+                    } catch (_: Exception) {}
+                }
+            }
+            // Read-loop coroutine exclusively owns AudioRecord.release() so native read() never races release()
             try {
-                raf?.close()
-            } catch (ignored: Exception) {}
+                if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop()
+                }
+            } catch (_: Exception) {}
+            try {
+                rec.release()
+            } catch (_: Exception) {}
         }
     }
 
@@ -937,7 +1158,8 @@ class AudioRecorder {
         var capturedOutFile: File? = expectedOutputFile
         var capturedPeak = 0
         var capturedBytes = 0L
-        var capturedRate = sampleRate
+        var capturedRate = activeSessionSampleRate
+        var writerFinished = true
 
         lifecycleMutex.withLock {
             val shouldStopCurrentHardware = when {
@@ -946,44 +1168,28 @@ class AudioRecorder {
             }
 
             if (shouldStopCurrentHardware) {
-                val writer = activeWriterJob
-                activeWriterJob = null
-                activeHardwareToken = 0L
-                val rec = audioRecord
-                audioRecord = null
-
-                try {
-                    rec?.stop()
-                } catch (ignored: Exception) {}
-
-                try {
-                    withTimeoutOrNull(1500L) {
-                        writer?.join()
-                    }
-                } catch (ignored: Exception) {}
-
-                try {
-                    rec?.release()
-                } catch (ignored: Exception) {}
+                writerFinished = stopAndAwaitWriterLocked(1500L)
 
                 if (capturedOutFile == null) {
                     capturedOutFile = activeOutputFile
                 }
                 capturedPeak = sessionMaxPeak.coerceAtLeast(_peakAmplitude.value)
                 capturedBytes = totalRecordedBytes
-                capturedRate = sampleRate
+                capturedRate = activeSessionSampleRate
+
+                syncConfiguredHardwareLocked()
 
                 // Mark stop timestamp & require post-stop cooldown + ambient silence before pre-roll buffers again
                 preRollGate.onRecordingStopped(System.currentTimeMillis())
 
-                if (standbyDesired && preRollEnabled && !_isRecording.value && activeCaptureToken == 0L) {
+                if (!released.get() && standbyDesired && preRollEnabled && !_isRecording.value && activeCaptureToken == 0L) {
                     startStandbyLoopLocked()
                 }
             }
         }
 
         val finalFile = capturedOutFile
-        if (finalFile != null && finalFile.exists() && finalFile.length() > 44L) {
+        if (writerFinished && finalFile != null && finalFile.exists() && finalFile.length() > 44L) {
             val report = SpeechQualityEvaluator.evaluate(
                 wavFile = finalFile,
                 lowVolumeRmsThreshold = lowVolumeThreshold
@@ -1005,10 +1211,46 @@ class AudioRecorder {
         )
     }
 
-    private fun writeWavHeader(raf: RandomAccessFile, pcmDataLength: Long) {
-        val totalDataLen = pcmDataLength + 36
+    /**
+     * Permanently releases hardware AudioRecord instances (both active capture and standby pre-roll)
+     * using AudioRecorder's own internal scope (never relying on a caller's possibly-cancelled
+     * ViewModel scope), waits for the WAV writer to finalize headers, and then cancels the internal scope.
+     */
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        standbyDesired = false
+        synchronized(standbyStateLock) {
+            standbyHandoffRequested = true
+            activeStandbyToken = 0L
+        }
+        onLivePcmFrame = null
+        activeCaptureToken = 0L
+        _isRecording.value = false
+        _silenceProgress.value = 0f
+
+        coroutineScope.launch {
+            try {
+                lifecycleMutex.withLock {
+                    stopStandbyLoopLocked()
+                    stopAndAwaitWriterLocked(1500L)
+                    preRollGate.onRecordingStopped(System.currentTimeMillis())
+                }
+            } catch (e: Exception) {
+                if (e !is CancellationException) {
+                    Log.w(tag, "AudioRecorder release cleanup error: ${e.message}")
+                }
+            } finally {
+                coroutineScope.cancel()
+            }
+        }
+    }
+
+    private fun writeWavHeader(raf: RandomAccessFile, pcmDataLength: Long, wavSampleRate: Int) {
+        val safePcmLen = pcmDataLength.coerceIn(0L, MAX_RIFF_PCM_BYTES)
+        val totalDataLen = safePcmLen + 36L
+        val safeRate = wavSampleRate.coerceIn(8000, 192000)
         val channels = 1
-        val byteRate = sampleRate * channels * 16 / 8
+        val byteRate = safeRate * channels * 16 / 8
 
         raf.writeBytes("RIFF")
         raf.write(intToByteArray(totalDataLen.toInt()))
@@ -1017,13 +1259,13 @@ class AudioRecorder {
         raf.write(intToByteArray(16))
         raf.write(shortToByteArray(1.toShort()))
         raf.write(shortToByteArray(channels.toShort()))
-        raf.write(intToByteArray(sampleRate))
+        raf.write(intToByteArray(safeRate))
         raf.write(intToByteArray(byteRate))
         raf.write(shortToByteArray(2.toShort()))
         val bitsPerSample = 16
         raf.write(shortToByteArray(bitsPerSample.toShort()))
         raf.writeBytes("data")
-        raf.write(intToByteArray(pcmDataLength.toInt()))
+        raf.write(intToByteArray(safePcmLen.toInt()))
     }
 
     private fun intToByteArray(value: Int): ByteArray {

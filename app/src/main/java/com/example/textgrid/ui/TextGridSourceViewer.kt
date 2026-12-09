@@ -1,19 +1,25 @@
 package com.example.textgrid.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -35,11 +42,12 @@ import com.example.textgrid.layout.TextGridSafeMath
 
 /**
  * Clean, refined read-only Praat TextGrid source code viewer:
- * - Soft line-number gutter
+ * - Virtualized [LazyColumn] rendering only visible rows with on-demand syntax highlighting
+ * - Soft line-number gutter with visible vertical separator
  * - Restrained syntax coloring (keywords, strings, numeric timestamps, brackets)
  * - Soft highlight on active playback / selected source lines
- * - Smooth vertical & horizontal scroll + native text selection via [SelectionContainer]
- * - Strictly finite scroll-offset math (zero NaN risk)
+ * - Uniform horizontal scroll width across rows + native text selection via [SelectionContainer]
+ * - Strictly finite width/scroll math (zero NaN risk)
  */
 @Composable
 fun TextGridSourceViewer(
@@ -53,22 +61,23 @@ fun TextGridSourceViewer(
     val lines = remember(sourceText) {
         sourceText.replace("\r\n", "\n").replace('\r', '\n').split('\n')
     }
+    val maxLineChars = remember(lines) {
+        lines.maxOfOrNull { it.length } ?: 0
+    }
     val gutterWidth = remember(lines.size) {
         val digits = lines.size.coerceAtLeast(1).toString().length
         (digits * 8 + 18).coerceIn(34, 58).dp
     }
 
-    val vScroll = rememberScrollState()
+    val listState = rememberLazyListState()
     val hScroll = rememberScrollState()
 
     LaunchedEffect(scrollToLine, lines.size) {
         val target = scrollToLine ?: return@LaunchedEffect
-        if (target !in 1..lines.size || lines.isEmpty()) return@LaunchedEffect
-        val maxVal = vScroll.maxValue
-        if (maxVal > 0 && lines.size > 1) {
-            val fraction = TextGridSafeMath.safeCoerceIn((target - 1).toFloat() / (lines.size - 1).toFloat(), 0f, 1f, 0f)
-            val targetPx = TextGridSafeMath.safeRoundToInt(fraction * maxVal, 0).coerceIn(0, maxVal)
-            vScroll.animateScrollTo(targetPx)
+        if (lines.isEmpty() || target !in 1..lines.size) return@LaunchedEffect
+        val idx = (target - 1).coerceIn(0, lines.lastIndex)
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+            listState.animateScrollToItem((idx - 3).coerceAtLeast(0))
         }
     }
 
@@ -89,88 +98,135 @@ fun TextGridSourceViewer(
             textAlign = TextAlign.End
         )
     }
-
-    val styledLines = remember(lines, palette) {
-        lines.map { line -> highlightPraatSourceLine(line, palette) }
+    val activeLineNumStyle = remember(lineNumStyle, palette.selectionAccent) {
+        lineNumStyle.copy(
+            color = palette.selectionAccent,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 
-    Box(
+    val fontScale = TextGridSafeMath.safeCoerceIn(LocalDensity.current.fontScale, 1f, 3f, 1f)
+    val estimatedCodeWidthDp = remember(maxLineChars, codeStyle.fontSize, fontScale) {
+        val safeChars = TextGridSafeMath.safeAtLeast(maxLineChars.toFloat(), 0f)
+        val safeFontSp = TextGridSafeMath.safeFinite(codeStyle.fontSize.value, 11.5f)
+        ((safeChars * safeFontSp * 0.66f * fontScale) + 36f).dp
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .background(palette.codeBg)
             .let { base ->
                 if (maxHeight != Dp.Unspecified) base.height(maxHeight) else base
             }
-            .verticalScroll(vScroll)
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            // Fixed-width muted line number gutter
-            Column(
-                modifier = Modifier
-                    .width(gutterWidth)
-                    .background(palette.codeGutterBg)
-                    .padding(vertical = 8.dp)
+        val containerWidthDp = if (maxWidth != Dp.Unspecified && maxWidth.value.isFinite()) {
+            TextGridSafeMath.safeAtLeast(maxWidth.value, 240f).dp
+        } else {
+            360.dp
+        }
+        val viewportCodeWidthDp = TextGridSafeMath.safeAtLeast(
+            containerWidthDp.value - gutterWidth.value - 0.75f,
+            200f
+        ).dp
+        val uniformCodeWidthDp = estimatedCodeWidthDp.coerceAtLeast(viewportCodeWidthDp)
+
+        SelectionContainer(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(vertical = 8.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
-                for (idx in lines.indices) {
+                items(
+                    count = lines.size,
+                    key = { it }
+                ) { idx ->
                     val lineNum = idx + 1
+                    val lineText = lines[idx]
                     val isActive = lineNum in highlightedLines
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (isActive) palette.codeActiveLineBg else Color.Transparent)
-                            .padding(end = 8.dp),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        Text(
-                            text = lineNum.toString(),
-                            style = lineNumStyle.copy(
-                                color = if (isActive) palette.selectionAccent else palette.codeLineNum,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            maxLines = 1
-                        )
+                    val styled = remember(lineText, palette) {
+                        highlightPraatSourceLine(lineText, palette)
                     }
+                    SourceCodeLineRow(
+                        lineNum = lineNum,
+                        styledLine = styled,
+                        isActive = isActive,
+                        gutterWidth = gutterWidth,
+                        uniformCodeWidthDp = uniformCodeWidthDp,
+                        hScroll = hScroll,
+                        palette = palette,
+                        lineNumStyle = lineNumStyle,
+                        activeLineNumStyle = activeLineNumStyle,
+                        codeStyle = codeStyle
+                    )
                 }
             }
+        }
+    }
+}
 
-            // Thin vertical separator
+@Composable
+private fun SourceCodeLineRow(
+    lineNum: Int,
+    styledLine: AnnotatedString,
+    isActive: Boolean,
+    gutterWidth: Dp,
+    uniformCodeWidthDp: Dp,
+    hScroll: ScrollState,
+    palette: TextGridScorePalette,
+    lineNumStyle: TextStyle,
+    activeLineNumStyle: TextStyle,
+    codeStyle: TextStyle
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DisableSelection {
             Box(
                 modifier = Modifier
-                    .width(0.75.dp)
-                    .background(palette.gutterDivider)
-            )
-
-            // Selectable horizontally-scrollable code area
-            SelectionContainer(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(hScroll)
+                    .width(gutterWidth)
+                    .fillMaxHeight()
+                    .background(palette.codeGutterBg)
+                    .let { m -> if (isActive) m.background(palette.codeActiveLineBg) else m }
+                    .padding(end = 8.dp),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                Column(
-                    modifier = Modifier
-                        .width(IntrinsicSize.Max)
-                        .widthIn(min = 240.dp)
-                        .padding(vertical = 8.dp)
-                ) {
-                    for (idx in styledLines.indices) {
-                        val lineNum = idx + 1
-                        val isActive = lineNum in highlightedLines
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (isActive) palette.codeActiveLineBg else Color.Transparent)
-                                .padding(horizontal = 10.dp)
-                        ) {
-                            Text(
-                                text = styledLines[idx],
-                                style = codeStyle,
-                                softWrap = false,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = lineNum.toString(),
+                    style = if (isActive) activeLineNumStyle else lineNumStyle,
+                    maxLines = 1
+                )
             }
+        }
+
+        // Thin vertical separator (row uses IntrinsicSize.Min so fillMaxHeight renders properly)
+        Box(
+            modifier = Modifier
+                .width(0.75.dp)
+                .fillMaxHeight()
+                .background(palette.gutterDivider)
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(if (isActive) palette.codeActiveLineBg else Color.Transparent)
+                .horizontalScroll(hScroll),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = styledLine,
+                style = codeStyle,
+                softWrap = false,
+                maxLines = 1,
+                modifier = Modifier
+                    .widthIn(min = uniformCodeWidthDp)
+                    .padding(horizontal = 10.dp)
+            )
         }
     }
 }

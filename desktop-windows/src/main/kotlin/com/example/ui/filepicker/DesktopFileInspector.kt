@@ -11,14 +11,22 @@ import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
-import java.text.SimpleDateFormat
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.DosFileAttributes
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Collections
-import java.util.Date
 import java.util.LinkedHashMap
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipFile
 import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 enum class StudioFileSemanticKind(
@@ -37,6 +45,24 @@ enum class StudioFileSemanticKind(
     JSON("JSON", "结构化数据"),
     OTHER("FILE", "通用文件")
 }
+
+/**
+ * Immutable directory entry snapshot built off the UI thread via `Files.newDirectoryStream` +
+ * `BasicFileAttributes`, ensuring sorting, filtering, and row/grid rendering execute zero disk syscalls
+ * and strictly preserve TimSort transitivity.
+ */
+data class PickerFileEntry(
+    val file: File,
+    val absolutePath: String,
+    val name: String,
+    val extensionLower: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+    val kind: StudioFileSemanticKind,
+    val formattedSize: String,
+    val formattedDate: String
+)
 
 data class TextGridInspectorDetail(
     val document: TextGridDocument,
@@ -73,6 +99,14 @@ object DesktopFileInspector {
     private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
     private val TEXTGRID_EXTENSIONS = setOf("textgrid", "collection")
     private val TEXT_PREVIEW_EXTENSIONS = setOf("txt", "csv", "tsv", "json", "md")
+    private const val TEXTGRID_MAX_FULL_PARSE_BYTES = 10L * 1024L * 1024L
+    private const val SNIPPET_MAX_BYTES = 12 * 1024
+
+    private val isWindowsHost = System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")
+    private val timestampFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneId.systemDefault())
+
+    private val thumbnailDecodeSemaphore = Semaphore(permits = 3)
 
     private val thumbnailCache: MutableMap<String, ImageBitmap> = Collections.synchronizedMap(
         object : LinkedHashMap<String, ImageBitmap>(96, 0.75f, true) {
@@ -82,9 +116,9 @@ object DesktopFileInspector {
         }
     )
 
-    fun classifyFile(file: File): StudioFileSemanticKind {
-        if (file.isDirectory) return StudioFileSemanticKind.FOLDER
-        return when (file.extension.lowercase()) {
+    fun classifyFileName(name: String, isDirectory: Boolean): StudioFileSemanticKind {
+        if (isDirectory) return StudioFileSemanticKind.FOLDER
+        return when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
             "xlsx", "xls" -> StudioFileSemanticKind.SPREADSHEET
             "csv", "tsv" -> StudioFileSemanticKind.CSV_TSV
             "docx", "doc", "txt", "md" -> StudioFileSemanticKind.DOCUMENT
@@ -98,8 +132,16 @@ object DesktopFileInspector {
         }
     }
 
+    fun classifyFile(file: File): StudioFileSemanticKind {
+        return classifyFileName(file.name, file.isDirectory)
+    }
+
     fun isImageFile(file: File): Boolean {
-        return file.isFile && file.extension.lowercase() in IMAGE_EXTENSIONS
+        return file.isFile && file.extension.lowercase(Locale.ROOT) in IMAGE_EXTENSIONS
+    }
+
+    fun isImageFileName(name: String, isDirectory: Boolean): Boolean {
+        return !isDirectory && name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS
     }
 
     fun formatBytes(bytes: Long): String {
@@ -115,36 +157,190 @@ object DesktopFileInspector {
 
     fun formatTimestamp(epochMs: Long): String {
         if (epochMs <= 0L) return "—"
-        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(epochMs))
+        return timestampFormatter.format(Instant.ofEpochMilli(epochMs))
     }
 
-    suspend fun loadThumbnail(file: File, maxEdgePx: Int = 192): ImageBitmap? = withContext(Dispatchers.IO) {
-        if (!isImageFile(file) || !file.canRead()) return@withContext null
-        val cacheKey = "${file.absolutePath}|${file.lastModified()}|${file.length()}|$maxEdgePx"
+    /**
+     * Enumerates [dir] in a single pass on [Dispatchers.IO] using `Files.newDirectoryStream` and
+     * `BasicFileAttributes` / `DosFileAttributes`, returning immutable [PickerFileEntry] snapshots.
+     */
+    suspend fun listDirectoryEntries(
+        dir: File,
+        showHiddenFiles: Boolean
+    ): List<PickerFileEntry> = withContext(Dispatchers.IO) {
+        val dirPath = dir.toPath()
+        val entries = ArrayList<PickerFileEntry>(64)
+        try {
+            Files.newDirectoryStream(dirPath).use { stream ->
+                for (path in stream) {
+                    val fileName = path.fileName?.toString() ?: continue
+                    val attrs: BasicFileAttributes? = readAttributesSafe(path)
+                    if (!showHiddenFiles) {
+                        val isHidden = if (attrs is DosFileAttributes) {
+                            attrs.isHidden || fileName.startsWith(".")
+                        } else {
+                            fileName.startsWith(".") || runCatching { Files.isHidden(path) }.getOrDefault(false)
+                        }
+                        if (isHidden) continue
+                    }
+                    val file = path.toFile()
+                    val isDir = attrs?.isDirectory ?: false
+                    val sizeBytes = if (isDir) 0L else (attrs?.size() ?: 0L)
+                    val lastModifiedMs = attrs?.lastModifiedTime()?.toMillis() ?: 0L
+                    entries.add(
+                        buildEntryFromMetadata(
+                            file = file,
+                            name = fileName,
+                            isDirectory = isDir,
+                            sizeBytes = sizeBytes,
+                            lastModifiedMs = lastModifiedMs
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            return@withContext emptyList()
+        }
+        entries
+    }
+
+    suspend fun buildPickerFileEntry(file: File): PickerFileEntry = withContext(Dispatchers.IO) {
+        val path = file.toPath()
+        val attrs = readAttributesSafe(path)
+        val name = path.fileName?.toString() ?: file.name
+        val isDir = attrs?.isDirectory ?: file.isDirectory
+        val sizeBytes = if (isDir) 0L else (attrs?.size() ?: file.length())
+        val lastModifiedMs = attrs?.lastModifiedTime()?.toMillis() ?: file.lastModified()
+        buildEntryFromMetadata(
+            file = file,
+            name = name,
+            isDirectory = isDir,
+            sizeBytes = sizeBytes,
+            lastModifiedMs = lastModifiedMs
+        )
+    }
+
+    private fun readAttributesSafe(path: java.nio.file.Path): BasicFileAttributes? {
+        return try {
+            if (isWindowsHost) {
+                Files.readAttributes(path, DosFileAttributes::class.java)
+            } else {
+                Files.readAttributes(path, BasicFileAttributes::class.java)
+            }
+        } catch (_: Exception) {
+            try {
+                Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun buildEntryFromMetadata(
+        file: File,
+        name: String,
+        isDirectory: Boolean,
+        sizeBytes: Long,
+        lastModifiedMs: Long
+    ): PickerFileEntry {
+        val extLower = if (isDirectory) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return PickerFileEntry(
+            file = file,
+            absolutePath = file.absolutePath,
+            name = name,
+            extensionLower = extLower,
+            isDirectory = isDirectory,
+            sizeBytes = sizeBytes,
+            lastModifiedMs = lastModifiedMs,
+            kind = classifyFileName(name, isDirectory),
+            formattedSize = if (isDirectory) "—" else formatBytes(sizeBytes),
+            formattedDate = formatTimestamp(lastModifiedMs)
+        )
+    }
+
+    suspend fun loadThumbnail(
+        file: File,
+        maxEdgePx: Int = 192,
+        knownModifiedMs: Long? = null,
+        knownSizeBytes: Long? = null
+    ): ImageBitmap? = withContext(Dispatchers.IO) {
+        val ext = file.extension.lowercase(Locale.ROOT)
+        if (ext !in IMAGE_EXTENSIONS) return@withContext null
+        val modified = knownModifiedMs ?: file.lastModified()
+        val length = knownSizeBytes ?: file.length()
+        if (length <= 0L) return@withContext null
+
+        val cacheKey = "${file.absolutePath}|$modified|$length|$maxEdgePx"
         thumbnailCache[cacheKey]?.let { return@withContext it }
 
-        try {
-            val raw: BufferedImage = ImageIO.read(file) ?: return@withContext null
-            val srcW = raw.width.coerceAtLeast(1)
-            val srcH = raw.height.coerceAtLeast(1)
-            val scale = (maxEdgePx.toFloat() / maxOf(srcW, srcH).toFloat()).coerceAtMost(1f)
-            val dstW = (srcW * scale).toInt().coerceAtLeast(1)
-            val dstH = (srcH * scale).toInt().coerceAtLeast(1)
+        thumbnailDecodeSemaphore.withPermit {
+            thumbnailCache[cacheKey]?.let { return@withPermit it }
+            if (!file.canRead()) return@withPermit null
 
-            val scaled = BufferedImage(dstW, dstH, BufferedImage.TYPE_INT_ARGB)
-            val g2 = scaled.createGraphics()
             try {
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-                g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-                g2.drawImage(raw, 0, 0, dstW, dstH, null)
-            } finally {
-                g2.dispose()
+                ImageIO.createImageInputStream(file)?.use { stream ->
+                    val readers = ImageIO.getImageReaders(stream)
+                    if (!readers.hasNext()) return@withPermit null
+                    val reader = readers.next()
+                    try {
+                        reader.setInput(stream, true, true)
+                        val srcW = reader.getWidth(0)
+                        val srcH = reader.getHeight(0)
+                        if (srcW <= 0 || srcH <= 0) return@withPermit null
+
+                        var subSample = 1
+                        while (maxOf(srcW, srcH) / (subSample * 2) >= maxEdgePx &&
+                            minOf(srcW, srcH) / (subSample * 2) >= 24
+                        ) {
+                            subSample *= 2
+                        }
+                        val param = reader.defaultReadParam
+                        if (subSample > 1) {
+                            param.setSourceSubsampling(subSample, subSample, 0, 0)
+                        }
+                        val decoded = reader.read(0, param) ?: return@withPermit null
+                        try {
+                            val decW = decoded.width.coerceAtLeast(1)
+                            val decH = decoded.height.coerceAtLeast(1)
+                            val bitmap = if (maxOf(decW, decH) > maxEdgePx) {
+                                val scale = (maxEdgePx.toFloat() / maxOf(decW, decH).toFloat()).coerceAtMost(1f)
+                                val dstW = (decW * scale).toInt().coerceAtLeast(1)
+                                val dstH = (decH * scale).toInt().coerceAtLeast(1)
+                                val scaled = BufferedImage(dstW, dstH, BufferedImage.TYPE_INT_ARGB)
+                                val g2 = scaled.createGraphics()
+                                try {
+                                    g2.setRenderingHint(
+                                        RenderingHints.KEY_INTERPOLATION,
+                                        RenderingHints.VALUE_INTERPOLATION_BILINEAR
+                                    )
+                                    g2.setRenderingHint(
+                                        RenderingHints.KEY_RENDERING,
+                                        RenderingHints.VALUE_RENDER_QUALITY
+                                    )
+                                    g2.drawImage(decoded, 0, 0, dstW, dstH, null)
+                                } finally {
+                                    g2.dispose()
+                                }
+                                try {
+                                    scaled.toComposeImageBitmap()
+                                } finally {
+                                    scaled.flush()
+                                }
+                            } else {
+                                decoded.toComposeImageBitmap()
+                            }
+                            thumbnailCache[cacheKey] = bitmap
+                            bitmap
+                        } finally {
+                            decoded.flush()
+                        }
+                    } finally {
+                        reader.dispose()
+                    }
+                }
+            } catch (_: Throwable) {
+                null
             }
-            val bitmap = scaled.toComposeImageBitmap()
-            thumbnailCache[cacheKey] = bitmap
-            bitmap
-        } catch (_: Throwable) {
-            null
         }
     }
 
@@ -153,24 +349,33 @@ object DesktopFileInspector {
         val modifiedText = formatTimestamp(file.lastModified())
 
         if (file.isDirectory) {
-            val children = try {
-                file.listFiles()?.toList().orEmpty()
+            val (totalCount, dirCount) = try {
+                var total = 0
+                var dirs = 0
+                Files.newDirectoryStream(file.toPath()).use { stream ->
+                    for (child in stream) {
+                        total++
+                        if (Files.isDirectory(child)) dirs++
+                    }
+                }
+                total to dirs
             } catch (_: Exception) {
-                emptyList()
+                0 to 0
             }
-            val dirCount = children.count { it.isDirectory }
-            val fileCount = children.size - dirCount
+            val fileCount = (totalCount - dirCount).coerceAtLeast(0)
             return@withContext FileInspectorPreview(
                 file = file,
                 kind = kind,
-                formattedSize = "${children.size} 项",
+                formattedSize = "$totalCount 项",
                 formattedModified = modifiedText,
                 summaryHighlight = "包含 $dirCount 个子文件夹 · $fileCount 个文件"
             )
         }
 
-        val sizeText = formatBytes(file.length())
-        val ext = file.extension.lowercase()
+        val fileSizeBytes = file.length()
+        val sizeText = formatBytes(fileSizeBytes)
+        val ext = file.extension.lowercase(Locale.ROOT)
+        val lowerName = file.name.lowercase(Locale.ROOT)
 
         when {
             ext in IMAGE_EXTENSIONS -> {
@@ -185,9 +390,26 @@ object DesktopFileInspector {
                 )
             }
 
-            ext in TEXTGRID_EXTENSIONS || file.name.lowercase(Locale.ROOT).endsWith(".textgrid.gz") -> {
-                val parsed = runCatching { TextGridCodec.parseFile(file) }.getOrNull()
+            ext in TEXTGRID_EXTENSIONS || lowerName.endsWith(".textgrid.gz") -> {
                 val pairedAudio = runCatching { WordTextGridStore.findPairedAudioForTextGrid(file) }.getOrNull()
+                if (fileSizeBytes > TEXTGRID_MAX_FULL_PARSE_BYTES) {
+                    val snippetPair = if (lowerName.endsWith(".gz")) {
+                        readBoundedGzipTextSnippet(file, maxLines = 14)
+                    } else {
+                        readSmartTextSnippet(file, maxLines = 14)
+                    }
+                    return@withContext FileInspectorPreview(
+                        file = file,
+                        kind = StudioFileSemanticKind.TEXTGRID,
+                        formattedSize = sizeText,
+                        formattedModified = modifiedText,
+                        summaryHighlight = "超大标注文件 ($sizeText > 10 MB) · 仅展示头部预览",
+                        textSnippet = snippetPair?.second ?: "文件体积超过 10 MB，已跳过实时全量解析以保护内存。",
+                        pairedAudioFile = pairedAudio
+                    )
+                }
+
+                val parsed = runCatching { TextGridCodec.parseFile(file) }.getOrNull()
                 val doc = parsed?.document
                 if (parsed != null && parsed.isSuccess && doc != null) {
                     val variantLabel = when (parsed.detectedVariant) {
@@ -215,7 +437,7 @@ object DesktopFileInspector {
                         formattedSize = sizeText,
                         formattedModified = modifiedText,
                         summaryHighlight = statsBadge,
-                        textSnippet = rawSrc.lines().take(16).joinToString("\n"),
+                        textSnippet = rawSrc.lineSequence().take(16).joinToString("\n"),
                         textGridDetail = TextGridInspectorDetail(
                             document = doc,
                             rawSourceText = rawSrc,
@@ -237,7 +459,11 @@ object DesktopFileInspector {
                     val fatalMsg = parsed?.fatalDiagnostics?.firstOrNull()?.let { d ->
                         "第 ${d.line} 行：${d.message}"
                     } ?: "无法解析为有效 Praat TextGrid"
-                    val snippetPair = readSmartTextSnippet(file, maxLines = 14)
+                    val snippetPair = if (lowerName.endsWith(".gz")) {
+                        readBoundedGzipTextSnippet(file, maxLines = 14)
+                    } else {
+                        readSmartTextSnippet(file, maxLines = 14)
+                    }
                     FileInspectorPreview(
                         file = file,
                         kind = StudioFileSemanticKind.TEXTGRID,
@@ -312,7 +538,7 @@ object DesktopFileInspector {
                 if (readers.hasNext()) {
                     val reader = readers.next()
                     try {
-                        reader.input = stream
+                        reader.setInput(stream, true, true)
                         val w = reader.getWidth(0)
                         val h = reader.getHeight(0)
                         if (w > 0 && h > 0) return w to h
@@ -329,25 +555,47 @@ object DesktopFileInspector {
 
     private fun readSmartTextSnippet(file: File, maxLines: Int): Pair<String, String>? {
         return try {
-            val maxBytes = 12 * 1024
             val rawBytes = file.inputStream().use { ins ->
-                val buf = ByteArray(maxBytes)
-                val read = ins.read(buf)
-                if (read <= 0) return "空文件 (0 行)" to ""
-                buf.copyOf(read)
+                readBoundedBytes(ins, SNIPPET_MAX_BYTES)
             }
-
-            val (charsetName, decoded) = decodeWithBestCharset(rawBytes)
-            val normalized = decoded.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-            val allLines = normalized.lines()
-            val previewLines = allLines
-                .filter { it.isNotBlank() }
-                .take(maxLines)
-                .map { if (it.length > 90) it.take(90) + "…" else it }
-            "$charsetName 文本预览" to previewLines.joinToString("\n")
+            formatSnippetBytes(rawBytes, maxLines)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun readBoundedGzipTextSnippet(file: File, maxLines: Int): Pair<String, String>? {
+        return try {
+            val rawBytes = GZIPInputStream(file.inputStream()).use { gis ->
+                readBoundedBytes(gis, SNIPPET_MAX_BYTES)
+            }
+            formatSnippetBytes(rawBytes, maxLines)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readBoundedBytes(ins: java.io.InputStream, maxBytes: Int): ByteArray {
+        val buf = ByteArray(maxBytes)
+        var total = 0
+        while (total < maxBytes) {
+            val n = ins.read(buf, total, maxBytes - total)
+            if (n <= 0) break
+            total += n
+        }
+        return if (total == buf.size) buf else buf.copyOf(total)
+    }
+
+    private fun formatSnippetBytes(rawBytes: ByteArray, maxLines: Int): Pair<String, String> {
+        if (rawBytes.isEmpty()) return "空文件 (0 行)" to ""
+        val (charsetName, decoded) = decodeWithBestCharset(rawBytes)
+        val normalized = decoded.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        val previewLines = normalized.lineSequence()
+            .filter { it.isNotBlank() }
+            .take(maxLines)
+            .map { if (it.length > 90) it.take(90) + "…" else it }
+            .toList()
+        return "$charsetName 文本预览" to previewLines.joinToString("\n")
     }
 
     private fun decodeWithBestCharset(bytes: ByteArray): Pair<String, String> {
@@ -387,7 +635,7 @@ object DesktopFileInspector {
                     val e = entries.nextElement()
                     if (e.isDirectory) continue
                     totalFiles++
-                    val lower = e.name.lowercase()
+                    val lower = e.name.lowercase(Locale.ROOT)
                     when {
                         lower.endsWith(".wav") -> wavCount++
                         lower.endsWith(".textgrid") -> textGridCount++
@@ -417,7 +665,7 @@ object DesktopFileInspector {
                 var count = 0
                 val entries = zf.entries()
                 while (entries.hasMoreElements()) {
-                    val name = entries.nextElement().name.lowercase()
+                    val name = entries.nextElement().name.lowercase(Locale.ROOT)
                     if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
                         count++
                     }

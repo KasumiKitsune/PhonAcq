@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -38,14 +37,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -53,6 +53,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.*
@@ -64,7 +65,30 @@ import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioMotion
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val ELLIPSE_SEGMENTS = 40
+private val VOWEL_LABEL_TEXT_STYLE = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+
+private class PrecomputedVowelEllipse(
+    val ellipse: VowelConfidenceEllipse,
+    val centerCoord1: Float,
+    val centerCoord2: Float,
+    val boundaryCoords: FloatArray
+)
+
+private fun clampVowelPan(rawPan: Offset, zoom: Float, width: Float, height: Float): Offset {
+    if (zoom <= 1.02f || width <= 0f || height <= 0f) return Offset.Zero
+    val maxPanX = width * (zoom - 1f) * 0.55f
+    val maxPanY = height * (zoom - 1f) * 0.55f
+    return Offset(
+        rawPan.x.coerceIn(-maxPanX, maxPanX),
+        rawPan.y.coerceIn(-maxPanY, maxPanY)
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,8 +126,42 @@ internal fun EnhancedMacroVowelSpaceCard(
         mutableStateOf(polysyllabicWordCount in 1..14)
     }
 
-    var zoomScale by remember { mutableStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    val zoomScaleState = remember { mutableStateOf(1f) }
+    val panOffsetState = remember { mutableStateOf(Offset.Zero) }
+    var zoomScale by zoomScaleState
+    var panOffset by panOffsetState
+
+    val precomputedEllipses = remember(ellipses, useBarkScale) {
+        ellipses.map { el ->
+            val cosA = cos(el.angleRadBark)
+            val sinA = sin(el.angleRadBark)
+            val coords = FloatArray(ELLIPSE_SEGMENTS * 2)
+            for (i in 0 until ELLIPSE_SEGMENTS) {
+                val theta = (2.0 * PI * i / ELLIPSE_SEGMENTS).toFloat()
+                val lx = el.semiMajorBark * cos(theta)
+                val ly = el.semiMinorBark * sin(theta)
+                val db2 = lx * cosA - ly * sinA
+                val db1 = lx * sinA + ly * cosA
+                val b1 = el.centerBarkF1 + db1
+                val b2 = el.centerBarkF2 + db2
+                if (useBarkScale) {
+                    coords[i * 2] = b1
+                    coords[i * 2 + 1] = b2
+                } else {
+                    coords[i * 2] = PhoneticScaleUtils.barkToHz(b1)
+                    coords[i * 2 + 1] = PhoneticScaleUtils.barkToHz(b2)
+                }
+            }
+            val c1 = if (useBarkScale) el.centerBarkF1 else PhoneticScaleUtils.barkToHz(el.centerBarkF1)
+            val c2 = if (useBarkScale) el.centerBarkF2 else PhoneticScaleUtils.barkToHz(el.centerBarkF2)
+            PrecomputedVowelEllipse(
+                ellipse = el,
+                centerCoord1 = c1,
+                centerCoord2 = c2,
+                boundaryCoords = coords
+            )
+        }
+    }
 
     val monoCount = remember(allTokens) { allTokens.count { it.vowelType == VowelGlideType.MONOPHTHONG } }
     val glideCount = remember(allTokens) { allTokens.count { it.vowelType != VowelGlideType.MONOPHTHONG } }
@@ -138,7 +196,9 @@ internal fun EnhancedMacroVowelSpaceCard(
     }
 
     val textMeasurer = rememberTextMeasurer()
-    val labelLayoutCache = remember(textMeasurer) { HashMap<String, TextLayoutResult>(128) }
+    val density = LocalDensity.current
+    val labelLayoutCache = remember(textMeasurer, density, allTokens, ellipses) { HashMap<String, TextLayoutResult>(128) }
+    val trapDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -247,6 +307,11 @@ internal fun EnhancedMacroVowelSpaceCard(
 
             // Keep latest interactive screen positions in a plain non-state list so Canvas draw never mutates Compose Snapshot state
             val renderedHitTargets = remember { ArrayList<Pair<Offset, NormalizedVowelToken>>(128) }
+            var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+            val latestZoomState by rememberUpdatedState(zoomScaleState)
+            val latestPanState by rememberUpdatedState(panOffsetState)
+            val latestOnPlayWord by rememberUpdatedState(onPlayWord)
+            val latestHitTargets by rememberUpdatedState(renderedHitTargets)
 
             Box(
                 modifier = Modifier
@@ -254,68 +319,70 @@ internal fun EnhancedMacroVowelSpaceCard(
                     .height(if (isDesktopExpanded) 396.dp else 292.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .pointerInput(isDesktopExpanded) {
-                        if (!DesktopAdaptiveState.isDesktopPlatform) return@pointerInput
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Scroll) {
-                                    val change = event.changes.firstOrNull() ?: continue
-                                    val scrollY = change.scrollDelta.y
-                                    if (abs(scrollY) > 0.01f) {
-                                        val factor = if (scrollY < 0f) 1.18f else (1f / 1.18f)
-                                        val nextZoom = (zoomScale * factor).coerceIn(1f, 3.6f)
-                                        zoomScale = nextZoom
-                                        if (nextZoom <= 1.02f) {
-                                            panOffset = Offset.Zero
-                                        } else {
-                                            val maxPanX = size.width * (nextZoom - 1f) * 0.55f
-                                            val maxPanY = size.height * (nextZoom - 1f) * 0.55f
-                                            panOffset = Offset(
-                                                panOffset.x.coerceIn(-maxPanX, maxPanX),
-                                                panOffset.y.coerceIn(-maxPanY, maxPanY)
-                                            )
-                                        }
-                                        change.consume()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .pointerInput(filteredTokens, aggregateEllipsesMode, useBarkScale) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newZoom = (zoomScale * zoom).coerceIn(1f, 3.6f)
-                            zoomScale = newZoom
-                            if (newZoom <= 1.02f) {
-                                panOffset = Offset.Zero
-                            } else {
-                                val maxPanX = size.width * (newZoom - 1f) * 0.55f
-                                val maxPanY = size.height * (newZoom - 1f) * 0.55f
-                                panOffset = Offset(
-                                    (panOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                    (panOffset.y + pan.y).coerceIn(-maxPanY, maxPanY)
-                                )
-                            }
-                        }
-                    }
-                    .pointerInput(filteredTokens, aggregateEllipsesMode, zoomScale, panOffset) {
-                        detectTapGestures { tapOffset ->
-                            val nearest = renderedHitTargets.minByOrNull { (pos, _) ->
-                                (pos - tapOffset).getDistance()
-                            }
-                            if (nearest != null && (nearest.first - tapOffset).getDistance() <= 28.dp.toPx()) {
-                                selectedToken = nearest.second
-                                onPlayWord(nearest.second.word)
-                            } else {
-                                selectedToken = null
-                            }
-                        }
-                    }
             ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(10.dp)
+                        .onSizeChanged { canvasSize = it }
+                        .pointerInput(DesktopAdaptiveState.isDesktopPlatform) {
+                            if (!DesktopAdaptiveState.isDesktopPlatform) return@pointerInput
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Scroll) {
+                                        val change = event.changes.firstOrNull() ?: continue
+                                        val scrollY = change.scrollDelta.y
+                                        if (abs(scrollY) > 0.01f) {
+                                            val factor = if (scrollY < 0f) 1.18f else (1f / 1.18f)
+                                            val nextZoom = (latestZoomState.value * factor).coerceIn(1f, 3.6f)
+                                            latestZoomState.value = nextZoom
+                                            latestPanState.value = clampVowelPan(
+                                                latestPanState.value,
+                                                nextZoom,
+                                                size.width.toFloat(),
+                                                size.height.toFloat()
+                                            )
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newZoom = (latestZoomState.value * zoom).coerceIn(1f, 3.6f)
+                                latestZoomState.value = newZoom
+                                latestPanState.value = clampVowelPan(
+                                    latestPanState.value + pan,
+                                    newZoom,
+                                    size.width.toFloat(),
+                                    size.height.toFloat()
+                                )
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures { tapOffset ->
+                                val hitRadiusPx = 28.dp.toPx()
+                                val targets = latestHitTargets
+                                var nearestTok: NormalizedVowelToken? = null
+                                var nearestDist = Float.MAX_VALUE
+                                for (i in 0 until targets.size) {
+                                    val (pos, tok) = targets[i]
+                                    val d = (pos - tapOffset).getDistance()
+                                    if (d < nearestDist) {
+                                        nearestDist = d
+                                        nearestTok = tok
+                                    }
+                                }
+                                if (nearestTok != null && nearestDist <= hitRadiusPx) {
+                                    selectedToken = nearestTok
+                                    latestOnPlayWord(nearestTok.word)
+                                } else {
+                                    selectedToken = null
+                                }
+                            }
+                        }
                 ) {
                     renderedHitTargets.clear()
                     val padLeft = 24.dp.toPx()
@@ -343,22 +410,30 @@ internal fun EnhancedMacroVowelSpaceCard(
                         )
                     }
 
-                    fun mapHz(f1: Float, f2: Float): Offset {
+                    fun mapCoord(coord1: Float, coord2: Float): Offset {
                         val xNorm = if (useBarkScale) {
-                            (b2Max - PhoneticScaleUtils.hzToBark(f2)) / (b2Max - b2Min)
+                            (b2Max - coord2) / (b2Max - b2Min)
                         } else {
-                            (f2Max - f2) / (f2Max - f2Min)
+                            (f2Max - coord2) / (f2Max - f2Min)
                         }
                         val yNorm = if (useBarkScale) {
-                            (PhoneticScaleUtils.hzToBark(f1) - b1Min) / (b1Max - b1Min)
+                            (coord1 - b1Min) / (b1Max - b1Min)
                         } else {
-                            (f1 - f1Min) / (f1Max - f1Min)
+                            (coord1 - f1Min) / (f1Max - f1Min)
                         }
                         val raw = Offset(
                             padLeft + xNorm.coerceIn(-0.04f, 1.04f) * plotW,
                             padTop + yNorm.coerceIn(-0.04f, 1.04f) * plotH
                         )
                         return baseToZoomed(raw)
+                    }
+
+                    fun mapHz(f1: Float, f2: Float): Offset {
+                        return if (useBarkScale) {
+                            mapCoord(PhoneticScaleUtils.hzToBark(f1), PhoneticScaleUtils.hzToBark(f2))
+                        } else {
+                            mapCoord(f1, f2)
+                        }
                     }
 
                     // 1. IPA Reference Trapezoid
@@ -378,41 +453,37 @@ internal fun EnhancedMacroVowelSpaceCard(
                     drawPath(
                         path = trapPath,
                         color = boundaryColor,
-                        style = Stroke(width = 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f))
+                        style = Stroke(width = 1.2.dp.toPx(), pathEffect = trapDashEffect)
                     )
 
                     val placedBoxes = ArrayList<androidx.compose.ui.geometry.Rect>()
 
                     // 2. Draw 1-Sigma Confidence Ellipses when enabled (and glideFilter != 2)
                     if (aggregateEllipsesMode && glideFilter != 2) {
-                        ellipses.forEach { el ->
+                        val ellipsePath = Path()
+                        precomputedEllipses.forEach { item ->
+                            val el = item.ellipse
                             val col = groupColorMap[el.groupKey] ?: chartPalette[0]
                             val isSolo = soloGroupKey == el.groupKey
                             val isDim = soloGroupKey != null && !isSolo
                             val fillAlpha = if (isDim) 0.03f else 0.14f
                             val strokeAlpha = if (isDim) 0.14f else 0.72f
 
-                            val centerPx = mapHz(el.centerF1Hz, el.centerF2Hz)
-                            val rxPx = (el.semiMajorBark / (b2Max - b2Min)) * plotW * zoomScale
-                            val ryPx = (el.semiMinorBark / (b1Max - b1Min)) * plotH * zoomScale
-                            // Screen X flips F2 direction, so screen angle negates data angle
-                            val deg = (-Math.toDegrees(el.angleRadBark.toDouble())).toFloat()
-
-                            withTransform({
-                                rotate(degrees = deg, pivot = centerPx)
-                            }) {
-                                drawOval(
-                                    color = col.copy(alpha = fillAlpha),
-                                    topLeft = Offset(centerPx.x - rxPx, centerPx.y - ryPx),
-                                    size = Size(rxPx * 2f, ryPx * 2f)
-                                )
-                                drawOval(
-                                    color = col.copy(alpha = strokeAlpha),
-                                    topLeft = Offset(centerPx.x - rxPx, centerPx.y - ryPx),
-                                    size = Size(rxPx * 2f, ryPx * 2f),
-                                    style = Stroke(width = 1.6.dp.toPx())
-                                )
+                            val centerPx = mapCoord(item.centerCoord1, item.centerCoord2)
+                            ellipsePath.reset()
+                            val coords = item.boundaryCoords
+                            for (i in 0 until ELLIPSE_SEGMENTS) {
+                                val pt = mapCoord(coords[i * 2], coords[i * 2 + 1])
+                                if (i == 0) ellipsePath.moveTo(pt.x, pt.y) else ellipsePath.lineTo(pt.x, pt.y)
                             }
+                            ellipsePath.close()
+
+                            drawPath(path = ellipsePath, color = col.copy(alpha = fillAlpha))
+                            drawPath(
+                                path = ellipsePath,
+                                color = col.copy(alpha = strokeAlpha),
+                                style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round)
+                            )
 
                             drawCircle(color = col.copy(alpha = strokeAlpha), radius = 4.2.dp.toPx(), center = centerPx)
 
@@ -505,26 +576,30 @@ internal fun EnhancedMacroVowelSpaceCard(
                             val showFullArrow = expandDetails || grpShown < 3 || filteredTokens.size <= 24
                             diphthongsShownPerGroup[tok.groupKey] = grpShown + 1
 
-                            val ptsScreen = if (tok.anchorsHz.size >= 4) {
-                                listOf(
-                                    mapHz(tok.anchorsHz[0].first.toFloat(), tok.anchorsHz[0].second.toFloat()),
-                                    mapHz(tok.anchorsHz[tok.anchorsHz.size / 3].first.toFloat(), tok.anchorsHz[tok.anchorsHz.size / 3].second.toFloat()),
-                                    mapHz(tok.anchorsHz[(tok.anchorsHz.size * 2) / 3].first.toFloat(), tok.anchorsHz[(tok.anchorsHz.size * 2) / 3].second.toFloat()),
-                                    mapHz(tok.anchorsHz.last().first.toFloat(), tok.anchorsHz.last().second.toFloat())
-                                )
-                            } else {
-                                listOf(
-                                    mapHz(tok.onsetF1Hz.toFloat(), tok.onsetF2Hz.toFloat()),
-                                    mapHz(tok.nucleusF1Hz.toFloat(), tok.nucleusF2Hz.toFloat()),
-                                    mapHz(tok.targetF1Hz.toFloat(), tok.targetF2Hz.toFloat())
-                                )
-                            }
-                            val endPt = ptsScreen.last()
-                            val midPt = ptsScreen[ptsScreen.size / 2]
-                            renderedHitTargets.add(endPt to tok)
-                            renderedHitTargets.add(midPt to tok)
-
                             if (showFullArrow) {
+                                val ptsScreen = if (tok.anchorsHz.size >= 4) {
+                                    listOf(
+                                        mapHz(tok.anchorsHz[0].first.toFloat(), tok.anchorsHz[0].second.toFloat()),
+                                        mapHz(tok.anchorsHz[tok.anchorsHz.size / 3].first.toFloat(), tok.anchorsHz[tok.anchorsHz.size / 3].second.toFloat()),
+                                        mapHz(tok.anchorsHz[(tok.anchorsHz.size * 2) / 3].first.toFloat(), tok.anchorsHz[(tok.anchorsHz.size * 2) / 3].second.toFloat()),
+                                        mapHz(tok.anchorsHz.last().first.toFloat(), tok.anchorsHz.last().second.toFloat())
+                                    )
+                                } else {
+                                    listOf(
+                                        mapHz(tok.onsetF1Hz.toFloat(), tok.onsetF2Hz.toFloat()),
+                                        mapHz(tok.nucleusF1Hz.toFloat(), tok.nucleusF2Hz.toFloat()),
+                                        mapHz(tok.targetF1Hz.toFloat(), tok.targetF2Hz.toFloat())
+                                    )
+                                }
+                                val endPt = ptsScreen.last()
+                                val midPt = ptsScreen[ptsScreen.size / 2]
+                                if (endPt.x in -10f..(size.width + 10f) && endPt.y in -10f..(size.height + 10f)) {
+                                    renderedHitTargets.add(endPt to tok)
+                                }
+                                if (midPt.x in -10f..(size.width + 10f) && midPt.y in -10f..(size.height + 10f)) {
+                                    renderedHitTargets.add(midPt to tok)
+                                }
+
                                 val alpha = when {
                                     isSelected -> 1f
                                     isDim -> 0.12f
@@ -607,7 +682,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                             onClick = {
                                 val nz = (zoomScale / 1.35f).coerceAtLeast(1f)
                                 zoomScale = nz
-                                if (nz <= 1.02f) panOffset = Offset.Zero
+                                panOffset = clampVowelPan(panOffset, nz, canvasSize.width.toFloat(), canvasSize.height.toFloat())
                             },
                             modifier = Modifier
                                 .size(28.dp)
@@ -637,7 +712,11 @@ internal fun EnhancedMacroVowelSpaceCard(
                             )
                         }
                         IconButton(
-                            onClick = { zoomScale = (zoomScale * 1.35f).coerceAtMost(3.5f) },
+                            onClick = {
+                                val nz = (zoomScale * 1.35f).coerceAtMost(3.5f)
+                                zoomScale = nz
+                                panOffset = clampVowelPan(panOffset, nz, canvasSize.width.toFloat(), canvasSize.height.toFloat())
+                            },
                             modifier = Modifier
                                 .size(28.dp)
                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
@@ -936,10 +1015,7 @@ private fun DrawScope.drawNonOverlappingLabel(
     val layout = labelLayoutCache.getOrPut(text) {
         textMeasurer.measure(
             text = text,
-            style = TextStyle(
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
+            style = VOWEL_LABEL_TEXT_STYLE
         )
     }
     val tw = layout.size.width.toFloat()

@@ -9,19 +9,22 @@ import com.example.i18n.S
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
-import java.util.concurrent.CopyOnWriteArraySet
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
-import javax.sound.sampled.Clip
 import javax.sound.sampled.DataLine
-import javax.sound.sampled.LineEvent
 import javax.sound.sampled.Mixer
 import javax.sound.sampled.SourceDataLine
 import javax.sound.sampled.TargetDataLine
+import javax.swing.SwingUtilities
 import javax.sound.sampled.AudioFormat as JavaAudioFormat
 
 /**
@@ -238,70 +241,197 @@ class AudioTrack private constructor(
         fun build(): AudioTrack = AudioTrack(sampleRate, bufferSize)
     }
 
+    private val lineLock = Any()
+    private val writeLock = Any()
     private var sourceLine: SourceDataLine? = null
-    private var writeByteBuffer = ByteArray(4096)
+    private var openedSampleRate: Int = sampleRate
+    private var openedChannels: Int = 1
+    private var lineGeneration: Long = 0L
+    private var lastWriteGeneration: Long = -1L
+    private var lastInputSample: Short = 0
+    private var resamplePos: Double = 0.0
+    private var writeByteBuffer = ByteArray(8192)
+    @Volatile
     var state: Int = STATE_UNINITIALIZED
         private set
 
     init {
-        try {
-            val fmt = JavaAudioFormat(sampleRate.toFloat(), 16, 1, true, false)
+        val candidates = buildList {
+            add(sampleRate to 1)
+            if (sampleRate != 16000) add(sampleRate to 2)
+            add(48000 to 2)
+            add(44100 to 2)
+            add(48000 to 1)
+            add(44100 to 1)
+        }.distinct()
+
+        for ((candRate, candCh) in candidates) {
+            val fmt = JavaAudioFormat(candRate.toFloat(), 16, candCh, true, false)
             val info = DataLine.Info(SourceDataLine::class.java, fmt)
-            if (AudioSystem.isLineSupported(info)) {
-                val line = AudioSystem.getLine(info) as SourceDataLine
-                line.open(fmt, bufferSizeInBytes.coerceAtLeast(2048))
-                sourceLine = line
-                state = STATE_INITIALIZED
+            try {
+                if (AudioSystem.isLineSupported(info)) {
+                    val line = AudioSystem.getLine(info) as SourceDataLine
+                    val frameBytes = candCh * 2
+                    val scaledBytes = (bufferSizeInBytes.toDouble() *
+                        (candRate.toDouble() / sampleRate.coerceAtLeast(1).toDouble()) *
+                        candCh.toDouble()).toInt()
+                    val alignedBuf = ((scaledBytes.coerceAtLeast(2048 * candCh) + frameBytes - 1) / frameBytes) * frameBytes
+                    line.open(fmt, alignedBuf)
+                    sourceLine = line
+                    openedSampleRate = candRate
+                    openedChannels = candCh
+                    state = STATE_INITIALIZED
+                    break
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
-            state = STATE_UNINITIALIZED
         }
     }
 
     fun play() {
-        try {
-            sourceLine?.start()
-        } catch (_: Exception) {}
+        synchronized(lineLock) {
+            try {
+                sourceLine?.start()
+            } catch (_: Exception) {}
+        }
     }
 
     fun pause() {
-        try {
-            sourceLine?.stop()
-        } catch (_: Exception) {}
+        synchronized(lineLock) {
+            try {
+                sourceLine?.stop()
+            } catch (_: Exception) {}
+        }
     }
 
     fun flush() {
-        try {
-            sourceLine?.flush()
-        } catch (_: Exception) {}
+        synchronized(lineLock) {
+            lineGeneration++
+            try {
+                sourceLine?.flush()
+            } catch (_: Exception) {}
+        }
     }
 
     fun stop() {
-        try {
-            sourceLine?.stop()
-        } catch (_: Exception) {}
+        synchronized(lineLock) {
+            lineGeneration++
+            try {
+                sourceLine?.stop()
+            } catch (_: Exception) {}
+        }
     }
 
     fun release() {
+        val lineToClose: SourceDataLine?
+        synchronized(lineLock) {
+            lineGeneration++
+            lineToClose = sourceLine
+            sourceLine = null
+            state = STATE_UNINITIALIZED
+        }
         try {
-            sourceLine?.stop()
-            sourceLine?.close()
+            lineToClose?.stop()
+            lineToClose?.flush()
+            lineToClose?.close()
         } catch (_: Exception) {}
-        sourceLine = null
-        state = STATE_UNINITIALIZED
     }
 
     fun write(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int): Int {
-        val line = sourceLine ?: return -1
         if (sizeInShorts <= 0) return 0
+        if (offsetInShorts < 0 || offsetInShorts + sizeInShorts > audioData.size) return -1
+
+        val line: SourceDataLine
+        val outRate: Int
+        val outCh: Int
+        val currentGen: Long
+        synchronized(lineLock) {
+            line = sourceLine ?: return -1
+            if (state != STATE_INITIALIZED) return -1
+            outRate = openedSampleRate
+            outCh = openedChannels
+            currentGen = lineGeneration
+        }
+
         return try {
-            val neededBytes = sizeInShorts * 2
-            if (writeByteBuffer.size < neededBytes) {
-                writeByteBuffer = ByteArray(neededBytes)
+            val outBytesToWrite: Int
+            synchronized(writeLock) {
+                if (lastWriteGeneration != currentGen) {
+                    lastWriteGeneration = currentGen
+                    resamplePos = 0.0
+                    lastInputSample = 0
+                }
+                outBytesToWrite = if (outRate == sampleRate) {
+                    val neededBytes = sizeInShorts * outCh * 2
+                    if (writeByteBuffer.size < neededBytes) {
+                        writeByteBuffer = ByteArray(neededBytes)
+                    }
+                    val sb = ByteBuffer.wrap(writeByteBuffer, 0, neededBytes)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .asShortBuffer()
+                    if (outCh == 1) {
+                        sb.put(audioData, offsetInShorts, sizeInShorts)
+                    } else {
+                        for (i in 0 until sizeInShorts) {
+                            val s = audioData[offsetInShorts + i]
+                            sb.put(s)
+                            sb.put(s)
+                        }
+                    }
+                    lastInputSample = audioData[offsetInShorts + sizeInShorts - 1]
+                    neededBytes
+                } else {
+                    val maxOutFrames = kotlin.math.ceil(
+                        (sizeInShorts + 2).toDouble() * outRate.toDouble() / sampleRate.coerceAtLeast(1).toDouble()
+                    ).toInt() + 4
+                    val maxBytes = maxOutFrames * outCh * 2
+                    if (writeByteBuffer.size < maxBytes) {
+                        writeByteBuffer = ByteArray(maxBytes)
+                    }
+                    val sb = ByteBuffer.wrap(writeByteBuffer, 0, maxBytes)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .asShortBuffer()
+                    val ratio = sampleRate.toDouble() / outRate.toDouble()
+                    var pos = resamplePos
+                    var emittedFrames = 0
+                    val limit = (sizeInShorts - 1).toDouble()
+                    while (pos < limit && emittedFrames < maxOutFrames) {
+                        val interp: Short = if (pos < 0.0) {
+                            val frac = pos + 1.0
+                            val s0 = lastInputSample.toDouble()
+                            val s1 = audioData[offsetInShorts].toDouble()
+                            (s0 + (s1 - s0) * frac).toInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                        } else {
+                            val idx0 = pos.toInt().coerceIn(0, sizeInShorts - 1)
+                            val idx1 = (idx0 + 1).coerceIn(0, sizeInShorts - 1)
+                            val frac = pos - idx0.toDouble()
+                            val s0 = audioData[offsetInShorts + idx0].toDouble()
+                            val s1 = audioData[offsetInShorts + idx1].toDouble()
+                            (s0 + (s1 - s0) * frac).toInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                        }
+                        if (outCh == 1) {
+                            sb.put(interp)
+                        } else {
+                            sb.put(interp)
+                            sb.put(interp)
+                        }
+                        emittedFrames++
+                        pos += ratio
+                    }
+                    resamplePos = pos - sizeInShorts.toDouble()
+                    lastInputSample = audioData[offsetInShorts + sizeInShorts - 1]
+                    emittedFrames * outCh * 2
+                }
             }
-            ByteBuffer.wrap(writeByteBuffer, 0, neededBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                .put(audioData, offsetInShorts, sizeInShorts)
-            line.write(writeByteBuffer, 0, neededBytes) / 2
+            if (outBytesToWrite > 0) {
+                line.write(writeByteBuffer, 0, outBytesToWrite)
+            }
+            synchronized(lineLock) {
+                if (sourceLine !== line || state != STATE_INITIALIZED) return -1
+            }
+            sizeInShorts
         } catch (_: Exception) {
             -1
         }
@@ -504,300 +634,1019 @@ class MediaPlayer {
         fun onCompletion(mp: MediaPlayer)
     }
 
+    fun interface OnErrorListener {
+        fun onError(mp: MediaPlayer, what: Int, extra: Int): Boolean
+    }
+
+    companion object {
+        const val MEDIA_ERROR_UNKNOWN = 1
+        const val MEDIA_ERROR_IO = -1004
+
+        private val callbackExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "DesktopMediaPlayer-Callback").apply { isDaemon = true }
+        }
+    }
+
+    private data class PreparedAudioMeta(
+        val file: File,
+        val pcmFormat: JavaAudioFormat,
+        val totalFrames: Long,
+        val durationUs: Long,
+        val outputRate: Int,
+        val outputChannels: Int
+    )
+
+    private class OpenedPcmStream(
+        private val bis: BufferedInputStream,
+        private val rawStream: AudioInputStream,
+        val pcmStream: AudioInputStream
+    ) : Closeable {
+        override fun close() {
+            runCatching {
+                if (pcmStream !== rawStream) pcmStream.close()
+            }
+            runCatching { rawStream.close() }
+            runCatching { bis.close() }
+        }
+    }
+
+    /**
+     * Streaming Waveform Similarity Overlap-Add (WSOLA) time-stretcher that preserves pitch
+     * across arbitrary speech speeds without loading the full recording into memory.
+     */
+    private class StreamingWsolaProcessor(
+        private val sampleRate: Int,
+        private val channels: Int,
+        startFrame: Long
+    ) {
+        private val winSize: Int = (((sampleRate * 0.030).toInt()).coerceIn(256, 4096) / 2) * 2
+        private val hopSyn: Int = winSize / 2
+        private val searchRadius: Int = (sampleRate * 0.012).toInt().coerceIn(32, winSize)
+        private val corrStride: Int = (sampleRate / 8000).coerceAtLeast(1)
+        private val offsetStride: Int = if (searchRadius > 240) 2 else 1
+        private val hann = FloatArray(winSize) { i ->
+            (0.5 * (1.0 - kotlin.math.cos((2.0 * Math.PI * i) / winSize))).toFloat()
+        }
+
+        private var inBuf = ShortArray((winSize + searchRadius * 2 + 8192) * channels)
+        private var inBufFrames: Int = 0
+        private var bufBaseFrame: Long = startFrame
+        private var prevAbsStart: Long = startFrame
+        private var nominalAbsPos: Double = startFrame.toDouble()
+        private var firstFrame: Boolean = true
+        private var eofReached: Boolean = false
+        private var tailFlushed: Boolean = false
+        private val olaBuf = FloatArray(winSize * channels)
+        private val readByteBuf = ByteArray(8192 * channels * 2)
+        private var outHopBuf = ShortArray(winSize * channels)
+
+        var lastConsumedSourceFrame: Long = startFrame
+            private set
+
+        private fun ensureInputCapacity(minFrames: Int) {
+            val neededShorts = minFrames * channels
+            if (inBuf.size < neededShorts) {
+                inBuf = inBuf.copyOf(maxOf(neededShorts, inBuf.size * 2))
+            }
+        }
+
+        private fun fillUntil(stream: AudioInputStream, targetEndAbs: Long) {
+            if (eofReached) return
+            val frameBytes = channels * 2
+            while (!eofReached && (bufBaseFrame + inBufFrames) < targetEndAbs) {
+                val maxBytes = (readByteBuf.size / frameBytes) * frameBytes
+                val n = stream.read(readByteBuf, 0, maxBytes)
+                if (n <= 0) {
+                    eofReached = true
+                    break
+                }
+                val usableBytes = (n / frameBytes) * frameBytes
+                if (usableBytes <= 0) continue
+                val readFrames = usableBytes / frameBytes
+                ensureInputCapacity(inBufFrames + readFrames)
+                val sb = ByteBuffer.wrap(readByteBuf, 0, usableBytes)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .asShortBuffer()
+                sb.get(inBuf, inBufFrames * channels, readFrames * channels)
+                inBufFrames += readFrames
+            }
+        }
+
+        private fun discardBefore(keepAbsFrame: Long) {
+            val clampedKeep = keepAbsFrame.coerceAtLeast(bufBaseFrame)
+            val dropFrames = (clampedKeep - bufBaseFrame).toInt().coerceAtMost(inBufFrames)
+            if (dropFrames > 0) {
+                val remainFrames = inBufFrames - dropFrames
+                if (remainFrames > 0) {
+                    System.arraycopy(inBuf, dropFrames * channels, inBuf, 0, remainFrames * channels)
+                }
+                inBufFrames = remainFrames
+                bufBaseFrame += dropFrames
+            }
+        }
+
+        private fun monoSampleAt(localFrame: Int): Float {
+            val base = localFrame * channels
+            return if (channels == 1) {
+                inBuf[base].toFloat()
+            } else {
+                (inBuf[base].toInt() + inBuf[base + 1].toInt()) * 0.5f
+            }
+        }
+
+        private fun findBestOverlapStart(natLocal: Int, targetLocal: Int): Int {
+            val minCand = maxOf(0, targetLocal - searchRadius)
+            val maxCand = minOf(inBufFrames - winSize, targetLocal + searchRadius)
+            if (minCand >= maxCand) return minCand.coerceIn(0, (inBufFrames - winSize).coerceAtLeast(0))
+            if (natLocal < 0 || natLocal + hopSyn > inBufFrames) {
+                return targetLocal.coerceIn(minCand, maxCand)
+            }
+
+            var refEnergy = 0.0
+            var k = 0
+            while (k < hopSyn) {
+                val r = monoSampleAt(natLocal + k).toDouble()
+                refEnergy += r * r
+                k += corrStride
+            }
+            if (refEnergy < 1.0) {
+                return targetLocal.coerceIn(minCand, maxCand)
+            }
+
+            var bestCand = targetLocal.coerceIn(minCand, maxCand)
+            var bestScore = Double.NEGATIVE_INFINITY
+            var cand = minCand
+            while (cand <= maxCand) {
+                var dot = 0.0
+                var candEnergy = 0.0
+                var idx = 0
+                while (idx < hopSyn) {
+                    val r = monoSampleAt(natLocal + idx).toDouble()
+                    val c = monoSampleAt(cand + idx).toDouble()
+                    dot += r * c
+                    candEnergy += c * c
+                    idx += corrStride
+                }
+                val denom = kotlin.math.sqrt(refEnergy * candEnergy)
+                val score = if (denom > 1e-6) dot / denom else 0.0
+                if (score > bestScore) {
+                    bestScore = score
+                    bestCand = cand
+                }
+                cand += offsetStride
+            }
+            return bestCand
+        }
+
+        private fun emitFloatRange(floatCount: Int): ShortArray {
+            if (outHopBuf.size < floatCount) {
+                outHopBuf = ShortArray(floatCount)
+            }
+            for (i in 0 until floatCount) {
+                outHopBuf[i] = olaBuf[i].toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+            return outHopBuf
+        }
+
+        /**
+         * Produces the next chunk of time-stretched PCM shorts (written into the returned array;
+         * only `[0, returnedCount)` is valid). Returns `0` when EOF has been completely flushed.
+         */
+        fun nextBlock(stream: AudioInputStream, stretchFactor: Float, outCountHolder: IntArray): ShortArray? {
+            if (tailFlushed) {
+                outCountHolder[0] = 0
+                return null
+            }
+            val safeStretch = stretchFactor.toDouble().coerceIn(0.15, 6.0)
+            if (firstFrame) {
+                fillUntil(stream, bufBaseFrame + winSize + searchRadius)
+                if (inBufFrames <= 0) {
+                    tailFlushed = true
+                    outCountHolder[0] = 0
+                    return null
+                }
+                if (inBufFrames < winSize) {
+                    val count = inBufFrames * channels
+                    if (outHopBuf.size < count) outHopBuf = ShortArray(count)
+                    System.arraycopy(inBuf, 0, outHopBuf, 0, count)
+                    lastConsumedSourceFrame = bufBaseFrame + inBufFrames
+                    inBufFrames = 0
+                    firstFrame = false
+                    tailFlushed = true
+                    outCountHolder[0] = count
+                    return outHopBuf
+                }
+                for (i in 0 until hopSyn) {
+                    val base = i * channels
+                    for (ch in 0 until channels) {
+                        olaBuf[base + ch] = inBuf[base + ch].toFloat()
+                    }
+                }
+                for (i in hopSyn until winSize) {
+                    val w = hann[i]
+                    val base = i * channels
+                    for (ch in 0 until channels) {
+                        olaBuf[base + ch] = inBuf[base + ch].toFloat() * w
+                    }
+                }
+                val emitCount = hopSyn * channels
+                val res = emitFloatRange(emitCount)
+                System.arraycopy(olaBuf, emitCount, olaBuf, 0, emitCount)
+                java.util.Arrays.fill(olaBuf, emitCount, winSize * channels, 0f)
+                prevAbsStart = bufBaseFrame
+                nominalAbsPos = bufBaseFrame.toDouble() + hopSyn.toDouble() * safeStretch
+                lastConsumedSourceFrame = bufBaseFrame + hopSyn
+                firstFrame = false
+                outCountHolder[0] = emitCount
+                return res
+            }
+
+            val natAbs = prevAbsStart + hopSyn
+            val targetAbs = kotlin.math.round(nominalAbsPos).toLong()
+            val keepFrom = minOf(natAbs, targetAbs - searchRadius).coerceAtLeast(bufBaseFrame)
+            discardBefore(keepFrom)
+            val needEnd = maxOf(natAbs + winSize, targetAbs + searchRadius + winSize)
+            fillUntil(stream, needEnd)
+
+            val natLocal = (natAbs - bufBaseFrame).toInt()
+            val targetLocal = (targetAbs - bufBaseFrame).toInt()
+
+            if (inBufFrames >= winSize && targetLocal + winSize <= inBufFrames) {
+                val candLocal = findBestOverlapStart(natLocal, targetLocal)
+                for (i in 0 until winSize) {
+                    val w = hann[i]
+                    val dst = i * channels
+                    val src = (candLocal + i) * channels
+                    for (ch in 0 until channels) {
+                        olaBuf[dst + ch] += inBuf[src + ch].toFloat() * w
+                    }
+                }
+                val emitCount = hopSyn * channels
+                val res = emitFloatRange(emitCount)
+                System.arraycopy(olaBuf, emitCount, olaBuf, 0, emitCount)
+                java.util.Arrays.fill(olaBuf, emitCount, winSize * channels, 0f)
+                prevAbsStart = bufBaseFrame + candLocal
+                nominalAbsPos += hopSyn.toDouble() * safeStretch
+                lastConsumedSourceFrame = (prevAbsStart + hopSyn).coerceAtLeast(lastConsumedSourceFrame)
+                outCountHolder[0] = emitCount
+                return res
+            }
+
+            // Clean EOF tail flush: overlap remaining natural frames then emit any dry tail
+            tailFlushed = true
+            val remainFromNat = (inBufFrames - natLocal).coerceAtLeast(0)
+            if (remainFromNat <= 0) {
+                val emitCount = hopSyn * channels
+                val res = emitFloatRange(emitCount)
+                java.util.Arrays.fill(olaBuf, 0f)
+                inBufFrames = 0
+                outCountHolder[0] = emitCount
+                return res
+            }
+
+            val overlapFrames = minOf(hopSyn, remainFromNat)
+            for (i in 0 until overlapFrames) {
+                val w = hann[i]
+                val dst = i * channels
+                val src = (natLocal + i) * channels
+                for (ch in 0 until channels) {
+                    olaBuf[dst + ch] += inBuf[src + ch].toFloat() * w
+                }
+            }
+            val tailFrames = remainFromNat - overlapFrames
+            val totalFlushFrames = overlapFrames + tailFrames
+            val totalFlushShorts = totalFlushFrames * channels
+            if (outHopBuf.size < totalFlushShorts) {
+                outHopBuf = ShortArray(totalFlushShorts)
+            }
+            for (i in 0 until overlapFrames * channels) {
+                outHopBuf[i] = olaBuf[i].toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+            if (tailFrames > 0) {
+                System.arraycopy(
+                    inBuf,
+                    (natLocal + overlapFrames) * channels,
+                    outHopBuf,
+                    overlapFrames * channels,
+                    tailFrames * channels
+                )
+            }
+            java.util.Arrays.fill(olaBuf, 0f)
+            lastConsumedSourceFrame = bufBaseFrame + inBufFrames
+            inBufFrames = 0
+            outCountHolder[0] = totalFlushShorts
+            return outHopBuf
+        }
+    }
+
+    private val stateLock = Any()
+    private val playbackGen = AtomicLong(0L)
+
     private var sourceFile: File? = null
-    private var clip: Clip? = null
-    private var completionListener: OnCompletionListener? = null
-    private var decodedFormat: JavaAudioFormat? = null
-    private var decodedPcmBytes: ByteArray? = null
+    private var preparedMeta: PreparedAudioMeta? = null
+    @Volatile private var completionListener: OnCompletionListener? = null
+    @Volatile private var errorListener: OnErrorListener? = null
     @Volatile private var originalDurationUs: Long = 0L
-    @Volatile private var activeSpeed: Float = 1.0f
     @Volatile private var _playbackParams: PlaybackParams = PlaybackParams()
+    @Volatile private var targetSpeed: Float = 1.0f
+    @Volatile private var targetPitch: Float = 1.0f
     @Volatile var isLooping: Boolean = false
+
     @Volatile private var isStarted: Boolean = false
-    @Volatile private var hasObservedRunning: Boolean = false
-    @Volatile private var startedAtMs: Long = 0L
+    @Volatile private var isReleased: Boolean = false
+    @Volatile private var playbackCompleted: Boolean = false
+    @Volatile private var currentLogicalFrame: Long = 0L
     @Volatile private var pendingSeekMicros: Long? = null
+    @Volatile private var activeLine: SourceDataLine? = null
+    @Volatile private var playbackThread: Thread? = null
+    @Volatile private var seekRequestedFrame: Long = -1L
+
+    // Audible DAC position tracking (updated on worker thread, read from UI thread)
+    @Volatile private var activeLineOutRate: Int = 44100
+    @Volatile private var activeBaseLineFramePos: Long = 0L
+    @Volatile private var activeWrittenOutFrames: Long = 0L
+    @Volatile private var activeWrittenSourceFrame: Long = 0L
+    @Volatile private var activeEffectiveSpeed: Float = 1.0f
 
     var playbackParams: PlaybackParams
         get() = PlaybackParams().setSpeed(_playbackParams.speed).setPitch(_playbackParams.pitch)
         set(value) {
             val newSpeed = value.speed.coerceIn(0.25f, 4.0f)
-            _playbackParams = PlaybackParams().setSpeed(newSpeed).setPitch(value.pitch)
-            val oldSpeed = activeSpeed
-            if (kotlin.math.abs(newSpeed - oldSpeed) > 0.005f) {
-                val curLogicalMs = currentPosition
-                val wasPlaying = isPlaying
-                activeSpeed = newSpeed
-                if (decodedPcmBytes != null && decodedFormat != null) {
-                    rebuildClipAtCurrentSpeed(seekLogicalMs = curLogicalMs, autoStart = wasPlaying)
-                }
-            }
+            val newPitch = value.pitch.coerceIn(0.25f, 4.0f)
+            _playbackParams = PlaybackParams().setSpeed(newSpeed).setPitch(newPitch)
+            targetSpeed = newSpeed
+            targetPitch = newPitch
         }
 
     fun setDataSource(path: String) {
-        sourceFile = File(path)
+        synchronized(stateLock) {
+            sourceFile = File(path)
+            preparedMeta = null
+            playbackCompleted = false
+            currentLogicalFrame = 0L
+        }
     }
 
     fun setDataSource(context: Context, uri: Uri) {
-        sourceFile = uri.toFile()
+        val file = uri.toFile() ?: throw IOException("Unsupported data source URI: $uri")
+        setDataSource(file.absolutePath)
     }
 
     fun reset() {
-        release()
-        sourceFile = null
-        decodedFormat = null
-        decodedPcmBytes = null
-        originalDurationUs = 0L
-        activeSpeed = 1.0f
-        _playbackParams = PlaybackParams()
-        isLooping = false
+        stopActivePlaybackLocked(markReleased = false)
+        synchronized(stateLock) {
+            sourceFile = null
+            preparedMeta = null
+            originalDurationUs = 0L
+            _playbackParams = PlaybackParams()
+            targetSpeed = 1.0f
+            targetPitch = 1.0f
+            isLooping = false
+            playbackCompleted = false
+            currentLogicalFrame = 0L
+            pendingSeekMicros = null
+            seekRequestedFrame = -1L
+        }
+    }
+
+    private fun probeOutputFormat(preferredFmt: JavaAudioFormat): Pair<Int, Int> {
+        val prefRate = preferredFmt.sampleRate.toInt().coerceAtLeast(8000)
+        val prefCh = preferredFmt.channels.coerceIn(1, 2)
+        val candidates = listOf(
+            prefRate to prefCh,
+            prefRate to 2,
+            48000 to 2,
+            44100 to 2,
+            48000 to 1,
+            44100 to 1
+        ).distinct()
+        for ((rate, ch) in candidates) {
+            val fmt = JavaAudioFormat(rate.toFloat(), 16, ch, true, false)
+            val info = DataLine.Info(SourceDataLine::class.java, fmt)
+            try {
+                if (AudioSystem.isLineSupported(info)) {
+                    return rate to ch
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return prefRate to prefCh
     }
 
     fun prepare() {
-        val file = sourceFile ?: return
-        if (!file.exists() || file.length() <= 44L) return
-        try {
-            isStarted = false
-            hasObservedRunning = false
-            clip?.close()
-            clip = null
-            decodedFormat = null
-            decodedPcmBytes = null
-            originalDurationUs = 0L
-
-            BufferedInputStream(FileInputStream(file)).use { bis ->
-                val rawStream = AudioSystem.getAudioInputStream(bis)
-                val baseFmt = rawStream.format
-                val targetRate = if (baseFmt.sampleRate > 0f) baseFmt.sampleRate else 44100f
-                val channels = baseFmt.channels.coerceIn(1, 2)
-                val pcmFmt = JavaAudioFormat(
-                    JavaAudioFormat.Encoding.PCM_SIGNED,
-                    targetRate,
-                    16,
-                    channels,
-                    channels * 2,
-                    targetRate,
-                    false
-                )
-                val pcmStream = if (baseFmt.matches(pcmFmt)) {
-                    rawStream
-                } else {
-                    AudioSystem.getAudioInputStream(pcmFmt, rawStream)
-                }
-                val bytes = pcmStream.readBytes()
-                val frameBytes = pcmFmt.frameSize.coerceAtLeast(2)
-                val frameCount = bytes.size / frameBytes
-                originalDurationUs = ((frameCount.toDouble() / targetRate.toDouble()) * 1_000_000.0).toLong().coerceAtLeast(0L)
-                decodedFormat = pcmFmt
-                decodedPcmBytes = bytes
-            }
-
-            activeSpeed = _playbackParams.speed.coerceIn(0.25f, 4.0f)
-            val initSeekMs = ((pendingSeekMicros ?: 0L) / 1000L).toInt()
-            rebuildClipAtCurrentSpeed(seekLogicalMs = initSeekMs, autoStart = false)
-        } catch (e: Exception) {
-            // Fallback to direct Clip open if PCM conversion fails
-            try {
-                BufferedInputStream(FileInputStream(file)).use { bis ->
-                    val audioStream = AudioSystem.getAudioInputStream(bis)
-                    val newClip = AudioSystem.getClip()
-                    newClip.open(audioStream)
-                    originalDurationUs = newClip.microsecondLength
-                    activeSpeed = 1.0f
-                    attachLineListener(newClip)
-                    pendingSeekMicros?.let { targetUs ->
-                        val clamped = targetUs.coerceIn(0L, newClip.microsecondLength.coerceAtLeast(0L))
-                        try {
-                            newClip.microsecondPosition = clamped
-                        } catch (_: Exception) {}
-                    }
-                    clip = newClip
-                }
-            } catch (fallbackEx: Exception) {
-                fallbackEx.printStackTrace()
-            }
+        val file = synchronized(stateLock) { sourceFile }
+            ?: throw IOException("No data source set")
+        if (!file.exists() || file.length() <= 44L) {
+            dispatchError(MEDIA_ERROR_IO, 0)
+            throw IOException("Audio file missing or empty: ${file.absolutePath}")
         }
-    }
 
-    private fun attachLineListener(targetClip: Clip) {
-        targetClip.addLineListener { event ->
-            if (event.type == LineEvent.Type.START) {
-                hasObservedRunning = true
-            } else if (event.type == LineEvent.Type.STOP) {
-                val c = clip
-                if (c !== targetClip) return@addLineListener
-                val reachedEnd = c.microsecondLength > 0L &&
-                    c.microsecondPosition >= c.microsecondLength - 25_000L
-                if (isStarted && reachedEnd) {
-                    if (isLooping) {
-                        try {
-                            c.microsecondPosition = 0L
-                            c.start()
-                        } catch (_: Exception) {
-                            isStarted = false
-                        }
+        stopActivePlaybackLocked(markReleased = false)
+
+        try {
+            val meta = BufferedInputStream(FileInputStream(file)).use { bis ->
+                AudioSystem.getAudioInputStream(bis).use { rawStream ->
+                    val baseFmt = rawStream.format
+                    val targetRate = if (baseFmt.sampleRate > 0f) baseFmt.sampleRate else 44100f
+                    val channels = baseFmt.channels.coerceIn(1, 2)
+                    val pcmFmt = JavaAudioFormat(
+                        JavaAudioFormat.Encoding.PCM_SIGNED,
+                        targetRate,
+                        16,
+                        channels,
+                        channels * 2,
+                        targetRate,
+                        false
+                    )
+                    val totalFrames = if (
+                        rawStream.frameLength != AudioSystem.NOT_SPECIFIED.toLong() &&
+                        rawStream.frameLength > 0L &&
+                        baseFmt.sampleRate == targetRate
+                    ) {
+                        rawStream.frameLength
                     } else {
-                        isStarted = false
-                        completionListener?.onCompletion(this)
+                        val pcmStream = if (baseFmt.matches(pcmFmt)) {
+                            rawStream
+                        } else {
+                            AudioSystem.getAudioInputStream(pcmFmt, rawStream)
+                        }
+                        var totalBytes = 0L
+                        val scratch = ByteArray(8192)
+                        if (pcmStream !== rawStream) {
+                            pcmStream.use { ps ->
+                                while (true) {
+                                    val n = ps.read(scratch)
+                                    if (n <= 0) break
+                                    totalBytes += n
+                                }
+                            }
+                        } else {
+                            while (true) {
+                                val n = pcmStream.read(scratch)
+                                if (n <= 0) break
+                                totalBytes += n
+                            }
+                        }
+                        totalBytes / pcmFmt.frameSize.coerceAtLeast(2)
                     }
+                    val durationUs = ((totalFrames.toDouble() / targetRate.toDouble()) * 1_000_000.0)
+                        .toLong().coerceAtLeast(0L)
+                    val (outRate, outCh) = probeOutputFormat(pcmFmt)
+                    PreparedAudioMeta(
+                        file = file,
+                        pcmFormat = pcmFmt,
+                        totalFrames = totalFrames,
+                        durationUs = durationUs,
+                        outputRate = outRate,
+                        outputChannels = outCh
+                    )
                 }
             }
-        }
-    }
 
-    private fun rebuildClipAtCurrentSpeed(seekLogicalMs: Int, autoStart: Boolean) {
-        val fmt = decodedFormat ?: return
-        val srcBytes = decodedPcmBytes ?: return
-        val speed = activeSpeed.coerceIn(0.25f, 4.0f)
-        try {
-            val prevClip = clip
-            clip = null
-            isStarted = false
-            hasObservedRunning = false
-            try {
-                prevClip?.stop()
-                prevClip?.close()
-            } catch (_: Exception) {}
-
-            val playBytes = if (kotlin.math.abs(speed - 1.0f) < 0.005f) {
-                srcBytes
-            } else {
-                resamplePcm16Le(srcBytes, fmt.channels.coerceIn(1, 2), speed)
-            }
-            val frameSize = fmt.frameSize.coerceAtLeast(2)
-            val frameLen = (playBytes.size / frameSize).toLong()
-            val ais = AudioInputStream(java.io.ByteArrayInputStream(playBytes), fmt, frameLen)
-            val newClip = AudioSystem.getClip()
-            newClip.open(ais)
-            attachLineListener(newClip)
-
-            val clipTargetUs = ((seekLogicalMs.toLong() * 1000.0) / speed.toDouble()).toLong()
-                .coerceIn(0L, newClip.microsecondLength.coerceAtLeast(0L))
-            try {
-                newClip.microsecondPosition = clipTargetUs
-            } catch (_: Exception) {}
-            pendingSeekMicros = (seekLogicalMs.toLong() * 1000L).coerceAtLeast(0L)
-            clip = newClip
-
-            if (autoStart) {
-                hasObservedRunning = false
-                startedAtMs = System.currentTimeMillis()
-                isStarted = true
-                newClip.start()
+            synchronized(stateLock) {
+                isReleased = false
+                preparedMeta = meta
+                originalDurationUs = meta.durationUs
+                playbackCompleted = false
+                val initUs = (pendingSeekMicros ?: 0L).coerceIn(0L, meta.durationUs)
+                currentLogicalFrame = ((initUs.toDouble() / 1_000_000.0) * meta.pcmFormat.sampleRate.toDouble())
+                    .toLong().coerceIn(0L, meta.totalFrames.coerceAtLeast(0L))
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            dispatchError(MEDIA_ERROR_IO, 0)
+            if (e is IOException) throw e
+            throw IOException("Failed to prepare audio: ${e.message}", e)
         }
     }
 
-    private fun resamplePcm16Le(src: ByteArray, channels: Int, speed: Float): ByteArray {
-        val frameBytes = channels * 2
-        val inFrames = src.size / frameBytes
-        if (inFrames <= 1) return src
-        val outFrames = (inFrames.toDouble() / speed.toDouble()).toInt().coerceAtLeast(1)
-        val out = ByteArray(outFrames * frameBytes)
-        val inBuf = ByteBuffer.wrap(src).order(ByteOrder.LITTLE_ENDIAN)
-        val outBuf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until outFrames) {
-            val srcPos = i.toDouble() * speed.toDouble()
-            val idx0 = srcPos.toInt().coerceIn(0, inFrames - 1)
-            val idx1 = (idx0 + 1).coerceIn(0, inFrames - 1)
-            val frac = (srcPos - idx0.toDouble()).toFloat()
-            for (ch in 0 until channels) {
-                val s0 = inBuf.getShort((idx0 * channels + ch) * 2).toInt()
-                val s1 = inBuf.getShort((idx1 * channels + ch) * 2).toInt()
-                val interp = (s0 + (s1 - s0) * frac).toInt()
-                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                outBuf.putShort((i * channels + ch) * 2, interp)
+    private fun openStreamAtFrame(meta: PreparedAudioMeta, startFrame: Long): OpenedPcmStream {
+        val bis = BufferedInputStream(FileInputStream(meta.file))
+        var rawStream: AudioInputStream? = null
+        var pcmStream: AudioInputStream? = null
+        try {
+            rawStream = AudioSystem.getAudioInputStream(bis)
+            val baseFmt = rawStream.format
+            pcmStream = if (baseFmt.matches(meta.pcmFormat)) {
+                rawStream
+            } else {
+                AudioSystem.getAudioInputStream(meta.pcmFormat, rawStream)
+            }
+            val frameBytes = meta.pcmFormat.frameSize.coerceAtLeast(2)
+            var bytesRemaining = startFrame.coerceAtLeast(0L) * frameBytes
+            val skipScratch = ByteArray(4096)
+            while (bytesRemaining > 0L) {
+                val skipped = pcmStream.skip(bytesRemaining)
+                if (skipped > 0L) {
+                    bytesRemaining -= skipped
+                } else {
+                    val toRead = minOf(bytesRemaining, skipScratch.size.toLong()).toInt()
+                    val n = pcmStream.read(skipScratch, 0, toRead)
+                    if (n <= 0) break
+                    bytesRemaining -= n
+                }
+            }
+            return OpenedPcmStream(bis, rawStream, pcmStream)
+        } catch (t: Throwable) {
+            runCatching { if (pcmStream !== rawStream) pcmStream?.close() }
+            runCatching { rawStream?.close() }
+            runCatching { bis.close() }
+            throw t
+        }
+    }
+
+    private fun openSourceDataLine(meta: PreparedAudioMeta): SourceDataLine {
+        val candidates = listOf(
+            meta.outputRate to meta.outputChannels,
+            meta.pcmFormat.sampleRate.toInt().coerceAtLeast(8000) to meta.pcmFormat.channels.coerceIn(1, 2),
+            48000 to 2,
+            44100 to 2,
+            48000 to 1,
+            44100 to 1
+        ).distinct()
+        var lastError: Exception? = null
+        for ((rate, ch) in candidates) {
+            val fmt = JavaAudioFormat(rate.toFloat(), 16, ch, true, false)
+            val info = DataLine.Info(SourceDataLine::class.java, fmt)
+            try {
+                if (AudioSystem.isLineSupported(info)) {
+                    val line = AudioSystem.getLine(info) as SourceDataLine
+                    val frameBytes = ch * 2
+                    val bufFrames = (rate * 0.08).toInt().coerceIn(2048, 8192)
+                    line.open(fmt, bufFrames * frameBytes)
+                    line.start()
+                    return line
+                }
+            } catch (e: Exception) {
+                lastError = e
             }
         }
-        return out
+        throw lastError ?: IOException("No supported SourceDataLine output format available")
+    }
+
+    private fun dispatchCompletion() {
+        val listener = completionListener ?: return
+        if (isReleased) return
+        val task = Runnable {
+            if (!isReleased) {
+                try {
+                    listener.onCompletion(this)
+                } catch (_: Exception) {}
+            }
+        }
+        try {
+            SwingUtilities.invokeLater(task)
+        } catch (_: Exception) {
+            callbackExecutor.execute(task)
+        }
+    }
+
+    private fun dispatchError(what: Int, extra: Int) {
+        val listener = errorListener ?: return
+        if (isReleased) return
+        val task = Runnable {
+            if (!isReleased) {
+                try {
+                    listener.onError(this, what, extra)
+                } catch (_: Exception) {}
+            }
+        }
+        try {
+            SwingUtilities.invokeLater(task)
+        } catch (_: Exception) {
+            callbackExecutor.execute(task)
+        }
     }
 
     fun seekTo(msec: Int) {
         val logicalUs = (msec.toLong() * 1000L).coerceAtLeast(0L)
-        val c = clip
-        if (c != null) {
-            val clipTargetUs = (logicalUs.toDouble() / activeSpeed.toDouble()).toLong()
-                .coerceIn(0L, c.microsecondLength.coerceAtLeast(0L))
-            try {
-                c.microsecondPosition = clipTargetUs
-            } catch (_: Exception) {}
+        synchronized(stateLock) {
             pendingSeekMicros = logicalUs
-        } else {
-            pendingSeekMicros = logicalUs
+            val meta = preparedMeta ?: return
+            val clampedUs = logicalUs.coerceIn(0L, meta.durationUs.coerceAtLeast(0L))
+            val targetFrame = ((clampedUs.toDouble() / 1_000_000.0) * meta.pcmFormat.sampleRate.toDouble())
+                .toLong().coerceIn(0L, meta.totalFrames.coerceAtLeast(0L))
+            currentLogicalFrame = targetFrame
+            playbackCompleted = false
+            if (isStarted) {
+                seekRequestedFrame = targetFrame
+            }
         }
     }
 
     fun start() {
-        val c = clip ?: return
-        try {
-            hasObservedRunning = false
-            startedAtMs = System.currentTimeMillis()
+        val meta: PreparedAudioMeta
+        val startFrame: Long
+        val myGen: Long
+        synchronized(stateLock) {
+            if (isReleased) return
+            meta = preparedMeta ?: return
+            if (isStarted) return
+
+            if (playbackCompleted || (meta.totalFrames > 0L && currentLogicalFrame >= meta.totalFrames - 1L)) {
+                currentLogicalFrame = 0L
+                pendingSeekMicros = 0L
+                playbackCompleted = false
+            }
+            startFrame = currentLogicalFrame.coerceIn(0L, meta.totalFrames.coerceAtLeast(0L))
+            seekRequestedFrame = -1L
             isStarted = true
-            c.start()
-        } catch (_: Exception) {
+            myGen = playbackGen.incrementAndGet()
+            val worker = Thread({
+                runStreamingPlayback(myGen, meta, startFrame)
+            }, "DesktopMediaPlayer-$myGen").apply {
+                isDaemon = true
+            }
+            playbackThread = worker
+            worker.start()
+        }
+    }
+
+    private fun runStreamingPlayback(myGen: Long, meta: PreparedAudioMeta, initialStartFrame: Long) {
+        var line: SourceDataLine? = null
+        var openedStream: OpenedPcmStream? = null
+        try {
+            val openedLine = openSourceDataLine(meta)
+            synchronized(stateLock) {
+                if (playbackGen.get() != myGen || !isStarted || isReleased) {
+                    runCatching { openedLine.stop(); openedLine.close() }
+                    return
+                }
+                activeLine = openedLine
+            }
+            line = openedLine
+
+            val lineFmt = openedLine.format
+            val lineRate = lineFmt.sampleRate.toInt().coerceAtLeast(8000)
+            val lineCh = lineFmt.channels.coerceIn(1, 2)
+            val srcRate = meta.pcmFormat.sampleRate.toInt().coerceAtLeast(8000)
+            val srcCh = meta.pcmFormat.channels.coerceIn(1, 2)
+
+            activeLineOutRate = lineRate
+            activeBaseLineFramePos = openedLine.longFramePosition
+            activeWrittenOutFrames = 0L
+            activeWrittenSourceFrame = initialStartFrame
+            activeEffectiveSpeed = targetSpeed
+
+            var sessionStartFrame = initialStartFrame
+            var currentOpened = openStreamAtFrame(meta, sessionStartFrame)
+            openedStream = currentOpened
+
+            var wsola: StreamingWsolaProcessor? = null
+            var wsolaForSpeed = targetSpeed
+            var wsolaForPitch = targetPitch
+            var resamplerPhase = 0.0
+            val prevSrcSamples = ShortArray(srcCh)
+            var hasPrevSample = false
+            val rawReadBytes = ByteArray(2048 * srcCh * 2)
+            var rawShortsBuf = ShortArray(2048 * srcCh)
+            var outBytesBuf = ByteArray(16384)
+            val countHolder = IntArray(1)
+
+            while (playbackGen.get() == myGen && isStarted && !isReleased) {
+                val requestedSeek = seekRequestedFrame
+                if (requestedSeek >= 0L) {
+                    seekRequestedFrame = -1L
+                    runCatching { openedLine.flush() }
+                    runCatching { currentOpened.close() }
+                    sessionStartFrame = requestedSeek.coerceIn(0L, meta.totalFrames.coerceAtLeast(0L))
+                    currentOpened = openStreamAtFrame(meta, sessionStartFrame)
+                    openedStream = currentOpened
+                    wsola = null
+                    resamplerPhase = 0.0
+                    hasPrevSample = false
+                    activeBaseLineFramePos = openedLine.longFramePosition
+                    activeWrittenOutFrames = 0L
+                    activeWrittenSourceFrame = sessionStartFrame
+                    currentLogicalFrame = sessionStartFrame
+                }
+
+                val curSpeed = targetSpeed.coerceIn(0.25f, 4.0f)
+                val curPitch = targetPitch.coerceIn(0.25f, 4.0f)
+                val stretchFactor = curSpeed / curPitch
+                val useWsola = kotlin.math.abs(stretchFactor - 1.0f) > 0.005f
+
+                if (useWsola && (wsola == null || kotlin.math.abs(curSpeed - wsolaForSpeed) > 0.005f || kotlin.math.abs(curPitch - wsolaForPitch) > 0.005f)) {
+                    // Re-anchor WSOLA seamlessly at current logical source frame when speed changes dynamically
+                    val anchorFrame = wsola?.lastConsumedSourceFrame ?: activeWrittenSourceFrame
+                    if (wsola == null) {
+                        wsola = StreamingWsolaProcessor(srcRate, srcCh, anchorFrame)
+                    }
+                    wsolaForSpeed = curSpeed
+                    wsolaForPitch = curPitch
+                } else if (!useWsola && wsola != null) {
+                    val resumeFrame = wsola.lastConsumedSourceFrame
+                    wsola = null
+                    runCatching { currentOpened.close() }
+                    currentOpened = openStreamAtFrame(meta, resumeFrame)
+                    openedStream = currentOpened
+                    activeWrittenSourceFrame = resumeFrame
+                }
+
+                val pcmShorts: ShortArray
+                val pcmShortCount: Int
+                val newSourceFrame: Long
+
+                if (useWsola && wsola != null) {
+                    val block = wsola.nextBlock(currentOpened.pcmStream, stretchFactor, countHolder)
+                    pcmShortCount = countHolder[0]
+                    if (block == null || pcmShortCount <= 0) {
+                        pcmShorts = rawShortsBuf
+                        newSourceFrame = meta.totalFrames
+                    } else {
+                        pcmShorts = block
+                        newSourceFrame = wsola.lastConsumedSourceFrame
+                    }
+                } else {
+                    val frameBytes = srcCh * 2
+                    val maxRead = (rawReadBytes.size / frameBytes) * frameBytes
+                    val bytesRead = currentOpened.pcmStream.read(rawReadBytes, 0, maxRead)
+                    if (bytesRead <= 0) {
+                        pcmShorts = rawShortsBuf
+                        pcmShortCount = 0
+                        newSourceFrame = meta.totalFrames
+                    } else {
+                        val usable = (bytesRead / frameBytes) * frameBytes
+                        val framesRead = usable / frameBytes
+                        pcmShortCount = framesRead * srcCh
+                        if (rawShortsBuf.size < pcmShortCount) rawShortsBuf = ShortArray(pcmShortCount)
+                        ByteBuffer.wrap(rawReadBytes, 0, usable)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .asShortBuffer()
+                            .get(rawShortsBuf, 0, pcmShortCount)
+                        pcmShorts = rawShortsBuf
+                        newSourceFrame = (activeWrittenSourceFrame + framesRead).coerceAtMost(meta.totalFrames)
+                    }
+                }
+
+                if (pcmShortCount <= 0) {
+                    if (playbackGen.get() != myGen || !isStarted || isReleased || seekRequestedFrame >= 0L) {
+                        continue
+                    }
+                    // Wait for hardware line buffer to play out cleanly
+                    runCatching { openedLine.drain() }
+                    if (playbackGen.get() != myGen || !isStarted || isReleased || seekRequestedFrame >= 0L) {
+                        continue
+                    }
+                    if (isLooping) {
+                        runCatching { currentOpened.close() }
+                        sessionStartFrame = 0L
+                        currentOpened = openStreamAtFrame(meta, 0L)
+                        openedStream = currentOpened
+                        wsola = null
+                        resamplerPhase = 0.0
+                        hasPrevSample = false
+                        activeBaseLineFramePos = openedLine.longFramePosition
+                        activeWrittenOutFrames = 0L
+                        activeWrittenSourceFrame = 0L
+                        currentLogicalFrame = 0L
+                        continue
+                    } else {
+                        synchronized(stateLock) {
+                            if (playbackGen.get() == myGen && !isReleased) {
+                                isStarted = false
+                                playbackCompleted = true
+                                currentLogicalFrame = meta.totalFrames
+                                activeLine = null
+                            }
+                        }
+                        dispatchCompletion()
+                        break
+                    }
+                }
+
+                // Convert channels (mono<->stereo) and resample if pitch != 1.0f or output rate differs
+                val inFrames = pcmShortCount / srcCh
+                val pitchRatio = (srcRate.toDouble() / lineRate.toDouble()) * curPitch.toDouble()
+                val needsResample = kotlin.math.abs(pitchRatio - 1.0) > 1e-4
+
+                val outBytesCount: Int
+                val outFramesCount: Int
+                if (!needsResample && srcCh == lineCh) {
+                    outFramesCount = inFrames
+                    outBytesCount = pcmShortCount * 2
+                    if (outBytesBuf.size < outBytesCount) outBytesBuf = ByteArray(outBytesCount)
+                    ByteBuffer.wrap(outBytesBuf, 0, outBytesCount)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .asShortBuffer()
+                        .put(pcmShorts, 0, pcmShortCount)
+                    for (c in 0 until srcCh) {
+                        prevSrcSamples[c] = pcmShorts[(inFrames - 1) * srcCh + c]
+                    }
+                    hasPrevSample = true
+                } else if (!needsResample) {
+                    outFramesCount = inFrames
+                    outBytesCount = inFrames * lineCh * 2
+                    if (outBytesBuf.size < outBytesCount) outBytesBuf = ByteArray(outBytesCount)
+                    val sb = ByteBuffer.wrap(outBytesBuf, 0, outBytesCount)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .asShortBuffer()
+                    for (f in 0 until inFrames) {
+                        if (srcCh == 1 && lineCh == 2) {
+                            val s = pcmShorts[f]
+                            sb.put(s)
+                            sb.put(s)
+                        } else {
+                            val s = ((pcmShorts[f * 2].toInt() + pcmShorts[f * 2 + 1].toInt()) / 2).toShort()
+                            sb.put(s)
+                        }
+                    }
+                    for (c in 0 until srcCh) {
+                        prevSrcSamples[c] = pcmShorts[(inFrames - 1) * srcCh + c]
+                    }
+                    hasPrevSample = true
+                } else {
+                    val maxOutFrames = kotlin.math.ceil((inFrames + 2).toDouble() / pitchRatio).toInt() + 4
+                    val maxBytes = maxOutFrames * lineCh * 2
+                    if (outBytesBuf.size < maxBytes) outBytesBuf = ByteArray(maxBytes)
+                    val sb = ByteBuffer.wrap(outBytesBuf, 0, maxBytes)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .asShortBuffer()
+                    var pos = resamplerPhase
+                    var emitted = 0
+                    val limit = (inFrames - 1).toDouble()
+                    while (pos < limit && emitted < maxOutFrames) {
+                        val idx0: Int
+                        val idx1: Int
+                        val frac: Double
+                        val usePrev = pos < 0.0 && hasPrevSample
+                        if (usePrev) {
+                            idx0 = -1
+                            idx1 = 0
+                            frac = pos + 1.0
+                        } else {
+                            idx0 = pos.toInt().coerceIn(0, inFrames - 1)
+                            idx1 = (idx0 + 1).coerceIn(0, inFrames - 1)
+                            frac = pos - idx0.toDouble()
+                        }
+
+                        if (srcCh == lineCh) {
+                            for (c in 0 until lineCh) {
+                                val s0 = if (idx0 < 0) prevSrcSamples[c].toDouble() else pcmShorts[idx0 * srcCh + c].toDouble()
+                                val s1 = pcmShorts[idx1 * srcCh + c].toDouble()
+                                val v = (s0 + (s1 - s0) * frac).toInt()
+                                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                                sb.put(v)
+                            }
+                        } else if (srcCh == 1 && lineCh == 2) {
+                            val s0 = if (idx0 < 0) prevSrcSamples[0].toDouble() else pcmShorts[idx0].toDouble()
+                            val s1 = pcmShorts[idx1].toDouble()
+                            val v = (s0 + (s1 - s0) * frac).toInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                            sb.put(v)
+                            sb.put(v)
+                        } else {
+                            val l0 = if (idx0 < 0) prevSrcSamples[0].toDouble() else pcmShorts[idx0 * 2].toDouble()
+                            val r0 = if (idx0 < 0) prevSrcSamples[1].toDouble() else pcmShorts[idx0 * 2 + 1].toDouble()
+                            val l1 = pcmShorts[idx1 * 2].toDouble()
+                            val r1 = pcmShorts[idx1 * 2 + 1].toDouble()
+                            val m0 = (l0 + r0) * 0.5
+                            val m1 = (l1 + r1) * 0.5
+                            val v = (m0 + (m1 - m0) * frac).toInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                            sb.put(v)
+                        }
+                        emitted++
+                        pos += pitchRatio
+                    }
+                    resamplerPhase = pos - inFrames.toDouble()
+                    for (c in 0 until srcCh) {
+                        prevSrcSamples[c] = pcmShorts[(inFrames - 1) * srcCh + c]
+                    }
+                    hasPrevSample = true
+                    outFramesCount = emitted
+                    outBytesCount = emitted * lineCh * 2
+                }
+
+                if (outBytesCount > 0 && playbackGen.get() == myGen && isStarted && !isReleased) {
+                    openedLine.write(outBytesBuf, 0, outBytesCount)
+                    activeWrittenOutFrames += outFramesCount
+                    activeWrittenSourceFrame = newSourceFrame
+                    activeEffectiveSpeed = curSpeed
+                    currentLogicalFrame = currentAudibleFrameLocked(openedLine, meta)
+                }
+            }
+        } catch (e: Exception) {
+            val wasSuperseded = playbackGen.get() != myGen || !isStarted || isReleased
+            if (!wasSuperseded) {
+                synchronized(stateLock) {
+                    if (playbackGen.get() == myGen) {
+                        isStarted = false
+                        activeLine = null
+                    }
+                }
+                dispatchError(MEDIA_ERROR_UNKNOWN, 0)
+            }
+        } finally {
+            runCatching { openedStream?.close() }
+            runCatching {
+                line?.stop()
+                line?.flush()
+                line?.close()
+            }
+            synchronized(stateLock) {
+                if (activeLine === line) {
+                    activeLine = null
+                }
+                if (playbackThread === Thread.currentThread()) {
+                    playbackThread = null
+                }
+            }
+        }
+    }
+
+    private fun currentAudibleFrameLocked(line: SourceDataLine, meta: PreparedAudioMeta): Long {
+        val playedOut = (line.longFramePosition - activeBaseLineFramePos).coerceAtLeast(0L)
+        val bufferedOut = (activeWrittenOutFrames - playedOut).coerceAtLeast(0L)
+        val outRate = activeLineOutRate.coerceAtLeast(8000).toDouble()
+        val srcRate = meta.pcmFormat.sampleRate.toDouble()
+        val bufferedSrc = (bufferedOut.toDouble() * (srcRate / outRate) * activeEffectiveSpeed.toDouble()).toLong()
+        return (activeWrittenSourceFrame - bufferedSrc).coerceIn(0L, meta.totalFrames.coerceAtLeast(0L))
+    }
+
+    private fun stopActivePlaybackLocked(markReleased: Boolean) {
+        val lineToClose: SourceDataLine?
+        synchronized(stateLock) {
+            if (markReleased) {
+                isReleased = true
+            }
+            val meta = preparedMeta
+            val curLine = activeLine
+            if (isStarted && meta != null && curLine != null && !playbackCompleted) {
+                currentLogicalFrame = runCatching { currentAudibleFrameLocked(curLine, meta) }
+                    .getOrDefault(currentLogicalFrame)
+            }
             isStarted = false
+            playbackGen.incrementAndGet()
+            lineToClose = activeLine
+            activeLine = null
+        }
+        runCatching {
+            lineToClose?.stop()
+            lineToClose?.flush()
+            lineToClose?.close()
         }
     }
 
     fun pause() {
-        isStarted = false
-        try {
-            clip?.stop()
-        } catch (_: Exception) {}
+        stopActivePlaybackLocked(markReleased = false)
     }
 
     fun stop() {
-        isStarted = false
-        try {
-            clip?.stop()
-        } catch (_: Exception) {}
+        stopActivePlaybackLocked(markReleased = false)
+        synchronized(stateLock) {
+            currentLogicalFrame = 0L
+            playbackCompleted = false
+            pendingSeekMicros = 0L
+        }
     }
 
     fun release() {
-        isStarted = false
-        hasObservedRunning = false
-        pendingSeekMicros = null
-        try {
-            clip?.stop()
-            clip?.close()
-        } catch (_: Exception) {}
-        clip = null
+        stopActivePlaybackLocked(markReleased = true)
+        synchronized(stateLock) {
+            preparedMeta = null
+            sourceFile = null
+            completionListener = null
+            errorListener = null
+            pendingSeekMicros = null
+            currentLogicalFrame = 0L
+            playbackCompleted = false
+        }
     }
 
     val isPlaying: Boolean
-        get() {
-            val c = clip ?: return false
-            if (!isStarted || !c.isOpen) return false
-            if (c.isRunning) {
-                hasObservedRunning = true
-                return true
-            }
-            // JavaSound Clip starts asynchronously; grant a brief startup window before checking stop.
-            if (!hasObservedRunning && (System.currentTimeMillis() - startedAtMs) < 450L) {
-                return true
-            }
-            return false
-        }
+        get() = isStarted && !playbackCompleted && !isReleased
 
     val duration: Int
         get() {
             val orig = originalDurationUs
-            if (orig > 0L) return (orig / 1000L).toInt()
-            return ((clip?.microsecondLength ?: 0L) / 1000L).toInt()
+            return if (orig > 0L) (orig / 1000L).toInt() else 0
         }
 
     val currentPosition: Int
         get() {
-            val c = clip ?: return 0
-            val logicalMs = ((c.microsecondPosition.toDouble() * activeSpeed.toDouble()) / 1000.0).toInt()
+            val meta = preparedMeta ?: return 0
+            val srcRate = meta.pcmFormat.sampleRate.toDouble().coerceAtLeast(1.0)
+            val line = activeLine
+            val frame = if (isStarted && line != null) {
+                runCatching { currentAudibleFrameLocked(line, meta) }.getOrDefault(currentLogicalFrame)
+            } else {
+                currentLogicalFrame
+            }
+            val ms = ((frame.toDouble() / srcRate) * 1000.0).toInt()
             val dur = duration
-            return if (dur > 0) logicalMs.coerceIn(0, dur) else logicalMs.coerceAtLeast(0)
+            return if (dur > 0) ms.coerceIn(0, dur) else ms.coerceAtLeast(0)
         }
 
     fun setOnCompletionListener(listener: OnCompletionListener?) {
         completionListener = listener
+    }
+
+    fun setOnErrorListener(listener: OnErrorListener?) {
+        errorListener = listener
     }
 }
 

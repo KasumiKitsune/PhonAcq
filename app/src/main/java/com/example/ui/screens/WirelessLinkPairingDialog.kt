@@ -85,6 +85,7 @@ fun WirelessLinkPairingDialog(
     val isHostingWaiting by wireless.isHostingWaiting.collectAsState()
     val isConnected by wireless.isConnected.collectAsState()
     val localIps by wireless.localIpAddresses.collectAsState()
+    val hostingTcpPort by wireless.hostingTcpPort.collectAsState()
     val discoveredPeers by wireless.discoveredPeers.collectAsState()
     val activeRole by wireless.activeRole.collectAsState()
     val promptPolicy by wireless.promptPolicy.collectAsState()
@@ -109,11 +110,25 @@ fun WirelessLinkPairingDialog(
     var joinErrorText by remember { mutableStateOf<String?>(null) }
     var connectingPeerId by remember { mutableStateOf<String?>(null) }
     var isManualConnecting by remember { mutableStateOf(false) }
+    val isConnecting = connectingPeerId != null || isManualConnecting
+    val latestIsConnecting by rememberUpdatedState(isConnecting)
+
+    val handleCancelAndDismiss: () -> Unit = {
+        if (isConnecting) {
+            connectingPeerId = null
+            isManualConnecting = false
+            wireless.cancelOrDisconnect()
+        }
+        onDismiss()
+    }
 
     DisposableEffect(Unit) {
         wireless.startDiscoveryScan()
         onDispose {
             wireless.stopDiscoveryScan()
+            if (latestIsConnecting && !wireless.isConnected.value) {
+                wireless.cancelOrDisconnect()
+            }
         }
     }
 
@@ -129,23 +144,26 @@ fun WirelessLinkPairingDialog(
         connectingPeerId = peer.hostId
         joinErrorText = null
         scope.launch {
-            val result = wireless.connectToDiscoveredPeer(
-                peer = peer,
-                localHasProjects = localHasProjects,
-                preferredLocalRole = chosenRole
-            )
-            connectingPeerId = null
-            result.onFailure { err ->
-                joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
+            try {
+                val result = wireless.connectToDiscoveredPeer(
+                    peer = peer,
+                    localHasProjects = localHasProjects,
+                    preferredLocalRole = chosenRole
+                )
+                result.onFailure { err ->
+                    joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
+                }
+            } finally {
+                connectingPeerId = null
             }
         }
     }
 
     StudioModalDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleCancelAndDismiss,
         properties = DialogProperties(
             dismissOnBackPress = true,
-            dismissOnClickOutside = !showManualIp,
+            dismissOnClickOutside = !showManualIp && !isConnecting,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -203,7 +221,7 @@ fun WirelessLinkPairingDialog(
                         }
                         val closeInteraction = remember { MutableInteractionSource() }
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = handleCancelAndDismiss,
                             interactionSource = closeInteraction,
                             modifier = Modifier
                                 .studioTactile(closeInteraction, pressScale = 0.90f)
@@ -245,6 +263,7 @@ fun WirelessLinkPairingDialog(
                                     DiscoveredPeerOneTapCard(
                                         peer = peer,
                                         isConnecting = isThisPeerConnecting,
+                                        enabled = !isConnecting,
                                         onConnect = { connectToPeerOneTap(peer) }
                                     )
                                 }
@@ -388,6 +407,7 @@ fun WirelessLinkPairingDialog(
                                                 onDismiss()
                                             }
                                         },
+                                        enabled = !isConnecting,
                                         interactionSource = startHostInteraction,
                                         shape = RoundedCornerShape(14.dp),
                                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -519,14 +539,24 @@ fun WirelessLinkPairingDialog(
                                             color = MaterialTheme.colorScheme.primary,
                                             textAlign = TextAlign.Center
                                         )
-                                        if (localIps.isNotEmpty()) {
+                                        val hasCustomPort = hostingTcpPort > 0 &&
+                                            hostingTcpPort != WirelessLinkTransport.DEFAULT_TCP_PORT
+                                        val displayedAddresses = when {
+                                            localIps.isNotEmpty() && hasCustomPort ->
+                                                localIps.map { "$it:$hostingTcpPort" }
+                                            localIps.isNotEmpty() -> localIps
+                                            hasCustomPort -> listOf("127.0.0.1:$hostingTcpPort")
+                                            else -> emptyList()
+                                        }
+                                        if (displayedAddresses.isNotEmpty()) {
                                             Text(
                                                 text = S.wireless.manualConnectIpFormat.withArgs(
-                                                    "ips" to localIps.joinToString(" / ")
+                                                    "ips" to displayedAddresses.joinToString(" / ")
                                                 ),
                                                 fontSize = 11.5.sp,
                                                 color = MaterialTheme.colorScheme.outline,
-                                                textAlign = TextAlign.Center
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.testTag("pair_host_ip_port_text")
                                             )
                                         }
                                         Row(
@@ -618,7 +648,7 @@ fun WirelessLinkPairingDialog(
                                             .testTag("pair_manual_ip_input")
                                     )
                                     val connectInteraction = remember { MutableInteractionSource() }
-                                    val canManualConnect = !isManualConnecting && manualIpInput.isNotBlank()
+                                    val canManualConnect = !isConnecting && manualIpInput.isNotBlank()
                                     Button(
                                         onClick = {
                                             val raw = manualIpInput.trim()
@@ -632,10 +662,13 @@ fun WirelessLinkPairingDialog(
                                             isManualConnecting = true
                                             joinErrorText = null
                                             scope.launch {
-                                                val result = wireless.joinPeerSession(hostPart, portPart, "")
-                                                isManualConnecting = false
-                                                result.onFailure { err ->
-                                                    joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
+                                                try {
+                                                    val result = wireless.joinPeerSession(hostPart, portPart, "")
+                                                    result.onFailure { err ->
+                                                        joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
+                                                    }
+                                                } finally {
+                                                    isManualConnecting = false
                                                 }
                                             }
                                         },
@@ -685,6 +718,7 @@ fun WirelessLinkPairingDialog(
 private fun DiscoveredPeerOneTapCard(
     peer: DiscoveredPeer,
     isConnecting: Boolean,
+    enabled: Boolean = true,
     onConnect: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -705,13 +739,13 @@ private fun DiscoveredPeerOneTapCard(
         border = BorderStroke(1.5.dp, cs.primary.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
-            .studioTactile(peerInteraction, pressScale = 0.985f)
+            .studioTactile(peerInteraction, enabled = enabled && !isConnecting, pressScale = 0.985f)
             .clip(RoundedCornerShape(16.dp))
             .hoverable(peerInteraction)
             .clickable(
                 interactionSource = peerInteraction,
                 indication = null,
-                enabled = !isConnecting,
+                enabled = enabled && !isConnecting,
                 onClick = onConnect
             )
             .testTag("discovered_peer_${peer.hostId}")
@@ -760,7 +794,7 @@ private fun DiscoveredPeerOneTapCard(
             }
             Button(
                 onClick = onConnect,
-                enabled = !isConnecting,
+                enabled = enabled && !isConnecting,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier.defaultMinSize(minHeight = 40.dp)

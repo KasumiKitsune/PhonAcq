@@ -747,11 +747,15 @@ internal fun RecordingStagePane(
         val pid = activeProject?.id
         val sid = activeSpeaker?.id
         if (pid != null && sid != null) {
-            var takes by remember(pid, targetWord.id, sid, targetWord.recordingFile, takesRefreshTrigger) {
-                mutableStateOf(viewModel.getAvailableTakesForWord(pid, targetWord.id, sid))
-            }
-            LaunchedEffect(pid, targetWord.id, sid, targetWord.recordingFile, takesRefreshTrigger) {
-                takes = withContext(Dispatchers.IO) {
+            val takes by produceState<List<File>>(
+                initialValue = emptyList(),
+                pid,
+                targetWord.id,
+                sid,
+                targetWord.recordingFile,
+                takesRefreshTrigger
+            ) {
+                value = withContext(Dispatchers.IO) {
                     viewModel.getAvailableTakesForWord(pid, targetWord.id, sid, forceRescan = true)
                 }
             }
@@ -1247,7 +1251,7 @@ internal fun PromptStageLightboxCard(
     val isFlagged = isRecorded && quality != null && quality != "正常"
     val wordImgFile = remember(enablePicturePrompts, activeProjectId, word.imagePath) {
         if (enablePicturePrompts && word.imagePath.isNotBlank()) {
-            WordImageManager.resolveWordImageFile(context, activeProjectId, word.imagePath)
+            WordImageManager.buildWordImageFilePath(context, activeProjectId, word.imagePath)
         } else {
             null
         }

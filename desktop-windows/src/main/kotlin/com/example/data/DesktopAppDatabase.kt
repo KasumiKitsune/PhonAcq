@@ -5,12 +5,23 @@ import androidx.room.RoomDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.PreparedStatement
 import java.sql.Statement
+import java.util.EnumMap
+import java.util.EnumSet
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 abstract class AppDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
@@ -18,6 +29,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun speakerDao(): SpeakerDao
     abstract fun speakerRecordingDao(): SpeakerRecordingDao
     abstract fun speakerWordNoteDao(): SpeakerWordNoteDao
+    abstract suspend fun <R> withTransaction(block: suspend () -> R): R
+    open fun close() {}
 
     companion object {
         @Volatile
@@ -40,9 +53,42 @@ abstract class AppDatabase : RoomDatabase() {
  * invalidation so all UI [Flow] collectors update instantaneously without requiring KSP codegen on Desktop.
  */
 private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase() {
+    private enum class DbTable {
+        PROJECTS,
+        WORDS,
+        SPEAKERS,
+        SPEAKER_RECORDINGS,
+        SPEAKER_WORD_NOTES
+    }
+
+    private val txMutex = Mutex()
     private val dbLock = Any()
     private val connection: Connection
-    private val changeVersion = MutableStateFlow(0L)
+    private val tableVersions = EnumMap<DbTable, MutableStateFlow<Long>>(DbTable::class.java).apply {
+        DbTable.entries.forEach { put(it, MutableStateFlow(0L)) }
+    }
+    private val txDirtyTables = EnumSet.noneOf(DbTable::class.java)
+
+    private object ActiveTxElement : AbstractCoroutineContextElement(Key) {
+        object Key : CoroutineContext.Key<ActiveTxElement>
+    }
+
+    private fun ensureColumn(stmt: Statement, table: String, column: String, alterDefinition: String, existingColumns: MutableSet<String>) {
+        if (column !in existingColumns) {
+            stmt.execute("ALTER TABLE $table ADD COLUMN $column $alterDefinition;")
+            existingColumns.add(column)
+        }
+    }
+
+    private fun readTableColumns(stmt: Statement, table: String): HashSet<String> {
+        val columns = HashSet<String>()
+        stmt.executeQuery("PRAGMA table_info($table);").use { rs ->
+            while (rs.next()) {
+                rs.getString("name")?.let { columns.add(it) }
+            }
+        }
+        return columns
+    }
 
     init {
         dbFile.parentFile?.mkdirs()
@@ -50,6 +96,9 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
         connection = DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}")
         synchronized(dbLock) {
             connection.createStatement().use { stmt ->
+                stmt.execute("PRAGMA journal_mode = WAL;")
+                stmt.execute("PRAGMA synchronous = NORMAL;")
+                stmt.execute("PRAGMA busy_timeout = 5000;")
                 stmt.execute("PRAGMA foreign_keys = ON;")
                 stmt.execute(
                     """
@@ -65,18 +114,12 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     );
                     """.trimIndent()
                 )
-                val projectColumns = HashSet<String>()
-                stmt.executeQuery("PRAGMA table_info(projects);").use { rs ->
-                    while (rs.next()) {
-                        rs.getString("name")?.let { projectColumns.add(it) }
-                    }
-                }
-                if ("enablePicturePrompts" !in projectColumns) {
-                    stmt.execute("ALTER TABLE projects ADD COLUMN enablePicturePrompts INTEGER NOT NULL DEFAULT 0;")
-                }
-                if ("assignedSpeakerIds" !in projectColumns) {
-                    stmt.execute("ALTER TABLE projects ADD COLUMN assignedSpeakerIds TEXT NOT NULL DEFAULT '';")
-                }
+                val projectColumns = readTableColumns(stmt, "projects")
+                ensureColumn(stmt, "projects", "description", "TEXT NOT NULL DEFAULT ''", projectColumns)
+                ensureColumn(stmt, "projects", "speakerId", "INTEGER NOT NULL DEFAULT 1", projectColumns)
+                ensureColumn(stmt, "projects", "speakerGroupName", "TEXT NOT NULL DEFAULT ''", projectColumns)
+                ensureColumn(stmt, "projects", "enablePicturePrompts", "INTEGER NOT NULL DEFAULT 0", projectColumns)
+                ensureColumn(stmt, "projects", "assignedSpeakerIds", "TEXT NOT NULL DEFAULT ''", projectColumns)
                 stmt.execute(
                     """
                     CREATE TABLE IF NOT EXISTS words (
@@ -99,15 +142,13 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     );
                     """.trimIndent()
                 )
-                try {
-                    stmt.execute("ALTER TABLE words ADD COLUMN speakerNote TEXT NOT NULL DEFAULT '';")
-                } catch (_: Exception) {
-                }
-                try {
-                    stmt.execute("ALTER TABLE words ADD COLUMN imagePath TEXT NOT NULL DEFAULT '';")
-                } catch (_: Exception) {
-                }
-                stmt.execute("CREATE INDEX IF NOT EXISTS index_words_projectId ON words(projectId);")
+                val wordColumns = readTableColumns(stmt, "words")
+                ensureColumn(stmt, "words", "remark", "TEXT NOT NULL DEFAULT ''", wordColumns)
+                ensureColumn(stmt, "words", "groupName", "TEXT NOT NULL DEFAULT ''", wordColumns)
+                ensureColumn(stmt, "words", "speakerNote", "TEXT NOT NULL DEFAULT ''", wordColumns)
+                ensureColumn(stmt, "words", "imagePath", "TEXT NOT NULL DEFAULT ''", wordColumns)
+                stmt.execute("CREATE INDEX IF NOT EXISTS index_words_projectId_originalIndex ON words(projectId, originalIndex);")
+                stmt.execute("DROP INDEX IF EXISTS index_words_projectId;")
                 stmt.execute(
                     """
                     CREATE TABLE IF NOT EXISTS speakers (
@@ -122,6 +163,9 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     );
                     """.trimIndent()
                 )
+                val speakerColumns = readTableColumns(stmt, "speakers")
+                ensureColumn(stmt, "speakers", "notes", "TEXT NOT NULL DEFAULT ''", speakerColumns)
+                ensureColumn(stmt, "speakers", "groupName", "TEXT NOT NULL DEFAULT ''", speakerColumns)
                 stmt.execute(
                     """
                     CREATE TABLE IF NOT EXISTS speaker_recordings (
@@ -139,6 +183,8 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     );
                     """.trimIndent()
                 )
+                stmt.execute("DROP INDEX IF EXISTS index_speaker_recordings_wordId;")
+                stmt.execute("CREATE INDEX IF NOT EXISTS index_speaker_recordings_speakerId ON speaker_recordings(speakerId);")
                 stmt.execute("CREATE UNIQUE INDEX IF NOT EXISTS index_speaker_recordings_wordId_speakerId ON speaker_recordings(wordId, speakerId);")
                 stmt.execute(
                     """
@@ -153,49 +199,130 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     );
                     """.trimIndent()
                 )
+                stmt.execute("DROP INDEX IF EXISTS index_speaker_word_notes_wordId;")
+                stmt.execute("CREATE INDEX IF NOT EXISTS index_speaker_word_notes_speakerId ON speaker_word_notes(speakerId);")
                 stmt.execute("CREATE UNIQUE INDEX IF NOT EXISTS index_speaker_word_notes_wordId_speakerId ON speaker_word_notes(wordId, speakerId);")
             }
         }
     }
 
-    private fun notifyChanged() {
-        changeVersion.value = changeVersion.value + 1L
+    private fun tableFlow(table: DbTable): MutableStateFlow<Long> = tableVersions.getValue(table)
+
+    private fun notifyChanged(vararg tables: DbTable) {
+        for (table in tables) {
+            tableFlow(table).update { it + 1L }
+        }
     }
 
-    private val projectDaoImpl = object : ProjectDao {
-        override fun getAllProjects(): Flow<List<Project>> = changeVersion.map {
+    private suspend fun <T> withDbAccess(action: () -> T): T {
+        return if (coroutineContext[ActiveTxElement.Key] != null) {
             withContext(Dispatchers.IO) {
-                synchronized(dbLock) {
-                    val list = ArrayList<Project>()
-                    connection.prepareStatement("SELECT id, name, createdAt, description, speakerId, speakerGroupName, enablePicturePrompts, assignedSpeakerIds FROM projects ORDER BY createdAt DESC").use { ps ->
-                        ps.executeQuery().use { rs ->
-                            while (rs.next()) {
-                                list.add(
-                                    Project(
-                                        id = rs.getLong(1),
-                                        name = rs.getString(2) ?: "",
-                                        createdAt = rs.getLong(3),
-                                        description = rs.getString(4) ?: "",
-                                        speakerId = rs.getLong(5),
-                                        speakerGroupName = rs.getString(6) ?: "",
-                                        enablePicturePrompts = rs.getInt(7) != 0,
-                                        assignedSpeakerIds = rs.getString(8) ?: ""
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    list
+                synchronized(dbLock) { action() }
+            }
+        } else {
+            txMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    synchronized(dbLock) { action() }
                 }
             }
         }
+    }
 
-        override suspend fun getProjectById(id: Long): Project? = withContext(Dispatchers.IO) {
+    /**
+     * Executes [block] inside a JDBC transaction when not already inside an outer transaction
+     * (such as [withTransaction]), avoiding partial commits and per-row fsyncs while staying
+     * reentrant with `autoCommit = false`.
+     */
+    private inline fun <T> inTransaction(block: () -> T): T {
+        val manageTx = connection.autoCommit
+        if (!manageTx) {
+            return block()
+        }
+        connection.autoCommit = false
+        var succeeded = false
+        return try {
+            val result = block()
+            connection.commit()
+            succeeded = true
+            result
+        } catch (t: Throwable) {
+            if (!succeeded) {
+                runCatching { connection.rollback() }
+            }
+            throw t
+        } finally {
+            runCatching { connection.autoCommit = true }
+        }
+    }
+
+    private suspend fun markWriteChanged(vararg tables: DbTable) {
+        if (tables.isEmpty()) return
+        if (coroutineContext[ActiveTxElement.Key] != null) {
             synchronized(dbLock) {
-                connection.prepareStatement("SELECT id, name, createdAt, description, speakerId, speakerGroupName, enablePicturePrompts, assignedSpeakerIds FROM projects WHERE id = ?").use { ps ->
-                    ps.setLong(1, id)
-                    ps.executeQuery().use { rs ->
-                        if (rs.next()) {
+                tables.forEach { txDirtyTables.add(it) }
+            }
+        } else {
+            notifyChanged(*tables)
+        }
+    }
+
+    override suspend fun <R> withTransaction(block: suspend () -> R): R {
+        if (coroutineContext[ActiveTxElement.Key] != null) {
+            return block()
+        }
+        var committedTables: Array<DbTable> = emptyArray()
+        val result = txMutex.withLock {
+            withContext(Dispatchers.IO + ActiveTxElement) {
+                synchronized(dbLock) {
+                    connection.autoCommit = false
+                    txDirtyTables.clear()
+                }
+                try {
+                    val res = block()
+                    synchronized(dbLock) {
+                        connection.commit()
+                        connection.autoCommit = true
+                        committedTables = txDirtyTables.toTypedArray()
+                        txDirtyTables.clear()
+                    }
+                    res
+                } catch (t: Throwable) {
+                    synchronized(dbLock) {
+                        runCatching { connection.rollback() }
+                        runCatching { connection.autoCommit = true }
+                        txDirtyTables.clear()
+                    }
+                    throw t
+                }
+            }
+        }
+        if (committedTables.isNotEmpty()) {
+            notifyChanged(*committedTables)
+        }
+        return result
+    }
+
+    override fun close() {
+        synchronized(dbLock) {
+            runCatching {
+                if (!connection.isClosed) {
+                    connection.close()
+                }
+            }
+        }
+    }
+
+    private val projectDaoImpl = object : ProjectDao {
+        override fun getAllProjects(): Flow<List<Project>> = tableFlow(DbTable.PROJECTS)
+            .map { getAllProjectsSync() }
+            .distinctUntilChanged()
+
+        override suspend fun getAllProjectsSync(): List<Project> = withDbAccess {
+            val list = ArrayList<Project>()
+            connection.prepareStatement("SELECT id, name, createdAt, description, speakerId, speakerGroupName, enablePicturePrompts, assignedSpeakerIds FROM projects ORDER BY createdAt DESC").use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
                             Project(
                                 id = rs.getLong(1),
                                 name = rs.getString(2) ?: "",
@@ -206,14 +333,47 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                                 enablePicturePrompts = rs.getInt(7) != 0,
                                 assignedSpeakerIds = rs.getString(8) ?: ""
                             )
-                        } else null
+                        )
                     }
+                }
+            }
+            list
+        }
+
+        override suspend fun getAllProjectIdsSync(): List<Long> = withDbAccess {
+            val list = ArrayList<Long>()
+            connection.prepareStatement("SELECT id FROM projects").use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(rs.getLong(1))
+                    }
+                }
+            }
+            list
+        }
+
+        override suspend fun getProjectById(id: Long): Project? = withDbAccess {
+            connection.prepareStatement("SELECT id, name, createdAt, description, speakerId, speakerGroupName, enablePicturePrompts, assignedSpeakerIds FROM projects WHERE id = ?").use { ps ->
+                ps.setLong(1, id)
+                ps.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        Project(
+                            id = rs.getLong(1),
+                            name = rs.getString(2) ?: "",
+                            createdAt = rs.getLong(3),
+                            description = rs.getString(4) ?: "",
+                            speakerId = rs.getLong(5),
+                            speakerGroupName = rs.getString(6) ?: "",
+                            enablePicturePrompts = rs.getInt(7) != 0,
+                            assignedSpeakerIds = rs.getString(8) ?: ""
+                        )
+                    } else null
                 }
             }
         }
 
-        override suspend fun insertProject(project: Project): Long = withContext(Dispatchers.IO) {
-            val id = synchronized(dbLock) {
+        override suspend fun insertProject(project: Project): Long {
+            val id = withDbAccess {
                 if (project.id > 0L) {
                     connection.prepareStatement(
                         "INSERT OR REPLACE INTO projects (id, name, createdAt, description, speakerId, speakerGroupName, enablePicturePrompts, assignedSpeakerIds) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -246,12 +406,16 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     }
                 }
             }
-            notifyChanged()
-            id
+            if (project.id > 0L) {
+                markWriteChanged(DbTable.PROJECTS, DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
+            } else {
+                markWriteChanged(DbTable.PROJECTS)
+            }
+            return id
         }
 
-        override suspend fun updateProject(project: Project) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun updateProject(project: Project) {
+            withDbAccess {
                 connection.prepareStatement(
                     "UPDATE projects SET name = ?, createdAt = ?, description = ?, speakerId = ?, speakerGroupName = ?, enablePicturePrompts = ?, assignedSpeakerIds = ? WHERE id = ?"
                 ).use { ps ->
@@ -266,21 +430,21 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.PROJECTS)
         }
 
         override suspend fun deleteProject(project: Project) {
             deleteProjectById(project.id)
         }
 
-        override suspend fun deleteProjectById(id: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteProjectById(id: Long) {
+            withDbAccess {
                 connection.prepareStatement("DELETE FROM projects WHERE id = ?").use { ps ->
                     ps.setLong(1, id)
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.PROJECTS, DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
         }
     }
 
@@ -310,273 +474,285 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             )
         }
 
-        override fun getWordsForProject(projectId: Long): Flow<List<Word>> = changeVersion.map {
-            getWordsForProjectSync(projectId)
+        override fun getWordsForProject(projectId: Long): Flow<List<Word>> = tableFlow(DbTable.WORDS)
+            .map { getWordsForProjectSync(projectId) }
+            .distinctUntilChanged()
+
+        override fun getWordsForProjectWithSpeaker(projectId: Long, speakerId: Long): Flow<List<Word>> = combine(
+            tableFlow(DbTable.WORDS),
+            tableFlow(DbTable.SPEAKER_RECORDINGS),
+            tableFlow(DbTable.SPEAKER_WORD_NOTES)
+        ) { _, _, _ -> }
+            .map { getWordsForProjectWithSpeakerSync(projectId, speakerId) }
+            .distinctUntilChanged()
+
+        override suspend fun getWordsForProjectWithSpeakerSync(projectId: Long, speakerId: Long): List<Word> = withDbAccess {
+            val list = ArrayList<Word>()
+            connection.prepareStatement(
+                """
+                SELECT w.id, w.projectId, w.text, w.originalIndex,
+                       (CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END) as isRecorded,
+                       r.recordingFile as recordingFile,
+                       r.recordedAt as recordedAt,
+                       COALESCE(r.durationMs, 0) as durationMs,
+                       r.qualityStatus as qualityStatus,
+                       COALESCE(r.avgRms, 0) as avgRms,
+                       COALESCE(r.peakAmplitude, 0) as peakAmplitude,
+                       w.remark as remark,
+                       w.groupName as groupName,
+                       COALESCE(n.note, '') as speakerNote,
+                       w.imagePath as imagePath
+                FROM words w
+                LEFT JOIN speaker_recordings r ON w.id = r.wordId AND r.speakerId = ?
+                LEFT JOIN speaker_word_notes n ON w.id = n.wordId AND n.speakerId = ?
+                WHERE w.projectId = ?
+                ORDER BY w.originalIndex ASC
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, speakerId)
+                ps.setLong(2, speakerId)
+                ps.setLong(3, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(readWordRow(rs))
+                    }
+                }
+            }
+            list
         }
 
-        override fun getWordsForProjectWithSpeaker(projectId: Long, speakerId: Long): Flow<List<Word>> = changeVersion.map {
-            getWordsForProjectWithSpeakerSync(projectId, speakerId)
+        override suspend fun getWordsForProjectSync(projectId: Long): List<Word> = withDbAccess {
+            val list = ArrayList<Word>()
+            connection.prepareStatement(
+                """
+                SELECT id, projectId, text, originalIndex, isRecorded, recordingFile,
+                       recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath
+                FROM words WHERE projectId = ? ORDER BY originalIndex ASC
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(readWordRow(rs))
+                    }
+                }
+            }
+            list
         }
 
-        override suspend fun getWordsForProjectWithSpeakerSync(projectId: Long, speakerId: Long): List<Word> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<Word>()
-                connection.prepareStatement(
-                    """
-                    SELECT w.id, w.projectId, w.text, w.originalIndex,
-                           (CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END) as isRecorded,
-                           r.recordingFile as recordingFile,
-                           r.recordedAt as recordedAt,
-                           COALESCE(r.durationMs, 0) as durationMs,
-                           r.qualityStatus as qualityStatus,
-                           COALESCE(r.avgRms, 0) as avgRms,
-                           COALESCE(r.peakAmplitude, 0) as peakAmplitude,
-                           w.remark as remark,
-                           w.groupName as groupName,
-                           COALESCE(n.note, '') as speakerNote,
-                           w.imagePath as imagePath
-                    FROM words w
-                    LEFT JOIN speaker_recordings r ON w.id = r.wordId AND r.speakerId = ?
-                    LEFT JOIN speaker_word_notes n ON w.id = n.wordId AND n.speakerId = ?
-                    WHERE w.projectId = ?
-                    ORDER BY w.originalIndex ASC
-                    """.trimIndent()
-                ).use { ps ->
-                    ps.setLong(1, speakerId)
-                    ps.setLong(2, speakerId)
-                    ps.setLong(3, projectId)
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            list.add(readWordRow(rs))
+        override suspend fun getWordById(id: Long): Word? = withDbAccess {
+            connection.prepareStatement(
+                """
+                SELECT id, projectId, text, originalIndex, isRecorded, recordingFile,
+                       recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath
+                FROM words WHERE id = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, id)
+                ps.executeQuery().use { rs -> if (rs.next()) readWordRow(rs) else null }
+            }
+        }
+
+        override suspend fun getWordByIdWithSpeaker(id: Long, speakerId: Long): Word? = withDbAccess {
+            connection.prepareStatement(
+                """
+                SELECT w.id, w.projectId, w.text, w.originalIndex,
+                       (CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END) as isRecorded,
+                       r.recordingFile as recordingFile,
+                       r.recordedAt as recordedAt,
+                       COALESCE(r.durationMs, 0) as durationMs,
+                       r.qualityStatus as qualityStatus,
+                       COALESCE(r.avgRms, 0) as avgRms,
+                       COALESCE(r.peakAmplitude, 0) as peakAmplitude,
+                       w.remark as remark,
+                       w.groupName as groupName,
+                       COALESCE(n.note, '') as speakerNote,
+                       w.imagePath as imagePath
+                FROM words w
+                LEFT JOIN speaker_recordings r ON w.id = r.wordId AND r.speakerId = ?
+                LEFT JOIN speaker_word_notes n ON w.id = n.wordId AND n.speakerId = ?
+                WHERE w.id = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, speakerId)
+                ps.setLong(2, speakerId)
+                ps.setLong(3, id)
+                ps.executeQuery().use { rs -> if (rs.next()) readWordRow(rs) else null }
+            }
+        }
+
+        private fun bindWordDataColumns(ps: PreparedStatement, startIdx: Int, word: Word) {
+            ps.setLong(startIdx, word.projectId)
+            ps.setString(startIdx + 1, word.text)
+            ps.setInt(startIdx + 2, word.originalIndex)
+            ps.setInt(startIdx + 3, if (word.isRecorded) 1 else 0)
+            ps.setString(startIdx + 4, word.recordingFile)
+            if (word.recordedAt != null) ps.setLong(startIdx + 5, word.recordedAt) else ps.setNull(startIdx + 5, java.sql.Types.INTEGER)
+            ps.setLong(startIdx + 6, word.durationMs)
+            ps.setString(startIdx + 7, word.qualityStatus)
+            ps.setFloat(startIdx + 8, word.avgRms)
+            ps.setInt(startIdx + 9, word.peakAmplitude)
+            ps.setString(startIdx + 10, word.remark)
+            ps.setString(startIdx + 11, word.groupName)
+            ps.setString(startIdx + 12, word.speakerNote)
+            ps.setString(startIdx + 13, word.imagePath)
+        }
+
+        override suspend fun insertWords(words: List<Word>) {
+            if (words.isEmpty()) return
+            val withoutId = words.filter { it.id <= 0L }
+            val withId = words.filter { it.id > 0L }
+            withDbAccess {
+                inTransaction {
+                    if (withoutId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT INTO words (projectId, text, originalIndex, isRecorded, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (w in withoutId) {
+                                bindWordDataColumns(ps, 1, w)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                    if (withId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO words (id, projectId, text, originalIndex, isRecorded, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (w in withId) {
+                                ps.setLong(1, w.id)
+                                bindWordDataColumns(ps, 2, w)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
                         }
                     }
                 }
-                list
+            }
+            if (withId.isNotEmpty()) {
+                markWriteChanged(DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
+            } else {
+                markWriteChanged(DbTable.WORDS)
             }
         }
 
-        override suspend fun getWordsForProjectSync(projectId: Long): List<Word> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<Word>()
+        override suspend fun insertWord(word: Word): Long {
+            val id = withDbAccess {
+                if (word.id > 0L) {
+                    connection.prepareStatement(
+                        """
+                        INSERT OR REPLACE INTO words (id, projectId, text, originalIndex, isRecorded, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ).use { ps ->
+                        ps.setLong(1, word.id)
+                        bindWordDataColumns(ps, 2, word)
+                        ps.executeUpdate()
+                    }
+                    word.id
+                } else {
+                    connection.prepareStatement(
+                        """
+                        INSERT INTO words (projectId, text, originalIndex, isRecorded, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        Statement.RETURN_GENERATED_KEYS
+                    ).use { ps ->
+                        bindWordDataColumns(ps, 1, word)
+                        ps.executeUpdate()
+                        ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
+                    }
+                }
+            }
+            if (word.id > 0L) {
+                markWriteChanged(DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
+            } else {
+                markWriteChanged(DbTable.WORDS)
+            }
+            return id
+        }
+
+        override suspend fun updateWord(word: Word) {
+            withDbAccess {
                 connection.prepareStatement(
                     """
-                    SELECT id, projectId, text, originalIndex, isRecorded, recordingFile,
-                           recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath
-                    FROM words WHERE projectId = ? ORDER BY originalIndex ASC
+                    UPDATE words SET projectId = ?, text = ?, originalIndex = ?, isRecorded = ?, recordingFile = ?,
+                    recordedAt = ?, durationMs = ?, qualityStatus = ?, avgRms = ?, peakAmplitude = ?, remark = ?, groupName = ?, speakerNote = ?, imagePath = ?
+                    WHERE id = ?
                     """.trimIndent()
                 ).use { ps ->
-                    ps.setLong(1, projectId)
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            list.add(readWordRow(rs))
+                    bindWordDataColumns(ps, 1, word)
+                    ps.setLong(15, word.id)
+                    ps.executeUpdate()
+                }
+            }
+            markWriteChanged(DbTable.WORDS)
+        }
+
+        override suspend fun updateWords(words: List<Word>) {
+            if (words.isEmpty()) return
+            withDbAccess {
+                inTransaction {
+                    connection.prepareStatement(
+                        """
+                        UPDATE words SET projectId = ?, text = ?, originalIndex = ?, isRecorded = ?, recordingFile = ?,
+                        recordedAt = ?, durationMs = ?, qualityStatus = ?, avgRms = ?, peakAmplitude = ?, remark = ?, groupName = ?, speakerNote = ?, imagePath = ?
+                        WHERE id = ?
+                        """.trimIndent()
+                    ).use { ps ->
+                        for (word in words) {
+                            bindWordDataColumns(ps, 1, word)
+                            ps.setLong(15, word.id)
+                            ps.addBatch()
                         }
+                        ps.executeBatch()
                     }
                 }
-                list
             }
+            markWriteChanged(DbTable.WORDS)
         }
 
-        override suspend fun getWordById(id: Long): Word? = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    SELECT id, projectId, text, originalIndex, isRecorded, recordingFile,
-                           recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, speakerNote, imagePath
-                    FROM words WHERE id = ?
-                    """.trimIndent()
-                ).use { ps ->
-                    ps.setLong(1, id)
-                    ps.executeQuery().use { rs -> if (rs.next()) readWordRow(rs) else null }
-                }
-            }
-        }
-
-        override suspend fun getWordByIdWithSpeaker(id: Long, speakerId: Long): Word? = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    SELECT w.id, w.projectId, w.text, w.originalIndex,
-                           (CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END) as isRecorded,
-                           r.recordingFile as recordingFile,
-                           r.recordedAt as recordedAt,
-                           COALESCE(r.durationMs, 0) as durationMs,
-                           r.qualityStatus as qualityStatus,
-                           COALESCE(r.avgRms, 0) as avgRms,
-                           COALESCE(r.peakAmplitude, 0) as peakAmplitude,
-                           w.remark as remark,
-                           w.groupName as groupName,
-                           COALESCE(n.note, '') as speakerNote,
-                           w.imagePath as imagePath
-                    FROM words w
-                    LEFT JOIN speaker_recordings r ON w.id = r.wordId AND r.speakerId = ?
-                    LEFT JOIN speaker_word_notes n ON w.id = n.wordId AND n.speakerId = ?
-                    WHERE w.id = ?
-                    """.trimIndent()
-                ).use { ps ->
-                    ps.setLong(1, speakerId)
-                    ps.setLong(2, speakerId)
-                    ps.setLong(3, id)
-                    ps.executeQuery().use { rs -> if (rs.next()) readWordRow(rs) else null }
-                }
-            }
-        }
-
-        override suspend fun insertWords(words: List<Word>) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    INSERT INTO words (projectId, text, originalIndex, isRecorded, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, imagePath)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """.trimIndent()
-                ).use { ps ->
-                    for (w in words) {
-                        ps.setLong(1, w.projectId)
-                        ps.setString(2, w.text)
-                        ps.setInt(3, w.originalIndex)
-                        ps.setInt(4, if (w.isRecorded) 1 else 0)
-                        ps.setString(5, w.recordingFile)
-                        if (w.recordedAt != null) ps.setLong(6, w.recordedAt) else ps.setNull(6, java.sql.Types.INTEGER)
-                        ps.setLong(7, w.durationMs)
-                        ps.setString(8, w.qualityStatus)
-                        ps.setFloat(9, w.avgRms)
-                        ps.setInt(10, w.peakAmplitude)
-                        ps.setString(11, w.remark)
-                        ps.setString(12, w.groupName)
-                        ps.setString(13, w.imagePath)
-                        ps.addBatch()
-                    }
-                    ps.executeBatch()
-                }
-            }
-            notifyChanged()
-        }
-
-        override suspend fun insertWord(word: Word): Long = withContext(Dispatchers.IO) {
-            val id = synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    INSERT INTO words (projectId, text, originalIndex, isRecorded, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude, remark, groupName, imagePath)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """.trimIndent(),
-                    Statement.RETURN_GENERATED_KEYS
-                ).use { ps ->
-                    ps.setLong(1, word.projectId)
-                    ps.setString(2, word.text)
-                    ps.setInt(3, word.originalIndex)
-                    ps.setInt(4, if (word.isRecorded) 1 else 0)
-                    ps.setString(5, word.recordingFile)
-                    if (word.recordedAt != null) ps.setLong(6, word.recordedAt) else ps.setNull(6, java.sql.Types.INTEGER)
-                    ps.setLong(7, word.durationMs)
-                    ps.setString(8, word.qualityStatus)
-                    ps.setFloat(9, word.avgRms)
-                    ps.setInt(10, word.peakAmplitude)
-                    ps.setString(11, word.remark)
-                    ps.setString(12, word.groupName)
-                    ps.setString(13, word.imagePath)
-                    ps.executeUpdate()
-                    ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
-                }
-            }
-            notifyChanged()
-            id
-        }
-
-        override suspend fun updateWord(word: Word) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    UPDATE words SET projectId = ?, text = ?, originalIndex = ?, isRecorded = ?, recordingFile = ?,
-                    recordedAt = ?, durationMs = ?, qualityStatus = ?, avgRms = ?, peakAmplitude = ?, remark = ?, groupName = ?, imagePath = ?
-                    WHERE id = ?
-                    """.trimIndent()
-                ).use { ps ->
-                    ps.setLong(1, word.projectId)
-                    ps.setString(2, word.text)
-                    ps.setInt(3, word.originalIndex)
-                    ps.setInt(4, if (word.isRecorded) 1 else 0)
-                    ps.setString(5, word.recordingFile)
-                    if (word.recordedAt != null) ps.setLong(6, word.recordedAt) else ps.setNull(6, java.sql.Types.INTEGER)
-                    ps.setLong(7, word.durationMs)
-                    ps.setString(8, word.qualityStatus)
-                    ps.setFloat(9, word.avgRms)
-                    ps.setInt(10, word.peakAmplitude)
-                    ps.setString(11, word.remark)
-                    ps.setString(12, word.groupName)
-                    ps.setString(13, word.imagePath)
-                    ps.setLong(14, word.id)
-                    ps.executeUpdate()
-                }
-            }
-            notifyChanged()
-        }
-
-        override suspend fun updateWords(words: List<Word>) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    UPDATE words SET projectId = ?, text = ?, originalIndex = ?, isRecorded = ?, recordingFile = ?,
-                    recordedAt = ?, durationMs = ?, qualityStatus = ?, avgRms = ?, peakAmplitude = ?, remark = ?, groupName = ?, imagePath = ?
-                    WHERE id = ?
-                    """.trimIndent()
-                ).use { ps ->
-                    for (word in words) {
-                        ps.setLong(1, word.projectId)
-                        ps.setString(2, word.text)
-                        ps.setInt(3, word.originalIndex)
-                        ps.setInt(4, if (word.isRecorded) 1 else 0)
-                        ps.setString(5, word.recordingFile)
-                        if (word.recordedAt != null) ps.setLong(6, word.recordedAt) else ps.setNull(6, java.sql.Types.INTEGER)
-                        ps.setLong(7, word.durationMs)
-                        ps.setString(8, word.qualityStatus)
-                        ps.setFloat(9, word.avgRms)
-                        ps.setInt(10, word.peakAmplitude)
-                        ps.setString(11, word.remark)
-                        ps.setString(12, word.groupName)
-                        ps.setString(13, word.imagePath)
-                        ps.setLong(14, word.id)
-                        ps.addBatch()
-                    }
-                    ps.executeBatch()
-                }
-            }
-            notifyChanged()
-        }
-
-        override suspend fun deleteWordById(wordId: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteWordById(wordId: Long) {
+            withDbAccess {
                 connection.prepareStatement("DELETE FROM words WHERE id = ?").use { ps ->
                     ps.setLong(1, wordId)
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
         }
 
-        override suspend fun deleteWordsByIds(wordIds: List<Long>) = withContext(Dispatchers.IO) {
-            if (wordIds.isEmpty()) return@withContext
-            synchronized(dbLock) {
-                connection.prepareStatement("DELETE FROM words WHERE id = ?").use { ps ->
-                    for (id in wordIds) {
-                        ps.setLong(1, id)
-                        ps.addBatch()
+        override suspend fun deleteWordsByIds(wordIds: List<Long>) {
+            if (wordIds.isEmpty()) return
+            withDbAccess {
+                inTransaction {
+                    connection.prepareStatement("DELETE FROM words WHERE id = ?").use { ps ->
+                        for (id in wordIds) {
+                            ps.setLong(1, id)
+                            ps.addBatch()
+                        }
+                        ps.executeBatch()
                     }
-                    ps.executeBatch()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
         }
 
-        override suspend fun getMaxOriginalIndex(projectId: Long): Int = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement("SELECT COALESCE(MAX(originalIndex), -1) FROM words WHERE projectId = ?").use { ps ->
-                    ps.setLong(1, projectId)
-                    ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else -1 }
-                }
+        override suspend fun getMaxOriginalIndex(projectId: Long): Int = withDbAccess {
+            connection.prepareStatement("SELECT COALESCE(MAX(originalIndex), -1) FROM words WHERE projectId = ?").use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else -1 }
             }
         }
 
-        override suspend fun shiftOriginalIndicesAfter(projectId: Long, afterIndex: Int) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun shiftOriginalIndicesAfter(projectId: Long, afterIndex: Int) {
+            withDbAccess {
                 connection.prepareStatement(
                     "UPDATE words SET originalIndex = originalIndex + 1 WHERE projectId = ? AND originalIndex > ?"
                 ).use { ps ->
@@ -585,21 +761,21 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.WORDS)
         }
 
-        override suspend fun deleteWordsForProject(projectId: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteWordsForProject(projectId: Long) {
+            withDbAccess {
                 connection.prepareStatement("DELETE FROM words WHERE projectId = ?").use { ps ->
                     ps.setLong(1, projectId)
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.WORDS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
         }
 
-        override suspend fun resetProjectRecordings(projectId: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun resetProjectRecordings(projectId: Long) {
+            withDbAccess {
                 connection.prepareStatement(
                     "DELETE FROM speaker_recordings WHERE wordId IN (SELECT id FROM words WHERE projectId = ?)"
                 ).use { ps ->
@@ -607,83 +783,96 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
         }
 
-        override fun getWordCountFlow(projectId: Long): Flow<Int> = changeVersion.map {
-            getWordCount(projectId)
-        }
+        override fun getWordCountFlow(projectId: Long): Flow<Int> = tableFlow(DbTable.WORDS)
+            .map { getWordCount(projectId) }
+            .distinctUntilChanged()
 
-        override fun getRecordedCountFlow(projectId: Long, speakerId: Long): Flow<Int> = changeVersion.map {
-            getRecordedCount(projectId, speakerId)
-        }
+        override fun getRecordedCountFlow(projectId: Long, speakerId: Long): Flow<Int> = combine(
+            tableFlow(DbTable.SPEAKER_RECORDINGS),
+            tableFlow(DbTable.WORDS)
+        ) { _, _ -> }
+            .map { getRecordedCount(projectId, speakerId) }
+            .distinctUntilChanged()
 
-        override suspend fun getWordCount(projectId: Long): Int = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement("SELECT COUNT(*) FROM words WHERE projectId = ?").use { ps ->
-                    ps.setLong(1, projectId)
-                    ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-                }
+        override suspend fun getWordCount(projectId: Long): Int = withDbAccess {
+            connection.prepareStatement("SELECT COUNT(*) FROM words WHERE projectId = ?").use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
             }
         }
 
-        override suspend fun getRecordedCount(projectId: Long, speakerId: Long): Int = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    "SELECT COUNT(*) FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ? AND r.speakerId = ?"
-                ).use { ps ->
-                    ps.setLong(1, projectId)
-                    ps.setLong(2, speakerId)
-                    ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-                }
+        override suspend fun getRecordedCount(projectId: Long, speakerId: Long): Int = withDbAccess {
+            connection.prepareStatement(
+                "SELECT COUNT(*) FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ? AND r.speakerId = ?"
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.setLong(2, speakerId)
+                ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
             }
         }
 
-        override suspend fun getTotalRecordingsInProject(projectId: Long): Int = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    "SELECT COUNT(*) FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ?"
-                ).use { ps ->
-                    ps.setLong(1, projectId)
-                    ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-                }
+        override suspend fun getTotalRecordingsInProject(projectId: Long): Int = withDbAccess {
+            connection.prepareStatement(
+                "SELECT COUNT(*) FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ?"
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
             }
         }
 
-        override suspend fun getAllProjectWordCounts(): List<ProjectWordCountTuple> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<ProjectWordCountTuple>()
-                connection.prepareStatement("SELECT projectId, COUNT(*) as wordCount FROM words GROUP BY projectId").use { ps ->
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            list.add(ProjectWordCountTuple(projectId = rs.getLong(1), wordCount = rs.getInt(2)))
-                        }
+        override suspend fun getAllProjectWordCounts(): List<ProjectWordCountTuple> = withDbAccess {
+            val list = ArrayList<ProjectWordCountTuple>()
+            connection.prepareStatement("SELECT projectId, COUNT(*) as wordCount FROM words GROUP BY projectId").use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(ProjectWordCountTuple(projectId = rs.getLong(1), wordCount = rs.getInt(2)))
                     }
                 }
-                list
             }
+            list
         }
 
-        override suspend fun getAllProjectSpeakerRecordingCounts(): List<ProjectSpeakerRecordingCountTuple> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<ProjectSpeakerRecordingCountTuple>()
-                connection.prepareStatement(
-                    "SELECT w.projectId as projectId, r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id GROUP BY w.projectId, r.speakerId"
-                ).use { ps ->
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            list.add(
-                                ProjectSpeakerRecordingCountTuple(
-                                    projectId = rs.getLong(1),
-                                    speakerId = rs.getLong(2),
-                                    recordedCount = rs.getInt(3)
-                                )
+        override suspend fun getAllProjectSpeakerRecordingCounts(): List<ProjectSpeakerRecordingCountTuple> = withDbAccess {
+            val list = ArrayList<ProjectSpeakerRecordingCountTuple>()
+            connection.prepareStatement(
+                "SELECT w.projectId as projectId, r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id GROUP BY w.projectId, r.speakerId"
+            ).use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            ProjectSpeakerRecordingCountTuple(
+                                projectId = rs.getLong(1),
+                                speakerId = rs.getLong(2),
+                                recordedCount = rs.getInt(3)
                             )
-                        }
+                        )
                     }
                 }
-                list
             }
+            list
+        }
+
+        override suspend fun getSpeakerRecordingCountsForProject(projectId: Long): List<SpeakerRecordingCountTuple> = withDbAccess {
+            val list = ArrayList<SpeakerRecordingCountTuple>()
+            connection.prepareStatement(
+                "SELECT r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ? GROUP BY r.speakerId"
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            SpeakerRecordingCountTuple(
+                                speakerId = rs.getLong(1),
+                                recordedCount = rs.getInt(2)
+                            )
+                        )
+                    }
+                }
+            }
+            list
         }
     }
 
@@ -699,56 +888,75 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             createdAt = rs.getLong(8)
         )
 
-        override fun getAllSpeakers(): Flow<List<Speaker>> = changeVersion.map {
-            withContext(Dispatchers.IO) {
-                synchronized(dbLock) {
-                    val list = ArrayList<Speaker>()
+        override fun getAllSpeakers(): Flow<List<Speaker>> = tableFlow(DbTable.SPEAKERS)
+            .map { getAllSpeakersSync() }
+            .distinctUntilChanged()
+
+        override suspend fun getAllSpeakersSync(): List<Speaker> = withDbAccess {
+            val list = ArrayList<Speaker>()
+            connection.prepareStatement(
+                "SELECT id, name, gender, age, dialect, notes, groupName, createdAt FROM speakers ORDER BY groupName ASC, name ASC"
+            ).use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readSpeaker(rs))
+                }
+            }
+            list
+        }
+
+        override suspend fun getSpeakerById(id: Long): Speaker? = withDbAccess {
+            connection.prepareStatement(
+                "SELECT id, name, gender, age, dialect, notes, groupName, createdAt FROM speakers WHERE id = ?"
+            ).use { ps ->
+                ps.setLong(1, id)
+                ps.executeQuery().use { rs -> if (rs.next()) readSpeaker(rs) else null }
+            }
+        }
+
+        override suspend fun insertSpeaker(speaker: Speaker): Long {
+            val id = withDbAccess {
+                if (speaker.id > 0L) {
                     connection.prepareStatement(
-                        "SELECT id, name, gender, age, dialect, notes, groupName, createdAt FROM speakers ORDER BY groupName ASC, name ASC"
+                        "INSERT OR REPLACE INTO speakers (id, name, gender, age, dialect, notes, groupName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                     ).use { ps ->
-                        ps.executeQuery().use { rs ->
-                            while (rs.next()) list.add(readSpeaker(rs))
-                        }
+                        ps.setLong(1, speaker.id)
+                        ps.setString(2, speaker.name)
+                        ps.setString(3, speaker.gender)
+                        ps.setInt(4, speaker.age)
+                        ps.setString(5, speaker.dialect)
+                        ps.setString(6, speaker.notes)
+                        ps.setString(7, speaker.groupName)
+                        ps.setLong(8, speaker.createdAt)
+                        ps.executeUpdate()
                     }
-                    list
+                    speaker.id
+                } else {
+                    connection.prepareStatement(
+                        "INSERT INTO speakers (name, gender, age, dialect, notes, groupName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        Statement.RETURN_GENERATED_KEYS
+                    ).use { ps ->
+                        ps.setString(1, speaker.name)
+                        ps.setString(2, speaker.gender)
+                        ps.setInt(3, speaker.age)
+                        ps.setString(4, speaker.dialect)
+                        ps.setString(5, speaker.notes)
+                        ps.setString(6, speaker.groupName)
+                        ps.setLong(7, speaker.createdAt)
+                        ps.executeUpdate()
+                        ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
+                    }
                 }
             }
-        }
-
-        override suspend fun getSpeakerById(id: Long): Speaker? = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    "SELECT id, name, gender, age, dialect, notes, groupName, createdAt FROM speakers WHERE id = ?"
-                ).use { ps ->
-                    ps.setLong(1, id)
-                    ps.executeQuery().use { rs -> if (rs.next()) readSpeaker(rs) else null }
-                }
+            if (speaker.id > 0L) {
+                markWriteChanged(DbTable.SPEAKERS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
+            } else {
+                markWriteChanged(DbTable.SPEAKERS)
             }
+            return id
         }
 
-        override suspend fun insertSpeaker(speaker: Speaker): Long = withContext(Dispatchers.IO) {
-            val id = synchronized(dbLock) {
-                connection.prepareStatement(
-                    "INSERT INTO speakers (name, gender, age, dialect, notes, groupName, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    Statement.RETURN_GENERATED_KEYS
-                ).use { ps ->
-                    ps.setString(1, speaker.name)
-                    ps.setString(2, speaker.gender)
-                    ps.setInt(3, speaker.age)
-                    ps.setString(4, speaker.dialect)
-                    ps.setString(5, speaker.notes)
-                    ps.setString(6, speaker.groupName)
-                    ps.setLong(7, speaker.createdAt)
-                    ps.executeUpdate()
-                    ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
-                }
-            }
-            notifyChanged()
-            id
-        }
-
-        override suspend fun updateSpeaker(speaker: Speaker) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun updateSpeaker(speaker: Speaker) {
+            withDbAccess {
                 connection.prepareStatement(
                     "UPDATE speakers SET name = ?, gender = ?, age = ?, dialect = ?, notes = ?, groupName = ?, createdAt = ? WHERE id = ?"
                 ).use { ps ->
@@ -763,21 +971,21 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.SPEAKERS)
         }
 
         override suspend fun deleteSpeaker(speaker: Speaker) {
             deleteSpeakerById(speaker.id)
         }
 
-        override suspend fun deleteSpeakerById(id: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteSpeakerById(id: Long) {
+            withDbAccess {
                 connection.prepareStatement("DELETE FROM speakers WHERE id = ?").use { ps ->
                     ps.setLong(1, id)
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.SPEAKERS, DbTable.SPEAKER_RECORDINGS, DbTable.SPEAKER_WORD_NOTES)
         }
     }
 
@@ -794,111 +1002,204 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             peakAmplitude = rs.getInt(9)
         )
 
-        override suspend fun getRecording(wordId: Long, speakerId: Long): SpeakerRecording? = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    "SELECT id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude FROM speaker_recordings WHERE wordId = ? AND speakerId = ?"
-                ).use { ps ->
-                    ps.setLong(1, wordId)
-                    ps.setLong(2, speakerId)
-                    ps.executeQuery().use { rs -> if (rs.next()) readRec(rs) else null }
-                }
+        override suspend fun getRecording(wordId: Long, speakerId: Long): SpeakerRecording? = withDbAccess {
+            connection.prepareStatement(
+                "SELECT id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude FROM speaker_recordings WHERE wordId = ? AND speakerId = ?"
+            ).use { ps ->
+                ps.setLong(1, wordId)
+                ps.setLong(2, speakerId)
+                ps.executeQuery().use { rs -> if (rs.next()) readRec(rs) else null }
             }
         }
 
-        override suspend fun getRecordingsForWord(wordId: Long): List<SpeakerRecording> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<SpeakerRecording>()
-                connection.prepareStatement(
-                    "SELECT id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude FROM speaker_recordings WHERE wordId = ?"
-                ).use { ps ->
-                    ps.setLong(1, wordId)
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) list.add(readRec(rs))
+        override suspend fun getRecordingsForWord(wordId: Long): List<SpeakerRecording> = withDbAccess {
+            val list = ArrayList<SpeakerRecording>()
+            connection.prepareStatement(
+                "SELECT id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude FROM speaker_recordings WHERE wordId = ?"
+            ).use { ps ->
+                ps.setLong(1, wordId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readRec(rs))
+                }
+            }
+            list
+        }
+
+        override suspend fun insertRecording(recording: SpeakerRecording): Long {
+            val id = withDbAccess {
+                if (recording.id > 0L) {
+                    connection.prepareStatement(
+                        """
+                        INSERT OR REPLACE INTO speaker_recordings (id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ).use { ps ->
+                        ps.setLong(1, recording.id)
+                        ps.setLong(2, recording.wordId)
+                        ps.setLong(3, recording.speakerId)
+                        ps.setString(4, recording.recordingFile)
+                        ps.setLong(5, recording.recordedAt)
+                        ps.setLong(6, recording.durationMs)
+                        ps.setString(7, recording.qualityStatus)
+                        ps.setFloat(8, recording.avgRms)
+                        ps.setInt(9, recording.peakAmplitude)
+                        ps.executeUpdate()
+                    }
+                    recording.id
+                } else {
+                    connection.prepareStatement(
+                        """
+                        INSERT OR REPLACE INTO speaker_recordings (wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        Statement.RETURN_GENERATED_KEYS
+                    ).use { ps ->
+                        ps.setLong(1, recording.wordId)
+                        ps.setLong(2, recording.speakerId)
+                        ps.setString(3, recording.recordingFile)
+                        ps.setLong(4, recording.recordedAt)
+                        ps.setLong(5, recording.durationMs)
+                        ps.setString(6, recording.qualityStatus)
+                        ps.setFloat(7, recording.avgRms)
+                        ps.setInt(8, recording.peakAmplitude)
+                        ps.executeUpdate()
+                        ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
                     }
                 }
-                list
             }
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
+            return id
         }
 
-        override suspend fun insertRecording(recording: SpeakerRecording): Long = withContext(Dispatchers.IO) {
-            val id = synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    INSERT OR REPLACE INTO speaker_recordings (wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """.trimIndent(),
-                    Statement.RETURN_GENERATED_KEYS
-                ).use { ps ->
-                    ps.setLong(1, recording.wordId)
-                    ps.setLong(2, recording.speakerId)
-                    ps.setString(3, recording.recordingFile)
-                    ps.setLong(4, recording.recordedAt)
-                    ps.setLong(5, recording.durationMs)
-                    ps.setString(6, recording.qualityStatus)
-                    ps.setFloat(7, recording.avgRms)
-                    ps.setInt(8, recording.peakAmplitude)
-                    ps.executeUpdate()
-                    ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
-                }
-            }
-            notifyChanged()
-            id
-        }
-
-        override suspend fun deleteRecording(wordId: Long, speakerId: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteRecording(wordId: Long, speakerId: Long) {
+            withDbAccess {
                 connection.prepareStatement("DELETE FROM speaker_recordings WHERE wordId = ? AND speakerId = ?").use { ps ->
                     ps.setLong(1, wordId)
                     ps.setLong(2, speakerId)
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
         }
 
-        override suspend fun deleteRecordingsForSpeaker(speakerId: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteRecordingsForSpeaker(speakerId: Long) {
+            withDbAccess {
                 connection.prepareStatement("DELETE FROM speaker_recordings WHERE speakerId = ?").use { ps ->
                     ps.setLong(1, speakerId)
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
         }
 
-        override suspend fun getAllProjectRecordingEntries(): List<ProjectRecordingEntryTuple> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<ProjectRecordingEntryTuple>()
+        override suspend fun deleteRecordingsForSpeakerInProject(projectId: Long, speakerId: Long) {
+            withDbAccess {
                 connection.prepareStatement(
-                    """
-                    SELECT w.projectId as projectId,
-                           r.wordId as wordId,
-                           r.speakerId as speakerId,
-                           r.recordingFile as recordingFile,
-                           r.durationMs as durationMs,
-                           r.qualityStatus as qualityStatus
-                    FROM speaker_recordings r
-                    JOIN words w ON r.wordId = w.id
-                    """.trimIndent()
+                    "DELETE FROM speaker_recordings WHERE speakerId = ? AND wordId IN (SELECT id FROM words WHERE projectId = ?)"
                 ).use { ps ->
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            list.add(
-                                ProjectRecordingEntryTuple(
-                                    projectId = rs.getLong(1),
-                                    wordId = rs.getLong(2),
-                                    speakerId = rs.getLong(3),
-                                    recordingFile = rs.getString(4) ?: "",
-                                    durationMs = rs.getLong(5),
-                                    qualityStatus = rs.getString(6)
-                                )
-                            )
-                        }
+                    ps.setLong(1, speakerId)
+                    ps.setLong(2, projectId)
+                    ps.executeUpdate()
+                }
+            }
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
+        }
+
+        override suspend fun getRecordedSpeakerIdsForProject(projectId: Long): List<Long> = withDbAccess {
+            val list = ArrayList<Long>()
+            connection.prepareStatement(
+                "SELECT DISTINCT r.speakerId FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ?"
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(rs.getLong(1))
                     }
                 }
-                list
             }
+            list
+        }
+
+        override suspend fun getRecordingFilesForSpeakerInProject(projectId: Long, speakerId: Long): List<String> = withDbAccess {
+            val list = ArrayList<String>()
+            connection.prepareStatement(
+                "SELECT r.recordingFile FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ? AND r.speakerId = ?"
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.setLong(2, speakerId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        rs.getString(1)?.let { if (it.isNotBlank()) list.add(it) }
+                    }
+                }
+            }
+            list
+        }
+
+        override suspend fun getRecordingEntriesForSpeaker(speakerId: Long): List<ProjectRecordingEntryTuple> = withDbAccess {
+            val list = ArrayList<ProjectRecordingEntryTuple>()
+            connection.prepareStatement(
+                """
+                SELECT w.projectId as projectId,
+                       r.wordId as wordId,
+                       r.speakerId as speakerId,
+                       r.recordingFile as recordingFile,
+                       r.durationMs as durationMs,
+                       r.qualityStatus as qualityStatus
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE r.speakerId = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, speakerId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            ProjectRecordingEntryTuple(
+                                projectId = rs.getLong(1),
+                                wordId = rs.getLong(2),
+                                speakerId = rs.getLong(3),
+                                recordingFile = rs.getString(4) ?: "",
+                                durationMs = rs.getLong(5),
+                                qualityStatus = rs.getString(6)
+                            )
+                        )
+                    }
+                }
+            }
+            list
+        }
+
+        override suspend fun getAllProjectRecordingEntries(): List<ProjectRecordingEntryTuple> = withDbAccess {
+            val list = ArrayList<ProjectRecordingEntryTuple>()
+            connection.prepareStatement(
+                """
+                SELECT w.projectId as projectId,
+                       r.wordId as wordId,
+                       r.speakerId as speakerId,
+                       r.recordingFile as recordingFile,
+                       r.durationMs as durationMs,
+                       r.qualityStatus as qualityStatus
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                """.trimIndent()
+            ).use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            ProjectRecordingEntryTuple(
+                                projectId = rs.getLong(1),
+                                wordId = rs.getLong(2),
+                                speakerId = rs.getLong(3),
+                                recordingFile = rs.getString(4) ?: "",
+                                durationMs = rs.getLong(5),
+                                qualityStatus = rs.getString(6)
+                            )
+                        )
+                    }
+                }
+            }
+            list
         }
     }
 
@@ -911,56 +1212,69 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             updatedAt = rs.getLong(5)
         )
 
-        override suspend fun getNote(wordId: Long, speakerId: Long): SpeakerWordNote? = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                connection.prepareStatement(
-                    "SELECT id, wordId, speakerId, note, updatedAt FROM speaker_word_notes WHERE wordId = ? AND speakerId = ?"
-                ).use { ps ->
-                    ps.setLong(1, wordId)
-                    ps.setLong(2, speakerId)
-                    ps.executeQuery().use { rs -> if (rs.next()) readNote(rs) else null }
-                }
+        override suspend fun getNote(wordId: Long, speakerId: Long): SpeakerWordNote? = withDbAccess {
+            connection.prepareStatement(
+                "SELECT id, wordId, speakerId, note, updatedAt FROM speaker_word_notes WHERE wordId = ? AND speakerId = ?"
+            ).use { ps ->
+                ps.setLong(1, wordId)
+                ps.setLong(2, speakerId)
+                ps.executeQuery().use { rs -> if (rs.next()) readNote(rs) else null }
             }
         }
 
-        override suspend fun getNotesForWord(wordId: Long): List<SpeakerWordNote> = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
-                val list = ArrayList<SpeakerWordNote>()
-                connection.prepareStatement(
-                    "SELECT id, wordId, speakerId, note, updatedAt FROM speaker_word_notes WHERE wordId = ?"
-                ).use { ps ->
-                    ps.setLong(1, wordId)
-                    ps.executeQuery().use { rs ->
-                        while (rs.next()) list.add(readNote(rs))
+        override suspend fun getNotesForWord(wordId: Long): List<SpeakerWordNote> = withDbAccess {
+            val list = ArrayList<SpeakerWordNote>()
+            connection.prepareStatement(
+                "SELECT id, wordId, speakerId, note, updatedAt FROM speaker_word_notes WHERE wordId = ?"
+            ).use { ps ->
+                ps.setLong(1, wordId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readNote(rs))
+                }
+            }
+            list
+        }
+
+        override suspend fun upsertNote(note: SpeakerWordNote): Long {
+            val id = withDbAccess {
+                if (note.id > 0L) {
+                    connection.prepareStatement(
+                        """
+                        INSERT OR REPLACE INTO speaker_word_notes (id, wordId, speakerId, note, updatedAt)
+                        VALUES (?, ?, ?, ?, ?)
+                        """.trimIndent()
+                    ).use { ps ->
+                        ps.setLong(1, note.id)
+                        ps.setLong(2, note.wordId)
+                        ps.setLong(3, note.speakerId)
+                        ps.setString(4, note.note)
+                        ps.setLong(5, note.updatedAt)
+                        ps.executeUpdate()
+                    }
+                    note.id
+                } else {
+                    connection.prepareStatement(
+                        """
+                        INSERT OR REPLACE INTO speaker_word_notes (wordId, speakerId, note, updatedAt)
+                        VALUES (?, ?, ?, ?)
+                        """.trimIndent(),
+                        Statement.RETURN_GENERATED_KEYS
+                    ).use { ps ->
+                        ps.setLong(1, note.wordId)
+                        ps.setLong(2, note.speakerId)
+                        ps.setString(3, note.note)
+                        ps.setLong(4, note.updatedAt)
+                        ps.executeUpdate()
+                        ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
                     }
                 }
-                list
             }
+            markWriteChanged(DbTable.SPEAKER_WORD_NOTES)
+            return id
         }
 
-        override suspend fun upsertNote(note: SpeakerWordNote): Long = withContext(Dispatchers.IO) {
-            val id = synchronized(dbLock) {
-                connection.prepareStatement(
-                    """
-                    INSERT OR REPLACE INTO speaker_word_notes (wordId, speakerId, note, updatedAt)
-                    VALUES (?, ?, ?, ?)
-                    """.trimIndent(),
-                    Statement.RETURN_GENERATED_KEYS
-                ).use { ps ->
-                    ps.setLong(1, note.wordId)
-                    ps.setLong(2, note.speakerId)
-                    ps.setString(3, note.note)
-                    ps.setLong(4, note.updatedAt)
-                    ps.executeUpdate()
-                    ps.generatedKeys.use { keys -> if (keys.next()) keys.getLong(1) else 1L }
-                }
-            }
-            notifyChanged()
-            id
-        }
-
-        override suspend fun deleteNote(wordId: Long, speakerId: Long) = withContext(Dispatchers.IO) {
-            synchronized(dbLock) {
+        override suspend fun deleteNote(wordId: Long, speakerId: Long) {
+            withDbAccess {
                 connection.prepareStatement(
                     "DELETE FROM speaker_word_notes WHERE wordId = ? AND speakerId = ?"
                 ).use { ps ->
@@ -969,7 +1283,7 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                     ps.executeUpdate()
                 }
             }
-            notifyChanged()
+            markWriteChanged(DbTable.SPEAKER_WORD_NOTES)
         }
     }
 

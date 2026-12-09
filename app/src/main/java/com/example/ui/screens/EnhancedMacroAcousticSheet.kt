@@ -123,18 +123,37 @@ fun ProjectAcousticSummarySheet(
     // Top-level mode: false = Active Speaker Phonology, true = Multi-Speaker Comparison Workbench
     var isMultiSpeakerCompareMode by remember { mutableStateOf(false) }
     val vowelOverrideRevision by VowelGlideOverrideStore.overrideRevision.collectAsState()
+    val pitchCalibrationVersion = viewModel?.pitchCalibrationVersion?.collectAsState()?.value ?: 0L
+    val takesRefreshTrigger = viewModel?.takesRefreshTrigger?.collectAsState()?.value ?: 0
+
+    val recordedWordsSignature = remember(recordedWords) {
+        var h = 1125899906842597L
+        for (w in recordedWords) {
+            h = h * 31L + w.id
+            h = h * 31L + (w.recordingFile?.hashCode() ?: 0)
+            h = h * 31L + w.durationMs
+            h = h * 31L + w.groupName.hashCode()
+            h = h * 31L + w.text.hashCode()
+        }
+        h * 31L + recordedWords.size
+    }
 
     var singleSpeakerProgress by remember { mutableStateOf<CorpusAnalysisProgress?>(null) }
     var multiSpeakerProgress by remember { mutableStateOf<CorpusAnalysisProgress?>(null) }
 
     val speakerReportState by produceState<SpeakerCorpusPhonologyReport?>(
         initialValue = null,
-        key1 = effectiveProjectId,
-        key2 = activeSheetSpeaker?.id,
-        key3 = recordedWords.size * 10000 + vowelOverrideRevision
+        keys = arrayOf(
+            effectiveProjectId,
+            activeSheetSpeaker?.id,
+            recordedWordsSignature,
+            vowelOverrideRevision,
+            pitchCalibrationVersion,
+            takesRefreshTrigger
+        )
     ) {
         singleSpeakerProgress = CorpusAnalysisProgress(0, recordedWords.size, 0)
-        if (vowelOverrideRevision == 0) delay(55)
+        if (vowelOverrideRevision == 0 && pitchCalibrationVersion == 0L) delay(55)
         value = withContext(Dispatchers.Default) {
             CorpusPhonologyAnalyzer.buildSpeakerPhonologyReport(
                 context = context,
@@ -149,9 +168,13 @@ fun ProjectAcousticSummarySheet(
 
     val multiSpeakerPairsState by produceState<List<Pair<Speaker, List<Word>>>>(
         initialValue = emptyList(),
-        key1 = effectiveProjectId,
-        key2 = viewModel,
-        key3 = recordedWords.size
+        keys = arrayOf(
+            effectiveProjectId,
+            viewModel,
+            recordedWordsSignature,
+            takesRefreshTrigger,
+            pitchCalibrationVersion
+        )
     ) {
         if (viewModel == null) {
             value = emptyList()
@@ -164,11 +187,31 @@ fun ProjectAcousticSummarySheet(
         }
     }
 
+    val multiSpeakerSignature = remember(multiSpeakerPairsState) {
+        var h = 1125899906842597L
+        for ((spk, wList) in multiSpeakerPairsState) {
+            h = h * 31L + spk.id
+            for (w in wList) {
+                if (w.isRecorded && !w.recordingFile.isNullOrEmpty()) {
+                    h = h * 31L + w.id
+                    h = h * 31L + (w.recordingFile?.hashCode() ?: 0)
+                    h = h * 31L + w.durationMs
+                    h = h * 31L + w.groupName.hashCode()
+                }
+            }
+        }
+        h * 31L + multiSpeakerPairsState.size
+    }
+
     val multiSpeakerReportState by produceState<MultiSpeakerVowelComparisonReport?>(
         initialValue = null,
-        key1 = effectiveProjectId,
-        key2 = multiSpeakerPairsState.size * 10000 + vowelOverrideRevision,
-        key3 = isMultiSpeakerCompareMode
+        keys = arrayOf(
+            effectiveProjectId,
+            multiSpeakerSignature,
+            vowelOverrideRevision,
+            pitchCalibrationVersion,
+            isMultiSpeakerCompareMode
+        )
     ) {
         if (!isMultiSpeakerCompareMode || multiSpeakerPairsState.size < 2) {
             if (multiSpeakerPairsState.size < 2) value = null

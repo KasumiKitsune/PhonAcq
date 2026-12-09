@@ -8,6 +8,12 @@ interface ProjectDao {
     @Query("SELECT * FROM projects ORDER BY createdAt DESC")
     fun getAllProjects(): Flow<List<Project>>
 
+    @Query("SELECT * FROM projects ORDER BY createdAt DESC")
+    suspend fun getAllProjectsSync(): List<Project>
+
+    @Query("SELECT id FROM projects")
+    suspend fun getAllProjectIdsSync(): List<Long>
+
     @Query("SELECT * FROM projects WHERE id = :id")
     suspend fun getProjectById(id: Long): Project?
 
@@ -147,12 +153,18 @@ interface WordDao {
 
     @Query("SELECT w.projectId as projectId, r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id GROUP BY w.projectId, r.speakerId")
     suspend fun getAllProjectSpeakerRecordingCounts(): List<ProjectSpeakerRecordingCountTuple>
+
+    @Query("SELECT r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = :projectId GROUP BY r.speakerId")
+    suspend fun getSpeakerRecordingCountsForProject(projectId: Long): List<SpeakerRecordingCountTuple>
 }
 
 @Dao
 interface SpeakerDao {
     @Query("SELECT * FROM speakers ORDER BY groupName ASC, name ASC")
     fun getAllSpeakers(): Flow<List<Speaker>>
+
+    @Query("SELECT * FROM speakers ORDER BY groupName ASC, name ASC")
+    suspend fun getAllSpeakersSync(): List<Speaker>
 
     @Query("SELECT * FROM speakers WHERE id = :id")
     suspend fun getSpeakerById(id: Long): Speaker?
@@ -186,6 +198,28 @@ interface SpeakerRecordingDao {
 
     @Query("DELETE FROM speaker_recordings WHERE speakerId = :speakerId")
     suspend fun deleteRecordingsForSpeaker(speakerId: Long)
+
+    @Query("DELETE FROM speaker_recordings WHERE speakerId = :speakerId AND wordId IN (SELECT id FROM words WHERE projectId = :projectId)")
+    suspend fun deleteRecordingsForSpeakerInProject(projectId: Long, speakerId: Long)
+
+    @Query("SELECT DISTINCT r.speakerId FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = :projectId")
+    suspend fun getRecordedSpeakerIdsForProject(projectId: Long): List<Long>
+
+    @Query("SELECT r.recordingFile FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = :projectId AND r.speakerId = :speakerId")
+    suspend fun getRecordingFilesForSpeakerInProject(projectId: Long, speakerId: Long): List<String>
+
+    @Query("""
+        SELECT w.projectId as projectId,
+               r.wordId as wordId,
+               r.speakerId as speakerId,
+               r.recordingFile as recordingFile,
+               r.durationMs as durationMs,
+               r.qualityStatus as qualityStatus
+        FROM speaker_recordings r
+        JOIN words w ON r.wordId = w.id
+        WHERE r.speakerId = :speakerId
+    """)
+    suspend fun getRecordingEntriesForSpeaker(speakerId: Long): List<ProjectRecordingEntryTuple>
 
     @Query("""
         SELECT w.projectId as projectId,

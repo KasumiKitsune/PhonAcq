@@ -41,6 +41,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.NonSkippableComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
@@ -79,6 +82,17 @@ private val LocalInsideStudioModal = compositionLocalOf { false }
  */
 fun Modifier.consumeDialogCardTaps(): Modifier = this.pointerInput(Unit) {
     detectTapGestures { /* Absorb tap inside dialog card bounds */ }
+}
+
+private class NonSnapshotRef<T>(var value: T)
+
+private fun Modifier.consumeAllPointerEvents(): Modifier = this.pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            event.changes.forEach { it.consume() }
+        }
+    }
 }
 
 /**
@@ -242,21 +256,7 @@ private fun DesktopModalLayer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(
-                if (entry.isExiting) {
-                    // Consume pointer events during exit fade so clicks cannot double-trigger buttons
-                    Modifier.pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    }
-                } else {
-                    Modifier
-                }
-            ),
+            .then(if (entry.isExiting) Modifier.consumeAllPointerEvents() else Modifier),
         contentAlignment = Alignment.Center
     ) {
         // Animated backdrop scrim (clicking outside dismisses if allowed)
@@ -355,11 +355,13 @@ fun <T : Any> AnimatedNullableDialogVisibility(
         return
     }
 
-    var cachedValue by remember { mutableStateOf(value) }
+    val cachedValueRef = remember { NonSnapshotRef<T?>(value) }
     var isShowing by remember { mutableStateOf(value != null) }
 
-    if (value != null) {
-        cachedValue = value
+    SideEffect {
+        if (value != null) {
+            cachedValueRef.value = value
+        }
     }
 
     LaunchedEffect(value != null) {
@@ -368,12 +370,12 @@ fun <T : Any> AnimatedNullableDialogVisibility(
         } else if (isShowing) {
             delay(DIALOG_EXIT_DURATION_MS.toLong())
             isShowing = false
-            cachedValue = null
+            cachedValueRef.value = null
         }
     }
 
-    val current = cachedValue
-    if (isShowing && current != null) {
+    val current = value ?: cachedValueRef.value
+    if ((value != null || isShowing) && current != null) {
         CompositionLocalProvider(LocalStudioDialogVisible provides (value != null)) {
             content(current)
         }
@@ -417,8 +419,9 @@ fun StudioModalDialog(
             }
         }
     } else {
+        val isVisible = LocalStudioDialogVisible.current
         Dialog(
-            onDismissRequest = onDismissRequest,
+            onDismissRequest = if (isVisible) onDismissRequest else { {} },
             properties = properties
         ) {
             SuspendDesktopShortcutsWhen(true)
@@ -589,7 +592,7 @@ fun StudioAlertDialog(
         val androidMaxHeight = (windowMetrics.heightDp * 0.88f).coerceAtLeast(220.dp)
 
         AlertDialog(
-            onDismissRequest = onDismissRequest,
+            onDismissRequest = if (visible) onDismissRequest else { {} },
             confirmButton = confirmButton,
             modifier = modifier
                 .heightIn(max = androidMaxHeight)
@@ -597,7 +600,8 @@ fun StudioAlertDialog(
                     scaleX = scale
                     scaleY = scale
                     this.alpha = alpha
-                },
+                }
+                .then(if (!visible) Modifier.consumeAllPointerEvents() else Modifier),
             dismissButton = dismissButton,
             icon = icon,
             title = title,
@@ -692,12 +696,14 @@ fun StudioDialogEnterAnimation(
     )
 
     Box(
-        modifier = modifier.graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            this.alpha = alpha
-            this.translationY = translationY
-        },
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+                this.translationY = translationY
+            }
+            .then(if (!isVisible) Modifier.consumeAllPointerEvents() else Modifier),
         contentAlignment = contentAlignment
     ) {
         content()
@@ -722,11 +728,27 @@ fun StudioAdaptiveSheet(
 ) {
     val windowMetrics = LocalAppWindowMetrics.current
     val useDialog = DesktopModalManager.isOverlayHostActive || windowMetrics.widthDp >= 700.dp
+    val currentOnDismiss by rememberUpdatedState(onDismissRequest)
+    val dismissedForCurrentShow = remember { AtomicBoolean(false) }
+    val prevVisibleRef = remember { NonSnapshotRef(visible) }
+    SideEffect {
+        if (visible && !prevVisibleRef.value) {
+            dismissedForCurrentShow.set(false)
+        }
+        prevVisibleRef.value = visible
+    }
+    val safeOnDismiss: () -> Unit = remember {
+        {
+            if (dismissedForCurrentShow.compareAndSet(false, true)) {
+                currentOnDismiss()
+            }
+        }
+    }
 
     if (useDialog) {
         AnimatedDialogVisibility(visible = visible) {
             StudioModalDialog(
-                onDismissRequest = onDismissRequest,
+                onDismissRequest = safeOnDismiss,
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 AdaptiveModalSurface(
@@ -734,7 +756,7 @@ fun StudioAdaptiveSheet(
                     containerColor = MaterialTheme.colorScheme.surface,
                     modifier = modifier
                 ) {
-                    content(onDismissRequest)
+                    content(safeOnDismiss)
                 }
             }
         }
@@ -742,7 +764,7 @@ fun StudioAdaptiveSheet(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val scope = rememberCoroutineScope()
         ModalBottomSheet(
-            onDismissRequest = onDismissRequest,
+            onDismissRequest = safeOnDismiss,
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
             dragHandle = { BottomSheetDefaults.DragHandle() },
@@ -750,7 +772,9 @@ fun StudioAdaptiveSheet(
         ) {
             content {
                 scope.launch { sheetState.hide() }.invokeOnCompletion {
-                    onDismissRequest()
+                    if (!sheetState.isVisible) {
+                        safeOnDismiss()
+                    }
                 }
             }
         }

@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,7 @@ fun ActiveMicEdgeGlowOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var isOverlayMounted by remember { mutableStateOf(false) }
     var showEdgeGlow by remember { mutableStateOf(false) }
     val glowAlpha = remember { Animatable(0f) }
 
@@ -81,10 +83,11 @@ fun ActiveMicEdgeGlowOverlay(
     var prevEpoch by remember { mutableStateOf(-1) }
     var prevWasActiveMic by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isConnected, connectionEpoch, isThisDeviceActiveMic) {
+    LaunchedEffect(isConnected, connectionEpoch, isThisDeviceActiveMic, eInkCrispMode) {
         if (!isConnected || connectionEpoch <= 0) {
             showEdgeGlow = false
             glowAlpha.snapTo(0f)
+            isOverlayMounted = false
             prevEpoch = -1
             prevWasActiveMic = false
             return@LaunchedEffect
@@ -103,21 +106,23 @@ fun ActiveMicEdgeGlowOverlay(
                 Toast.LENGTH_LONG
             ).show()
 
+            isOverlayMounted = true
             showEdgeGlow = true
             if (eInkCrispMode) {
                 glowAlpha.snapTo(1f)
                 delay(3800L)
+                showEdgeGlow = false
                 glowAlpha.snapTo(0f)
             } else {
                 glowAlpha.snapTo(0f)
                 glowAlpha.animateTo(1f, animationSpec = tween(360, easing = FastOutSlowInEasing))
                 delay(3000L)
+                showEdgeGlow = false
                 glowAlpha.animateTo(0f, animationSpec = tween(900, easing = FastOutSlowInEasing))
             }
-            showEdgeGlow = false
+            isOverlayMounted = false
         } else {
             showEdgeGlow = false
-            glowAlpha.snapTo(0f)
             if (switchedAwayFromThisDevice) {
                 Toast.makeText(
                     context,
@@ -125,28 +130,29 @@ fun ActiveMicEdgeGlowOverlay(
                     Toast.LENGTH_SHORT
                 ).show()
             }
+            if (isOverlayMounted && !eInkCrispMode && glowAlpha.value > 0.01f) {
+                glowAlpha.animateTo(0f, animationSpec = tween(300, easing = FastOutSlowInEasing))
+            } else {
+                glowAlpha.snapTo(0f)
+            }
+            isOverlayMounted = false
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "ActiveMicEdgePulse")
-    val breath by pulseTransition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(880, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ActiveMicEdgeBreath"
-    )
-
-    if (showEdgeGlow && glowAlpha.value > 0.01f) {
-        val alphaFactor = glowAlpha.value * (if (eInkCrispMode) 1f else breath)
+    if (isOverlayMounted) {
+        val breathState: State<Float>? = if (!eInkCrispMode) {
+            rememberActiveMicEdgeBreathState()
+        } else {
+            null
+        }
         Box(
             modifier = modifier
                 .fillMaxSize()
                 .testTag("active_mic_edge_glow_overlay")
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val alphaFactor = glowAlpha.value * (breathState?.value ?: 1f)
+                if (alphaFactor <= 0.01f) return@Canvas
                 val w = size.width
                 val h = size.height
                 val band = 26.dp.toPx()
@@ -241,6 +247,20 @@ fun ActiveMicEdgeGlowOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun rememberActiveMicEdgeBreathState(): State<Float> {
+    val pulseTransition = rememberInfiniteTransition(label = "ActiveMicEdgePulse")
+    return pulseTransition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(880, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ActiveMicEdgeBreath"
+    )
 }
 
 /**

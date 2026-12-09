@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -38,12 +39,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.*
@@ -63,10 +66,12 @@ import com.example.ui.components.StudioHorizontalScrollStrip
 import com.example.ui.components.StudioMotion
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import com.example.viewmodel.RecordingViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.*
@@ -78,6 +83,44 @@ internal fun cohortStrokeDash(index: Int): PathEffect? = when (index % 3) {
     0 -> null
     1 -> PathEffect.dashPathEffect(floatArrayOf(12f, 6f), 0f)
     else -> PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+}
+
+private fun multiSpeakerPlayTagId(wordId: Long, speakerId: Long): Long =
+    -(2L shl 40) - ((wordId and 0xFF_FFFFL) shl 16) - (speakerId and 0xFFFFL)
+
+private fun clampPan(offset: Offset, scale: Float, boundsSize: IntSize): Offset {
+    if (scale <= 1.02f || boundsSize.width <= 0 || boundsSize.height <= 0) return Offset.Zero
+    val maxPanX = boundsSize.width * (scale - 1f) * 0.5f
+    val maxPanY = boundsSize.height * (scale - 1f) * 0.5f
+    return Offset(
+        offset.x.coerceIn(-maxPanX, maxPanX),
+        offset.y.coerceIn(-maxPanY, maxPanY)
+    )
+}
+
+private fun buildDataSpaceEllipsePath(
+    cx: Float,
+    cy: Float,
+    semiMajor: Float,
+    semiMinor: Float,
+    angleRad: Float,
+    segments: Int = 44,
+    mapDataToScreen: (xData: Float, yData: Float) -> Offset
+): Path {
+    val cosA = cos(angleRad)
+    val sinA = sin(angleRad)
+    val path = Path()
+    for (i in 0 until segments) {
+        val theta = (2.0 * Math.PI * i / segments).toFloat()
+        val lx = semiMajor * cos(theta)
+        val ly = semiMinor * sin(theta)
+        val dx = lx * cosA - ly * sinA
+        val dy = lx * sinA + ly * cosA
+        val pt = mapDataToScreen(cx + dx, cy + dy)
+        if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+    }
+    path.close()
+    return path
 }
 
 /**
@@ -210,10 +253,20 @@ fun MultiSpeakerComparisonWorkbench(
     // Cancellable sequential playback state across speakers
     var sequentialPlayJob by remember { mutableStateOf<Job?>(null) }
     var sequentialPlayingWordId by remember { mutableStateOf<Long?>(null) }
+    var lastTriggeredPlayTagId by remember { mutableStateOf<Long?>(null) }
+    val currentPlayingWordId by rememberUpdatedState(playingWordId)
 
-    DisposableEffect(Unit) {
+    DisposableEffect(projectId, viewModel) {
         onDispose {
+            val wasSeqActive = sequentialPlayJob?.isActive == true
             sequentialPlayJob?.cancel()
+            sequentialPlayJob = null
+            sequentialPlayingWordId = null
+            val activeTag = currentPlayingWordId
+            if (wasSeqActive || (lastTriggeredPlayTagId != null && activeTag == lastTriggeredPlayTagId)) {
+                viewModel?.stopPlayback()
+            }
+            lastTriggeredPlayTagId = null
         }
     }
 
@@ -234,51 +287,103 @@ fun MultiSpeakerComparisonWorkbench(
         focusedWordId = comp.wordId
         val projDir = File(context.getExternalFilesDir(null), "project_$projectId")
         sequentialPlayingWordId = comp.wordId
-        sequentialPlayJob = scope.launch {
+        val job = scope.launch {
+            val selfJob = coroutineContext[Job]
             try {
                 for (realization in comp.realizations) {
                     if (!isActive) break
                     val fn = realization.word.recordingFile ?: continue
                     val audioFile = File(projDir, fn)
                     if (!audioFile.exists()) continue
-                    val tagId = -(realization.word.id * 1000 + realization.speakerId)
+                    val tagId = multiSpeakerPlayTagId(realization.word.id, realization.speakerId)
+                    lastTriggeredPlayTagId = tagId
                     viewModel.playSpecificAudioFile(audioFile, tagId)
                     val durWait = realization.word.durationMs.coerceIn(480L, 3800L) + 380L
                     delay(durWait)
                 }
             } finally {
-                if (sequentialPlayingWordId == comp.wordId) {
-                    sequentialPlayingWordId = null
+                if (sequentialPlayJob === selfJob) {
+                    sequentialPlayJob = null
+                    if (sequentialPlayingWordId == comp.wordId) {
+                        sequentialPlayingWordId = null
+                    }
                 }
             }
         }
+        sequentialPlayJob = job
     }
 
     fun playSingleRealization(realization: SpeakerWordRealization) {
         if (viewModel == null) return
+        val tagId = multiSpeakerPlayTagId(realization.word.id, realization.speakerId)
+        val wasSamePlaying = playingWordId == tagId
         stopSequentialPlay()
+        if (wasSamePlaying) return
         val fn = realization.word.recordingFile ?: return
         val audioFile = File(File(context.getExternalFilesDir(null), "project_$projectId"), fn)
         if (audioFile.exists()) {
-            val tagId = -(realization.word.id * 1000 + realization.speakerId)
+            lastTriggeredPlayTagId = tagId
             viewModel.playSpecificAudioFile(audioFile, tagId)
         }
     }
 
-    val alignedAnalysis = remember(multiReport, selectedSpeakerIds, cohortMode, onlySharedVocabulary) {
-        MultiSpeakerComparisonEngine.buildAlignedAnalysis(
-            multiReport = multiReport,
-            selectedSpeakerIds = selectedSpeakerIds,
-            cohortMode = cohortMode,
-            onlySharedVocabulary = onlySharedVocabulary
-        )
+    var isRecomputingAnalysis by remember { mutableStateOf(false) }
+    val alignedAnalysisState by produceState<MultiSpeakerAlignedAnalysis?>(
+        initialValue = null,
+        multiReport,
+        selectedSpeakerIds,
+        cohortMode,
+        onlySharedVocabulary
+    ) {
+        isRecomputingAnalysis = true
+        try {
+            value = withContext(Dispatchers.Default) {
+                MultiSpeakerComparisonEngine.buildAlignedAnalysis(
+                    multiReport = multiReport,
+                    selectedSpeakerIds = selectedSpeakerIds,
+                    cohortMode = cohortMode,
+                    onlySharedVocabulary = onlySharedVocabulary
+                )
+            }
+        } finally {
+            isRecomputingAnalysis = false
+        }
     }
+    val alignedAnalysis = alignedAnalysisState
 
     // Keep focused word valid if filter changes
-    LaunchedEffect(alignedAnalysis.wordComparisons) {
-        if (focusedWordId != null && alignedAnalysis.wordComparisons.none { it.wordId == focusedWordId }) {
+    LaunchedEffect(alignedAnalysis?.wordComparisons) {
+        val comparisons = alignedAnalysis?.wordComparisons ?: return@LaunchedEffect
+        if (focusedWordId != null && comparisons.none { it.wordId == focusedWordId }) {
             focusedWordId = null
         }
+    }
+
+    if (alignedAnalysis == null) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("multi_speaker_loading_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.2.dp)
+                Text(
+                    text = "正在后台对齐多发音人声调与元音空间数据…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
     }
 
     val onToggleSpk: (Long) -> Unit = { spkId ->
@@ -290,6 +395,7 @@ fun MultiSpeakerComparisonWorkbench(
         selectedSpeakerIds = next
     }
 
+    Box(modifier = Modifier.fillMaxWidth()) {
     if (isDesktopWide) {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
             if (alignedAnalysis.wordComparisons.isNotEmpty()) {
@@ -433,6 +539,15 @@ fun MultiSpeakerComparisonWorkbench(
                 onSequentialPlayWord = { triggerSequentialPlayForWord(it) }
             )
         }
+    }
+    if (isRecomputingAnalysis) {
+        LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .align(Alignment.TopCenter)
+        )
+    }
     }
 }
 
@@ -848,9 +963,21 @@ fun MultiSpeakerToneComparisonCard(
     var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
     var showSigmaRibbon by remember { mutableStateOf(true) }
     val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
 
     val focusedCategory = remember(aligned.alignedToneCategories, selectedCategoryKey) {
         aligned.alignedToneCategories.find { it.categoryKey == selectedCategoryKey }
+    }
+    val focusedHeaderText = remember(focusedCategory) {
+        focusedCategory?.let { cat ->
+            val examples = cat.cohortRealizations
+                .asSequence()
+                .flatMap { it.exampleWords.asSequence() }
+                .distinct()
+                .take(5)
+                .joinToString(" ")
+            "${cat.categoryLabel} · ${cat.alignmentSourceLabel}（例字：$examples）"
+        }
     }
     val toneDivergentWords = remember(aligned.wordComparisons) {
         aligned.wordComparisons.filter { it.hasToneSplit }.take(8)
@@ -924,6 +1051,9 @@ fun MultiSpeakerToneComparisonCard(
             val axisLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
             val divergenceAlertColor = MaterialTheme.colorScheme.error
             val chartPalette = LocalPhonAcqExtendedColors.current.chartPalette
+            val toneTextCache = remember(textMeasurer, axisLabelColor, divergenceAlertColor, density) {
+                HashMap<String, TextLayoutResult>(32)
+            }
 
             Box(
                 modifier = Modifier
@@ -934,6 +1064,7 @@ fun MultiSpeakerToneComparisonCard(
                     .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width <= 4f || size.height <= 4f) return@Canvas
                     val leftAxisW = 28.dp.toPx()
                     val topHeaderH = 22.dp.toPx()
                     val bottomPad = 12.dp.toPx()
@@ -953,13 +1084,17 @@ fun MultiSpeakerToneComparisonCard(
                             strokeWidth = 1.dp.toPx(),
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 6f), 0f)
                         )
-                        val lbl = textMeasurer.measure(
-                            text = degreeLabels[degIdx],
-                            style = TextStyle(fontSize = 9.5.sp, color = axisLabelColor, fontWeight = FontWeight.Medium)
-                        )
+                        val degTxt = degreeLabels[degIdx]
+                        val lbl = toneTextCache.getOrPut("deg_$degTxt") {
+                            textMeasurer.measure(
+                                text = degTxt,
+                                style = TextStyle(fontSize = 9.5.sp, color = axisLabelColor, fontWeight = FontWeight.Medium)
+                            )
+                        }
+                        val maxY = (size.height - lbl.size.height.toFloat()).coerceAtLeast(0f)
                         drawText(
                             textLayoutResult = lbl,
-                            topLeft = Offset(0f, (y - lbl.size.height / 2f).coerceIn(0f, size.height - lbl.size.height))
+                            topLeft = Offset(0f, (y - lbl.size.height / 2f).coerceIn(0f, maxY))
                         )
                     }
 
@@ -986,14 +1121,16 @@ fun MultiSpeakerToneComparisonCard(
 
                             // Lane Title
                             val headerTxt = cat.categoryLabel.take(6) + if (cat.hasCategoryDivergence) "⚡" else ""
-                            val hdrLayout = textMeasurer.measure(
-                                text = headerTxt,
-                                style = TextStyle(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (cat.hasCategoryDivergence) divergenceAlertColor else axisLabelColor
+                            val hdrLayout = toneTextCache.getOrPut("lane_${cat.hasCategoryDivergence}_$headerTxt") {
+                                textMeasurer.measure(
+                                    text = headerTxt,
+                                    style = TextStyle(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (cat.hasCategoryDivergence) divergenceAlertColor else axisLabelColor
+                                    )
                                 )
-                            )
+                            }
                             val hx = laneX + ((laneW - hdrLayout.size.width) * 0.5f).coerceAtLeast(2f)
                             drawText(hdrLayout, topLeft = Offset(hx, 0f))
 
@@ -1041,12 +1178,13 @@ fun MultiSpeakerToneComparisonCard(
                         }
                     } else {
                         // Zoomed Single-Category Mode: Full width with optional ±1σ ribbons and Chao value tags
-                        val hdrLayout = textMeasurer.measure(
-                            text = "${focusedCategory.categoryLabel} · ${focusedCategory.alignmentSourceLabel}（例字：${
-                                focusedCategory.cohortRealizations.flatMap { it.exampleWords }.distinct().take(5).joinToString(" ")
-                            }）",
-                            style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = axisLabelColor)
-                        )
+                        val headerText = focusedHeaderText ?: ""
+                        val hdrLayout = toneTextCache.getOrPut("focus_$headerText") {
+                            textMeasurer.measure(
+                                text = headerText,
+                                style = TextStyle(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = axisLabelColor)
+                            )
+                        }
                         drawText(hdrLayout, topLeft = Offset(plotLeft, 0f))
 
                         val innerPad = 14.dp.toPx()
@@ -1281,9 +1419,11 @@ fun MultiSpeakerVowelWorkbenchCard(
 
     var zoomScale by remember { mutableStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var canvasIntSize by remember { mutableStateOf(IntSize.Zero) }
 
     val textMeasurer = rememberTextMeasurer()
-    val labelLayoutCache = remember(textMeasurer) { HashMap<String, TextLayoutResult>(160) }
+    val density = LocalDensity.current
+    val labelLayoutCache = remember(textMeasurer, density) { HashMap<String, TextLayoutResult>(160) }
 
     val focusedCategory = remember(aligned.alignedVowelCategories, focusedGroupKey) {
         aligned.alignedVowelCategories.find { it.groupKey == focusedGroupKey }
@@ -1341,7 +1481,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                         onClick = {
                             val next = (zoomScale / 1.3f).coerceAtLeast(1f)
                             zoomScale = next
-                            if (next <= 1.02f) panOffset = Offset.Zero
+                            panOffset = clampPan(panOffset, next, canvasIntSize)
                         },
                         modifier = Modifier.size(30.dp)
                     ) {
@@ -1361,7 +1501,11 @@ fun MultiSpeakerVowelWorkbenchCard(
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                     IconButton(
-                        onClick = { zoomScale = (zoomScale * 1.3f).coerceAtMost(4.0f) },
+                        onClick = {
+                            val next = (zoomScale * 1.3f).coerceAtMost(4.0f)
+                            zoomScale = next
+                            panOffset = clampPan(panOffset, next, canvasIntSize)
+                        },
                         modifier = Modifier.size(30.dp)
                     ) {
                         Icon(Icons.Default.ZoomIn, contentDescription = S.acoustics.zoomInVowelDesc, modifier = Modifier.size(17.dp))
@@ -1507,6 +1651,11 @@ fun MultiSpeakerVowelWorkbenchCard(
 
             // Interactive Vowel Space Canvas (330dp with Pinch/Pan + Same-Word Multi-Speaker Hit Testing)
             val hitList = remember { ArrayList<Pair<Offset, NormalizedVowelToken>>(256) }
+            val placedBoxes = remember { ArrayList<Rect>(64) }
+            val focusedWordMatchedPoints = remember { ArrayList<Pair<Offset, NormalizedVowelToken>>(16) }
+            val currentAligned by rememberUpdatedState(aligned)
+            val currentOnFocusWordChange by rememberUpdatedState(onFocusWordChange)
+            val currentOnPlayRealization by rememberUpdatedState(onPlayRealization)
             val textHintColor = MaterialTheme.colorScheme.onSurfaceVariant
             val gridCol = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             val linkHighlightColor = MaterialTheme.colorScheme.primary
@@ -1520,52 +1669,51 @@ fun MultiSpeakerVowelWorkbenchCard(
                     .height(330.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (zoomScale * zoom).coerceIn(1f, 4.0f)
-                            zoomScale = newScale
-                            if (newScale <= 1.01f) {
-                                panOffset = Offset.Zero
-                            } else {
-                                val maxPanX = size.width * (newScale - 1f) * 0.5f
-                                val maxPanY = size.height * (newScale - 1f) * 0.5f
-                                panOffset = Offset(
-                                    (panOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                    (panOffset.y + pan.y).coerceIn(-maxPanY, maxPanY)
-                                )
-                            }
-                        }
-                    }
-                    .pointerInput(useLobanovNorm, glideFilter, focusedGroupKey, showIndividualScatterInOverview, zoomScale, panOffset) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                zoomScale = if (zoomScale > 1.2f) 1f else 2.2f
-                                panOffset = Offset.Zero
-                            },
-                            onTap = { tap ->
-                                val hit = hitList.minByOrNull { (p, _) -> (p - tap).getDistance() }
-                                if (hit != null && (hit.first - tap).getDistance() <= 28.dp.toPx()) {
-                                    val tok = hit.second
-                                    onFocusWordChange(tok.word.id)
-                                    val comp = aligned.wordComparisons.find { it.wordId == tok.word.id }
-                                    val spkReal = comp?.realizations?.find { it.speakerId == tok.speakerId }
-                                    if (spkReal != null) {
-                                        onPlayRealization(spkReal)
-                                    }
-                                } else {
-                                    onFocusWordChange(null)
-                                }
-                            }
-                        )
-                    }
                     .padding(10.dp)
             ) {
                 Text(S.acoustics.cornerLobanovFrontHigh, fontSize = 9.sp, color = textHintColor, modifier = Modifier.align(Alignment.TopStart))
                 Text(S.acoustics.cornerLobanovBackHigh, fontSize = 9.sp, color = textHintColor, modifier = Modifier.align(Alignment.TopEnd))
                 Text(S.acoustics.cornerLobanovCentralLow, fontSize = 9.sp, color = textHintColor, modifier = Modifier.align(Alignment.BottomCenter))
 
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .onSizeChanged { canvasIntSize = it }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (zoomScale * zoom).coerceIn(1f, 4.0f)
+                                zoomScale = newScale
+                                panOffset = clampPan(panOffset + pan, newScale, size)
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    zoomScale = if (zoomScale > 1.2f) 1f else 2.2f
+                                    panOffset = Offset.Zero
+                                },
+                                onTap = { tap ->
+                                    val hit = hitList.minByOrNull { (p, _) -> (p - tap).getDistance() }
+                                    if (hit != null && (hit.first - tap).getDistance() <= 28.dp.toPx()) {
+                                        val tok = hit.second
+                                        currentOnFocusWordChange(tok.word.id)
+                                        val comp = currentAligned.wordComparisons.find { it.wordId == tok.word.id }
+                                        val spkReal = comp?.realizations?.find { it.speakerId == tok.speakerId }
+                                        if (spkReal != null) {
+                                            currentOnPlayRealization(spkReal)
+                                        }
+                                    } else {
+                                        currentOnFocusWordChange(null)
+                                    }
+                                }
+                            )
+                        }
+                ) {
+                    if (size.width <= 4f || size.height <= 4f) return@Canvas
                     hitList.clear()
+                    placedBoxes.clear()
+                    focusedWordMatchedPoints.clear()
                     val padH = 24.dp.toPx()
                     val padV = 22.dp.toPx()
                     val plotW = (size.width - padH * 2).coerceAtLeast(20f)
@@ -1586,6 +1734,12 @@ fun MultiSpeakerVowelWorkbenchCard(
                         )
                     }
 
+                    fun mapLobanovUnclamped(z1: Float, z2: Float): Offset {
+                        val xNorm = (zMax - z2) / (zMax - zMin)
+                        val yNorm = (z1 - zMin) / (zMax - zMin)
+                        return applyViewport(Offset(padH + xNorm * plotW, padV + yNorm * plotH))
+                    }
+
                     fun mapLobanov(z1: Float, z2: Float): Offset {
                         val xNorm = ((zMax - z2) / (zMax - zMin)).coerceIn(0f, 1f)
                         val yNorm = ((z1 - zMin) / (zMax - zMin)).coerceIn(0f, 1f)
@@ -1595,6 +1749,12 @@ fun MultiSpeakerVowelWorkbenchCard(
                     fun mapBarkHz(f1: Float, f2: Float): Offset {
                         val xNorm = ((b2Max - PhoneticScaleUtils.hzToBark(f2)) / (b2Max - b2Min)).coerceIn(0f, 1f)
                         val yNorm = ((PhoneticScaleUtils.hzToBark(f1) - b1Min) / (b1Max - b1Min)).coerceIn(0f, 1f)
+                        return applyViewport(Offset(padH + xNorm * plotW, padV + yNorm * plotH))
+                    }
+
+                    fun mapBarkDirectUnclamped(b1: Float, b2: Float): Offset {
+                        val xNorm = (b2Max - b2) / (b2Max - b2Min)
+                        val yNorm = (b1 - b1Min) / (b1Max - b1Min)
                         return applyViewport(Offset(padH + xNorm * plotW, padV + yNorm * plotH))
                     }
 
@@ -1620,8 +1780,6 @@ fun MultiSpeakerVowelWorkbenchCard(
                         strokeWidth = 1.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                     )
-
-                    val placedBoxes = ArrayList<Rect>()
 
                     // LAYER 1A: Global Overview -> Per-Cohort Outer Vowel Space Convex Hulls + Category Centroids
                     if (focusedCategory == null) {
@@ -1689,8 +1847,14 @@ fun MultiSpeakerVowelWorkbenchCard(
                                 }
                                 // Label category at mean centroid
                                 if (cPts.isNotEmpty()) {
-                                    val avgX = cPts.map { it.second.x }.average().toFloat()
-                                    val avgY = cPts.map { it.second.y }.average().toFloat()
+                                    var sumX = 0f
+                                    var sumY = 0f
+                                    for (pair in cPts) {
+                                        sumX += pair.second.x
+                                        sumY += pair.second.y
+                                    }
+                                    val avgX = sumX / cPts.size
+                                    val avgY = sumY / cPts.size
                                     drawSmartCanvasLabel(
                                         textMeasurer = textMeasurer,
                                         cache = labelLayoutCache,
@@ -1704,44 +1868,47 @@ fun MultiSpeakerVowelWorkbenchCard(
                             }
                         }
                     } else {
-                        // LAYER 1B: Focused Rime Category -> Draw 1-sigma ellipses + bold Centroid Shift Vectors!
+                        // LAYER 1B: Focused Rime Category -> Draw data-space 1-sigma ellipses + bold Centroid Shift Vectors!
                         focusedCategory.cohortStats.forEach { st ->
                             val el = st.ellipse
                             val col = cohortColor(chartPalette, st.colorIndex)
                             val centerPx = if (useLobanovNorm) {
                                 mapLobanov(el.centerLobanovZ1, el.centerLobanovZ2)
                             } else {
-                                mapBarkHz(el.centerF1Hz, el.centerF2Hz)
+                                mapBarkDirect(el.centerBarkF1, el.centerBarkF2)
                             }
-                            val rxPx = (if (useLobanovNorm) {
-                                (el.semiMajorLobanov / (zMax - zMin)) * plotW
+                            val ellipsePath = if (useLobanovNorm) {
+                                buildDataSpaceEllipsePath(
+                                    cx = el.centerLobanovZ2,
+                                    cy = el.centerLobanovZ1,
+                                    semiMajor = el.semiMajorLobanov,
+                                    semiMinor = el.semiMinorLobanov,
+                                    angleRad = el.angleRadLobanov,
+                                    segments = 44
+                                ) { z2, z1 -> mapLobanovUnclamped(z1, z2) }
                             } else {
-                                (el.semiMajorBark / (b2Max - b2Min)) * plotW
-                            }) * zoomScale
-                            val ryPx = (if (useLobanovNorm) {
-                                (el.semiMinorLobanov / (zMax - zMin)) * plotH
-                            } else {
-                                (el.semiMinorBark / (b1Max - b1Min)) * plotH
-                            }) * zoomScale
-                            val angRad = if (useLobanovNorm) el.angleRadLobanov else el.angleRadBark
-                            val deg = (-Math.toDegrees(angRad.toDouble())).toFloat()
-
-                            withTransform({ rotate(degrees = deg, pivot = centerPx) }) {
-                                drawOval(
-                                    color = col.copy(alpha = 0.14f),
-                                    topLeft = Offset(centerPx.x - rxPx, centerPx.y - ryPx),
-                                    size = Size(rxPx * 2f, ryPx * 2f)
-                                )
-                                drawOval(
-                                    color = col.copy(alpha = 0.78f),
-                                    topLeft = Offset(centerPx.x - rxPx, centerPx.y - ryPx),
-                                    size = Size(rxPx * 2f, ryPx * 2f),
-                                    style = Stroke(
-                                        width = 1.8.dp.toPx(),
-                                        pathEffect = cohortStrokeDash(st.colorIndex)
-                                    )
-                                )
+                                buildDataSpaceEllipsePath(
+                                    cx = el.centerBarkF2,
+                                    cy = el.centerBarkF1,
+                                    semiMajor = el.semiMajorBark,
+                                    semiMinor = el.semiMinorBark,
+                                    angleRad = el.angleRadBark,
+                                    segments = 44
+                                ) { b2, b1 -> mapBarkDirectUnclamped(b1, b2) }
                             }
+                            drawPath(
+                                path = ellipsePath,
+                                color = col.copy(alpha = 0.14f),
+                                style = Fill
+                            )
+                            drawPath(
+                                path = ellipsePath,
+                                color = col.copy(alpha = 0.78f),
+                                style = Stroke(
+                                    width = 1.8.dp.toPx(),
+                                    pathEffect = cohortStrokeDash(st.colorIndex)
+                                )
+                            )
                             // Diamond centroid marker
                             drawCircle(color = plotSurfaceColor, radius = 5.5.dp.toPx(), center = centerPx)
                             drawCircle(color = col, radius = 4.dp.toPx(), center = centerPx)
@@ -1781,7 +1948,6 @@ fun MultiSpeakerVowelWorkbenchCard(
 
                     // LAYER 2: Individual Tokens & Trajectories
                     val shouldDrawTokens = focusedCategory != null || showIndividualScatterInOverview || focusedWordId != null
-                    val focusedWordMatchedPoints = ArrayList<Pair<Offset, NormalizedVowelToken>>()
 
                     if (shouldDrawTokens) {
                         aligned.calibratedTokens.forEach { tok ->
@@ -2008,7 +2174,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                             displayWordComp.realizations.forEach { real ->
                                 val col = cohortColor(chartPalette, real.colorIndex)
                                 val tok = real.primaryToken
-                                val tagId = -(real.word.id * 1000 + real.speakerId)
+                                val tagId = multiSpeakerPlayTagId(real.word.id, real.speakerId)
                                 val isPlayingThis = playingWordId == tagId
                                 Surface(
                                     shape = RoundedCornerShape(9.dp),

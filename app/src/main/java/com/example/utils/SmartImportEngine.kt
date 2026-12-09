@@ -7,6 +7,7 @@ import com.example.data.ParsedWord
 import com.example.data.Project
 import com.example.data.ProjectRepository
 import com.example.data.Speaker
+import com.example.data.SpeakerRecording
 import com.example.data.Word
 import com.example.i18n.SSmartImport
 import com.example.i18n.withArgs
@@ -21,7 +22,11 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -182,7 +187,23 @@ data class SmartImportResult(
     val createdOrAddedWordCount: Int,
     val importedAudioCount: Int,
     val skippedCount: Int,
-    val summaryMessage: String
+    val summaryMessage: String,
+    val importedTextGridCount: Int = 0
+)
+
+private data class PreparedMergeWord(
+    val candidate: CandidateTargetWord,
+    val committedImagePath: String
+)
+
+private data class PendingImportedRecording(
+    val wordId: Long,
+    val speakerId: Long,
+    val recordingFile: String,
+    val durationMs: Long,
+    val qualityStatus: String,
+    val avgRms: Float,
+    val peakAmplitude: Int
 )
 
 /**
@@ -194,7 +215,16 @@ object SmartImportEngine {
     const val OVERRIDE_SKIP = "__SKIP__"
 
     private val WORDLIST_EXTENSIONS = setOf("xlsx", "csv", "tsv", "txt", "docx", "json", "md", "ptwl")
+    private const val MAX_PLAIN_TEPROJ_JSON_BYTES = 16 * 1024 * 1024
     private val stagedItemSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private class ZipUnpackBudget(
+        val maxDepth: Int = 2,
+        val remainingBytes: java.util.concurrent.atomic.AtomicLong =
+            java.util.concurrent.atomic.AtomicLong(TeprojParser.MAX_TOTAL_EXTRACT_BYTES),
+        val remainingEntries: java.util.concurrent.atomic.AtomicInteger =
+            java.util.concurrent.atomic.AtomicInteger(2000)
+    )
     private val AUDIO_EXTENSIONS = setOf("wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "aiff", "aif", "wma")
     private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "bmp")
     private val GENERIC_AUDIO_STEMS = setOf(
@@ -363,7 +393,9 @@ object SmartImportEngine {
             sourceLocalFile = sourceLocalFile,
             displayName = displayName,
             relativeFolder = relativeFolder,
-            rootOriginName = rootOriginName
+            rootOriginName = rootOriginName,
+            depth = 0,
+            zipBudget = ZipUnpackBudget()
         )
     }
 
@@ -375,7 +407,9 @@ object SmartImportEngine {
         sourceLocalFile: File? = null,
         displayName: String,
         relativeFolder: String,
-        rootOriginName: String
+        rootOriginName: String,
+        depth: Int = 0,
+        zipBudget: ZipUnpackBudget = ZipUnpackBudget()
     ): List<StagedImportItem> {
         val extLower = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val actualSize = tempFile.length()
@@ -393,8 +427,28 @@ object SmartImportEngine {
 
         // 1. Handle .teproj or .zip containers (distinguishing OOXML .xlsx/.docx, Project Archive, and Plain Asset Bundle)
         if (extLower == "teproj" && !isZipMagic) {
-            // Handle non-ZIP .teproj (e.g., plain JSON wordlist or corrupt file) cleanly instead of masking as 0-word archive
-            val rawBytes = runCatching { tempFile.readBytes() }.getOrNull()
+            // Handle non-ZIP .teproj (e.g., plain JSON wordlist or corrupt file) cleanly with a strict 16 MB read cap
+            if (actualSize > MAX_PLAIN_TEPROJ_JSON_BYTES.toLong()) {
+                return listOf(
+                    StagedImportItem(
+                        id = seqPrefix,
+                        dedupKey = dedupKey,
+                        displayName = displayName,
+                        relativeFolder = relativeFolder,
+                        rootOriginName = rootOriginName,
+                        sizeBytes = actualSize,
+                        extensionLower = "teproj",
+                        kind = ImportItemKind.UNSUPPORTED,
+                        localTempFile = null.also { runCatching { tempFile.delete() } },
+                        errorHint = "非 ZIP .teproj 文件体积超出 16 MB 上限"
+                    )
+                )
+            }
+            val rawBytes = runCatching {
+                FileInputStream(tempFile).use { fis ->
+                    TeprojParser.readBytesBounded(fis, MAX_PLAIN_TEPROJ_JSON_BYTES)
+                }
+            }.getOrNull()
             val plainDoc = rawBytes?.let { TeprojParser.parseProjectJson(TeprojParser.decodeTextClean(it)) }
             if (plainDoc != null && plainDoc.words.isNotEmpty()) {
                 return listOf(
@@ -462,11 +516,29 @@ object SmartImportEngine {
                     )
                 }
                 ZipContainerNature.PLAIN_ASSET_BUNDLE -> {
+                    if (depth >= zipBudget.maxDepth) {
+                        return listOf(
+                            StagedImportItem(
+                                id = seqPrefix,
+                                dedupKey = dedupKey,
+                                displayName = displayName,
+                                relativeFolder = relativeFolder,
+                                rootOriginName = rootOriginName,
+                                sizeBytes = actualSize,
+                                extensionLower = extLower.ifEmpty { "zip" },
+                                kind = ImportItemKind.UNSUPPORTED,
+                                localTempFile = null.also { runCatching { tempFile.delete() } },
+                                errorHint = "压缩包嵌套层级超出限制（最多支持 ${zipBudget.maxDepth} 层）"
+                            )
+                        )
+                    }
                     val unpacked = unpackPlainZipBundle(
                         sessionDir = sessionDir,
                         seqPrefix = seqPrefix,
                         zipFile = tempFile,
-                        zipDisplayName = displayName.substringBeforeLast('.').ifBlank { displayName }
+                        zipDisplayName = displayName.substringBeforeLast('.').ifBlank { displayName },
+                        depth = depth,
+                        zipBudget = zipBudget
                     )
                     if (unpacked.isNotEmpty()) {
                         runCatching { tempFile.delete() }
@@ -642,7 +714,11 @@ object SmartImportEngine {
                 errorHint = "文档体积过大"
             )
         }
-        val bytes = runCatching { tempFile.readBytes() }.getOrNull() ?: ByteArray(0)
+        val bytes = runCatching {
+            FileInputStream(tempFile).use { fis ->
+                TeprojParser.readBytesBounded(fis, maxBytes.toInt())
+            }
+        }.getOrNull() ?: ByteArray(0)
         val res = SpreadsheetWordImporter.importFromBytes(
             bytes = bytes,
             fileName = displayName,
@@ -876,12 +952,16 @@ object SmartImportEngine {
         sessionDir: File,
         seqPrefix: String,
         zipFile: File,
-        zipDisplayName: String
+        zipDisplayName: String,
+        depth: Int,
+        zipBudget: ZipUnpackBudget
     ): List<StagedImportItem> {
+        if (depth >= zipBudget.maxDepth) return emptyList()
         val results = ArrayList<StagedImportItem>()
         val createdTemps = ArrayList<File>()
         var subIdx = 1
-        var totalBytes = 0L
+        var bytesUsedThisAttempt = 0L
+        var entriesUsedThisAttempt = 0
 
         runCatching {
             TeprojParser.forEachZipEntryResilient(
@@ -891,25 +971,44 @@ object SmartImportEngine {
                     createdTemps.forEach { runCatching { it.delete() } }
                     createdTemps.clear()
                     subIdx = 1
-                    totalBytes = 0L
+                    zipBudget.remainingBytes.addAndGet(bytesUsedThisAttempt)
+                    zipBudget.remainingEntries.addAndGet(entriesUsedThisAttempt)
+                    bytesUsedThisAttempt = 0L
+                    entriesUsedThisAttempt = 0
                 }
             ) { entry, zis ->
-                if (entry.isDirectory || subIdx > 2000) return@forEachZipEntryResilient
+                if (entry.isDirectory) return@forEachZipEntryResilient
+                if (zipBudget.remainingEntries.get() <= 0 || zipBudget.remainingBytes.get() <= 0L) {
+                    return@forEachZipEntryResilient
+                }
                 val norm = TeprojParser.normalizeArchivePath(entry.name)
                 if (norm.isEmpty()) return@forEachZipEntryResilient
                 val base = norm.substringAfterLast('/')
                 val relFolder = if (norm.contains('/')) norm.substringBeforeLast('/') else ""
                 val isHidden = base.startsWith(".") || base.startsWith("._") || norm.startsWith("__MACOSX/")
                 if (!isHidden && base.isNotBlank()) {
+                    if (zipBudget.remainingEntries.decrementAndGet() < 0) {
+                        zipBudget.remainingEntries.incrementAndGet()
+                        return@forEachZipEntryResilient
+                    }
+                    entriesUsedThisAttempt++
+                    val remaining = zipBudget.remainingBytes.get().coerceAtLeast(0L)
+                    if (remaining <= 0L) return@forEachZipEntryResilient
+
                     val safeBase = base.replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), "_").take(120)
-                    val outTemp = File(sessionDir, "${seqPrefix}_u${subIdx}_$safeBase")
-                    val remaining = (TeprojParser.MAX_TOTAL_EXTRACT_BYTES - totalBytes).coerceAtLeast(0L)
-                    val written = TeprojParser.copyEntryToFileBounded(
-                        input = zis,
-                        destFile = outTemp,
-                        maxBytes = minOf(TeprojParser.MAX_SINGLE_MEDIA_ENTRY_BYTES, remaining)
-                    )
-                    totalBytes += written
+                    val outTemp = File(sessionDir, "${seqPrefix}_d${depth}_u${subIdx}_$safeBase")
+                    val written = try {
+                        TeprojParser.copyEntryToFileBounded(
+                            input = zis,
+                            destFile = outTemp,
+                            maxBytes = minOf(TeprojParser.MAX_SINGLE_MEDIA_ENTRY_BYTES, remaining)
+                        )
+                    } catch (t: Throwable) {
+                        runCatching { outTemp.delete() }
+                        throw t
+                    }
+                    zipBudget.remainingBytes.addAndGet(-written)
+                    bytesUsedThisAttempt += written
                     if (outTemp.length() > 0L) {
                         createdTemps.add(outTemp)
                         val subItems = inspectLocalTempFile(
@@ -919,7 +1018,9 @@ object SmartImportEngine {
                             tempFile = outTemp,
                             displayName = base,
                             relativeFolder = relFolder,
-                            rootOriginName = zipDisplayName
+                            rootOriginName = zipDisplayName,
+                            depth = depth + 1,
+                            zipBudget = zipBudget
                         )
                         results.addAll(subItems.filter { it.kind != ImportItemKind.UNSUPPORTED })
                         subIdx++
@@ -1586,11 +1687,12 @@ object SmartImportEngine {
         val archiveFailureMessages = mutableListOf<String>()
         var skippedFiles = plan.unsupportedItems.size + plan.unassignedAudioCount
 
-        val totalSteps = (plan.archiveItems.size + 1 + plan.readyAudioCount).coerceAtLeast(1)
+        val totalSteps = (plan.archiveItems.size + 1 + plan.readyAudioCount + plan.textGridPairings.size).coerceAtLeast(1)
         var currentStep = 0
 
         // 1. Import standalone Project Archives (.zip / .teproj)
         for (arch in plan.archiveItems) {
+            currentCoroutineContext().ensureActive()
             val f = arch.localTempFile
             if (f == null || !f.exists()) {
                 skippedFiles++
@@ -1615,6 +1717,9 @@ object SmartImportEngine {
                     )
                 }
             }
+            summaryResult.exceptionOrNull()?.let { err ->
+                if (err is CancellationException) throw err
+            }
             val summary = summaryResult.getOrNull()
             if (summary != null && summary.success && summary.projectId > 0L) {
                 importedArchives++
@@ -1632,7 +1737,9 @@ object SmartImportEngine {
             }
         }
 
-        val hasCorpusPayload = plan.candidateWords.isNotEmpty() || plan.readyAudioCount > 0
+        val hasCorpusPayload = plan.candidateWords.isNotEmpty() ||
+            plan.readyAudioCount > 0 ||
+            plan.textGridPairings.any { it.targetWordKey != null }
         if (!hasCorpusPayload) {
             val ok = importedArchives > 0
             val baseMsg = when {
@@ -1653,7 +1760,8 @@ object SmartImportEngine {
                 createdOrAddedWordCount = 0,
                 importedAudioCount = 0,
                 skippedCount = skippedFiles,
-                summaryMessage = finalMsg
+                summaryMessage = finalMsg,
+                importedTextGridCount = 0
             )
         }
 
@@ -1671,7 +1779,8 @@ object SmartImportEngine {
                     createdOrAddedWordCount = 0,
                     importedAudioCount = 0,
                     skippedCount = skippedFiles,
-                    summaryMessage = errMsg
+                    summaryMessage = errMsg,
+                    importedTextGridCount = 0
                 )
             }
             resolved
@@ -1722,6 +1831,7 @@ object SmartImportEngine {
         val targetProjectId: Long
         var targetProjectName: String
         var newlyCreatedOrAddedWords = 0
+        var anyExistingWordUpdated = false
         val wordIdByCandidateKey = HashMap<String, Long>(plan.candidateWords.size * 2)
 
         if (mergeTargetProject != null) {
@@ -1729,7 +1839,8 @@ object SmartImportEngine {
             targetProjectName = mergeTargetProject.name
             var anyPictureAdded = false
 
-            for (cw in plan.candidateWords) {
+            // Stage & commit prompt image files OUTSIDE the DB transaction
+            val preparedMergeWords = plan.candidateWords.map { cw ->
                 var stagedToken = cw.existingImagePath
                 if (cw.stagedImageFile != null && cw.stagedImageFile.exists()) {
                     val token = WordImageManager.stageImageFromFile(context, cw.stagedImageFile)
@@ -1738,30 +1849,48 @@ object SmartImportEngine {
                         anyPictureAdded = true
                     }
                 }
-                if (cw.existingWordId != null) {
-                    wordIdByCandidateKey[cw.key] = cw.existingWordId
-                    if (stagedToken != cw.existingImagePath && stagedToken.isNotBlank()) {
-                        val existingEntity = repository.getWordById(cw.existingWordId)
-                        if (existingEntity != null) {
-                            repository.updateWord(existingEntity.copy(imagePath = stagedToken))
-                        }
-                    }
-                } else {
-                    val insertedId = repository.addWordToProject(
-                        projectId = targetProjectId,
-                        text = cw.text,
-                        remark = cw.remark,
-                        groupName = cw.groupName,
-                        imagePath = stagedToken,
-                        context = context
-                    )
-                    wordIdByCandidateKey[cw.key] = insertedId
-                    newlyCreatedOrAddedWords++
-                }
+                PreparedMergeWord(candidate = cw, committedImagePath = stagedToken)
             }
 
-            if (anyPictureAdded && !mergeTargetProject.enablePicturePrompts) {
-                repository.updateProject(mergeTargetProject.copy(enablePicturePrompts = true))
+            val hasMergeDbWrites = preparedMergeWords.any { (cw, tok) ->
+                cw.existingWordId == null || (tok != cw.existingImagePath && tok.isNotBlank())
+            } || (anyPictureAdded && !mergeTargetProject.enablePicturePrompts)
+
+            if (hasMergeDbWrites) {
+                repository.runInTransaction {
+                    for ((cw, committedImagePath) in preparedMergeWords) {
+                        if (cw.existingWordId != null) {
+                            wordIdByCandidateKey[cw.key] = cw.existingWordId
+                            if (committedImagePath != cw.existingImagePath && committedImagePath.isNotBlank()) {
+                                val existingEntity = repository.getWordById(cw.existingWordId)
+                                if (existingEntity != null) {
+                                    repository.updateWord(existingEntity.copy(imagePath = committedImagePath))
+                                    anyExistingWordUpdated = true
+                                }
+                            }
+                        } else {
+                            val insertedId = repository.addWordToProject(
+                                projectId = targetProjectId,
+                                text = cw.text,
+                                remark = cw.remark,
+                                groupName = cw.groupName,
+                                imagePath = committedImagePath,
+                                context = null
+                            )
+                            wordIdByCandidateKey[cw.key] = insertedId
+                            newlyCreatedOrAddedWords++
+                        }
+                    }
+
+                    if (anyPictureAdded && !mergeTargetProject.enablePicturePrompts) {
+                        repository.updateProject(mergeTargetProject.copy(enablePicturePrompts = true))
+                        anyExistingWordUpdated = true
+                    }
+                }
+            } else {
+                for ((cw, _) in preparedMergeWords) {
+                    cw.existingWordId?.let { wordIdByCandidateKey[cw.key] = it }
+                }
             }
         } else {
             // CREATE_NEW_PROJECT
@@ -1802,6 +1931,7 @@ object SmartImportEngine {
         }
 
         // 4. Normalize / Transcode & Save Paired Audio Recordings
+        // Heavy disk/audio decoding runs OUTSIDE SQLite transaction; all DB writes commit atomically in one transaction.
         val projDir = File(context.getExternalFilesDir(null), "project_$targetProjectId").apply { mkdirs() }
         val activeRows = plan.audioPairings.filter { it.targetWordKey != null }
         var importedAudioCount = 0
@@ -1809,14 +1939,21 @@ object SmartImportEngine {
         val baseEpoch = System.currentTimeMillis()
         var takeCounterOffset = 1L
 
-        // Track whether we already checked/backed up prior custom-named recording per (wordId, speakerId)
         val handledPriorCustomRecording = HashSet<Pair<Long, Long>>()
+        val existingRecordingCache = HashMap<Pair<Long, Long>, SpeakerRecording?>()
+        val pendingRecordings = ArrayList<PendingImportedRecording>(activeRows.size)
+        val pendingAudioIds = ArrayList<String>(activeRows.size)
+        val createdWavFiles = ArrayList<File>(activeRows.size)
+        val failedAudioIds = HashSet<String>()
+        val skippedExistingAudioFileById = HashMap<String, String>()
+        val speakerIdByStagedAudioId = HashMap<String, Long>(activeRows.size * 2)
 
         activeRows.forEachIndexed { idx, row ->
+            currentCoroutineContext().ensureActive()
             currentStep++
             onProgress(
                 SmartImportProgress(
-                    fraction = (currentStep.toFloat() / totalSteps).coerceIn(0.12f, 0.99f),
+                    fraction = (currentStep.toFloat() / totalSteps).coerceIn(0.12f, 0.95f),
                     stageMessage = SSmartImport.progressNormalizingAudio.withArgs(
                         "current" to (idx + 1),
                         "total" to activeRows.size,
@@ -1828,24 +1965,31 @@ object SmartImportEngine {
             val wordId = row.targetWordKey?.let { wordIdByCandidateKey[it] }
             val srcTemp = row.audioItem.localTempFile
             if (wordId == null || srcTemp == null || !srcTemp.exists()) {
+                failedAudioIds.add(row.audioItem.id)
                 skippedFiles++
                 return@forEachIndexed
             }
 
             val speakerId = resolveSpeakerIdForName(row.resolvedSpeakerName)
+            speakerIdByStagedAudioId[row.audioItem.id] = speakerId
             if (primaryImportedSpeakerId == null) {
                 primaryImportedSpeakerId = speakerId
             }
 
             if (mergeTargetProject != null) {
-                val existingRec = repository.getSpeakerRecording(wordId, speakerId)
+                val pairKey = wordId to speakerId
+                val existingRec = existingRecordingCache.getOrPut(pairKey) {
+                    repository.getSpeakerRecording(wordId, speakerId)
+                }
                 if (existingRec != null) {
                     if (config.mergeAudioPolicy == MergeAudioPolicy.ONLY_FILL_UNRECORDED) {
+                        if (existingRec.recordingFile.isNotBlank()) {
+                            skippedExistingAudioFileById[row.audioItem.id] = existingRec.recordingFile
+                        }
                         skippedFiles++
                         return@forEachIndexed
                     }
                     // Preserve custom-named prior recording in Multi-Take history before overwriting active pointer
-                    val pairKey = wordId to speakerId
                     if (handledPriorCustomRecording.add(pairKey)) {
                         val expectedPrefix = "word_${wordId}_speaker_${speakerId}_"
                         if (!existingRec.recordingFile.startsWith(expectedPrefix)) {
@@ -1873,6 +2017,7 @@ object SmartImportEngine {
             )
             if (!normalizedOk || !destWavFile.exists() || destWavFile.length() <= 44L) {
                 runCatching { destWavFile.delete() }
+                failedAudioIds.add(row.audioItem.id)
                 skippedFiles++
                 return@forEachIndexed
             }
@@ -1882,20 +2027,193 @@ object SmartImportEngine {
             val peak = report.peakAmplitude.coerceIn(0, 32767)
             val rms = report.avgSpeechRms.coerceAtLeast(0f)
 
-            repository.saveSpeakerRecording(
-                wordId = wordId,
-                speakerId = speakerId,
-                recordingFile = destWavName,
-                durationMs = durationMs,
-                qualityStatus = report.primaryStatus,
-                avgRms = rms,
-                peakAmplitude = peak
+            createdWavFiles.add(destWavFile)
+            pendingAudioIds.add(row.audioItem.id)
+            pendingRecordings.add(
+                PendingImportedRecording(
+                    wordId = wordId,
+                    speakerId = speakerId,
+                    recordingFile = destWavName,
+                    durationMs = durationMs,
+                    qualityStatus = report.primaryStatus,
+                    avgRms = rms,
+                    peakAmplitude = peak
+                )
             )
-            importedAudioCount++
+        }
+
+        val importedWavByStagedAudioId = HashMap<String, String>(pendingRecordings.size * 2)
+        val importedWavByWordSpeaker = HashMap<Pair<Long, Long>, String>(pendingRecordings.size * 2)
+        val importedWavByWordId = HashMap<Long, String>(pendingRecordings.size * 2)
+
+        if (pendingRecordings.isNotEmpty()) {
+            try {
+                repository.runInTransaction {
+                    for (rec in pendingRecordings) {
+                        repository.saveSpeakerRecording(
+                            wordId = rec.wordId,
+                            speakerId = rec.speakerId,
+                            recordingFile = rec.recordingFile,
+                            durationMs = rec.durationMs,
+                            qualityStatus = rec.qualityStatus,
+                            avgRms = rec.avgRms,
+                            peakAmplitude = rec.peakAmplitude
+                        )
+                    }
+                }
+                pendingRecordings.forEachIndexed { i, rec ->
+                    importedWavByStagedAudioId[pendingAudioIds[i]] = rec.recordingFile
+                    importedWavByWordSpeaker[rec.wordId to rec.speakerId] = rec.recordingFile
+                    importedWavByWordId.putIfAbsent(rec.wordId, rec.recordingFile)
+                }
+                importedAudioCount = pendingRecordings.size
+            } catch (e: Throwable) {
+                withContext(NonCancellable) {
+                    for (f in createdWavFiles) {
+                        runCatching { f.delete() }
+                    }
+                }
+                throw e
+            }
+        }
+
+        // 5. Persist paired .TextGrid / .Collection annotations as canonical sidecar .TextGrid files
+        var importedTextGridCount = 0
+        if (plan.textGridPairings.isNotEmpty()) {
+            val projCanonicalPrefix = projDir.canonicalPath.let { p ->
+                if (p.endsWith(File.separator)) p else p + File.separator
+            }
+            val knownSpeakerNameSet = speakerIdByName.keys
+            val wordRecordingsCache = HashMap<Long, List<SpeakerRecording>>()
+
+            for (tgRow in plan.textGridPairings) {
+                currentCoroutineContext().ensureActive()
+                currentStep++
+                onProgress(
+                    SmartImportProgress(
+                        fraction = (currentStep.toFloat() / totalSteps).coerceIn(0.15f, 0.99f),
+                        stageMessage = "正在保存标注文件：${tgRow.textGridItem.displayName}"
+                    )
+                )
+
+                val doc = tgRow.textGridItem.textGridInspect?.document
+                    ?: tgRow.textGridItem.localTempFile?.takeIf { it.isFile }?.let { tempTg ->
+                        runCatching {
+                            TextGridCodec.parseFile(tempTg).takeIf { it.isSuccess }?.document
+                        }.getOrNull()
+                    }
+                if (doc == null) {
+                    skippedFiles++
+                    continue
+                }
+
+                val targetWordId = tgRow.targetWordKey?.let { wordIdByCandidateKey[it] }
+                val pairedStagedAudio = tgRow.pairedStagedAudio
+
+                var resolvedWavName: String? = null
+                if (pairedStagedAudio != null) {
+                    resolvedWavName = importedWavByStagedAudioId[pairedStagedAudio.id]
+                    if (resolvedWavName == null && pairedStagedAudio.id !in failedAudioIds) {
+                        resolvedWavName = skippedExistingAudioFileById[pairedStagedAudio.id]
+                        if (resolvedWavName == null && targetWordId != null) {
+                            val spkId = speakerIdByStagedAudioId[pairedStagedAudio.id] ?: resolvedDefaultSpeakerId
+                            resolvedWavName = existingRecordingCache[targetWordId to spkId]?.recordingFile
+                                ?: repository.getSpeakerRecording(targetWordId, spkId)?.recordingFile
+                        }
+                    }
+                } else if (targetWordId != null) {
+                    val tokens = parseAudioTokens(tgRow.textGridItem, knownSpeakerNameSet)
+                    val preferredSpeakerId = tokens.speakerHint
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
+                        ?.let { speakerIdByName[it] }
+
+                    resolvedWavName = (preferredSpeakerId?.let { importedWavByWordSpeaker[targetWordId to it] })
+                        ?: importedWavByWordSpeaker[targetWordId to resolvedDefaultSpeakerId]
+                        ?: importedWavByWordId[targetWordId]
+
+                    if (resolvedWavName == null) {
+                        val spkToCheck = preferredSpeakerId ?: resolvedDefaultSpeakerId
+                        resolvedWavName = existingRecordingCache[targetWordId to spkToCheck]?.recordingFile
+                            ?: repository.getSpeakerRecording(targetWordId, spkToCheck)?.recordingFile
+                            ?: wordRecordingsCache.getOrPut(targetWordId) {
+                                repository.getRecordingsForWord(targetWordId)
+                            }.firstOrNull { it.recordingFile.isNotBlank() }?.recordingFile
+                    }
+                }
+
+                if (resolvedWavName.isNullOrBlank()) {
+                    skippedFiles++
+                    continue
+                }
+
+                val safeWavName = File(resolvedWavName).name.trim()
+                if (safeWavName.isEmpty() || safeWavName.contains("..")) {
+                    skippedFiles++
+                    continue
+                }
+                val wavFile = File(projDir, safeWavName)
+                val wavCanonicalPath = runCatching { wavFile.canonicalPath }.getOrNull()
+                if (wavCanonicalPath == null || !wavCanonicalPath.startsWith(projCanonicalPrefix) ||
+                    !wavFile.isFile || wavFile.length() <= 44L
+                ) {
+                    skippedFiles++
+                    continue
+                }
+
+                val wavStem = safeWavName.substringBeforeLast('.', "")
+                if (wavStem.isBlank()) {
+                    skippedFiles++
+                    continue
+                }
+                val destTgFile = File(projDir, "$wavStem.TextGrid")
+                val tgCanonicalPath = runCatching { destTgFile.canonicalPath }.getOrNull()
+                if (tgCanonicalPath == null || !tgCanonicalPath.startsWith(projCanonicalPrefix)) {
+                    skippedFiles++
+                    continue
+                }
+
+                val canonicalTgText = TextGridCodec.serialize(doc, TextGridFormatVariant.LONG_TEXT)
+                val wroteOk = runCatching {
+                    destTgFile.writeText(canonicalTgText, Charsets.UTF_8)
+                    destTgFile.isFile && destTgFile.length() > 0L
+                }.getOrDefault(false)
+
+                if (wroteOk) {
+                    importedTextGridCount++
+                } else {
+                    runCatching { destTgFile.delete() }
+                    skippedFiles++
+                }
+            }
+        }
+
+        if (importedArchives == 0 &&
+            newlyCreatedOrAddedWords == 0 &&
+            importedAudioCount == 0 &&
+            importedTextGridCount == 0 &&
+            !anyExistingWordUpdated
+        ) {
+            return@withContext SmartImportResult(
+                success = false,
+                primaryProjectId = if (mergeTargetProject != null) targetProjectId else null,
+                primarySpeakerId = primaryImportedSpeakerId ?: resolvedDefaultSpeakerId,
+                importedArchiveCount = 0,
+                createdOrAddedWordCount = 0,
+                importedAudioCount = 0,
+                skippedCount = skippedFiles,
+                summaryMessage = "未能导入任何有效内容：目标词条缺少可配对的录音文件",
+                importedTextGridCount = 0
+            )
         }
 
         val archivePrefix = if (importedArchives > 0) {
             "已还原 $importedArchives 个项目包；"
+        } else {
+            ""
+        }
+        val textGridSuffix = if (importedTextGridCount > 0) {
+            "，导入 $importedTextGridCount 份 .TextGrid 标注"
         } else {
             ""
         }
@@ -1911,7 +2229,7 @@ object SmartImportEngine {
                 "words" to newlyCreatedOrAddedWords,
                 "audio" to importedAudioCount
             )
-        })
+        }) + textGridSuffix
         val fullMessage = if (skippedFiles > 0) {
             baseMessage + SSmartImport.resultPartialSkippedSuffix.withArgs("skipped" to skippedFiles)
         } else {
@@ -1926,7 +2244,8 @@ object SmartImportEngine {
             createdOrAddedWordCount = newlyCreatedOrAddedWords,
             importedAudioCount = importedAudioCount,
             skippedCount = skippedFiles,
-            summaryMessage = fullMessage
+            summaryMessage = fullMessage,
+            importedTextGridCount = importedTextGridCount
         )
     }
 }

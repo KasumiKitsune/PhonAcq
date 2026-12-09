@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,8 @@ import com.example.textgrid.model.TextGridSelection
 import com.example.textgrid.model.TextGridVisualConfig
 import com.example.textgrid.model.TextGridWrapMode
 import com.example.ui.theme.LocalPhoneticFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -74,17 +77,13 @@ fun TextGridMiniStrip(
     val phoneticFont = LocalPhoneticFontFamily.current
     val textMeasurer = rememberTextMeasurer()
     val widthMeasurer = remember(textMeasurer, density, phoneticFont) {
-        ComposeScoreTextWidthMeasurer(textMeasurer, density.density, phoneticFont)
+        ComposeScoreTextWidthMeasurer(textMeasurer, density.density, phoneticFont, density.fontScale)
     }
 
     var showSource by remember(visualConfig.defaultOpenMode) {
         mutableStateOf(visualConfig.defaultOpenMode == TextGridOpenMode.SOURCE)
     }
     var selection by remember(doc) { mutableStateOf<TextGridSelection?>(null) }
-
-    val sourceText = remember(doc, formatVariant, timeDecimals, rawSourceOverride) {
-        rawSourceOverride ?: TextGridCodec.serialize(doc, variant = formatVariant, timeDecimals = timeDecimals)
-    }
 
     val safeDurationText = String.format(Locale.US, "%.2f", TextGridSafeMath.safeAtLeast(doc.duration, 0.0))
     val metaText = str.metaSummary(doc.tierCount, safeDurationText)
@@ -152,6 +151,15 @@ fun TextGridMiniStrip(
             HorizontalDivider(thickness = 0.75.dp, color = palette.cardBorder.copy(alpha = 0.65f))
 
             if (showSource) {
+                val sourceText by produceState(
+                    initialValue = rawSourceOverride ?: "",
+                    key1 = Triple(doc, formatVariant, timeDecimals),
+                    key2 = rawSourceOverride
+                ) {
+                    value = rawSourceOverride ?: withContext(Dispatchers.Default) {
+                        TextGridCodec.serialize(doc, variant = formatVariant, timeDecimals = timeDecimals)
+                    }
+                }
                 TextGridSourceViewer(
                     sourceText = sourceText,
                     palette = palette,
@@ -165,18 +173,20 @@ fun TextGridMiniStrip(
                     } else {
                         320f
                     }
-                    val layoutOptions = remember(visualConfig, containerW) {
+                    val layoutOptions = remember(visualConfig, containerW, density.fontScale) {
                         DualScaleLayoutOptions.fromVisualConfig(
                             config = visualConfig,
                             targetWidthDp = containerW,
                             wrapOverride = TextGridWrapMode.SINGLE,
-                            compactMode = true
+                            compactMode = true,
+                            fontScale = density.fontScale
                         )
                     }
                     val layout = remember(doc, layoutOptions, widthMeasurer) {
                         DualScaleLayoutEngine.computeLayout(doc, layoutOptions, widthMeasurer)
                     }
-                    val needsHScroll = layout.widthDp > containerW + 2f
+                    val useWindowedHScroll = shouldUseWindowedScoreViewport(layout, density.density)
+                    val needsHScroll = !useWindowedHScroll && layout.widthDp > containerW + 2f
                     val hScroll = rememberScrollState()
 
                     Box(
@@ -190,7 +200,9 @@ fun TextGridMiniStrip(
                             layout = layout,
                             palette = palette,
                             selection = selection,
-                            onSelect = { selection = it }
+                            onSelect = { selection = it },
+                            widthMeasurer = widthMeasurer,
+                            viewportWidthDp = containerW
                         )
                     }
                 }

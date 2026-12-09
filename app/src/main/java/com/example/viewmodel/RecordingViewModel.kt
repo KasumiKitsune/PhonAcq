@@ -15,7 +15,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.AcousticAnalyzer
 import com.example.audio.AcousticEngineMode
 import com.example.audio.AudioRecorder
+import com.example.audio.CorpusPhonologyAnalyzer
+import com.example.audio.FormantTrajectoryAndSpectrogramExtractor
 import com.example.audio.SpeechQualityEvaluator
+import com.example.audio.SpeechQualityReport
 import com.example.data.*
 import com.example.i18n.S
 import com.example.i18n.withArgs
@@ -46,14 +49,21 @@ import com.example.utils.ZipUtility
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 @Stable
 class RecordingViewModel(
@@ -64,9 +74,29 @@ class RecordingViewModel(
     private val tag = "RecordingViewModel"
     internal val context = application.applicationContext
 
+    private class ManagedMediaPlayer(val player: MediaPlayer) {
+        val released = AtomicBoolean(false)
+    }
+
     val audioRecorder = AudioRecorder()
-    private var mediaPlayer: MediaPlayer? = null
+    private val playbackLock = Any()
+    private var activePlayer: ManagedMediaPlayer? = null
+    private val playbackSessionCounter = AtomicLong(0L)
     private var playbackJob: Job? = null
+    private var selectProjectJob: Job? = null
+    private var autoAdvanceJob: Job? = null
+    private val calibratingSpeakerIds = ConcurrentHashMap.newKeySet<Long>()
+    private val lastCalibrationAttemptCount = ConcurrentHashMap<Long, Int>()
+    private val cleanupExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "PhonAcq-Cleanup").apply { isDaemon = true }
+    }
+
+    private val _isRecordingStageActive = MutableStateFlow(false)
+    val isRecordingStageActive = _isRecordingStageActive.asStateFlow()
+
+    fun setRecordingStageActive(active: Boolean) {
+        _isRecordingStageActive.value = active
+    }
 
     // Project listing state
     val allProjects: StateFlow<List<Project>> = repository.allProjects
@@ -231,6 +261,9 @@ class RecordingViewModel(
 
     private val _textGridRefreshTrigger = MutableStateFlow(0)
     val textGridRefreshTrigger = _textGridRefreshTrigger.asStateFlow()
+
+    private val _pitchCalibrationVersion = MutableStateFlow(0L)
+    val pitchCalibrationVersion: StateFlow<Long> = _pitchCalibrationVersion.asStateFlow()
 
     // Advanced Settings
     private val _sampleRateHz = MutableStateFlow(
@@ -429,7 +462,10 @@ class RecordingViewModel(
             .putString("acoustic_engine_mode", config.acousticEngineMode.key)
             .apply()
         if (engineChanged) {
+            CorpusPhonologyAnalyzer.clearCache()
+            FormantTrajectoryAndSpectrogramExtractor.clearCache()
             _textGridRefreshTrigger.value++
+            _pitchCalibrationVersion.value++
         }
     }
 
@@ -648,6 +684,9 @@ class RecordingViewModel(
     )
 
     // Multi-project word count & multi-speaker progress dashboard
+    private val _projectCountPairs = MutableStateFlow<Map<Long, ProjectCountPair>>(emptyMap())
+    val projectCountPairs = _projectCountPairs.asStateFlow()
+
     private val _projectCounts = MutableStateFlow<Map<Long, Pair<Int, Int>>>(emptyMap())
     val projectCounts = _projectCounts.asStateFlow()
 
@@ -763,11 +802,16 @@ class RecordingViewModel(
                 try {
                     combine(currentProject, currentSpeaker) { project, speaker ->
                         project to speaker
-                    }.collect { (project, speaker) ->
+                    }
+                        .distinctUntilChangedBy { (project, speaker) -> project?.id to speaker?.id }
+                        .collect { (project, speaker) ->
                         projectCollectionJob?.cancel()
                         if (project == null || speaker == null) {
+                            lastCollectedProjectId = null
+                            lastCollectedSpeakerId = null
                             _currentWords.value = emptyList()
                             _wordSequence.value = emptyList()
+                            _currentSeqIndex.value = 0
                         } else {
                             val isNewSessionTarget = lastCollectedProjectId != project.id || lastCollectedSpeakerId != speaker.id
                             lastCollectedProjectId = project.id
@@ -788,7 +832,7 @@ class RecordingViewModel(
                                             words.map { Triple(it.id, it.originalIndex, it.groupName) }
                                         if (isFirstEmissionForTarget || structureChanged || (_wordSequence.value.isEmpty() && words.isNotEmpty())) {
                                             val wasFirst = isFirstEmissionForTarget
-                                            val keepWord = !wasFirst && !structureChanged && prevSelectedWordId != null
+                                            val keepWord = !wasFirst && prevSelectedWordId != null
                                             if (words.isNotEmpty()) {
                                                 isFirstEmissionForTarget = false
                                             }
@@ -840,7 +884,8 @@ class RecordingViewModel(
                                 ignoreSpeakerGroups = isSimple
                             )
                         }
-                        _projectCounts.value = countsMap
+                        _projectCountPairs.value = countsMap
+                        _projectCounts.value = countsMap.mapValues { (_, c) -> c.totalWords to c.recordedWords }
                         _projectSummaries.value = summaryMap
                     }
                 } catch (e: CancellationException) {
@@ -855,7 +900,10 @@ class RecordingViewModel(
     fun setAutoNextEnabled(enabled: Boolean) {
         _autoNextEnabled.value = enabled
         sharedPrefs.edit().putBoolean("auto_next", enabled).apply()
-        if (enabled) {
+        if (!enabled) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
+        } else {
             _pushToTalkEnabled.value = false
             sharedPrefs.edit().putBoolean("push_to_talk", false).apply()
         }
@@ -1160,7 +1208,11 @@ class RecordingViewModel(
 
         if (maintainCurrentWord && targetWordId != null) {
             val matchingSeqPos = newSeq.indexOfFirst { idx -> wordList[idx].id == targetWordId }
-            _currentSeqIndex.value = if (matchingSeqPos != -1) matchingSeqPos else 0
+            _currentSeqIndex.value = if (matchingSeqPos != -1) {
+                matchingSeqPos
+            } else {
+                _currentSeqIndex.value.coerceIn(0, (newSeq.size - 1).coerceAtLeast(0))
+            }
         } else if (restoreBookmark && projId != null && spkId != null) {
             val savedWordId = sharedPrefs.getLong("last_word_${projId}_${spkId}", -1L)
             val bookmarkedPos = if (savedWordId > 0L) {
@@ -1196,6 +1248,8 @@ class RecordingViewModel(
     fun selectWordBySequencePosition(pos: Int) {
         val seq = _wordSequence.value
         if (pos in seq.indices && _currentSeqIndex.value != pos) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
             stopRecordingForWordNavigation()
             _currentSeqIndex.value = pos
             stopPlayback()
@@ -1207,6 +1261,8 @@ class RecordingViewModel(
         val seq = _wordSequence.value
         val pos = _currentSeqIndex.value
         if (pos < seq.size - 1) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
             stopRecordingForWordNavigation()
             _currentSeqIndex.value = pos + 1
             stopPlayback()
@@ -1219,6 +1275,8 @@ class RecordingViewModel(
     fun prevWord(): Boolean {
         val pos = _currentSeqIndex.value
         if (pos > 0) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
             stopRecordingForWordNavigation()
             _currentSeqIndex.value = pos - 1
             stopPlayback()
@@ -1274,7 +1332,18 @@ class RecordingViewModel(
 
     // Speakers selection and profiles management
     fun selectSpeaker(speaker: Speaker) {
+        selectProjectJob?.cancel()
+        selectProjectJob = null
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
+        val isSameSpeaker = _currentSpeaker.value?.id == speaker.id
+        stopRecordingForWordNavigation()
         stopPlayback()
+        if (!isSameSpeaker) {
+            _currentWords.value = emptyList()
+            _wordSequence.value = emptyList()
+            _currentSeqIndex.value = 0
+        }
         _currentSpeaker.value = speaker
         val activeProj = _currentProject.value
         if (activeProj != null && activeProj.speakerId != speaker.id) {
@@ -1310,16 +1379,39 @@ class RecordingViewModel(
     }
 
     fun deleteSpeaker(speaker: Speaker) {
+        val isActiveSpeaker = _currentSpeaker.value?.id == speaker.id
+        var pendingSnap: ActiveCaptureContext? = null
+        if (isActiveSpeaker) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
+            pendingSnap = consumeActiveCaptureContext()
+            if (pendingSnap != null || audioRecorder.isRecording.value) {
+                audioRecorder.markStoppingImmediate(pendingSnap?.token ?: 0L)
+            }
+            stopPlayback()
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            // Also delete physical audio files of this speaker across all project directories
-            val rootDir = context.getExternalFilesDir(null)
-            rootDir?.listFiles { _, name -> name.startsWith("project_") }?.forEach { projDir ->
-                projDir.listFiles { _, name -> name.contains("_speaker_${speaker.id}_") }?.forEach {
-                    try { it.delete() } catch (ignored: Exception) {}
+            if (isActiveSpeaker && (pendingSnap != null || audioRecorder.isRecording.value)) {
+                runCatching {
+                    audioRecorder.stopRecording(
+                        tailHangoverMs = 0L,
+                        expectedToken = pendingSnap?.token ?: 0L,
+                        expectedOutputFile = pendingSnap?.destFile
+                    )
                 }
             }
-            repository.deleteSpeaker(speaker.id)
+            repository.deleteSpeakerWithCleanup(speaker.id, context)
+            clearSpeakerPitchRange(speaker.id)
+            calibratingSpeakerIds.remove(speaker.id)
+            lastCalibrationAttemptCount.remove(speaker.id)
+            invalidateProjectTakesIndex(null)
+            _takesRefreshTrigger.value++
+            forceRefreshCounts()
+            val refreshedProject = _currentProject.value?.id?.let { repository.getProjectById(it) }
             withContext(Dispatchers.Main) {
+                if (refreshedProject != null && _currentProject.value?.id == refreshedProject.id) {
+                    _currentProject.value = refreshedProject
+                }
                 if (_currentSpeaker.value?.id == speaker.id) {
                     _currentSpeaker.value = allSpeakers.value.firstOrNull { it.id != speaker.id }
                 }
@@ -1328,20 +1420,43 @@ class RecordingViewModel(
     }
 
     fun deleteSpeakerRecordingsInProject(projectId: Long, speakerId: Long, onComplete: () -> Unit = {}) {
+        val isActiveTarget = _currentProject.value?.id == projectId && _currentSpeaker.value?.id == speakerId
+        var pendingSnap: ActiveCaptureContext? = null
+        if (isActiveTarget) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
+            pendingSnap = consumeActiveCaptureContext()
+            if (pendingSnap != null || audioRecorder.isRecording.value) {
+                audioRecorder.markStoppingImmediate(pendingSnap?.token ?: 0L)
+            }
+            stopPlayback()
+        }
         viewModelScope.launch(Dispatchers.IO) {
+            if (isActiveTarget && (pendingSnap != null || audioRecorder.isRecording.value)) {
+                runCatching {
+                    audioRecorder.stopRecording(
+                        tailHangoverMs = 0L,
+                        expectedToken = pendingSnap?.token ?: 0L,
+                        expectedOutputFile = pendingSnap?.destFile
+                    )
+                }
+            }
+            val recordedFileNames = repository.getRecordingFilesForSpeakerInProject(projectId, speakerId)
+            repository.deleteSpeakerRecordingsInProject(projectId, speakerId)
             val projDir = File(context.getExternalFilesDir(null), "project_$projectId")
             if (projDir.exists()) {
+                for (fileName in recordedFileNames) {
+                    val cleanName = fileName.trim()
+                    if (cleanName.isEmpty()) continue
+                    runCatching { File(projDir, cleanName).takeIf { it.isFile }?.delete() }
+                    val stem = cleanName.substringBeforeLast('.', cleanName)
+                    runCatching { File(projDir, "$stem.TextGrid").takeIf { it.isFile }?.delete() }
+                }
                 projDir.listFiles { _, name -> name.contains("_speaker_${speakerId}_") }?.forEach {
-                    try { it.delete() } catch (ignored: Exception) {}
+                    runCatching { if (it.isFile) it.delete() }
                 }
             }
-            val wordsList = repository.getWordsForProjectSync(projectId)
-            for (w in wordsList) {
-                val rec = repository.getSpeakerRecording(w.id, speakerId)
-                if (rec != null) {
-                    repository.deleteSpeakerRecording(w.id, speakerId)
-                }
-            }
+            invalidateProjectTakesIndex(projectId)
             _takesRefreshTrigger.value++
             forceRefreshCounts()
             withContext(Dispatchers.Main) {
@@ -1426,14 +1541,14 @@ class RecordingViewModel(
         var globalOrphanCount = 0
 
         val extRoot = context.getExternalFilesDir(null)
-        val validProjectIds = projects.map { it.id }.toHashSet()
+        val validProjectIds = (projects.map { it.id } + repository.getAllProjectIdsSync()).toHashSet()
 
         val projectStatsMap = HashMap<Long, ProjectStorageStat>(projects.size * 2)
 
         for (proj in projects) {
             val projEntries = entriesByProject[proj.id] ?: emptyList()
             val summary = summaries[proj.id]
-            val totalWords = summary?.totalWords ?: _projectCounts.value[proj.id]?.first ?: 0
+            val totalWords = summary?.totalWords ?: _projectCountPairs.value[proj.id]?.totalWords ?: 0
 
             val activeFileToEntry = HashMap<String, com.example.data.ProjectRecordingEntryTuple>(projEntries.size * 2)
             val activePairSet = HashSet<Pair<Long, Long>>(projEntries.size * 2)
@@ -1618,6 +1733,13 @@ class RecordingViewModel(
      */
     fun cleanTempAndOrphanFiles(onComplete: (freedBytes: Long, deletedCount: Int) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
+            if (audioRecorder.isRecording.value || activeCaptureContext != null) {
+                Log.w(tag, "Skip temp/orphan cleanup while recording or capture session is active")
+                withContext(Dispatchers.Main) {
+                    onComplete(0L, 0)
+                }
+                return@launch
+            }
             var freedBytes = 0L
             var deletedCount = 0
 
@@ -1643,51 +1765,70 @@ class RecordingViewModel(
             }
 
             // 2. Clean orphaned project_* directories and unreferenced files inside valid project_* directories
-            val validProjectIds = allProjects.value.map { it.id }.toHashSet()
+            // Query authoritative project IDs directly from SQLite instead of relying on async StateFlow allProjects.value
+            val dbProjectIds = repository.getAllProjectIdsSync().toHashSet()
             val entriesByProject = repository.getAllProjectRecordingEntries().groupBy { it.projectId }
             val extRoot = context.getExternalFilesDir(null)
+            val initialActiveCapturePath = activeCaptureContext?.destFile?.let { f ->
+                runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
+            }
 
-            extRoot?.listFiles { _, name -> name.startsWith("project_") }?.forEach { dir ->
-                val pid = dir.name.removePrefix("project_").toLongOrNull()
-                if (pid == null || pid !in validProjectIds) {
-                    val (b, c) = computeDirectoryBytesAndCount(dir)
-                    if (dir.deleteRecursively()) {
-                        freedBytes += b
-                        deletedCount += c
-                    }
-                } else {
-                    val projEntries = entriesByProject[pid] ?: emptyList()
-                    val activeNames = projEntries.mapTo(HashSet()) { it.recordingFile }
-                    val activePairs = projEntries.mapTo(HashSet()) { it.wordId to it.speakerId }
-                    dir.listFiles()?.forEach { file ->
-                        if (!file.isFile) return@forEach
-                        if (file.name !in activeNames) {
-                            val isValidSidecar = if (file.extension.equals("textgrid", ignoreCase = true)) {
-                                val pairedWavName = "${file.nameWithoutExtension}.wav"
-                                val pairedWavFile = File(dir, pairedWavName)
-                                val pairedPair = parseWordAndSpeakerFromWavName(pairedWavName)
-                                pairedWavFile.isFile && pairedWavFile.length() > 44L &&
-                                    (pairedWavName in activeNames || (pairedPair != null && pairedPair in activePairs))
-                            } else {
-                                false
+            // Safety fuse: abort directory/file deletion if projects table is empty while recordings exist
+            if (dbProjectIds.isEmpty() && entriesByProject.isNotEmpty()) {
+                Log.e(tag, "Abort orphan cleanup: projects table empty while ${entriesByProject.size} project recording groups exist")
+            } else {
+                extRoot?.listFiles { _, name -> name.startsWith("project_") }?.forEach { dir ->
+                    val pid = dir.name.removePrefix("project_").toLongOrNull()
+                    if (pid == null || pid !in dbProjectIds) {
+                        if (audioRecorder.isRecording.value || activeCaptureContext != null) {
+                            return@forEach
+                        }
+                        val (b, c) = computeDirectoryBytesAndCount(dir)
+                        if (dir.deleteRecursively()) {
+                            freedBytes += b
+                            deletedCount += c
+                        }
+                    } else {
+                        val projEntries = entriesByProject[pid] ?: emptyList()
+                        val activeNames = projEntries.mapTo(HashSet()) { it.recordingFile }
+                        val activePairs = projEntries.mapTo(HashSet()) { it.wordId to it.speakerId }
+                        dir.listFiles()?.forEach { file ->
+                            if (!file.isFile) return@forEach
+                            val liveActiveCapturePath = activeCaptureContext?.destFile?.let { f ->
+                                runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
                             }
-                            val pair = parseWordAndSpeakerFromWavName(file.name)
-                            val isValidBackup = pair != null && pair in activePairs && file.length() > 44L
-                            if (!isValidBackup && !isValidSidecar) {
-                                val len = file.length()
-                                if (file.delete()) {
-                                    freedBytes += len
-                                    deletedCount++
+                            val candidatePath = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+                            if (candidatePath == initialActiveCapturePath || candidatePath == liveActiveCapturePath) {
+                                return@forEach
+                            }
+                            if (file.name !in activeNames) {
+                                val isValidSidecar = if (file.extension.equals("textgrid", ignoreCase = true)) {
+                                    val pairedWavName = "${file.nameWithoutExtension}.wav"
+                                    val pairedWavFile = File(dir, pairedWavName)
+                                    val pairedPair = parseWordAndSpeakerFromWavName(pairedWavName)
+                                    pairedWavFile.isFile && pairedWavFile.length() > 44L &&
+                                        (pairedWavName in activeNames || (pairedPair != null && pairedPair in activePairs))
+                                } else {
+                                    false
+                                }
+                                val pair = parseWordAndSpeakerFromWavName(file.name)
+                                val isValidBackup = pair != null && pair in activePairs && file.length() > 44L
+                                if (!isValidBackup && !isValidSidecar) {
+                                    val len = file.length()
+                                    if (file.delete()) {
+                                        freedBytes += len
+                                        deletedCount++
+                                    }
                                 }
                             }
                         }
+                        val referencedImages = repository.getWordsForProjectSync(pid)
+                            .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
+                            .toHashSet()
+                        val (imgFreed, imgCnt) = WordImageManager.pruneUnreferencedProjectImages(context, pid, referencedImages)
+                        freedBytes += imgFreed
+                        deletedCount += imgCnt
                     }
-                    val referencedImages = repository.getWordsForProjectSync(pid)
-                        .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
-                        .toHashSet()
-                    val (imgFreed, imgCnt) = WordImageManager.pruneUnreferencedProjectImages(context, pid, referencedImages)
-                    freedBytes += imgFreed
-                    deletedCount += imgCnt
                 }
             }
 
@@ -1802,7 +1943,10 @@ class RecordingViewModel(
             .putFloat("pitch_max_$speakerId", max)
             .putBoolean("pitch_auto_$speakerId", isAuto)
             .apply()
-        com.example.audio.AcousticAnalyzer.clearCache()
+        AcousticAnalyzer.clearCache()
+        CorpusPhonologyAnalyzer.clearCache()
+        FormantTrajectoryAndSpectrogramExtractor.clearCache()
+        _pitchCalibrationVersion.value++
     }
 
     fun clearSpeakerPitchRange(speakerId: Long) {
@@ -1811,21 +1955,42 @@ class RecordingViewModel(
             .remove("pitch_max_$speakerId")
             .remove("pitch_auto_$speakerId")
             .apply()
-        com.example.audio.AcousticAnalyzer.clearCache()
+        lastCalibrationAttemptCount.remove(speakerId)
+        AcousticAnalyzer.clearCache()
+        CorpusPhonologyAnalyzer.clearCache()
+        FormantTrajectoryAndSpectrogramExtractor.clearCache()
+        _pitchCalibrationVersion.value++
     }
 
-    private fun computeSpeakerPitchSpanSync(speaker: Speaker): Pair<Float, Float>? {
-        val rootDir = context.getExternalFilesDir(null)
-        val allWavs = rootDir?.listFiles { _, name -> name.startsWith("project_") }
-            ?.flatMap { it.listFiles()?.toList() ?: emptyList() }
-            ?.filter { it.name.endsWith(".wav") && it.name.contains("_speaker_${speaker.id}_") }
-            ?: emptyList()
+    private suspend fun computeSpeakerPitchSpanSync(speaker: Speaker): Pair<Float, Float>? {
+        val rootDir = context.getExternalFilesDir(null) ?: return null
+        val activeEntries = repository.getRecordingEntriesForSpeaker(speaker.id)
+        val candidateFiles = ArrayList<File>(activeEntries.size)
+        for (entry in activeEntries) {
+            val fileName = entry.recordingFile.trim()
+            if (fileName.isEmpty()) continue
+            val file = File(File(rootDir, "project_${entry.projectId}"), fileName)
+            if (file.isFile && file.length() >= 1024L) {
+                candidateFiles.add(file)
+            }
+        }
+        if (candidateFiles.isEmpty()) return null
 
+        val maxTakesToScan = 40
+        val sampledWavs = if (candidateFiles.size <= maxTakesToScan) {
+            candidateFiles
+        } else {
+            val step = candidateFiles.size.toDouble() / maxTakesToScan.toDouble()
+            List(maxTakesToScan) { idx ->
+                candidateFiles[(idx * step).toInt().coerceIn(0, candidateFiles.lastIndex)]
+            }
+        }
+
+        val engineMode = _acousticEngineMode.value
         val allVoicedPitches = mutableListOf<Float>()
-        for (file in allWavs) {
-            if (!file.exists() || file.length() < 1024) continue
+        for (file in sampledWavs) {
             try {
-                val analysis = AcousticAnalyzer.analyzeByGender(file, speaker.gender)
+                val analysis = AcousticAnalyzer.analyzeByGender(file, speaker.gender, engineMode = engineMode)
                 if (analysis != null && analysis.isValidVoiced && analysis.rawVoicedPitches.isNotEmpty()) {
                     val raw = analysis.rawVoicedPitches
                     val sIdx = (raw.size * 0.20f).toInt().coerceIn(0, raw.size - 1)
@@ -1869,28 +2034,36 @@ class RecordingViewModel(
         val existing = getSpeakerPitchRange(speakerId)
         val isAuto = sp.getBoolean("pitch_auto_$speakerId", true)
         if (existing != null && !isAuto) return
+        if (!calibratingSpeakerIds.add(speakerId)) return
 
         viewModelScope.launch(Dispatchers.IO) {
-            val wavCount = projectSummaries.value.values.sumOf { summary ->
-                summary.speakerProgressList.firstOrNull { it.speaker.id == speakerId }?.recordedCount ?: 0
-            }.let { fromSummary ->
-                if (fromSummary > 0) {
-                    fromSummary
-                } else {
-                    val activeProjId = _currentProject.value?.id
-                    if (activeProjId != null) {
-                        getOrBuildProjectTakesIndex(activeProjId).keys.count { it.endsWith("_speaker_$speakerId") }
-                    } else 0
+            try {
+                val wavCount = projectSummaries.value.values.sumOf { summary ->
+                    summary.speakerProgressList.firstOrNull { it.speaker.id == speakerId }?.recordedCount ?: 0
+                }.let { fromSummary ->
+                    if (fromSummary > 0) {
+                        fromSummary
+                    } else {
+                        repository.getRecordingEntriesForSpeaker(speakerId).size
+                    }
                 }
-            }
 
-            val shouldRun = (existing == null && wavCount >= 5) || wavCount == 12 || wavCount == 25
-            if (!shouldRun) return@launch
+                val lastAttempt = lastCalibrationAttemptCount[speakerId]
+                val shouldRun = if (existing == null) {
+                    wavCount >= 5 && (lastAttempt == null || wavCount >= lastAttempt + 5)
+                } else {
+                    (wavCount == 12 || wavCount == 25) && (lastAttempt == null || wavCount > lastAttempt)
+                }
+                if (!shouldRun) return@launch
 
-            val spk = allSpeakers.value.firstOrNull { it.id == speakerId } ?: repository.getSpeakerById(speakerId) ?: return@launch
-            val span = computeSpeakerPitchSpanSync(spk)
-            if (span != null) {
-                saveSpeakerPitchRange(spk.id, span.first, span.second, isAuto = true)
+                lastCalibrationAttemptCount[speakerId] = wavCount
+                val spk = allSpeakers.value.firstOrNull { it.id == speakerId } ?: repository.getSpeakerById(speakerId) ?: return@launch
+                val span = computeSpeakerPitchSpanSync(spk)
+                if (span != null) {
+                    saveSpeakerPitchRange(spk.id, span.first, span.second, isAuto = true)
+                }
+            } finally {
+                calibratingSpeakerIds.remove(speakerId)
             }
         }
     }
@@ -1927,6 +2100,11 @@ class RecordingViewModel(
     @Volatile
     private var activeCaptureContext: ActiveCaptureContext? = null
 
+    @Volatile
+    private var isStartingRecording = false
+    @Volatile
+    private var pendingReleaseStop = false
+
     private fun consumeActiveCaptureContext(): ActiveCaptureContext? {
         synchronized(captureContextLock) {
             val cur = activeCaptureContext
@@ -1945,42 +2123,58 @@ class RecordingViewModel(
     }
 
     fun triggerStartRecording() {
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
         if (audioRecorder.isRecording.value) return
-        val project = _currentProject.value ?: allProjects.value.firstOrNull()?.also { _currentProject.value = it } ?: return
+        val project = _currentProject.value ?: return
         val speaker = _currentSpeaker.value ?: allSpeakers.value.firstOrNull()?.also { _currentSpeaker.value = it } ?: return
         val word = getCurrentWord() ?: return
+        if (word.projectId != project.id) {
+            Log.w(tag, "Skipped recording start: word ${word.id} belongs to project ${word.projectId}, active project is ${project.id}")
+            return
+        }
         val seqPosNow = _currentSeqIndex.value
 
-        stopPlayback()
+        isStartingRecording = true
+        pendingReleaseStop = false
+        try {
+            stopPlayback()
 
-        val projectDir = File(context.getExternalFilesDir(null), "project_${project.id}")
-        val filename = "word_${word.id}_speaker_${speaker.id}_${System.currentTimeMillis()}.wav"
-        val destFile = File(projectDir, filename)
+            val projectDir = File(context.getExternalFilesDir(null), "project_${project.id}")
+            val filename = "word_${word.id}_speaker_${speaker.id}_${System.currentTimeMillis()}.wav"
+            val destFile = File(projectDir, filename)
 
-        audioRecorder.setLowVolumeThreshold(_lowVolumeThreshold.value)
-        audioRecorder.configureHardware(
-            targetSampleRate = _sampleRateHz.value,
-            sourceStrategy = _audioSourceStrategy.value,
-            enablePreRoll = _preRollEnabled.value
-        )
-        val token = audioRecorder.startRecording(
-            outputFile = destFile,
-            autoNextEnabled = _autoNextEnabled.value,
-            vadThreshold = _vadThreshold.value,
-            silenceDurationMs = _silenceDelayMs.value,
-            onAutoNextTriggered = {
-                triggerStopRecordingAndAdvance()
-            }
-        )
-        synchronized(captureContextLock) {
-            activeCaptureContext = ActiveCaptureContext(
-                token = token,
-                word = word,
-                project = project,
-                speaker = speaker,
-                destFile = destFile,
-                seqPos = seqPosNow
+            audioRecorder.setLowVolumeThreshold(_lowVolumeThreshold.value)
+            audioRecorder.configureHardware(
+                targetSampleRate = _sampleRateHz.value,
+                sourceStrategy = _audioSourceStrategy.value,
+                enablePreRoll = _preRollEnabled.value
             )
+            val token = audioRecorder.startRecording(
+                outputFile = destFile,
+                autoNextEnabled = _autoNextEnabled.value,
+                vadThreshold = _vadThreshold.value,
+                silenceDurationMs = _silenceDelayMs.value,
+                onAutoNextTriggered = {
+                    triggerStopRecordingAndAdvance()
+                }
+            )
+            synchronized(captureContextLock) {
+                activeCaptureContext = ActiveCaptureContext(
+                    token = token,
+                    word = word,
+                    project = project,
+                    speaker = speaker,
+                    destFile = destFile,
+                    seqPos = seqPosNow
+                )
+            }
+        } finally {
+            isStartingRecording = false
+        }
+        if (pendingReleaseStop) {
+            pendingReleaseStop = false
+            triggerStopRecordingFromHoldRelease()
         }
     }
 
@@ -2137,10 +2331,10 @@ class RecordingViewModel(
     fun selectTakeForWord(word: Word, takeFile: File) {
         val project = _currentProject.value ?: return
         val speaker = _currentSpeaker.value ?: return
-        if (!takeFile.exists() || takeFile.length() <= 44L) return
 
         stopPlayback()
         viewModelScope.launch(Dispatchers.IO) {
+            if (!takeFile.exists() || takeFile.length() <= 44L) return@launch
             val report = SpeechQualityEvaluator.evaluate(
                 wavFile = takeFile,
                 lowVolumeRmsThreshold = _lowVolumeThreshold.value,
@@ -2155,7 +2349,8 @@ class RecordingViewModel(
                 avgRms = estRms,
                 durationMs = exactDurMs,
                 file = takeFile,
-                speakerGender = speaker.gender
+                speakerGender = speaker.gender,
+                precomputedEval = report
             )
             repository.saveSpeakerRecording(
                 wordId = word.id,
@@ -2291,8 +2486,11 @@ class RecordingViewModel(
     suspend fun getProjectMultiSpeakerWordPairs(projectId: Long): List<Pair<Speaker, List<Word>>> =
         withContext(Dispatchers.IO) {
             val speakers = allSpeakers.value
+            val recordedIds = repository.getRecordedSpeakerIdsInProjectSync(projectId)
+            if (recordedIds.isEmpty()) return@withContext emptyList()
             val result = ArrayList<Pair<Speaker, List<Word>>>()
             for (spk in speakers) {
+                if (spk.id !in recordedIds) continue
                 val spkWords = repository.getWordsForProjectWithSpeakerSync(projectId, spk.id)
                 if (spkWords.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
                     result.add(spk to spkWords)
@@ -2315,11 +2513,12 @@ class RecordingViewModel(
         avgRms: Float,
         durationMs: Long,
         file: File,
-        speakerGender: String
+        speakerGender: String,
+        precomputedEval: SpeechQualityReport? = null
     ): String {
         // 1. Evaluate waveform boundary truncation, clipping/flat-top, empty/short, low volume, and SNR first
         val engineMode = _acousticEngineMode.value
-        val eval = SpeechQualityEvaluator.evaluate(file, _lowVolumeThreshold.value, engineMode = engineMode)
+        val eval = precomputedEval ?: SpeechQualityEvaluator.evaluate(file, _lowVolumeThreshold.value, engineMode = engineMode)
         if (eval.primaryStatus != "正常") {
             return eval.primaryStatus
         }
@@ -2468,6 +2667,8 @@ class RecordingViewModel(
     }
 
     fun triggerStopRecording() {
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
         val snap = consumeActiveCaptureContext()
         if (snap == null && !audioRecorder.isRecording.value) return
         val wordSnapshot = snap?.word ?: getCurrentWord()
@@ -2477,11 +2678,14 @@ class RecordingViewModel(
                 preConsumedContext = snap
             ) ?: return@launch
             if (_autoPlayAfterRecord.value && wordSnapshot != null && getCurrentWord()?.id == wordSnapshot.id) {
+                val exactDurationMs = (AcousticAnalyzer.getExactWavDurationSec(completed.wavFile) * 1000.0)
+                    .toLong()
+                    .coerceAtLeast(100L)
                 withContext(Dispatchers.Main) {
                     val updatedWord = wordSnapshot.copy(
                         isRecorded = true,
                         recordingFile = completed.wavFile.name,
-                        durationMs = (AcousticAnalyzer.getExactWavDurationSec(completed.wavFile) * 1000.0).toLong().coerceAtLeast(100L),
+                        durationMs = exactDurationMs,
                         qualityStatus = completed.finalStatus
                     )
                     playWordAudio(updatedWord)
@@ -2491,6 +2695,8 @@ class RecordingViewModel(
     }
 
     private fun triggerStopRecordingAndAdvance() {
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
         val snap = consumeActiveCaptureContext()
         if (snap == null && !audioRecorder.isRecording.value) return
         audioRecorder.markStoppingImmediate(snap?.token ?: 0L)
@@ -2505,10 +2711,22 @@ class RecordingViewModel(
                 return@launch
             }
             withContext(Dispatchers.Main) {
+                if (_currentProject.value?.id != completed.projectId || getCurrentWord()?.id != completed.wordId) {
+                    return@withContext
+                }
                 val advanced = nextWord()
-                if (advanced && _autoNextEnabled.value) {
-                    delay(550)
-                    triggerStartRecording()
+                if (advanced && _autoNextEnabled.value && _currentProject.value?.id == completed.projectId) {
+                    autoAdvanceJob?.cancel()
+                    autoAdvanceJob = viewModelScope.launch(Dispatchers.Main) {
+                        delay(550)
+                        autoAdvanceJob = null
+                        if (_autoNextEnabled.value &&
+                            _currentProject.value?.id == completed.projectId &&
+                            !audioRecorder.isRecording.value
+                        ) {
+                            triggerStartRecording()
+                        }
+                    }
                 }
             }
         }
@@ -2519,6 +2737,12 @@ class RecordingViewModel(
      * Respects [autoAdvanceOnHoldRelease] and [holdOnQualityIssue].
      */
     fun triggerStopRecordingFromHoldRelease() {
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
+        if (isStartingRecording) {
+            pendingReleaseStop = true
+            return
+        }
         val snap = consumeActiveCaptureContext()
         if (snap == null && !audioRecorder.isRecording.value) return
         val wordSnapshot = snap?.word ?: getCurrentWord()
@@ -2549,7 +2773,9 @@ class RecordingViewModel(
             }
 
             withContext(Dispatchers.Main) {
-                nextWord()
+                if (_currentProject.value?.id == completed.projectId && getCurrentWord()?.id == completed.wordId) {
+                    nextWord()
+                }
             }
         }
     }
@@ -2583,23 +2809,63 @@ class RecordingViewModel(
         stopPlayback()
     }
 
+    private fun releaseManagedPlayer(
+        managed: ManagedMediaPlayer?,
+        useCleanupExecutor: Boolean = false
+    ) {
+        if (managed == null) return
+        synchronized(playbackLock) {
+            if (activePlayer === managed) {
+                activePlayer = null
+            }
+        }
+        if (!managed.released.compareAndSet(false, true)) return
+        val releasePlayer = {
+            synchronized(playbackLock) {
+                try {
+                    managed.player.stop()
+                } catch (_: Exception) {}
+                try {
+                    managed.player.release()
+                } catch (_: Exception) {}
+            }
+        }
+        if (useCleanupExecutor || !viewModelScope.isActive) {
+            try {
+                if (!cleanupExecutor.isShutdown) {
+                    cleanupExecutor.execute(releasePlayer)
+                } else {
+                    releasePlayer()
+                }
+            } catch (_: Exception) {
+                releasePlayer()
+            }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                releasePlayer()
+            }
+        }
+    }
+
     fun playSpecificAudioFile(audioFile: File, tagId: Long) {
         if (_playingWordId.value == tagId) {
             stopPlayback()
             return
         }
         stopPlayback()
+        val sessionId = playbackSessionCounter.incrementAndGet()
         _playingWordId.value = tagId
         _playbackProgress.value = 0f
 
         playbackJob = viewModelScope.launch(Dispatchers.IO) {
             if (!audioFile.exists() || audioFile.length() <= 44L) {
-                if (_playingWordId.value == tagId) {
+                if (playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId) {
                     _playingWordId.value = null
                     _playbackProgress.value = 0f
                 }
                 return@launch
             }
+            var managed: ManagedMediaPlayer? = null
             try {
                 val skipSilence = _skipSilenceOnPlayback.value
                 val speechBounds = if (skipSilence) {
@@ -2607,50 +2873,49 @@ class RecordingViewModel(
                 } else {
                     null
                 }
-                val finished = java.util.concurrent.atomic.AtomicBoolean(false)
-                val mp = MediaPlayer().apply {
-                    setDataSource(context, Uri.fromFile(audioFile))
-                    prepare()
-                }
+                ensureActive()
+                val finished = AtomicBoolean(false)
+                val mp = MediaPlayer()
+                managed = ManagedMediaPlayer(mp)
+                mp.setDataSource(context, Uri.fromFile(audioFile))
+                mp.prepare()
+                ensureActive()
+
                 val exactWavMs = (AcousticAnalyzer.getExactWavDurationSec(audioFile) * 1000.0).toInt().coerceAtLeast(100)
                 val realDurationMs = maxOf(mp.duration, exactWavMs).coerceAtLeast(100)
                 val playStartMs = speechBounds?.first?.coerceIn(0, (realDurationMs - 150).coerceAtLeast(0)) ?: 0
                 val playEndMs = speechBounds?.second?.coerceIn(playStartMs + 150, realDurationMs) ?: realDurationMs
                 val playSpanMs = (playEndMs - playStartMs).coerceAtLeast(1).toFloat()
 
-                fun finishOnce() {
-                    if (!finished.compareAndSet(false, true)) return
-                    if (_playingWordId.value == tagId) {
-                        _playingWordId.value = null
-                        _playbackProgress.value = 0f
-                    }
-                    if (mediaPlayer === mp) {
-                        mediaPlayer = null
-                    }
-                    viewModelScope.launch(Dispatchers.IO) {
-                        try { mp.stop() } catch (_: Exception) {}
-                        try { mp.release() } catch (_: Exception) {}
-                    }
-                }
-
                 mp.setOnCompletionListener {
-                    finishOnce()
+                    finished.set(true)
                 }
-                if (playStartMs > 20) {
-                    try { mp.seekTo(playStartMs) } catch (_: Exception) {}
+                synchronized(playbackLock) {
+                    if (!isActive || playbackSessionCounter.get() != sessionId) {
+                        throw CancellationException("Playback superseded")
+                    }
+                    activePlayer = managed
+                    if (playStartMs > 20) {
+                        try { mp.seekTo(playStartMs) } catch (_: Exception) {}
+                    }
+                    mp.start()
                 }
-                mediaPlayer = mp
-                mp.start()
 
                 val startedAt = System.currentTimeMillis()
                 val trimTailActive = skipSilence && playEndMs < realDurationMs - 30
-                while (!finished.get() && _playingWordId.value == tagId) {
+                while (isActive && !finished.get() && playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId) {
                     val elapsed = System.currentTimeMillis() - startedAt
-                    val playingNow = try { mp.isPlaying } catch (_: Exception) { false }
+                    var playingNow = false
+                    var posMs = playStartMs
+                    synchronized(playbackLock) {
+                        if (!managed.released.get()) {
+                            playingNow = try { mp.isPlaying } catch (_: Exception) { false }
+                            posMs = try { mp.currentPosition } catch (_: Exception) { playStartMs }
+                        }
+                    }
                     if (!playingNow && elapsed > 300L) {
                         break
                     }
-                    val posMs = try { mp.currentPosition } catch (_: Exception) { playStartMs }
                     val progress = ((posMs - playStartMs) / playSpanMs).coerceIn(0f, 1f)
                     _playbackProgress.value = progress
                     _playbackCurrentTimeSec.value = (posMs / 1000.0).coerceAtLeast(0.0)
@@ -2663,12 +2928,13 @@ class RecordingViewModel(
                     }
                     delay(30)
                 }
-                finishOnce()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                if (e !is kotlinx.coroutines.CancellationException) {
-                    Log.e(tag, "playSpecificAudioFile error: ${e.message}")
-                }
-                if (_playingWordId.value == tagId) {
+                Log.e(tag, "playSpecificAudioFile error: ${e.message}")
+            } finally {
+                releaseManagedPlayer(managed)
+                if (playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId) {
                     _playingWordId.value = null
                     _playbackProgress.value = 0f
                 }
@@ -2691,22 +2957,25 @@ class RecordingViewModel(
         val recordingName = word.recordingFile ?: return
         val audioFile = File(File(context.getExternalFilesDir(null), "project_${project.id}"), recordingName)
 
+        val sessionId = playbackSessionCounter.incrementAndGet()
         _playingWordId.value = word.id
         _playbackProgress.value = 0f
 
         playbackJob = viewModelScope.launch(Dispatchers.IO) {
             if (!audioFile.exists() || audioFile.length() <= 44L) {
                 Log.e(tag, "Audio file is missing or empty.")
-                if (_playingWordId.value == word.id) {
+                if (playbackSessionCounter.get() == sessionId && _playingWordId.value == word.id) {
                     _playingWordId.value = null
                     _playbackProgress.value = 0f
                 }
-                if (keepContinuous && _isContinuousPlaying.value) {
+                if (keepContinuous && _isContinuousPlaying.value && playbackSessionCounter.get() == sessionId) {
                     withContext(Dispatchers.Main) { advanceContinuousPlayback() }
                 }
                 return@launch
             }
 
+            var managed: ManagedMediaPlayer? = null
+            var shouldAdvanceContinuous = false
             try {
                 val skipSilence = _skipSilenceOnPlayback.value
                 val speechBounds = if (skipSilence) {
@@ -2714,58 +2983,49 @@ class RecordingViewModel(
                 } else {
                     null
                 }
-                val finished = java.util.concurrent.atomic.AtomicBoolean(false)
-                val mp = MediaPlayer().apply {
-                    setDataSource(context, Uri.fromFile(audioFile))
-                    prepare()
-                }
+                ensureActive()
+                val finished = AtomicBoolean(false)
+                val mp = MediaPlayer()
+                managed = ManagedMediaPlayer(mp)
+                mp.setDataSource(context, Uri.fromFile(audioFile))
+                mp.prepare()
+                ensureActive()
+
                 val exactWavMs = (AcousticAnalyzer.getExactWavDurationSec(audioFile) * 1000.0).toInt().coerceAtLeast(100)
                 val realDurationMs = maxOf(mp.duration, exactWavMs).coerceAtLeast(100)
                 val playStartMs = speechBounds?.first?.coerceIn(0, (realDurationMs - 150).coerceAtLeast(0)) ?: 0
                 val playEndMs = speechBounds?.second?.coerceIn(playStartMs + 150, realDurationMs) ?: realDurationMs
                 val playSpanMs = (playEndMs - playStartMs).coerceAtLeast(1).toFloat()
 
-                fun finishOnce(allowContinue: Boolean) {
-                    if (!finished.compareAndSet(false, true)) return
-                    if (_playingWordId.value == word.id) {
-                        _playingWordId.value = null
-                        _playbackProgress.value = 0f
-                    }
-                    if (mediaPlayer === mp) {
-                        mediaPlayer = null
-                    }
-                    viewModelScope.launch(Dispatchers.IO) {
-                        try { mp.stop() } catch (_: Exception) {}
-                        try { mp.release() } catch (_: Exception) {}
-                    }
-                    if (allowContinue && _isContinuousPlaying.value) {
-                        viewModelScope.launch {
-                            delay(380)
-                            if (_isContinuousPlaying.value && _playingWordId.value == null) {
-                                advanceContinuousPlayback()
-                            }
-                        }
-                    }
-                }
-
                 mp.setOnCompletionListener {
-                    finishOnce(allowContinue = true)
+                    finished.set(true)
                 }
-                if (playStartMs > 20) {
-                    try { mp.seekTo(playStartMs) } catch (_: Exception) {}
+                synchronized(playbackLock) {
+                    if (!isActive || playbackSessionCounter.get() != sessionId) {
+                        throw CancellationException("Playback superseded")
+                    }
+                    activePlayer = managed
+                    if (playStartMs > 20) {
+                        try { mp.seekTo(playStartMs) } catch (_: Exception) {}
+                    }
+                    mp.start()
                 }
-                mediaPlayer = mp
-                mp.start()
 
                 val startedAt = System.currentTimeMillis()
                 val trimTailActive = skipSilence && playEndMs < realDurationMs - 30
-                while (!finished.get() && _playingWordId.value == word.id) {
+                while (isActive && !finished.get() && playbackSessionCounter.get() == sessionId && _playingWordId.value == word.id) {
                     val elapsed = System.currentTimeMillis() - startedAt
-                    val playingNow = try { mp.isPlaying } catch (_: Exception) { false }
+                    var playingNow = false
+                    var posMs = playStartMs
+                    synchronized(playbackLock) {
+                        if (!managed.released.get()) {
+                            playingNow = try { mp.isPlaying } catch (_: Exception) { false }
+                            posMs = try { mp.currentPosition } catch (_: Exception) { playStartMs }
+                        }
+                    }
                     if (!playingNow && elapsed > 300L) {
                         break
                     }
-                    val posMs = try { mp.currentPosition } catch (_: Exception) { playStartMs }
                     val progress = ((posMs - playStartMs) / playSpanMs).coerceIn(0f, 1f)
                     _playbackProgress.value = progress
                     _playbackCurrentTimeSec.value = (posMs / 1000.0).coerceAtLeast(0.0)
@@ -2778,17 +3038,29 @@ class RecordingViewModel(
                     }
                     delay(30)
                 }
-                val stillActive = _playingWordId.value == word.id
-                finishOnce(allowContinue = stillActive)
+                shouldAdvanceContinuous = isActive &&
+                    playbackSessionCounter.get() == sessionId &&
+                    _playingWordId.value == word.id &&
+                    _isContinuousPlaying.value
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                if (e !is kotlinx.coroutines.CancellationException) {
-                    Log.e(tag, "Playback error: ${e.message}")
-                    if (_playingWordId.value == word.id) {
-                        _playingWordId.value = null
-                        _playbackProgress.value = 0f
-                    }
-                    if (keepContinuous && _isContinuousPlaying.value) {
-                        withContext(Dispatchers.Main) { advanceContinuousPlayback() }
+                Log.e(tag, "Playback error: ${e.message}")
+                shouldAdvanceContinuous = keepContinuous &&
+                    _isContinuousPlaying.value &&
+                    playbackSessionCounter.get() == sessionId
+            } finally {
+                releaseManagedPlayer(managed)
+                if (playbackSessionCounter.get() == sessionId && _playingWordId.value == word.id) {
+                    _playingWordId.value = null
+                    _playbackProgress.value = 0f
+                }
+            }
+            if (shouldAdvanceContinuous && _isContinuousPlaying.value && playbackSessionCounter.get() == sessionId) {
+                delay(380)
+                if (_isContinuousPlaying.value && _playingWordId.value == null && playbackSessionCounter.get() == sessionId) {
+                    withContext(Dispatchers.Main) {
+                        advanceContinuousPlayback()
                     }
                 }
             }
@@ -2810,15 +3082,18 @@ class RecordingViewModel(
     fun setPlaybackRate(rate: Float) {
         val clamped = rate.coerceIn(0.5f, 1.5f)
         _playbackRate.value = clamped
-        val mp = mediaPlayer
-        if (mp != null) {
-            runCatching {
-                val params = try {
-                    mp.playbackParams
-                } catch (_: Exception) {
-                    PlaybackParams()
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(playbackLock) {
+                val managed = activePlayer ?: return@synchronized
+                if (managed.released.get()) return@synchronized
+                runCatching {
+                    val params = try {
+                        managed.player.playbackParams
+                    } catch (_: Exception) {
+                        PlaybackParams()
+                    }
+                    managed.player.playbackParams = params.setSpeed(clamped)
                 }
-                mp.playbackParams = params.setSpeed(clamped)
             }
         }
     }
@@ -2834,10 +3109,13 @@ class RecordingViewModel(
     fun seekPlaybackTime(timeSec: Double) {
         val safeSec = timeSec.coerceAtLeast(0.0)
         _playbackCurrentTimeSec.value = safeSec
-        val mp = mediaPlayer
-        if (mp != null) {
-            runCatching {
-                mp.seekTo((safeSec * 1000.0).toInt().coerceAtLeast(0))
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(playbackLock) {
+                val managed = activePlayer ?: return@synchronized
+                if (managed.released.get()) return@synchronized
+                runCatching {
+                    managed.player.seekTo((safeSec * 1000.0).toInt().coerceAtLeast(0))
+                }
             }
         }
     }
@@ -2857,6 +3135,7 @@ class RecordingViewModel(
         tagId: Long = TEXTGRID_PLAYBACK_TAG_ID
     ) {
         stopPlayback()
+        val sessionId = playbackSessionCounter.incrementAndGet()
         val safeRate = rate.coerceIn(0.5f, 1.5f)
         _playbackRate.value = safeRate
         _isRangeLooping.value = loop
@@ -2864,8 +3143,7 @@ class RecordingViewModel(
         _isRangePlaybackActive.value = true
         _playbackProgress.value = 0f
 
-        val hasRealAudio = audioFile != null && audioFile.exists() && audioFile.length() > 44L
-        if (!hasRealAudio) {
+        if (audioFile == null) {
             val safeStart = startSec.coerceAtLeast(0.0)
             val fallbackEnd = totalDurationSec?.takeIf { it.isFinite() && it > safeStart + 0.02 } ?: (safeStart + 1.0)
             val safeEnd = if (endSec.isFinite() && endSec > safeStart + 0.02) endSec else fallbackEnd
@@ -2873,47 +3151,34 @@ class RecordingViewModel(
             _playbackCurrentTimeSec.value = safeStart
 
             playbackJob = viewModelScope.launch(Dispatchers.Default) {
-                try {
-                    var cursorSec = safeStart
-                    var lastNanos = System.nanoTime()
-                    while (_playingWordId.value == tagId && _isRangePlaybackActive.value) {
-                        val now = System.nanoTime()
-                        val dtSec = ((now - lastNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
-                        lastNanos = now
-                        cursorSec += dtSec * _playbackRate.value.toDouble()
-                        if (cursorSec >= safeEnd) {
-                            if (_isRangeLooping.value) {
-                                cursorSec = safeStart
-                            } else {
-                                _playbackCurrentTimeSec.value = safeEnd
-                                _playbackProgress.value = 1f
-                                break
-                            }
-                        } else {
-                            _playbackCurrentTimeSec.value = cursorSec
-                            _playbackProgress.value = ((cursorSec - safeStart) / spanSec).toFloat().coerceIn(0f, 1f)
-                        }
-                        delay(16L)
-                    }
-                } finally {
-                    if (_playingWordId.value == tagId) {
-                        _playingWordId.value = null
-                        _isRangePlaybackActive.value = false
-                        _playbackProgress.value = 0f
-                    }
-                }
+                runFallbackRangeSweep(sessionId, tagId, safeStart, safeEnd, spanSec)
             }
             return
         }
 
-        val targetAudio = audioFile!!
+        val targetAudio = audioFile
         playbackJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val completed = java.util.concurrent.atomic.AtomicBoolean(false)
-                val mp = MediaPlayer().apply {
-                    setDataSource(context, Uri.fromFile(targetAudio))
-                    prepare()
+            val hasRealAudio = targetAudio.exists() && targetAudio.length() > 44L
+            if (!hasRealAudio) {
+                val safeStart = startSec.coerceAtLeast(0.0)
+                val fallbackEnd = totalDurationSec?.takeIf { it.isFinite() && it > safeStart + 0.02 } ?: (safeStart + 1.0)
+                val safeEnd = if (endSec.isFinite() && endSec > safeStart + 0.02) endSec else fallbackEnd
+                val spanSec = (safeEnd - safeStart).coerceAtLeast(0.05)
+                _playbackCurrentTimeSec.value = safeStart
+                withContext(Dispatchers.Default) {
+                    runFallbackRangeSweep(sessionId, tagId, safeStart, safeEnd, spanSec)
                 }
+                return@launch
+            }
+            var managed: ManagedMediaPlayer? = null
+            try {
+                val completed = AtomicBoolean(false)
+                val mp = MediaPlayer()
+                managed = ManagedMediaPlayer(mp)
+                mp.setDataSource(context, Uri.fromFile(targetAudio))
+                mp.prepare()
+                ensureActive()
+
                 val exactWavSec = AcousticAnalyzer.getExactWavDurationSec(targetAudio)
                 val realDurSec = maxOf(
                     mp.duration / 1000.0,
@@ -2931,42 +3196,36 @@ class RecordingViewModel(
                 val playEndMs = (playEndSec * 1000.0).toInt().coerceAtLeast(playStartMs + 10)
                 val spanMs = (playEndMs - playStartMs).coerceAtLeast(1).toFloat()
 
-                val finished = java.util.concurrent.atomic.AtomicBoolean(false)
-                fun finishOnce() {
-                    if (!finished.compareAndSet(false, true)) return
-                    if (_playingWordId.value == tagId) {
-                        _playingWordId.value = null
-                        _isRangePlaybackActive.value = false
-                        _playbackProgress.value = 0f
-                    }
-                    if (mediaPlayer === mp) {
-                        mediaPlayer = null
-                    }
-                    viewModelScope.launch(Dispatchers.IO) {
-                        try { mp.stop() } catch (_: Exception) {}
-                        try { mp.release() } catch (_: Exception) {}
-                    }
-                }
-
                 mp.setOnCompletionListener {
                     completed.set(true)
                 }
-                runCatching {
-                    val params = try { mp.playbackParams } catch (_: Exception) { PlaybackParams() }
-                    mp.playbackParams = params.setSpeed(_playbackRate.value)
+                synchronized(playbackLock) {
+                    if (!isActive || playbackSessionCounter.get() != sessionId) {
+                        throw CancellationException("Range playback superseded")
+                    }
+                    activePlayer = managed
+                    runCatching {
+                        val params = try { mp.playbackParams } catch (_: Exception) { PlaybackParams() }
+                        mp.playbackParams = params.setSpeed(_playbackRate.value)
+                    }
+                    if (playStartMs > 0) {
+                        runCatching { mp.seekTo(playStartMs) }
+                    }
+                    _playbackCurrentTimeSec.value = playStartSec
+                    mp.start()
                 }
-                if (playStartMs > 0) {
-                    runCatching { mp.seekTo(playStartMs) }
-                }
-                _playbackCurrentTimeSec.value = playStartSec
-                mediaPlayer = mp
-                mp.start()
 
                 var loopAnchorWallMs = System.currentTimeMillis()
-                while (!finished.get() && _playingWordId.value == tagId && _isRangePlaybackActive.value) {
+                while (isActive && playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId && _isRangePlaybackActive.value) {
                     val wallElapsedMs = System.currentTimeMillis() - loopAnchorWallMs
-                    val playingNow = try { mp.isPlaying } catch (_: Exception) { false }
-                    val posMs = try { mp.currentPosition } catch (_: Exception) { playStartMs }
+                    var playingNow = false
+                    var posMs = playStartMs
+                    synchronized(playbackLock) {
+                        if (!managed.released.get()) {
+                            playingNow = try { mp.isPlaying } catch (_: Exception) { false }
+                            posMs = try { mp.currentPosition } catch (_: Exception) { playStartMs }
+                        }
+                    }
                     val posSec = (posMs / 1000.0).coerceIn(playStartSec, playEndSec)
                     _playbackCurrentTimeSec.value = posSec
                     _playbackProgress.value = ((posMs - playStartMs) / spanMs).coerceIn(0f, 1f)
@@ -2978,14 +3237,18 @@ class RecordingViewModel(
                         (wallElapsedMs > expectedSpanWallMs + 1200L)
 
                     if (reachedRangeEnd) {
-                        if (_isRangeLooping.value && _playingWordId.value == tagId && _isRangePlaybackActive.value) {
+                        if (_isRangeLooping.value && playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId && _isRangePlaybackActive.value) {
                             completed.set(false)
-                            runCatching {
-                                if (mp.isPlaying) mp.pause()
-                                mp.seekTo(playStartMs)
-                                val params = try { mp.playbackParams } catch (_: Exception) { PlaybackParams() }
-                                mp.playbackParams = params.setSpeed(_playbackRate.value)
-                                mp.start()
+                            synchronized(playbackLock) {
+                                if (!managed.released.get()) {
+                                    runCatching {
+                                        if (mp.isPlaying) mp.pause()
+                                        mp.seekTo(playStartMs)
+                                        val params = try { mp.playbackParams } catch (_: Exception) { PlaybackParams() }
+                                        mp.playbackParams = params.setSpeed(_playbackRate.value)
+                                        mp.start()
+                                    }
+                                }
                             }
                             _playbackCurrentTimeSec.value = playStartSec
                             _playbackProgress.value = 0f
@@ -2998,12 +3261,13 @@ class RecordingViewModel(
                     }
                     delay(16L)
                 }
-                finishOnce()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                if (e !is CancellationException) {
-                    Log.e(tag, "playAudioRange error: ${e.message}")
-                }
-                if (_playingWordId.value == tagId) {
+                Log.e(tag, "playAudioRange error: ${e.message}")
+            } finally {
+                releaseManagedPlayer(managed)
+                if (playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId) {
                     _playingWordId.value = null
                     _isRangePlaybackActive.value = false
                     _playbackProgress.value = 0f
@@ -3012,29 +3276,29 @@ class RecordingViewModel(
         }
     }
 
-    fun stopPlayback(preserveContinuousState: Boolean = false) {
+    fun stopPlayback(
+        preserveContinuousState: Boolean = false,
+        useCleanupExecutor: Boolean = false
+    ) {
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
         if (!preserveContinuousState) {
             _isContinuousPlaying.value = false
             continuousQueue = emptyList()
             continuousIndex = -1
         }
+        playbackSessionCounter.incrementAndGet()
         playbackJob?.cancel()
         playbackJob = null
-        val oldPlayer = mediaPlayer
-        mediaPlayer = null
+        val oldPlayer: ManagedMediaPlayer? = synchronized(playbackLock) {
+            val prev = activePlayer
+            activePlayer = null
+            prev
+        }
         _playingWordId.value = null
         _isRangePlaybackActive.value = false
         _playbackProgress.value = 0f
-        if (oldPlayer != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    oldPlayer.stop()
-                } catch (ignored: Exception) {}
-                try {
-                    oldPlayer.release()
-                } catch (ignored: Exception) {}
-            }
-        }
+        releaseManagedPlayer(oldPlayer, useCleanupExecutor = useCleanupExecutor)
     }
 
     fun removeRecordingOfWord(word: Word) {
@@ -3050,9 +3314,25 @@ class RecordingViewModel(
             }
             invalidateProjectTakesIndex(project.id)
             repository.deleteSpeakerRecording(word.id, speaker.id)
+            CorpusPhonologyAnalyzer.clearCache()
+            FormantTrajectoryAndSpectrogramExtractor.clearCache()
             _takesRefreshTrigger.value++
             _textGridRefreshTrigger.value++
+            _pitchCalibrationVersion.value++
             forceRefreshCounts()
+            withContext(Dispatchers.Main) {
+                if (_showPhoneticWord.value?.id == word.id) {
+                    _showPhoneticWord.value = _showPhoneticWord.value?.copy(
+                        isRecorded = false,
+                        recordingFile = null,
+                        recordedAt = null,
+                        durationMs = 0L,
+                        qualityStatus = null,
+                        avgRms = 0f,
+                        peakAmplitude = 0
+                    )
+                }
+            }
         }
     }
 
@@ -3100,19 +3380,65 @@ class RecordingViewModel(
         )
     }
 
+    private suspend fun runFallbackRangeSweep(
+        sessionId: Long,
+        tagId: Long,
+        safeStart: Double,
+        safeEnd: Double,
+        spanSec: Double
+    ) {
+        try {
+            var cursorSec = safeStart
+            var lastNanos = System.nanoTime()
+            while (currentCoroutineContext().isActive &&
+                playbackSessionCounter.get() == sessionId &&
+                _playingWordId.value == tagId &&
+                _isRangePlaybackActive.value
+            ) {
+                val now = System.nanoTime()
+                val dtSec = ((now - lastNanos) / 1_000_000_000.0).coerceIn(0.0, 0.1)
+                lastNanos = now
+                cursorSec += dtSec * _playbackRate.value.toDouble()
+                if (cursorSec >= safeEnd) {
+                    if (_isRangeLooping.value) {
+                        cursorSec = safeStart
+                    } else {
+                        _playbackCurrentTimeSec.value = safeEnd
+                        _playbackProgress.value = 1f
+                        break
+                    }
+                } else {
+                    _playbackCurrentTimeSec.value = cursorSec
+                    _playbackProgress.value = ((cursorSec - safeStart) / spanSec).toFloat().coerceIn(0f, 1f)
+                }
+                delay(16L)
+            }
+        } finally {
+            if (playbackSessionCounter.get() == sessionId && _playingWordId.value == tagId) {
+                _playingWordId.value = null
+                _isRangePlaybackActive.value = false
+                _playbackProgress.value = 0f
+            }
+        }
+    }
+
     fun openExternalTextGridViewer(
         textGridFile: File,
         pairedAudioFile: File? = null
     ) {
         stopPlayback()
-        val resolvedAudio = pairedAudioFile?.takeIf { it.exists() }
-            ?: WordTextGridStore.findPairedAudioForTextGrid(textGridFile)
-        _textGridViewerSession.value = TextGridViewerSession.ExternalFile(
-            textGridFile = textGridFile,
-            audioFile = resolvedAudio,
-            title = textGridFile.name,
-            subtitle = textGridFile.parentFile?.name.orEmpty()
-        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolvedAudio = pairedAudioFile?.takeIf { it.exists() }
+                ?: WordTextGridStore.findPairedAudioForTextGrid(textGridFile)
+            withContext(Dispatchers.Main) {
+                _textGridViewerSession.value = TextGridViewerSession.ExternalFile(
+                    textGridFile = textGridFile,
+                    audioFile = resolvedAudio,
+                    title = textGridFile.name,
+                    subtitle = textGridFile.parentFile?.name.orEmpty()
+                )
+            }
+        }
     }
 
     fun closeTextGridViewer() {
@@ -3230,21 +3556,56 @@ class RecordingViewModel(
 
     // Project Manager Interface
     fun selectProjectAndSpeaker(project: Project, speaker: Speaker?) {
-        val isSameProject = _currentProject.value?.id == project.id
-        _currentProject.value = project
-        if (speaker != null) {
-            selectSpeaker(speaker)
-        } else {
+        if (speaker == null) {
             selectProject(project)
+            return
         }
-        if (isSameProject && _currentWords.value.isNotEmpty()) {
+        selectProjectJob?.cancel()
+        selectProjectJob = null
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
+        stopRecordingForWordNavigation()
+        stopPlayback()
+
+        val isSameProject = _currentProject.value?.id == project.id
+        val isSameSpeaker = _currentSpeaker.value?.id == speaker.id
+        if (!isSameProject || !isSameSpeaker) {
+            _currentWords.value = emptyList()
+            _wordSequence.value = emptyList()
+            _currentSeqIndex.value = 0
+        }
+        val effectiveProject = if (project.speakerId != speaker.id) {
+            project.copy(speakerId = speaker.id)
+        } else {
+            project
+        }
+        _currentProject.value = effectiveProject
+        _currentSpeaker.value = speaker
+        if (project.speakerId != speaker.id) {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.updateProject(effectiveProject)
+            }
+        }
+        if (isSameProject && isSameSpeaker && _currentWords.value.isNotEmpty()) {
             _onlyPendingWords.value = false
             rebuildSequence(maintainCurrentWord = false, restoreBookmark = true)
         }
     }
 
     fun selectProject(project: Project?) {
+        selectProjectJob?.cancel()
+        selectProjectJob = null
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
+        stopRecordingForWordNavigation()
+        stopPlayback()
+
         val isSameProject = project != null && _currentProject.value?.id == project.id
+        if (!isSameProject) {
+            _currentWords.value = emptyList()
+            _wordSequence.value = emptyList()
+            _currentSeqIndex.value = 0
+        }
         _currentProject.value = project
         if (project == null) {
             _currentSeqIndex.value = 0
@@ -3254,9 +3615,13 @@ class RecordingViewModel(
                 _onlyPendingWords.value = false
                 rebuildSequence(maintainCurrentWord = false, restoreBookmark = true)
             }
-            viewModelScope.launch {
+            val targetProjectId = project.id
+            selectProjectJob = viewModelScope.launch {
                 val speakers = allSpeakers.value
-                val remembered = repository.getSpeakerById(project.speakerId)
+                val remembered = withContext(Dispatchers.IO) {
+                    repository.getSpeakerById(project.speakerId)
+                }
+                if (_currentProject.value?.id != targetProjectId) return@launch
                 val assignedSet = project.assignedSpeakerIdSet
                 val targetSpeaker = when {
                     project.assignedSpeakerIds.isNotBlank() && assignedSet.isNotEmpty() -> {
@@ -3278,7 +3643,11 @@ class RecordingViewModel(
                     }
                     else -> remembered ?: _currentSpeaker.value ?: speakers.firstOrNull()
                 }
-                if (targetSpeaker != null) {
+                if (_currentProject.value?.id != targetProjectId) return@launch
+                if (targetSpeaker != null && targetSpeaker.id != _currentSpeaker.value?.id) {
+                    _currentWords.value = emptyList()
+                    _wordSequence.value = emptyList()
+                    _currentSeqIndex.value = 0
                     _currentSpeaker.value = targetSpeaker
                 }
             }
@@ -3607,10 +3976,27 @@ class RecordingViewModel(
     }
 
     fun deleteProject(project: Project) {
-        if (_currentProject.value?.id == project.id) {
+        val isCurrent = _currentProject.value?.id == project.id
+        var pendingSnap: ActiveCaptureContext? = null
+        if (isCurrent) {
+            autoAdvanceJob?.cancel()
+            autoAdvanceJob = null
+            pendingSnap = consumeActiveCaptureContext()
+            if (pendingSnap != null || audioRecorder.isRecording.value) {
+                audioRecorder.markStoppingImmediate(pendingSnap?.token ?: 0L)
+            }
             selectProject(null)
         }
         viewModelScope.launch(Dispatchers.IO) {
+            if (isCurrent && (pendingSnap != null || audioRecorder.isRecording.value)) {
+                runCatching {
+                    audioRecorder.stopRecording(
+                        tailHangoverMs = 0L,
+                        expectedToken = pendingSnap?.token ?: 0L,
+                        expectedOutputFile = pendingSnap?.destFile
+                    )
+                }
+            }
             repository.deleteProject(project.id, context)
         }
     }
@@ -3750,14 +4136,17 @@ class RecordingViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
+        selectProjectJob?.cancel()
+        selectProjectJob = null
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
         wirelessLink.stopDiscoveryScan()
         wirelessLink.cancelOrDisconnect()
-        stopPlayback()
+        stopPlayback(useCleanupExecutor = true)
         audioRecorder.setStandbyPreRollActive(false)
-        viewModelScope.launch {
-            audioRecorder.stopRecording(0L)
-        }
+        audioRecorder.release()
+        cleanupExecutor.shutdown()
+        super.onCleared()
     }
 
     companion object {

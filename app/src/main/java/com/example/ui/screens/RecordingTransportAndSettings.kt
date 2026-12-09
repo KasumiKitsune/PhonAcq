@@ -27,7 +27,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,12 +86,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,6 +112,12 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,6 +146,7 @@ import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -153,10 +161,10 @@ internal fun LiveStudioMonitorSection(
 ) {
     val context = LocalContext.current
     val isRecording by viewModel.isRecording.collectAsState()
-    val liveDbfs by viewModel.liveDbfs.collectAsState()
-    val liveElapsedMs by viewModel.liveElapsedMs.collectAsState()
-    val waveformPoints by viewModel.recordingWaveform.collectAsState()
-    val silenceProgress by viewModel.silenceProgress.collectAsState()
+    val liveDbfsState = viewModel.liveDbfs.collectAsState()
+    val liveElapsedMsState = viewModel.liveElapsedMs.collectAsState()
+    val waveformPointsState = viewModel.recordingWaveform.collectAsState()
+    val silenceProgressState = viewModel.silenceProgress.collectAsState()
     val isClipping by viewModel.isClipping.collectAsState()
     val isTooQuiet by viewModel.isTooQuiet.collectAsState()
     val isAutoNext by viewModel.autoNextEnabled.collectAsState()
@@ -235,35 +243,13 @@ internal fun LiveStudioMonitorSection(
                             .clip(CircleShape)
                             .background(statusDotColor)
                     )
-                    Text(
-                        text = if (isRecording) {
-                            S.recording.recordingTimerLabel.withArgs(
-                                "time" to String.format(
-                                    Locale.US,
-                                    "%02d:%04.1f",
-                                    (liveElapsedMs / 1000) / 60,
-                                    (liveElapsedMs % 60000) / 1000f
-                                )
-                            )
-                        } else if (currentWord.isRecorded) {
-                            val secStr = String.format(Locale.US, "%.1f", currentWord.durationMs / 1000f)
-                            if (DesktopAdaptiveState.isDesktopPlatform) {
-                                S.recording.desktopRecordedHint.withArgs("sec" to secStr)
-                            } else {
-                                S.recording.mobileRecordedHint.withArgs("sec" to secStr)
-                            }
-                        } else if (isPushToTalk) {
-                            S.recording.holdToRecordHint
-                        } else if (DesktopAdaptiveState.isDesktopPlatform) {
-                            S.recording.desktopReadyHint
-                        } else {
-                            S.recording.mobileReadyHint
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = timerTextColor
+                    RecordingStatusAndTimerText(
+                        isRecording = isRecording,
+                        wordIsRecorded = currentWord.isRecorded,
+                        wordDurationMs = currentWord.durationMs,
+                        isPushToTalk = isPushToTalk,
+                        timerTextColor = timerTextColor,
+                        elapsedMsProvider = { liveElapsedMsState.value }
                     )
                 }
 
@@ -310,55 +296,24 @@ internal fun LiveStudioMonitorSection(
                             }
                         }
 
-                        val levelHint = when {
-                            !isRecording && currentWord.isRecorded -> S.recording.levelRerecordable
-                            !isRecording -> ""
-                            liveDbfs > -1.5f -> S.recording.levelClipping
-                            liveDbfs > -24.0f -> S.recording.levelOptimal
-                            liveDbfs > -42.0f -> S.recording.levelTooQuiet
-                            else -> S.recording.levelWaiting
-                        }
-                        val levelHintColor by animateColorAsState(
-                            targetValue = when {
-                                isRecording && liveDbfs > -1.5f -> MaterialTheme.colorScheme.error
-                                isRecording && liveDbfs > -24.0f -> extendedColors.success
-                                isRecording && liveDbfs > -42.0f -> extendedColors.warning
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = StudioMotion.microTween(),
-                            label = "MonitorLevelHintColor"
+                        MonitorLevelHintBadge(
+                            isRecording = isRecording,
+                            wordIsRecorded = currentWord.isRecorded,
+                            dbfsProvider = { liveDbfsState.value }
                         )
-                        AnimatedContent(
-                            targetState = levelHint,
-                            transitionSpec = { StudioMotion.subtleFadeScale() },
-                            label = "MonitorLevelHint"
-                        ) { hint ->
-                            if (hint.isNotEmpty()) {
-                                Text(
-                                    text = hint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    color = levelHintColor
-                                )
-                            } else {
-                                Spacer(Modifier.width(1.dp))
-                            }
-                        }
                     }
                 }
             }
 
             // Real-time Volume Bar (asymmetric attack/release damping)
             DbfsVuMeterBar(
-                dbfs = if (isRecording) liveDbfs else -60f,
+                dbfsProvider = { liveDbfsState.value },
                 isRecording = isRecording
             )
 
             // Symmetrical Zero-Baseline Waveform
             SymmetricalAudioWaveform(
-                amplitudes = if (isRecording) waveformPoints else recordedEnvelope,
+                amplitudesProvider = { if (isRecording) waveformPointsState.value else recordedEnvelope },
                 isRecording = isRecording,
                 isClipping = isClipping,
                 modifier = Modifier
@@ -413,47 +368,184 @@ internal fun LiveStudioMonitorSection(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                AnimatedVisibility(
-                    visible = isRecording && !isPushToTalk && isAutoNext && silenceProgress > 0.02f,
-                    enter = StudioMotion.horizontalPaneEnter,
-                    exit = StudioMotion.horizontalPaneExit
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.width(8.dp))
-                        LinearProgressIndicator(
-                            progress = { silenceProgress.coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .width(64.dp)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            gapSize = 0.dp,
-                            drawStopIndicator = {}
-                        )
-                    }
-                }
+                SilenceAutoNextProgressIndicator(
+                    enabled = isRecording && !isPushToTalk && isAutoNext,
+                    silenceProgressProvider = { silenceProgressState.value }
+                )
             }
         }
     }
 }
 
 @Composable
+private fun RecordingStatusAndTimerText(
+    isRecording: Boolean,
+    wordIsRecorded: Boolean,
+    wordDurationMs: Long,
+    isPushToTalk: Boolean,
+    timerTextColor: Color,
+    elapsedMsProvider: () -> Long
+) {
+    Text(
+        text = if (isRecording) {
+            val elapsedMs = elapsedMsProvider()
+            S.recording.recordingTimerLabel.withArgs(
+                "time" to String.format(
+                    Locale.US,
+                    "%02d:%04.1f",
+                    (elapsedMs / 1000) / 60,
+                    (elapsedMs % 60000) / 1000f
+                )
+            )
+        } else if (wordIsRecorded) {
+            val secStr = String.format(Locale.US, "%.1f", wordDurationMs / 1000f)
+            if (DesktopAdaptiveState.isDesktopPlatform) {
+                S.recording.desktopRecordedHint.withArgs("sec" to secStr)
+            } else {
+                S.recording.mobileRecordedHint.withArgs("sec" to secStr)
+            }
+        } else if (isPushToTalk) {
+            S.recording.holdToRecordHint
+        } else if (DesktopAdaptiveState.isDesktopPlatform) {
+            S.recording.desktopReadyHint
+        } else {
+            S.recording.mobileReadyHint
+        },
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        color = timerTextColor
+    )
+}
+
+private enum class MonitorLevelBucket {
+    NONE,
+    RERECORDABLE,
+    CLIPPING,
+    OPTIMAL,
+    TOO_QUIET,
+    WAITING
+}
+
+@Composable
+private fun MonitorLevelHintBadge(
+    isRecording: Boolean,
+    wordIsRecorded: Boolean,
+    dbfsProvider: () -> Float
+) {
+    val extendedColors = LocalPhonAcqExtendedColors.current
+    val bucket by remember(isRecording, wordIsRecorded, dbfsProvider) {
+        derivedStateOf {
+            when {
+                !isRecording && wordIsRecorded -> MonitorLevelBucket.RERECORDABLE
+                !isRecording -> MonitorLevelBucket.NONE
+                else -> {
+                    val dbfs = dbfsProvider()
+                    when {
+                        dbfs > -1.5f -> MonitorLevelBucket.CLIPPING
+                        dbfs > -24.0f -> MonitorLevelBucket.OPTIMAL
+                        dbfs > -42.0f -> MonitorLevelBucket.TOO_QUIET
+                        else -> MonitorLevelBucket.WAITING
+                    }
+                }
+            }
+        }
+    }
+    val levelHint = when (bucket) {
+        MonitorLevelBucket.RERECORDABLE -> S.recording.levelRerecordable
+        MonitorLevelBucket.NONE -> ""
+        MonitorLevelBucket.CLIPPING -> S.recording.levelClipping
+        MonitorLevelBucket.OPTIMAL -> S.recording.levelOptimal
+        MonitorLevelBucket.TOO_QUIET -> S.recording.levelTooQuiet
+        MonitorLevelBucket.WAITING -> S.recording.levelWaiting
+    }
+    val levelHintColor by animateColorAsState(
+        targetValue = when (bucket) {
+            MonitorLevelBucket.CLIPPING -> MaterialTheme.colorScheme.error
+            MonitorLevelBucket.OPTIMAL -> extendedColors.success
+            MonitorLevelBucket.TOO_QUIET -> extendedColors.warning
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = StudioMotion.microTween(),
+        label = "MonitorLevelHintColor"
+    )
+    AnimatedContent(
+        targetState = levelHint,
+        transitionSpec = { StudioMotion.subtleFadeScale() },
+        label = "MonitorLevelHint"
+    ) { hint ->
+        if (hint.isNotEmpty()) {
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                color = levelHintColor
+            )
+        } else {
+            Spacer(Modifier.width(1.dp))
+        }
+    }
+}
+
+@Composable
+private fun SilenceAutoNextProgressIndicator(
+    enabled: Boolean,
+    silenceProgressProvider: () -> Float
+) {
+    val visible by remember(enabled, silenceProgressProvider) {
+        derivedStateOf { enabled && silenceProgressProvider() > 0.02f }
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = StudioMotion.horizontalPaneEnter,
+        exit = StudioMotion.horizontalPaneExit
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(8.dp))
+            LinearProgressIndicator(
+                progress = { silenceProgressProvider().coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .width(64.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
+            )
+        }
+    }
+}
+
+@Composable
 internal fun DbfsVuMeterBar(
-    dbfs: Float,
+    dbfsProvider: () -> Float,
     isRecording: Boolean
 ) {
     val extendedColors = LocalPhonAcqExtendedColors.current
-    val targetLevel = if (isRecording) ((dbfs + 60f) / 60f).coerceIn(0f, 1f) else 0f
+    val currentIsRecording by rememberUpdatedState(isRecording)
+    val levelProvider: () -> Float = remember(dbfsProvider) {
+        {
+            if (currentIsRecording) ((dbfsProvider() + 60f) / 60f).coerceIn(0f, 1f) else 0f
+        }
+    }
     val dampedLevel = remember { Animatable(0f) }
+    val attackSpec = remember { tween<Float>(durationMillis = 40, easing = FastOutSlowInEasing) }
+    val releaseSpec = remember { tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing) }
 
     // Hardware-inspired asymmetric VU meter damping: crisp 40ms attack, smooth 160ms release
-    LaunchedEffect(targetLevel) {
-        val durationMs = if (targetLevel > dampedLevel.value) 40 else 160
-        dampedLevel.animateTo(
-            targetValue = targetLevel,
-            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
-        )
+    LaunchedEffect(Unit) {
+        snapshotFlow { levelProvider() }
+            .collectLatest { targetLevel ->
+                val spec = if (targetLevel > dampedLevel.value) attackSpec else releaseSpec
+                dampedLevel.animateTo(
+                    targetValue = targetLevel,
+                    animationSpec = spec
+                )
+            }
     }
 
     val lowColor = extendedColors.vuLow
@@ -516,6 +608,22 @@ fun SymmetricalAudioWaveform(
     isClipping: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val currentAmplitudes by rememberUpdatedState(amplitudes)
+    SymmetricalAudioWaveform(
+        amplitudesProvider = { currentAmplitudes },
+        isRecording = isRecording,
+        isClipping = isClipping,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun SymmetricalAudioWaveform(
+    amplitudesProvider: () -> List<Float>,
+    isRecording: Boolean,
+    isClipping: Boolean = false,
+    modifier: Modifier = Modifier
+) {
     val activeColor = when {
         isClipping -> MaterialTheme.colorScheme.error
         isRecording -> MaterialTheme.colorScheme.primary
@@ -532,19 +640,17 @@ fun SymmetricalAudioWaveform(
             strokeWidth = 1.5f
         )
 
+        val amplitudes = amplitudesProvider()
         if (amplitudes.isEmpty()) return@Canvas
 
         val barCount = 48
         val slotWidth = size.width / barCount
         val strokeW = (slotWidth * 0.58f).coerceAtLeast(2f)
-        val displayed = if (amplitudes.size > barCount) {
-            amplitudes.takeLast(barCount)
-        } else {
-            amplitudes
-        }
+        val start = (amplitudes.size - barCount).coerceAtLeast(0)
+        val count = amplitudes.size - start
 
-        displayed.forEachIndexed { idx, rawAmp ->
-            val normalized = rawAmp.coerceIn(0.03f, 1f)
+        for (idx in 0 until count) {
+            val normalized = amplitudes[start + idx].coerceIn(0.03f, 1f)
             val halfHeight = (normalized * (size.height * 0.46f)).coerceAtLeast(1.5f)
             val x = idx * slotWidth + slotWidth / 2f
             drawLine(
@@ -689,10 +795,21 @@ internal fun RecordingTransportBar(
                             scaleY = buttonScale
                         }
                         .pointerHoverIcon(PointerIcon.Hand)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = if (isRecording) S.recording.stopRecordingDesc else S.recording.startRecordingDesc
+                            stateDescription = if (isRecording) S.wireless.localMicRecordingBadge else S.recording.levelWaiting
+                            onClick {
+                                currentOnToggleRecord()
+                                true
+                            }
+                        }
                         .testTag("main_record_button")
                         .pointerInput(Unit) {
                             awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                val downUptimeMs = down.uptimeMillis
                                 val downAtMs = System.currentTimeMillis()
                                 val wasAlreadyRecording = currentIsRecording
                                 isButtonPressed = true
@@ -703,17 +820,38 @@ internal fun RecordingTransportBar(
                                         } else {
                                             currentOnToggleRecord()
                                         }
-                                        waitForUpOrCancellation()
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                            if (event.changes.all { !it.pressed }) break
+                                        }
                                     } else {
                                         currentOnStartRecord()
+                                        var lastUptimeMs = downUptimeMs
+                                        var releasedCleanly = false
                                         try {
-                                            waitForUpOrCancellation()
-                                        } finally {
-                                            val heldMs = System.currentTimeMillis() - downAtMs
-                                            if (currentIsPushToTalk || heldMs >= 620L) {
-                                                if (currentIsRecording) {
-                                                    currentOnStopFromHoldRelease()
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                event.changes.forEach { ch ->
+                                                    lastUptimeMs = maxOf(lastUptimeMs, ch.uptimeMillis)
+                                                    ch.consume()
                                                 }
+                                                if (event.changes.all { !it.pressed }) {
+                                                    releasedCleanly = true
+                                                    break
+                                                }
+                                            }
+                                        } finally {
+                                            val elapsedEventMs = lastUptimeMs - downUptimeMs
+                                            val heldMs = if (elapsedEventMs > 0L) {
+                                                elapsedEventMs
+                                            } else {
+                                                System.currentTimeMillis() - downAtMs
+                                            }
+                                            if (currentIsPushToTalk || heldMs >= 620L || !releasedCleanly) {
+                                                // Unconditionally notify ViewModel on PTT/hold/cancel release so a
+                                                // quick tap before StateFlow recomposes `isRecording` never sticks.
+                                                currentOnStopFromHoldRelease()
                                             }
                                         }
                                     }

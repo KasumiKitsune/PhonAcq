@@ -43,6 +43,15 @@ object TextGridCodec {
     private const val BINARY_MAGIC = "ooBinaryFile"
     private const val CHRONOLOGICAL_HEADER = "\"Praat chronological TextGrid text file\""
 
+    private const val MAX_INITIAL_LIST_CAPACITY = 1024
+    private const val MAX_FILE_BYTES = 64 * 1024 * 1024 // 64 MiB
+    private const val MAX_GZIP_DEPTH = 3
+    private const val MAX_GZIP_BYTES = 64 * 1024 * 1024 // 64 MiB
+    private const val MAX_COLLECTION_DEPTH = 16
+    private const val MAX_TIERS = 4096
+    private const val MAX_ITEMS_PER_TIER = 2_000_000
+    private const val MAX_COLLECTION_ITEMS = 65_536
+
     private val INT_REGEX = Regex("^[+-]?[0-9]+$")
     private val DEC_FLOAT_REGEX = Regex("^[+-]?[0-9]+(?:\\.[0-9]*)?(?:[eE][+-]?[0-9]+)?%?$")
     private val HEX_FLOAT_REGEX = Regex("^[+-]?0[xX][0-9a-fA-F]+(?:\\.[0-9a-fA-F]*)?(?:[pP][+-]?[0-9]+)?$")
@@ -68,12 +77,29 @@ object TextGridCodec {
                 column = 1
             )
         }
+        val fileLength = file.length()
+        if (fileLength > MAX_FILE_BYTES.toLong()) {
+            return fatalResult(
+                DiagnosticCode.INVALID_HEADER,
+                "File size ($fileLength bytes) exceeds maximum allowed limit ($MAX_FILE_BYTES bytes)",
+                line = 1,
+                column = 1
+            )
+        }
         val bytes = try {
             file.readBytes()
         } catch (e: Exception) {
             return fatalResult(
                 DiagnosticCode.INVALID_HEADER,
                 "Failed to read file: ${e.message ?: e.javaClass.simpleName}",
+                line = 1,
+                column = 1
+            )
+        }
+        if (bytes.size > MAX_FILE_BYTES) {
+            return fatalResult(
+                DiagnosticCode.INVALID_HEADER,
+                "File size (${bytes.size} bytes) exceeds maximum allowed limit ($MAX_FILE_BYTES bytes)",
                 line = 1,
                 column = 1
             )
@@ -86,14 +112,37 @@ object TextGridCodec {
     }
 
     fun parseBytes(bytes: ByteArray, defaultName: String = ""): TextGridParseResult {
+        return parseBytesInternal(bytes, defaultName = defaultName, gzipDepth = 0)
+    }
+
+    private fun parseBytesInternal(
+        bytes: ByteArray,
+        defaultName: String,
+        gzipDepth: Int
+    ): TextGridParseResult {
         if (bytes.isEmpty()) {
             return fatalResult(DiagnosticCode.EARLY_EOF, "Empty TextGrid input", 1, 1)
         }
 
         // 1. Gzip transparent decompression (0x1F 0x8B)
         if (bytes.size >= 10 && (bytes[0].toInt() and 0xFF) == 0x1F && (bytes[1].toInt() and 0xFF) == 0x8B) {
+            if (gzipDepth >= MAX_GZIP_DEPTH) {
+                return fatalResult(
+                    DiagnosticCode.INVALID_HEADER,
+                    "Nested Gzip stream exceeds maximum depth ($MAX_GZIP_DEPTH)",
+                    1,
+                    1
+                )
+            }
             val inflated = try {
-                GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
+                inflateGzipBounded(bytes, MAX_GZIP_BYTES)
+            } catch (e: ParseSyntaxException) {
+                return fatalResult(
+                    e.code,
+                    e.message ?: "Decompressed Gzip exceeds limit",
+                    e.line,
+                    e.column
+                )
             } catch (e: Exception) {
                 return fatalResult(
                     DiagnosticCode.INVALID_HEADER,
@@ -102,7 +151,7 @@ object TextGridCodec {
                     1
                 )
             }
-            return parseBytes(inflated, defaultName = defaultName)
+            return parseBytesInternal(inflated, defaultName = defaultName, gzipDepth = gzipDepth + 1)
         }
 
         // 2. Binary container detection (`ooBinaryFile` or `"BinaryFile"` in header < 40 bytes)
@@ -112,16 +161,56 @@ object TextGridCodec {
 
         // 3. Text decoding with BOM / UTF-8 / Windows-1252 detection & line normalization
         val (decodedText, encodingName) = decodeTextBytes(bytes)
-        return parseText(decodedText, defaultName = defaultName, detectedEncoding = encodingName)
+        return parseTextInternal(
+            rawText = decodedText,
+            defaultName = defaultName,
+            detectedEncoding = encodingName,
+            alreadyNormalized = true
+        )
+    }
+
+    private fun inflateGzipBounded(bytes: ByteArray, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream(minOf(bytes.size.toLong() * 2L, 65536L).toInt())
+        val buf = ByteArray(8192)
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { gis ->
+            var total = 0
+            while (true) {
+                val n = gis.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw ParseSyntaxException(
+                        DiagnosticCode.INVALID_HEADER,
+                        "Decompressed Gzip exceeds $maxBytes bytes",
+                        1,
+                        1
+                    )
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
     }
 
     fun parseText(
         rawText: String,
         defaultName: String = "",
         detectedEncoding: String = "UTF-8"
+    ): TextGridParseResult = parseTextInternal(
+        rawText = rawText,
+        defaultName = defaultName,
+        detectedEncoding = detectedEncoding,
+        alreadyNormalized = false
+    )
+
+    private fun parseTextInternal(
+        rawText: String,
+        defaultName: String,
+        detectedEncoding: String,
+        alreadyNormalized: Boolean
     ): TextGridParseResult {
         val stripped = if (rawText.startsWith("\uFEFF")) rawText.substring(1) else rawText
-        val normalized = normalizeLineEndings(stripped, isUtf16 = false)
+        val normalized = if (alreadyNormalized) stripped else normalizeLineEndings(stripped, isUtf16 = false)
         if (normalized.isBlank()) {
             return fatalResult(
                 DiagnosticCode.EARLY_EOF,
@@ -173,8 +262,14 @@ object TextGridCodec {
         }
 
         val detectedVariant = detectTextVariant(normalized)
-        val scanner = AbcioTextScanner(normalized, startPos = firstNl + 1, startLine = 2, startCol = 1)
         val nonFatalDiagnostics = mutableListOf<TextGridDiagnostic>()
+        val scanner = AbcioTextScanner(
+            s = normalized,
+            startPos = firstNl + 1,
+            startLine = 2,
+            startCol = 1,
+            nonFatalDiagnostics = nonFatalDiagnostics
+        )
 
         return try {
             val classToken = scanner.readStringWithSpan()
@@ -432,7 +527,10 @@ object TextGridCodec {
         val eps = 1e-9
 
         doc.tiers.forEachIndexed { tierIdx, tier ->
-            if (abs(tier.xmin - doc.xmin) > eps || abs(tier.xmax - doc.xmax) > eps) {
+            if (!doc.xmin.isFinite() || !doc.xmax.isFinite() ||
+                !tier.xmin.isFinite() || !tier.xmax.isFinite() ||
+                abs(tier.xmin - doc.xmin) > eps || abs(tier.xmax - doc.xmax) > eps
+            ) {
                 out.add(
                     TextGridAnomaly(
                         kind = TextGridAnomalyKind.OUT_OF_DOMAIN,
@@ -461,7 +559,7 @@ object TextGridCodec {
                         )
                     } else {
                         val first = intervals.first()
-                        if (first.xmin - tier.xmin > eps) {
+                        if (tier.xmin.isFinite() && first.xmin.isFinite() && first.xmin - tier.xmin > eps) {
                             out.add(
                                 TextGridAnomaly(
                                     kind = TextGridAnomalyKind.GAP,
@@ -473,8 +571,22 @@ object TextGridCodec {
                                 )
                             )
                         }
+                        var prevFinite: TextGridInterval? = null
                         for (i in intervals.indices) {
                             val iv = intervals[i]
+                            if (!iv.xmin.isFinite() || !iv.xmax.isFinite()) {
+                                out.add(
+                                    TextGridAnomaly(
+                                        kind = TextGridAnomalyKind.OUT_OF_DOMAIN,
+                                        tierIndex = tierIdx,
+                                        itemIndex = i,
+                                        startTime = iv.xmin,
+                                        endTime = iv.xmax,
+                                        message = "Interval [${i + 1}] on tier '${tier.name}' has non-finite bounds [${formatPraatDouble(iv.xmin)}, ${formatPraatDouble(iv.xmax)}]"
+                                    )
+                                )
+                                continue
+                            }
                             val dur = iv.xmax - iv.xmin
                             if (abs(dur) <= 1e-12) {
                                 out.add(
@@ -499,8 +611,8 @@ object TextGridCodec {
                                     )
                                 )
                             }
-                            if (i > 0) {
-                                val prev = intervals[i - 1]
+                            val prev = prevFinite
+                            if (prev != null) {
                                 val diff = iv.xmin - prev.xmax
                                 if (diff > eps) {
                                     out.add(
@@ -526,9 +638,10 @@ object TextGridCodec {
                                     )
                                 }
                             }
+                            prevFinite = iv
                         }
-                        val last = intervals.last()
-                        if (tier.xmax - last.xmax > eps) {
+                        val last = prevFinite
+                        if (last != null && tier.xmax.isFinite() && tier.xmax - last.xmax > eps) {
                             out.add(
                                 TextGridAnomaly(
                                     kind = TextGridAnomalyKind.GAP,
@@ -545,7 +658,9 @@ object TextGridCodec {
 
                 is TextGridTier.TextTier -> {
                     tier.points.forEachIndexed { ptIdx, pt ->
-                        if (pt.number < tier.xmin - eps || pt.number > tier.xmax + eps) {
+                        if (!pt.number.isFinite() || !tier.xmin.isFinite() || !tier.xmax.isFinite() ||
+                            pt.number < tier.xmin - eps || pt.number > tier.xmax + eps
+                        ) {
                             out.add(
                                 TextGridAnomaly(
                                     kind = TextGridAnomalyKind.POINT_OUT_OF_DOMAIN,
@@ -604,37 +719,23 @@ object TextGridCodec {
             }
         }
         if (clean == 0.0) return "0"
-        // Try shortest %.15g, %.16g, %.17g verifying bit-exact round-trip equality
-        for (prec in 15..17) {
-            val cand = normalizeGFormat(String.format(Locale.US, "%.${prec}g", clean))
-            val parsed = cand.toDoubleOrNull()
-            if (parsed != null && parsed == clean) {
-                return cand
-            }
+        // JDK Double.toString (Ryu/Dragonbox) guarantees shortest bit-exact round-trip representation.
+        val raw = clean.toString()
+        val eIdx = raw.indexOf('E')
+        if (eIdx < 0) {
+            return if (raw.endsWith(".0")) raw.dropLast(2) else raw
         }
-        val raw = clean.toString().lowercase(Locale.US)
-        return if (raw.endsWith(".0") && !raw.contains('e')) raw.dropLast(2) else raw
-    }
-
-    private fun normalizeGFormat(raw: String): String {
-        val lower = raw.lowercase(Locale.US)
-        val eIdx = lower.indexOf('e')
-        val mantissa = if (eIdx >= 0) lower.substring(0, eIdx) else lower
-        val exponent = if (eIdx >= 0) lower.substring(eIdx) else ""
-        val trimmedMantissa = if (mantissa.contains('.')) {
-            mantissa.trimEnd('0').trimEnd('.')
+        val mantissa = if (eIdx >= 2 && raw[eIdx - 2] == '.' && raw[eIdx - 1] == '0') {
+            raw.substring(0, eIdx - 2)
         } else {
-            mantissa
+            raw.substring(0, eIdx)
         }
-        val normalizedExp = if (exponent.isNotEmpty()) {
-            val sign = if (exponent.length > 1 && (exponent[1] == '+' || exponent[1] == '-')) exponent[1].toString() else ""
-            val digits = exponent.substring(if (sign.isNotEmpty()) 2 else 1).trimStart('0').ifEmpty { "0" }
-            if (sign == "+") "e+$digits" else "e$sign$digits"
+        val exp = raw.substring(eIdx + 1)
+        return if (exp.startsWith('-') || exp.startsWith('+')) {
+            "${mantissa}e$exp"
         } else {
-            ""
+            "${mantissa}e+$exp"
         }
-        val combined = "$trimmedMantissa$normalizedExp"
-        return if (combined == "-0") "0" else combined
     }
 
     /**
@@ -912,7 +1013,8 @@ object TextGridCodec {
         val s: String,
         startPos: Int = 0,
         startLine: Int = 1,
-        startCol: Int = 1
+        startCol: Int = 1,
+        private val nonFatalDiagnostics: MutableList<TextGridDiagnostic>? = null
     ) {
         var pos: Int = startPos
             private set
@@ -921,6 +1023,8 @@ object TextGridCodec {
         var currentCol: Int = startCol
             private set
         private val n: Int = s.length
+
+        fun remainingChars(): Int = (n - pos).coerceAtLeast(0)
 
         private fun isPraatSpace(ch: Char): Boolean {
             val code = ch.code
@@ -1191,52 +1295,188 @@ object TextGridCodec {
                 val (first, startLine, startCol) = scanToTokenStart("0123456789+-", "\"<", "real number")
                 val word = readNumericWord(first, startLine, startCol)
                 if (word == "+") continue // isolated '+' is ignored per Praat spec
-                val value = parsePraatReal(word)
+                val value = parsePraatReal(word, startLine, startCol)
                 return DoubleToken(value, startLine, startCol, currentLine)
             }
         }
 
         fun readDouble(): Double = readDoubleToken().value
 
-        private fun parsePraatReal(word: String): Double {
+        private fun parsePraatReal(word: String, startLine: Int, startCol: Int): Double {
             val slashIdx = word.indexOf('/')
             if (slashIdx >= 0) {
-                val num = melderAtof(word.substring(0, slashIdx))
-                val den = melderAtof(word.substring(slashIdx + 1))
-                if (!num.isFinite() || !den.isFinite() || den == 0.0) return Double.NaN
+                val numStr = word.substring(0, slashIdx)
+                val denStr = word.substring(slashIdx + 1)
+                if (numStr.isEmpty() || denStr.isEmpty()) {
+                    throw ParseSyntaxException(
+                        DiagnosticCode.INVALID_NUMBER,
+                        "Invalid fraction token '$word'",
+                        startLine,
+                        startCol
+                    )
+                }
+                val num = melderAtof(numStr, startLine, startCol)
+                val den = melderAtof(denStr, startLine, startCol)
+                if (num.isNaN() || den.isNaN()) return Double.NaN
+                if (!num.isFinite() || !den.isFinite() || den == 0.0) {
+                    throw ParseSyntaxException(
+                        DiagnosticCode.INVALID_NUMBER,
+                        "Invalid fraction denominator or non-finite value '$word'",
+                        startLine,
+                        startCol
+                    )
+                }
                 val res = num / den
-                return if (res.isFinite()) res else Double.NaN
+                if (!res.isFinite()) {
+                    throw ParseSyntaxException(
+                        DiagnosticCode.INVALID_NUMBER,
+                        "Non-finite fraction result '$word'",
+                        startLine,
+                        startCol
+                    )
+                }
+                return res
             }
-            return melderAtof(word)
+            return melderAtof(word, startLine, startCol)
         }
 
-        private fun melderAtof(token: String): Double {
-            if (token.isEmpty()) return Double.NaN
+        private fun melderAtof(token: String, startLine: Int, startCol: Int): Double {
+            if (token == "--undefined--") {
+                nonFatalDiagnostics?.add(
+                    TextGridDiagnostic(
+                        severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                        code = DiagnosticCode.INVALID_NUMBER,
+                        message = "Undefined Praat numeric value '--undefined--'",
+                        line = startLine,
+                        column = startCol
+                    )
+                )
+                return Double.NaN
+            }
+            if (token.isEmpty()) {
+                throw ParseSyntaxException(
+                    DiagnosticCode.INVALID_NUMBER,
+                    "Empty numeric token",
+                    startLine,
+                    startCol
+                )
+            }
             val idx = if (token[0] == '+' || token[0] == '-') 1 else 0
             if (idx >= token.length || token[idx] !in '0'..'9') {
-                // Covers "--undefined--", "+inf", "-inf", "+nan", "-nan"
-                return Double.NaN
+                throw ParseSyntaxException(
+                    DiagnosticCode.INVALID_NUMBER,
+                    "Invalid numeric token '$token'",
+                    startLine,
+                    startCol
+                )
             }
             if (HEX_FLOAT_REGEX.matches(token)) {
                 val v = try {
                     java.lang.Double.parseDouble(token)
                 } catch (_: Exception) {
-                    Double.NaN
+                    throw ParseSyntaxException(
+                        DiagnosticCode.INVALID_NUMBER,
+                        "Invalid hex numeric token '$token'",
+                        startLine,
+                        startCol
+                    )
                 }
-                return if (v.isFinite()) v else Double.NaN
+                if (!v.isFinite()) {
+                    throw ParseSyntaxException(
+                        DiagnosticCode.INVALID_NUMBER,
+                        "Non-finite hex numeric token '$token'",
+                        startLine,
+                        startCol
+                    )
+                }
+                return v
             }
-            if (!DEC_FLOAT_REGEX.matches(token)) return Double.NaN
+            if (!DEC_FLOAT_REGEX.matches(token)) {
+                throw ParseSyntaxException(
+                    DiagnosticCode.INVALID_NUMBER,
+                    "Invalid numeric token '$token'",
+                    startLine,
+                    startCol
+                )
+            }
             val isPercent = token.endsWith('%')
             val core = if (isPercent) token.dropLast(1) else token
-            val parsed = core.toDoubleOrNull() ?: return Double.NaN
+            val parsed = core.toDoubleOrNull() ?: throw ParseSyntaxException(
+                DiagnosticCode.INVALID_NUMBER,
+                "Invalid numeric token '$token'",
+                startLine,
+                startCol
+            )
             val finalVal = if (isPercent) parsed * 0.01 else parsed
-            return if (finalVal.isFinite()) finalVal else Double.NaN
+            if (!finalVal.isFinite()) {
+                throw ParseSyntaxException(
+                    DiagnosticCode.INVALID_NUMBER,
+                    "Non-finite numeric value '$token'",
+                    startLine,
+                    startCol
+                )
+            }
+            return finalVal
         }
     }
 
     // =========================================================================
     // Text Format Body Parsers (TextGrid, Tiers, Collection, Chronological)
     // =========================================================================
+
+    private fun validateTextCount(
+        count: Int,
+        maxCount: Int,
+        minCharsPerEntry: Long,
+        scanner: AbcioTextScanner,
+        label: String,
+        line: Int,
+        col: Int
+    ) {
+        val remaining = scanner.remainingChars().toLong()
+        if (count.toLong() * minCharsPerEntry > remaining) {
+            throw ParseSyntaxException(
+                DiagnosticCode.EARLY_EOF,
+                "$label count ($count) exceeds remaining text input ($remaining chars)",
+                line,
+                col
+            )
+        }
+        if (count > maxCount) {
+            throw ParseSyntaxException(
+                DiagnosticCode.INVALID_HEADER,
+                "$label count ($count) exceeds maximum allowed ($maxCount)",
+                line,
+                col
+            )
+        }
+    }
+
+    private fun validateBinaryCount(
+        count: Int,
+        maxCount: Int,
+        minBytesPerEntry: Long,
+        reader: BinaryReader,
+        label: String
+    ) {
+        val remaining = reader.remainingBytes()
+        if (count.toLong() * minBytesPerEntry > remaining) {
+            throw ParseSyntaxException(
+                DiagnosticCode.EARLY_EOF,
+                "Binary $label count ($count) exceeds remaining stream ($remaining bytes)",
+                1,
+                1
+            )
+        }
+        if (count > maxCount) {
+            throw ParseSyntaxException(
+                DiagnosticCode.INVALID_HEADER,
+                "Binary $label count ($count) exceeds maximum allowed ($maxCount)",
+                1,
+                1
+            )
+        }
+    }
 
     private fun splitClassToken(classToken: String, line: Int, col: Int): Pair<String, Int> {
         val spaceIdx = classToken.indexOf(' ')
@@ -1286,8 +1526,9 @@ object TextGridCodec {
                 sizeTok.startCol
             )
         }
+        validateTextCount(sizeTok.value, MAX_TIERS, 8L, scanner, "Tier", sizeTok.startLine, sizeTok.startCol)
 
-        val tiers = ArrayList<TextGridTier>(sizeTok.value)
+        val tiers = ArrayList<TextGridTier>(minOf(sizeTok.value, MAX_INITIAL_LIST_CAPACITY))
         val tierSpans = LinkedHashMap<Int, TierSpanEntry>()
 
         for (ti in 0 until sizeTok.value) {
@@ -1406,8 +1647,9 @@ object TextGridCodec {
                 sizeTok.startCol
             )
         }
+        validateTextCount(sizeTok.value, MAX_ITEMS_PER_TIER, 5L, scanner, "Interval", sizeTok.startLine, sizeTok.startCol)
 
-        val rawEntries = ArrayList<Pair<TextGridInterval, SourceLineSpan?>>(sizeTok.value)
+        val rawEntries = ArrayList<Pair<TextGridInterval, SourceLineSpan?>>(minOf(sizeTok.value, MAX_INITIAL_LIST_CAPACITY))
         for (i in 0 until sizeTok.value) {
             val ivXmin = scanner.readDoubleToken()
             val ivXmax = scanner.readDoubleToken()
@@ -1434,8 +1676,13 @@ object TextGridCodec {
             rawEntries.add(TextGridInterval(ivXmin.value, ivXmax.value, ivText.value) to span)
         }
 
-        // Praat SortedSetOfDoubleOf behavior: sort by xmin ascending and drop duplicate start times
-        val sortedDeduped = sortAndDeduplicateIntervals(rawEntries)
+        // Preserve zero-duration markers and overlapping intervals losslessly while dropping exact duplicates
+        val sortedDeduped = sortAndDeduplicateIntervals(
+            raw = rawEntries,
+            tierName = tierName,
+            tierIndex = tierIndex,
+            nonFatalDiagnostics = nonFatalDiagnostics
+        )
         val intervals = sortedDeduped.map { it.first }.toMutableList()
         val itemSpans = LinkedHashMap<Int, SourceLineSpan>()
         if (recordSpans) {
@@ -1492,8 +1739,9 @@ object TextGridCodec {
                 sizeTok.startCol
             )
         }
+        validateTextCount(sizeTok.value, MAX_ITEMS_PER_TIER, 4L, scanner, "Point", sizeTok.startLine, sizeTok.startCol)
 
-        val rawEntries = ArrayList<Pair<TextGridPoint, SourceLineSpan?>>(sizeTok.value)
+        val rawEntries = ArrayList<Pair<TextGridPoint, SourceLineSpan?>>(minOf(sizeTok.value, MAX_INITIAL_LIST_CAPACITY))
         for (i in 0 until sizeTok.value) {
             val numTok = scanner.readDoubleToken()
             val markTok = scanner.readStringWithSpan()
@@ -1530,8 +1778,17 @@ object TextGridCodec {
     private fun readCollectionFromText(
         scanner: AbcioTextScanner,
         outDocs: MutableList<Pair<TextGridDocument, SourceSpanMap>>,
-        nonFatalDiagnostics: MutableList<TextGridDiagnostic>
+        nonFatalDiagnostics: MutableList<TextGridDiagnostic>,
+        collectionDepth: Int = 1
     ) {
+        if (collectionDepth > MAX_COLLECTION_DEPTH) {
+            throw ParseSyntaxException(
+                DiagnosticCode.INVALID_HEADER,
+                "Collection nesting exceeds maximum depth ($MAX_COLLECTION_DEPTH)",
+                scanner.currentLine,
+                scanner.currentCol
+            )
+        }
         val sizeTok = scanner.readIntToken()
         if (sizeTok.value < 0) {
             throw ParseSyntaxException(
@@ -1541,6 +1798,7 @@ object TextGridCodec {
                 sizeTok.startCol
             )
         }
+        validateTextCount(sizeTok.value, MAX_COLLECTION_ITEMS, 6L, scanner, "Collection", sizeTok.startLine, sizeTok.startCol)
         for (i in 0 until sizeTok.value) {
             val clsTok = scanner.readStringWithSpan()
             val nameTok = scanner.readStringWithSpan()
@@ -1591,7 +1849,7 @@ object TextGridCodec {
                 }
 
                 "Collection" -> {
-                    readCollectionFromText(scanner, outDocs, nonFatalDiagnostics)
+                    readCollectionFromText(scanner, outDocs, nonFatalDiagnostics, collectionDepth + 1)
                 }
 
                 "Sound" -> {
@@ -1609,6 +1867,15 @@ object TextGridCodec {
                     if (nx < 0 || ny < 0) {
                         throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Sound dimensions", clsTok.startLine, clsTok.startCol)
                     }
+                    val remaining = scanner.remainingChars().toLong()
+                    if (nx > 0 && ny > 0 && (nx.toLong() > remaining || ny.toLong() > remaining / nx.toLong())) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.EARLY_EOF,
+                            "Sound dimensions ($nx x $ny) exceed remaining text input",
+                            clsTok.startLine,
+                            clsTok.startCol
+                        )
+                    }
                     val total = nx.toLong() * ny.toLong()
                     for (k in 0L until total) {
                         scanner.readDouble()
@@ -1620,10 +1887,28 @@ object TextGridCodec {
                     if (colCount < 0) {
                         throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Table columns", clsTok.startLine, clsTok.startCol)
                     }
+                    validateTextCount(colCount, MAX_COLLECTION_ITEMS, 2L, scanner, "Table columns", clsTok.startLine, clsTok.startCol)
                     for (c in 0 until colCount) scanner.readString()
                     val rowCount = scanner.readInt()
                     if (rowCount < 0) {
                         throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Table rows", clsTok.startLine, clsTok.startCol)
+                    }
+                    val remaining = scanner.remainingChars().toLong()
+                    if (colCount > 0 && rowCount > 0 && rowCount.toLong() > remaining / colCount.toLong()) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.EARLY_EOF,
+                            "Table rows ($rowCount x $colCount) exceed remaining text input",
+                            clsTok.startLine,
+                            clsTok.startCol
+                        )
+                    }
+                    if (rowCount > MAX_ITEMS_PER_TIER) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.INVALID_HEADER,
+                            "Table row count ($rowCount) exceeds maximum allowed ($MAX_ITEMS_PER_TIER)",
+                            clsTok.startLine,
+                            clsTok.startCol
+                        )
                     }
                     for (r in 0 until rowCount) {
                         for (c in 0 until colCount) {
@@ -1647,8 +1932,14 @@ object TextGridCodec {
         defaultName: String,
         detectedEncoding: String
     ): TextGridParseResult {
-        val scanner = AbcioTextScanner(normalized, startPos = 0, startLine = 1, startCol = 1)
         val nonFatalDiagnostics = mutableListOf<TextGridDiagnostic>()
+        val scanner = AbcioTextScanner(
+            s = normalized,
+            startPos = 0,
+            startLine = 1,
+            startCol = 1,
+            nonFatalDiagnostics = nonFatalDiagnostics
+        )
 
         return try {
             val header = scanner.readStringWithSpan()
@@ -1679,6 +1970,7 @@ object TextGridCodec {
                     numTiersTok.startCol
                 )
             }
+            validateTextCount(numTiersTok.value, MAX_TIERS, 8L, scanner, "Chronological tier", numTiersTok.startLine, numTiersTok.startCol)
 
             class ChronTierBuilder(
                 val isInterval: Boolean,
@@ -1691,7 +1983,7 @@ object TextGridCodec {
                 val points = mutableListOf<Pair<TextGridPoint, SourceLineSpan>>()
             }
 
-            val builders = ArrayList<ChronTierBuilder>(numTiersTok.value)
+            val builders = ArrayList<ChronTierBuilder>(minOf(numTiersTok.value, MAX_INITIAL_LIST_CAPACITY))
             for (ti in 0 until numTiersTok.value) {
                 val clsTok = scanner.readStringWithSpan()
                 val isInterval = when (clsTok.value) {
@@ -1785,11 +2077,16 @@ object TextGridCodec {
                 }
             }
 
-            val tiers = ArrayList<TextGridTier>(builders.size)
+            val tiers = ArrayList<TextGridTier>(minOf(builders.size, MAX_INITIAL_LIST_CAPACITY))
             val tierSpans = LinkedHashMap<Int, TierSpanEntry>()
             builders.forEachIndexed { ti, b ->
                 if (b.isInterval) {
-                    val sorted = sortAndDeduplicateIntervals(b.intervals)
+                    val sorted = sortAndDeduplicateIntervals(
+                        raw = b.intervals,
+                        tierName = b.name,
+                        tierIndex = ti,
+                        nonFatalDiagnostics = nonFatalDiagnostics
+                    )
                     val list = sorted.map { it.first }.toMutableList()
                     val itemSpans = LinkedHashMap<Int, SourceLineSpan>()
                     sorted.forEachIndexed { idx, (_, sp) -> if (sp != null) itemSpans[idx] = sp }
@@ -1858,18 +2155,29 @@ object TextGridCodec {
     // Binary Reader & Writer (`ooBinaryFile`, Big-Endian)
     // =========================================================================
 
-    private class BinaryReader(private val input: InputStream) {
+    private class BinaryReader(
+        private val input: InputStream,
+        private val totalBytes: Long
+    ) {
         private val scratch = ByteArray(8)
         private val buf = ByteBuffer.wrap(scratch).order(ByteOrder.BIG_ENDIAN)
+        private var bytesRead: Long = 0L
+
+        fun remainingBytes(): Long = (totalBytes - bytesRead).coerceAtLeast(0L)
 
         fun readExact(n: Int): ByteArray {
             if (n < 0) throw IllegalArgumentException("Negative byte count: $n")
+            val remaining = remainingBytes()
+            if (n.toLong() > remaining) {
+                throw EOFException("Unexpected end of binary stream (requested $n bytes, $remaining remaining)")
+            }
             val out = ByteArray(n)
             var offset = 0
             while (offset < n) {
                 val r = input.read(out, offset, n - offset)
                 if (r < 0) throw EOFException("Unexpected end of binary stream ($offset/$n)")
                 offset += r
+                bytesRead += r.toLong()
             }
             return out
         }
@@ -1880,12 +2188,14 @@ object TextGridCodec {
                 val r = input.read(scratch, offset, n - offset)
                 if (r < 0) throw EOFException("Unexpected end of binary stream")
                 offset += r
+                bytesRead += r.toLong()
             }
         }
 
         fun u8(): Int {
             val v = input.read()
             if (v < 0) throw EOFException("Unexpected end of binary stream")
+            bytesRead += 1L
             return v and 0xFF
         }
 
@@ -1914,13 +2224,19 @@ object TextGridCodec {
         }
 
         fun skipBytes(count: Long) {
-            var remaining = count
+            if (count < 0) throw IllegalArgumentException("Negative skip count: $count")
+            val remaining = remainingBytes()
+            if (count > remaining) {
+                throw EOFException("Unexpected end of binary stream while skipping $count bytes ($remaining remaining)")
+            }
+            var left = count
             val skipBuf = ByteArray(8192)
-            while (remaining > 0L) {
-                val chunk = minOf(remaining, skipBuf.size.toLong()).toInt()
+            while (left > 0L) {
+                val chunk = minOf(left, skipBuf.size.toLong()).toInt()
                 val r = input.read(skipBuf, 0, chunk)
                 if (r < 0) throw EOFException("Unexpected end of binary stream while skipping $count bytes")
-                remaining -= r.toLong()
+                left -= r.toLong()
+                bytesRead += r.toLong()
             }
         }
 
@@ -1943,7 +2259,11 @@ object TextGridCodec {
         }
 
         private fun readUtf16BeCodePoints(cpCount: Int): String {
-            val sb = StringBuilder(cpCount)
+            val remaining = remainingBytes()
+            if (cpCount.toLong() * 2L > remaining) {
+                throw EOFException("Unexpected end of binary stream (requested $cpCount UTF-16BE code points, $remaining bytes remaining)")
+            }
+            val sb = StringBuilder(minOf(cpCount, MAX_INITIAL_LIST_CAPACITY))
             for (i in 0 until cpCount) {
                 val u1 = u16()
                 when (u1) {
@@ -2038,7 +2358,7 @@ object TextGridCodec {
     }
 
     private fun parseBinary(bytes: ByteArray, defaultName: String): TextGridParseResult {
-        val reader = BinaryReader(ByteArrayInputStream(bytes))
+        val reader = BinaryReader(ByteArrayInputStream(bytes), bytes.size.toLong())
         val nonFatal = mutableListOf<TextGridDiagnostic>()
         return try {
             val magic = String(reader.readExact(12), Charsets.US_ASCII)
@@ -2094,7 +2414,7 @@ object TextGridCodec {
                     if (ver > 0) {
                         throw ParseSyntaxException(DiagnosticCode.UNSUPPORTED_VERSION, "Unsupported binary $className version $ver", 1, 1)
                     }
-                    val tier = readBinaryTextTierBody(reader, defaultName.ifEmpty { "TextTier" })
+                    val tier = readBinaryTextTierBody(reader, defaultName.ifEmpty { "TextTier" }, 0, nonFatal)
                     val doc = TextGridDocument(defaultName, tier.xmin, tier.xmax, listOf(tier))
                     val anomalies = detectAnomalies(doc)
                     TextGridParseResult(
@@ -2171,6 +2491,15 @@ object TextGridCodec {
     ): TextGridDocument {
         val xmin = reader.r64()
         val xmax = reader.r64()
+        if (!xmin.isFinite() || !xmax.isFinite()) {
+            nonFatal.add(
+                TextGridDiagnostic(
+                    severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                    code = DiagnosticCode.INVALID_NUMBER,
+                    message = "Binary TextGrid contains non-finite domain bound(s) [${formatPraatDouble(xmin)}, ${formatPraatDouble(xmax)}]"
+                )
+            )
+        }
         if (xmin.isFinite() && xmax.isFinite() && xmin > xmax) {
             throw ParseSyntaxException(DiagnosticCode.INVERTED_DOMAIN, "Binary TextGrid xmin ($xmin) > xmax ($xmax)", 1, 1)
         }
@@ -2182,7 +2511,8 @@ object TextGridCodec {
         if (size < 0) {
             throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative binary tier size: $size", 1, 1)
         }
-        val tiers = ArrayList<TextGridTier>(size)
+        validateBinaryCount(size, MAX_TIERS, 23L, reader, "tier")
+        val tiers = ArrayList<TextGridTier>(minOf(size, MAX_INITIAL_LIST_CAPACITY))
         for (ti in 0 until size) {
             val clsToken = reader.w8()
             val (clsName, ver) = splitClassToken(clsToken, 1, 1)
@@ -2192,7 +2522,7 @@ object TextGridCodec {
             val tierName = reader.w16()
             when (clsName) {
                 "IntervalTier" -> tiers.add(readBinaryIntervalTierBody(reader, tierName, ti, repairEmpty = true, nonFatal = nonFatal))
-                "TextTier", "MarkTier" -> tiers.add(readBinaryTextTierBody(reader, tierName))
+                "TextTier", "MarkTier" -> tiers.add(readBinaryTextTierBody(reader, tierName, ti, nonFatal))
                 else -> throw ParseSyntaxException(
                     DiagnosticCode.UNKNOWN_TIER_CLASS,
                     "Unknown binary tier class \"$clsName\"",
@@ -2213,6 +2543,16 @@ object TextGridCodec {
     ): TextGridTier.IntervalTier {
         val xmin = reader.r64()
         val xmax = reader.r64()
+        if (!xmin.isFinite() || !xmax.isFinite()) {
+            nonFatal.add(
+                TextGridDiagnostic(
+                    severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                    code = DiagnosticCode.INVALID_NUMBER,
+                    message = "Binary IntervalTier '$tierName' contains non-finite domain bound(s)",
+                    tierIndex = tierIndex
+                )
+            )
+        }
         if (xmin.isFinite() && xmax.isFinite() && xmin > xmax) {
             throw ParseSyntaxException(DiagnosticCode.INVERTED_DOMAIN, "Binary IntervalTier '$tierName' xmin > xmax", 1, 1)
         }
@@ -2220,17 +2560,34 @@ object TextGridCodec {
         if (size < 0) {
             throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative binary intervals size: $size", 1, 1)
         }
-        val raw = ArrayList<Pair<TextGridInterval, SourceLineSpan?>>(size)
+        validateBinaryCount(size, MAX_ITEMS_PER_TIER, 18L, reader, "interval")
+        val raw = ArrayList<Pair<TextGridInterval, SourceLineSpan?>>(minOf(size, MAX_INITIAL_LIST_CAPACITY))
         for (i in 0 until size) {
             val s = reader.r64()
             val e = reader.r64()
+            if (!s.isFinite() || !e.isFinite()) {
+                nonFatal.add(
+                    TextGridDiagnostic(
+                        severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                        code = DiagnosticCode.INVALID_NUMBER,
+                        message = "Binary interval [${i + 1}] in tier '$tierName' has non-finite bound(s)",
+                        tierIndex = tierIndex,
+                        itemIndex = i
+                    )
+                )
+            }
             if (s.isFinite() && e.isFinite() && s > e) {
                 throw ParseSyntaxException(DiagnosticCode.INVERTED_DOMAIN, "Binary interval xmin ($s) > xmax ($e)", 1, 1)
             }
             val text = reader.w16()
             raw.add(TextGridInterval(s, e, text) to null)
         }
-        val intervals = sortAndDeduplicateIntervals(raw).map { it.first }.toMutableList()
+        val intervals = sortAndDeduplicateIntervals(
+            raw = raw,
+            tierName = tierName,
+            tierIndex = tierIndex,
+            nonFatalDiagnostics = nonFatal
+        ).map { it.first }.toMutableList()
         if (repairEmpty && intervals.isEmpty()) {
             intervals.add(TextGridInterval(xmin, xmax, ""))
             nonFatal.add(
@@ -2245,9 +2602,24 @@ object TextGridCodec {
         return TextGridTier.IntervalTier(tierName, xmin, xmax, intervals)
     }
 
-    private fun readBinaryTextTierBody(reader: BinaryReader, tierName: String): TextGridTier.TextTier {
+    private fun readBinaryTextTierBody(
+        reader: BinaryReader,
+        tierName: String,
+        tierIndex: Int = 0,
+        nonFatal: MutableList<TextGridDiagnostic>? = null
+    ): TextGridTier.TextTier {
         val xmin = reader.r64()
         val xmax = reader.r64()
+        if (!xmin.isFinite() || !xmax.isFinite()) {
+            nonFatal?.add(
+                TextGridDiagnostic(
+                    severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                    code = DiagnosticCode.INVALID_NUMBER,
+                    message = "Binary TextTier '$tierName' contains non-finite domain bound(s)",
+                    tierIndex = tierIndex
+                )
+            )
+        }
         if (xmin.isFinite() && xmax.isFinite() && xmin > xmax) {
             throw ParseSyntaxException(DiagnosticCode.INVERTED_DOMAIN, "Binary TextTier '$tierName' xmin > xmax", 1, 1)
         }
@@ -2255,9 +2627,21 @@ object TextGridCodec {
         if (size < 0) {
             throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative binary points size: $size", 1, 1)
         }
-        val raw = ArrayList<Pair<TextGridPoint, SourceLineSpan?>>(size)
+        validateBinaryCount(size, MAX_ITEMS_PER_TIER, 10L, reader, "point")
+        val raw = ArrayList<Pair<TextGridPoint, SourceLineSpan?>>(minOf(size, MAX_INITIAL_LIST_CAPACITY))
         for (i in 0 until size) {
             val number = reader.r64()
+            if (!number.isFinite()) {
+                nonFatal?.add(
+                    TextGridDiagnostic(
+                        severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                        code = DiagnosticCode.INVALID_NUMBER,
+                        message = "Binary point [${i + 1}] in tier '$tierName' has non-finite timestamp",
+                        tierIndex = tierIndex,
+                        itemIndex = i
+                    )
+                )
+            }
             val mark = reader.w16()
             raw.add(TextGridPoint(number, mark) to null)
         }
@@ -2268,12 +2652,22 @@ object TextGridCodec {
     private fun readBinaryCollection(
         reader: BinaryReader,
         outDocs: MutableList<TextGridDocument>,
-        nonFatal: MutableList<TextGridDiagnostic>
+        nonFatal: MutableList<TextGridDiagnostic>,
+        collectionDepth: Int = 1
     ) {
+        if (collectionDepth > MAX_COLLECTION_DEPTH) {
+            throw ParseSyntaxException(
+                DiagnosticCode.INVALID_HEADER,
+                "Binary Collection nesting exceeds maximum depth ($MAX_COLLECTION_DEPTH)",
+                1,
+                1
+            )
+        }
         val size = reader.i32()
         if (size < 0) {
             throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative binary Collection size: $size", 1, 1)
         }
+        validateBinaryCount(size, MAX_COLLECTION_ITEMS, 3L, reader, "Collection")
         for (i in 0 until size) {
             val clsToken = reader.w8()
             val objName = reader.w16()
@@ -2291,7 +2685,7 @@ object TextGridCodec {
                     val tier = readBinaryTextTierBody(reader, objName)
                     outDocs.add(TextGridDocument(objName, tier.xmin, tier.xmax, listOf(tier)))
                 }
-                "Collection" -> readBinaryCollection(reader, outDocs, nonFatal)
+                "Collection" -> readBinaryCollection(reader, outDocs, nonFatal, collectionDepth + 1)
                 "Sound" -> {
                     reader.r64() // xmin
                     reader.r64() // xmax
@@ -2307,14 +2701,45 @@ object TextGridCodec {
                         throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Sound matrix dimensions", 1, 1)
                     }
                     val bytesPerSample = if (ver >= 2) 8L else 4L
+                    val remaining = reader.remainingBytes()
+                    val maxSamples = remaining / bytesPerSample
+                    if (nx > 0 && ny > 0 && (nx.toLong() > maxSamples || ny.toLong() > maxSamples / nx.toLong())) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.EARLY_EOF,
+                            "Binary Sound matrix dimensions ($nx x $ny) exceed remaining stream ($remaining bytes)",
+                            1,
+                            1
+                        )
+                    }
                     reader.skipBytes(nx.toLong() * ny.toLong() * bytesPerSample)
                 }
                 "Table" -> {
                     val colCount = reader.i32()
                     if (colCount < 0) throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Table columns", 1, 1)
+                    validateBinaryCount(colCount, MAX_COLLECTION_ITEMS, 2L, reader, "Table columns")
                     for (c in 0 until colCount) reader.w16()
                     val rowCount = reader.i32()
                     if (rowCount < 0) throw ParseSyntaxException(DiagnosticCode.NEGATIVE_SIZE, "Negative Table rows", 1, 1)
+                    val remaining = reader.remainingBytes()
+                    if (colCount > 0 && rowCount > 0) {
+                        val minRowBytes = colCount.toLong() * 2L
+                        if (rowCount.toLong() > remaining / minRowBytes) {
+                            throw ParseSyntaxException(
+                                DiagnosticCode.EARLY_EOF,
+                                "Binary Table rows ($rowCount x $colCount) exceed remaining stream ($remaining bytes)",
+                                1,
+                                1
+                            )
+                        }
+                    }
+                    if (rowCount > MAX_ITEMS_PER_TIER) {
+                        throw ParseSyntaxException(
+                            DiagnosticCode.INVALID_HEADER,
+                            "Binary Table row count ($rowCount) exceeds maximum allowed ($MAX_ITEMS_PER_TIER)",
+                            1,
+                            1
+                        )
+                    }
                     for (r in 0 until rowCount) {
                         for (c in 0 until colCount) reader.w16()
                     }
@@ -2644,18 +3069,43 @@ object TextGridCodec {
     // =========================================================================
 
     private fun sortAndDeduplicateIntervals(
-        raw: List<Pair<TextGridInterval, SourceLineSpan?>>
+        raw: List<Pair<TextGridInterval, SourceLineSpan?>>,
+        tierName: String = "",
+        tierIndex: Int? = null,
+        nonFatalDiagnostics: MutableList<TextGridDiagnostic>? = null
     ): List<Pair<TextGridInterval, SourceLineSpan?>> {
         if (raw.size <= 1) return raw
-        val sorted = raw.sortedWith(compareBy<Pair<TextGridInterval, SourceLineSpan?>> {
-            val v = it.first.xmin
-            if (v.isNaN()) Double.POSITIVE_INFINITY else v
-        })
-        val out = ArrayList<Pair<TextGridInterval, SourceLineSpan?>>(sorted.size)
+        val sorted = raw.sortedWith(
+            compareBy<Pair<TextGridInterval, SourceLineSpan?>>(
+                { val v = it.first.xmin; if (v.isNaN()) Double.POSITIVE_INFINITY else if (v == 0.0) 0.0 else v },
+                { val v = it.first.xmax; if (v.isNaN()) Double.POSITIVE_INFINITY else if (v == 0.0) 0.0 else v }
+            )
+        )
+        val out = ArrayList<Pair<TextGridInterval, SourceLineSpan?>>(minOf(sorted.size, MAX_INITIAL_LIST_CAPACITY))
         for (entry in sorted) {
-            val last = out.lastOrNull()
-            if (last != null && last.first.xmin == entry.first.xmin) {
-                // Praat SortedSetOfDoubleOf silently discards later duplicate start timestamp
+            val iv = entry.first
+            var isExactDuplicate = false
+            for (j in out.lastIndex downTo 0) {
+                val prev = out[j].first
+                val sameXmin = (prev.xmin == iv.xmin) || (prev.xmin.isNaN() && iv.xmin.isNaN())
+                val sameXmax = (prev.xmax == iv.xmax) || (prev.xmax.isNaN() && iv.xmax.isNaN())
+                if (!sameXmin || !sameXmax) break
+                if (prev.text == iv.text) {
+                    isExactDuplicate = true
+                    break
+                }
+            }
+            if (isExactDuplicate) {
+                nonFatalDiagnostics?.add(
+                    TextGridDiagnostic(
+                        severity = DiagnosticSeverity.NON_FATAL_ANOMALY,
+                        code = DiagnosticCode.DUPLICATE_INTERVAL_REMOVED,
+                        message = "Duplicate interval [${formatPraatDouble(iv.xmin)}, ${formatPraatDouble(iv.xmax)}] dropped on tier '$tierName'",
+                        line = entry.second?.startLine ?: 1,
+                        column = 1,
+                        tierIndex = tierIndex
+                    )
+                )
                 continue
             }
             out.add(entry)
@@ -2671,7 +3121,7 @@ object TextGridCodec {
             val v = it.first.number
             if (v.isNaN()) Double.POSITIVE_INFINITY else v
         })
-        val out = ArrayList<Pair<TextGridPoint, SourceLineSpan?>>(sorted.size)
+        val out = ArrayList<Pair<TextGridPoint, SourceLineSpan?>>(minOf(sorted.size, MAX_INITIAL_LIST_CAPACITY))
         for (entry in sorted) {
             val last = out.lastOrNull()
             if (last != null && last.first.number == entry.first.number) {

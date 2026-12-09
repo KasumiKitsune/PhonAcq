@@ -345,10 +345,14 @@ class UiAuditScreenshotTest {
         val praatBounds = composeTestRule.onNodeWithTag("export_format_praat_collection_chip").fetchSemanticsNode().boundsInRoot
         val teprojBounds = composeTestRule.onNodeWithTag("export_format_teproj_chip").fetchSemanticsNode().boundsInRoot
 
-        // Verify all 3 cards sit strictly in ONE single horizontal row on 360dp portrait
-        org.junit.Assert.assertEquals(zipBounds.top, praatBounds.top, 2f)
-        org.junit.Assert.assertEquals(praatBounds.top, teprojBounds.top, 2f)
-        org.junit.Assert.assertTrue(zipBounds.left < praatBounds.left && praatBounds.left < teprojBounds.left)
+        // On <440dp narrow mobile portrait, the 3 advanced format cards intentionally stack vertically
+        // full-width (stackFormatCards = !isSimpleMode && maxWidth < 440.dp) to prevent cramping.
+        org.junit.Assert.assertEquals(zipBounds.left, praatBounds.left, 2f)
+        org.junit.Assert.assertEquals(praatBounds.left, teprojBounds.left, 2f)
+        org.junit.Assert.assertTrue(
+            "Format cards should stack vertically on 360dp portrait (zipTop=${zipBounds.top}, praatTop=${praatBounds.top}, teprojTop=${teprojBounds.top})",
+            praatBounds.top > zipBounds.top + 20f && teprojBounds.top > praatBounds.top + 20f
+        )
 
         composeTestRule.onNodeWithTag("export_format_praat_collection_chip").performClick()
         composeTestRule.mainClock.advanceTimeBy(350)
@@ -367,6 +371,37 @@ class UiAuditScreenshotTest {
         composeTestRule.onNodeWithTag("export_page_back_button").performClick()
         composeTestRule.mainClock.advanceTimeBy(350)
         composeTestRule.onNodeWithTag("export_zip_button").assertExists()
+    }
+
+    @Test
+    fun verifyProjectExportScreenSingleRowOnWideDesktop() {
+        DesktopAdaptiveState.isDesktopPlatform = true
+        RuntimeEnvironment.setQualifiers("w960dp-h640dp-mdpi")
+        composeTestRule.mainClock.autoAdvance = false
+        vm.completeInitialModeSelection(simple = false)
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MainScreen(viewModel = vm)
+                }
+            }
+        }
+        composeTestRule.mainClock.advanceTimeBy(400)
+        composeTestRule.onNodeWithTag("rail_archive_explorer").performClick()
+        composeTestRule.mainClock.advanceTimeBy(400)
+        composeTestRule.onNodeWithTag("export_zip_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(400)
+
+        composeTestRule.onNodeWithTag("project_export_screen").assertExists()
+        val zipBounds = composeTestRule.onNodeWithTag("export_format_zip_chip").fetchSemanticsNode().boundsInRoot
+        val praatBounds = composeTestRule.onNodeWithTag("export_format_praat_collection_chip").fetchSemanticsNode().boundsInRoot
+        val teprojBounds = composeTestRule.onNodeWithTag("export_format_teproj_chip").fetchSemanticsNode().boundsInRoot
+
+        // On >=440dp / desktop widths, all 3 format cards sit strictly in ONE single horizontal row
+        org.junit.Assert.assertEquals(zipBounds.top, praatBounds.top, 2f)
+        org.junit.Assert.assertEquals(praatBounds.top, teprojBounds.top, 2f)
+        org.junit.Assert.assertTrue(zipBounds.left < praatBounds.left && praatBounds.left < teprojBounds.left)
     }
 
     @Test

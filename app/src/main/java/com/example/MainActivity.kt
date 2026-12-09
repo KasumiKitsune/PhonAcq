@@ -1,9 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,14 +31,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.data.AppDatabase
 import com.example.data.ProjectRepository
 import com.example.i18n.S
 import com.example.ui.screens.MainScreen
 import com.example.ui.screens.PhonAcqLogo
 import com.example.ui.theme.MyApplicationTheme
+import com.example.utils.WordImageManager
 import com.example.viewmodel.RecordingViewModel
 import com.example.viewmodel.RecordingViewModelFactory
 
@@ -74,15 +83,35 @@ class MainActivity : ComponentActivity() {
             ) == PackageManager.PERMISSION_GRANTED
           )
         }
+        var hasRequestedPermissionOnce by remember { mutableStateOf(false) }
+
+        fun openAppSettings() {
+          val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+          ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          runCatching { startActivity(intent) }
+        }
+
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+          micPermissionGranted = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.RECORD_AUDIO
+          ) == PackageManager.PERMISSION_GRANTED
+        }
 
         val permissionLauncher = rememberLauncherForActivityResult(
           contract = ActivityResultContracts.RequestPermission()
         ) { isGranted ->
+          hasRequestedPermissionOnce = true
           micPermissionGranted = isGranted
         }
 
         LaunchedEffect(Unit) {
           if (!micPermissionGranted) {
+            hasRequestedPermissionOnce = true
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
           }
         }
@@ -131,7 +160,17 @@ class MainActivity : ComponentActivity() {
                   Spacer(modifier = Modifier.height(28.dp))
                   Button(
                     onClick = {
-                      permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                      val permanentlyDenied = hasRequestedPermissionOnce &&
+                        !ActivityCompat.shouldShowRequestPermissionRationale(
+                          this@MainActivity,
+                          Manifest.permission.RECORD_AUDIO
+                        )
+                      if (permanentlyDenied) {
+                        openAppSettings()
+                      } else {
+                        hasRequestedPermissionOnce = true
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                      }
                     },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(50.dp)
@@ -139,6 +178,16 @@ class MainActivity : ComponentActivity() {
                     Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(S.permissions.enableMicButton, fontWeight = FontWeight.Bold)
+                  }
+                  Spacer(modifier = Modifier.height(10.dp))
+                  OutlinedButton(
+                    onClick = { openAppSettings() },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                  ) {
+                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("前往系统应用设置", fontWeight = FontWeight.SemiBold)
                   }
                 }
               }
@@ -150,7 +199,19 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-    if (::viewModel.isInitialized && viewModel.volumeKeyControlEnabled.value && viewModel.currentProject.value != null) {
+    val hasMicPermission = ContextCompat.checkSelfPermission(
+      this,
+      Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+    val canInterceptVolumeKeys = ::viewModel.isInitialized &&
+      hasMicPermission &&
+      viewModel.volumeKeyControlEnabled.value &&
+      viewModel.currentProject.value != null &&
+      viewModel.isRecordingStageActive.value &&
+      viewModel.showPhoneticWord.value == null &&
+      !viewModel.showGlobalManagement.value &&
+      viewModel.textGridViewerSession.value == null
+    if (canInterceptVolumeKeys) {
       val actionMode = viewModel.volumeKeyAction.value
       when (keyCode) {
         KeyEvent.KEYCODE_VOLUME_UP -> {
@@ -186,6 +247,13 @@ class MainActivity : ComponentActivity() {
       }
     }
     return super.onKeyDown(keyCode, event)
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+      WordImageManager.onTrimMemory(level)
+    }
   }
 
   private fun setupHighRefreshRate() {

@@ -11,6 +11,7 @@ import java.io.OutputStream
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
+import javax.imageio.stream.ImageInputStream
 import kotlin.math.roundToInt
 
 /**
@@ -30,7 +31,7 @@ class Matrix {
  * Desktop JVM bridge for `android.graphics.Bitmap` and `BitmapFactory` so shared spectrogram,
  * waveform, and picture-wordlist image pipelines work seamlessly on Windows / macOS / Linux.
  */
-class Bitmap private constructor(
+class Bitmap internal constructor(
     val pixels: IntArray,
     val width: Int,
     val height: Int,
@@ -274,7 +275,9 @@ object BitmapFactory {
         return try {
             val file = File(pathName)
             if (!file.exists() || !file.isFile) return null
-            file.inputStream().use { decodeStream(it, null, opts) }
+            ImageIO.createImageInputStream(file)?.use { iis ->
+                decodeImageInputStream(iis, opts)
+            }
         } catch (_: Exception) {
             null
         }
@@ -293,28 +296,44 @@ object BitmapFactory {
     fun decodeStream(isStream: InputStream?, outPadding: Any? = null, opts: Options? = null): Bitmap? {
         if (isStream == null) return null
         return try {
-            val img = ImageIO.read(isStream) ?: return null
-            opts?.outWidth = img.width
-            opts?.outHeight = img.height
-            if (opts?.inJustDecodeBounds == true) {
+            ImageIO.createImageInputStream(isStream)?.use { iis ->
+                decodeImageInputStream(iis, opts)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun decodeImageInputStream(iis: ImageInputStream, opts: Options?): Bitmap? {
+        val readers = ImageIO.getImageReaders(iis)
+        if (!readers.hasNext()) return null
+        val reader = readers.next()
+        try {
+            reader.setInput(iis, true, true)
+            val rawW = reader.getWidth(0)
+            val rawH = reader.getHeight(0)
+            opts?.outWidth = rawW
+            opts?.outHeight = rawH
+            if (rawW <= 0 || rawH <= 0 || opts?.inJustDecodeBounds == true) {
                 return null
             }
             val sample = (opts?.inSampleSize ?: 1).coerceAtLeast(1)
-            val targetW = (img.width / sample).coerceAtLeast(1)
-            val targetH = (img.height / sample).coerceAtLeast(1)
-            val argbImg = BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_ARGB)
-            val g = argbImg.createGraphics()
-            try {
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-                g.drawImage(img, 0, 0, targetW, targetH, null)
-            } finally {
-                g.dispose()
+            val param = reader.defaultReadParam
+            if (sample > 1) {
+                param.setSourceSubsampling(sample, sample, 0, 0)
             }
-            val pixels = IntArray(targetW * targetH)
-            argbImg.getRGB(0, 0, targetW, targetH, pixels, 0, targetW)
-            Bitmap.createBitmap(pixels, targetW, targetH, opts?.inPreferredConfig ?: Bitmap.Config.ARGB_8888)
-        } catch (_: Exception) {
-            null
+            val decoded = reader.read(0, param) ?: return null
+            try {
+                val outW = decoded.width.coerceAtLeast(1)
+                val outH = decoded.height.coerceAtLeast(1)
+                val pixels = IntArray(outW * outH)
+                decoded.getRGB(0, 0, outW, outH, pixels, 0, outW)
+                return Bitmap(pixels, outW, outH, opts?.inPreferredConfig ?: Bitmap.Config.ARGB_8888)
+            } finally {
+                decoded.flush()
+            }
+        } finally {
+            reader.dispose()
         }
     }
 }

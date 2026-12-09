@@ -80,6 +80,22 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
+private val ILLEGAL_EXPORT_FILENAME_REGEX = Regex("""[/\\:*?"<>|\p{Cntrl}\s]+""")
+
+private fun sanitizeExportFileNameSegment(raw: String?, fallback: String): String {
+    val cleaned = raw
+        ?.replace(ILLEGAL_EXPORT_FILENAME_REGEX, "_")
+        ?.trim('_', '.')
+        ?.take(64)
+        .orEmpty()
+    if (cleaned.isNotEmpty()) return cleaned
+    val safeFallback = fallback
+        .replace(ILLEGAL_EXPORT_FILENAME_REGEX, "_")
+        .trim('_', '.')
+        .take(64)
+    return safeFallback.ifEmpty { "export" }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArchiveExplorerScreen(
@@ -336,12 +352,26 @@ fun ArchiveExplorerScreen(
     }
 
     val handleExportToUri: (android.net.Uri?) -> Unit = { uri ->
-        if (uri != null && project != null) {
-            try {
-                val os = context.contentResolver.openOutputStream(uri)
-                if (os != null) {
-                    val options = buildExportOptions()
-                    viewModel.exportProjectAsZip(project!!, options, os) { summary ->
+        val targetProject = project
+        if (uri != null && targetProject != null) {
+            val options = buildExportOptions()
+            archiveScope.launch(Dispatchers.IO) {
+                val openResult = runCatching {
+                    context.contentResolver.openOutputStream(uri)
+                        ?: error(S.recording.cannotWriteExportFileErr)
+                }
+                val os = openResult.getOrElse { e ->
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context,
+                            S.common.errorOccurred.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return@launch
+                }
+                try {
+                    viewModel.exportProjectAsZip(targetProject, options, os) { summary ->
                         Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
                         if (summary.success && DesktopAdaptiveState.isDesktopPlatform) {
                             try {
@@ -352,9 +382,16 @@ fun ArchiveExplorerScreen(
                             } catch (_: Exception) {}
                         }
                     }
+                } catch (e: Exception) {
+                    runCatching { os.close() }
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context,
+                            S.common.errorOccurred.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
-            } catch (e: Exception) {
-                Toast.makeText(context, S.common.errorOccurred.withArgs("msg" to e.message), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -375,11 +412,16 @@ fun ArchiveExplorerScreen(
     )
 
     fun shareZip() {
-        if (project == null) return
-        val cacheDir = File(context.cacheDir, "exports")
-        cacheDir.mkdirs()
-        val safeProjName = project?.name?.replace("\\s+".toRegex(), "_") ?: S.archive.defaultExperimentFilePrefix
-        val scopeLabel = if (optExportAllSpeakers) S.archive.allSpeakersFileTag else (currentSpeaker?.name?.replace("\\s+".toRegex(), "_") ?: S.archive.speakerFileFallback)
+        val targetProject = project ?: return
+        val safeProjName = sanitizeExportFileNameSegment(
+            targetProject.name,
+            S.archive.defaultExperimentFilePrefix
+        )
+        val scopeLabel = if (optExportAllSpeakers) {
+            sanitizeExportFileNameSegment(S.archive.allSpeakersFileTag, "all")
+        } else {
+            sanitizeExportFileNameSegment(currentSpeaker?.name, S.archive.speakerFileFallback)
+        }
         val usePraatCol = isExportingPraatCollection()
         val useTeproj = isExportingTeproj()
         val ext = when {
@@ -387,45 +429,87 @@ fun ArchiveExplorerScreen(
             useTeproj -> "teproj"
             else -> "zip"
         }
-        val outFile = File(cacheDir, "${safeProjName}_${scopeLabel}.${ext}")
         val options = buildExportOptions()
 
-        viewModel.exportProjectAsZip(project!!, options, FileOutputStream(outFile)) { summary ->
-            if (summary.success) {
-                Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
-                try {
-                    val uri = androidx.core.content.FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        outFile
-                    )
-                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = when {
-                            usePraatCol && !options.praatCollectionBinary -> "text/plain"
-                            usePraatCol || useTeproj -> "application/octet-stream"
-                            else -> "application/zip"
-                        }
-                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    val chooserTitle = when {
-                        usePraatCol -> S.archive.shareCollectionTitle
-                        useTeproj -> S.archive.shareTeprojTitle
-                        else -> S.archive.shareZipTitle
-                    }
-                    context.startActivity(android.content.Intent.createChooser(shareIntent, chooserTitle))
-                } catch (e: Exception) {
-                    Toast.makeText(context, S.archive.shareErrorToast.withArgs("msg" to e.message), Toast.LENGTH_LONG).show()
+        archiveScope.launch(Dispatchers.IO) {
+            val openResult = runCatching {
+                val cacheDir = File(context.cacheDir, "exports")
+                if (!cacheDir.exists()) {
+                    cacheDir.mkdirs()
                 }
-            } else {
-                Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
+                val outFile = File(cacheDir, "${safeProjName}_${scopeLabel}.${ext}")
+                outFile to FileOutputStream(outFile)
+            }
+            val (outFile, fos) = openResult.getOrElse { e ->
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        S.archive.shareErrorToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                return@launch
+            }
+
+            try {
+                viewModel.exportProjectAsZip(targetProject, options, fos) { summary ->
+                    if (summary.success) {
+                        Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
+                        try {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                outFile
+                            )
+                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = when {
+                                    usePraatCol && !options.praatCollectionBinary -> "text/plain"
+                                    usePraatCol || useTeproj -> "application/octet-stream"
+                                    else -> "application/zip"
+                                }
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooserTitle = when {
+                                usePraatCol -> S.archive.shareCollectionTitle
+                                useTeproj -> S.archive.shareTeprojTitle
+                                else -> S.archive.shareZipTitle
+                            }
+                            context.startActivity(android.content.Intent.createChooser(shareIntent, chooserTitle))
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                S.archive.shareErrorToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
+                        Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { fos.close() }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        S.archive.shareErrorToast.withArgs("msg" to (e.message ?: S.common.unknownError)),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
 
     val launchSaveLocal: () -> Unit = {
-        val safeProjName = project?.name?.replace("\\s+".toRegex(), "_") ?: S.archive.defaultExperimentFilePrefix
-        val scopeLabel = if (optExportAllSpeakers) S.archive.allSpeakersFileTag else (currentSpeaker?.name?.replace("\\s+".toRegex(), "_") ?: S.archive.speakerFileFallback)
+        val safeProjName = sanitizeExportFileNameSegment(
+            project?.name,
+            S.archive.defaultExperimentFilePrefix
+        )
+        val scopeLabel = if (optExportAllSpeakers) {
+            sanitizeExportFileNameSegment(S.archive.allSpeakersFileTag, "all")
+        } else {
+            sanitizeExportFileNameSegment(currentSpeaker?.name, S.archive.speakerFileFallback)
+        }
         when {
             isExportingPraatCollection() -> exportPraatCollectionLauncher.launch("${safeProjName}_${scopeLabel}.Collection")
             isExportingTeproj() -> exportTeprojLauncher.launch("${safeProjName}_${scopeLabel}.teproj")

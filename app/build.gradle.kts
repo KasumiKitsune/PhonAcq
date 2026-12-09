@@ -29,11 +29,11 @@ android {
         val patch = nums.getOrElse(2) { 0 }.coerceIn(0, 99)
         (major * 10000 + minor * 100 + patch).coerceAtLeast(2)
       } else {
-        20004
+        20005
       }
-    } ?: 20004
+    } ?: 20005
     versionCode = computedVersionCode
-    versionName = rawPropVersion ?: "2.0.4"
+    versionName = rawPropVersion ?: "2.0.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -46,25 +46,33 @@ android {
           keystorePropsFile.inputStream().use { load(it) }
         }
       }
-      val keystorePath = System.getenv("KEYSTORE_PATH")
-        ?: keystoreProps.getProperty("storeFile")?.let { "${rootDir}/$it" }
+      val keystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let { "${rootDir}/$it" }
         ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
-      keyAlias = keystoreProps.getProperty("keyAlias") ?: "upload"
-      keyPassword = System.getenv("KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+      storePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty("storePassword")
+      keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+        ?: "upload"
+      keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty("keyPassword")
     }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    val localDebugKeystore = file("${rootDir}/debug.keystore")
+    if (localDebugKeystore.isFile) {
+      create("debugConfig") {
+        storeFile = localDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
     }
   }
 
   buildTypes {
     release {
       isCrunchPngs = false
+      // Keep R8 disabled until release runtime smoke-testing is verified; rules are ready in app/proguard-rules.pro.
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
@@ -73,7 +81,9 @@ android {
       }
     }
     debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Reuse repo-local debug.keystore when present, otherwise fall back cleanly to AGP's default debug keystore.
+      signingConfig = signingConfigs.findByName("debugConfig")
+        ?: signingConfigs.getByName("debug")
     }
   }
   packaging {
@@ -97,6 +107,10 @@ android {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
+}
+
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // Some unused dependencies are commented out below instead of being removed.

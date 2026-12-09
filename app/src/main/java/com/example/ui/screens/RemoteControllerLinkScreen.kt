@@ -46,6 +46,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -74,6 +75,7 @@ import com.example.link.RemoteProjectSummary
 import com.example.link.RemoteSessionSnapshot
 import com.example.link.RemoteSpeakerSummary
 import com.example.link.RemoteWordItem
+import com.example.link.WaveformSnapshot
 import com.example.ui.components.ActiveMicEdgeGlowOverlay
 import com.example.ui.components.ResponsiveContentContainer
 import com.example.ui.components.StudioAdaptiveSheet
@@ -85,6 +87,7 @@ import com.example.ui.components.studioTactile
 import com.example.utils.rememberWordImageBitmap
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
 /**
@@ -111,9 +114,6 @@ fun RemoteControllerLinkScreen(
     val peerName by wireless.peerDeviceName.collectAsState()
     val rttMs by wireless.rttMs.collectAsState()
     val activeMicOwner by wireless.activeMicOwner.collectAsState()
-    val remoteDbfs by wireless.remoteDbfs.collectAsState()
-    val remoteIsClipping by wireless.remoteIsClipping.collectAsState()
-    val remoteWaveform by wireless.remoteWaveform.collectAsState()
     val isMonitoring by wireless.earMonitor.isMonitoringEnabled.collectAsState()
     val isMonitorDenoiseEnabled by wireless.monitorDenoiseEnabled.collectAsState()
     val isDenoiserAvailable = remember { wireless.isMonitorDenoiserAvailable }
@@ -194,14 +194,82 @@ fun RemoteControllerLinkScreen(
             Toast.LENGTH_SHORT
         ).show()
     }
-    var noteField by remember(currentWord?.wordId) {
+    val wordKey = currentWord?.wordId
+    var noteField by remember(wordKey) {
         val initial = currentWord?.speakerNote ?: ""
         mutableStateOf(TextFieldValue(text = initial, selection = TextRange(initial.length)))
     }
-    LaunchedEffect(currentWord?.wordId, currentWord?.speakerNote) {
+    var localNoteDraft by remember(wordKey) {
+        mutableStateOf(currentWord?.speakerNote ?: "")
+    }
+    var lastCommittedNote by remember(wordKey) {
+        mutableStateOf(currentWord?.speakerNote ?: "")
+    }
+    var hasPendingNoteFlush by remember(wordKey) { mutableStateOf(false) }
+    var lastLocalNoteEditMs by remember(wordKey) { mutableLongStateOf(0L) }
+    var isNoteFocused by remember { mutableStateOf(false) }
+
+    val onLocalNoteFieldChange: (TextFieldValue) -> Unit = { updated ->
+        val textChanged = updated.text != noteField.text
+        noteField = updated
+        if (textChanged) {
+            localNoteDraft = updated.text
+            lastLocalNoteEditMs = System.currentTimeMillis()
+            hasPendingNoteFlush = true
+        }
+    }
+
+    val onNoteFocusChanged: (Boolean) -> Unit = { focused ->
+        isNoteFocused = focused
+        if (!focused && wordKey != null && hasPendingNoteFlush) {
+            if (localNoteDraft != lastCommittedNote) {
+                wireless.requestUpdateSpeakerNote(wordKey, localNoteDraft)
+                lastCommittedNote = localNoteDraft
+            }
+            hasPendingNoteFlush = false
+        }
+    }
+
+    // 300ms debounce for field-note broadcasts so rapid typing/IPA insertion doesn't flood snapshots
+    LaunchedEffect(wordKey, localNoteDraft) {
+        if (wordKey == null || !hasPendingNoteFlush) return@LaunchedEffect
+        delay(300L)
+        if (localNoteDraft != lastCommittedNote) {
+            wireless.requestUpdateSpeakerNote(wordKey, localNoteDraft)
+            lastCommittedNote = localNoteDraft
+        }
+        hasPendingNoteFlush = false
+    }
+
+    // Flush any pending note draft if the investigator switches words or leaves the console before 300ms
+    val latestDraft by rememberUpdatedState(localNoteDraft)
+    val latestCommitted by rememberUpdatedState(lastCommittedNote)
+    val latestPendingFlush by rememberUpdatedState(hasPendingNoteFlush)
+    DisposableEffect(wordKey) {
+        onDispose {
+            if (wordKey != null && latestPendingFlush && latestDraft != latestCommitted) {
+                wireless.requestUpdateSpeakerNote(wordKey, latestDraft)
+            }
+        }
+    }
+
+    // Guard against stale remote snapshot echoes overwriting active local edits or resetting cursor position
+    LaunchedEffect(wordKey, currentWord?.speakerNote) {
         val remoteNote = currentWord?.speakerNote ?: ""
-        if (remoteNote != noteField.text) {
+        if (remoteNote == noteField.text) {
+            if (!hasPendingNoteFlush) {
+                lastCommittedNote = remoteNote
+            }
+            return@LaunchedEffect
+        }
+        val elapsedSinceEdit = System.currentTimeMillis() - lastLocalNoteEditMs
+        val isActivelyEditing = isNoteFocused ||
+            hasPendingNoteFlush ||
+            (lastLocalNoteEditMs > 0L && elapsedSinceEdit < 1_500L)
+        if (!isActivelyEditing) {
             noteField = TextFieldValue(text = remoteNote, selection = TextRange(remoteNote.length))
+            localNoteDraft = remoteNote
+            lastCommittedNote = remoteNote
         }
     }
 
@@ -360,9 +428,9 @@ fun RemoteControllerLinkScreen(
                                 showRemarkGlobally = policy.showRemarkGlobally,
                                 hideTextWhenImagePresent = policy.hideTextWhenImagePresent,
                                 isTextTempToggled = policy.toggleTextTemporaryForCurrentWord,
-                                dbfs = remoteDbfs,
-                                isClipping = remoteIsClipping,
-                                waveform = remoteWaveform,
+                                remoteDbfsFlow = wireless.remoteDbfs,
+                                remoteIsClippingFlow = wireless.remoteIsClipping,
+                                remoteWaveformFlow = wireless.remoteWaveform,
                                 isDenoiserAvailable = isDenoiserAvailable,
                                 isMonitorDenoiseEnabled = isMonitorDenoiseEnabled,
                                 onToggleMonitorDenoise = { wireless.toggleMonitorDenoise() },
@@ -415,13 +483,8 @@ fun RemoteControllerLinkScreen(
                                 snapshot = snapshot,
                                 currentWord = currentWord,
                                 noteField = noteField,
-                                onNoteFieldChange = { updated ->
-                                    val textChanged = updated.text != noteField.text
-                                    noteField = updated
-                                    if (textChanged) {
-                                        currentWord?.let { wireless.requestUpdateSpeakerNote(it.wordId, updated.text) }
-                                    }
-                                }
+                                onNoteFieldChange = onLocalNoteFieldChange,
+                                onNoteFocusChanged = onNoteFocusChanged
                             )
                         }
                     }
@@ -449,9 +512,9 @@ fun RemoteControllerLinkScreen(
                             showRemarkGlobally = policy.showRemarkGlobally,
                             hideTextWhenImagePresent = policy.hideTextWhenImagePresent,
                             isTextTempToggled = policy.toggleTextTemporaryForCurrentWord,
-                            dbfs = remoteDbfs,
-                            isClipping = remoteIsClipping,
-                            waveform = remoteWaveform,
+                            remoteDbfsFlow = wireless.remoteDbfs,
+                            remoteIsClippingFlow = wireless.remoteIsClipping,
+                            remoteWaveformFlow = wireless.remoteWaveform,
                             isDenoiserAvailable = isDenoiserAvailable,
                             isMonitorDenoiseEnabled = isMonitorDenoiseEnabled,
                             onToggleMonitorDenoise = { wireless.toggleMonitorDenoise() },
@@ -500,13 +563,8 @@ fun RemoteControllerLinkScreen(
                                 snapshot = snapshot,
                                 currentWord = currentWord,
                                 noteField = noteField,
-                                onNoteFieldChange = { updated ->
-                                    val textChanged = updated.text != noteField.text
-                                    noteField = updated
-                                    if (textChanged) {
-                                        currentWord?.let { wireless.requestUpdateSpeakerNote(it.wordId, updated.text) }
-                                    }
-                                }
+                                onNoteFieldChange = onLocalNoteFieldChange,
+                                onNoteFocusChanged = onNoteFocusChanged
                             )
                         }
                             }
@@ -852,9 +910,9 @@ private fun ControllerCenterStageCard(
     showRemarkGlobally: Boolean,
     hideTextWhenImagePresent: Boolean = false,
     isTextTempToggled: Boolean = false,
-    dbfs: Float,
-    isClipping: Boolean,
-    waveform: List<Float>,
+    remoteDbfsFlow: StateFlow<Float>,
+    remoteIsClippingFlow: StateFlow<Boolean>,
+    remoteWaveformFlow: StateFlow<WaveformSnapshot>,
     isDenoiserAvailable: Boolean = false,
     isMonitorDenoiseEnabled: Boolean = false,
     onToggleMonitorDenoise: () -> Unit = {},
@@ -880,21 +938,6 @@ private fun ControllerCenterStageCard(
 ) {
     val cs = MaterialTheme.colorScheme
     var isHoldingRecord by remember { mutableStateOf(false) }
-    var recordingTenths by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(snapshot.isRecording) {
-        if (!snapshot.isRecording) {
-            isHoldingRecord = false
-            recordingTenths = 0
-            return@LaunchedEffect
-        }
-        val startMs = System.currentTimeMillis()
-        while (true) {
-            val elapsed = System.currentTimeMillis() - startMs
-            recordingTenths = (elapsed / 100L).toInt()
-            delay(80L)
-        }
-    }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = cs.surfaceContainerLow,
@@ -1469,9 +1512,9 @@ private fun ControllerCenterStageCard(
             ControllerLiveMeterBox(
                 isRecording = snapshot.isRecording,
                 isThisDeviceActiveMic = isThisDeviceActiveMic,
-                dbfs = dbfs,
-                isClipping = isClipping,
-                waveform = waveform,
+                remoteDbfsFlow = remoteDbfsFlow,
+                remoteIsClippingFlow = remoteIsClippingFlow,
+                remoteWaveformFlow = remoteWaveformFlow,
                 isDenoiserAvailable = isDenoiserAvailable,
                 isMonitorDenoiseEnabled = isMonitorDenoiseEnabled,
                 onToggleMonitorDenoise = onToggleMonitorDenoise
@@ -1525,14 +1568,11 @@ private fun ControllerCenterStageCard(
                         )
                     }
 
-                    StudioRecordTriggerButton(
+                    ControllerRecordTriggerOrb(
                         isRecording = snapshot.isRecording,
                         enabled = currentWord != null,
                         strictPushToTalk = strictPushToTalk,
-                        dbfs = dbfs,
-                        outerSize = 90.dp,
-                        coreSize = 68.dp,
-                        testTag = "controller_record_button",
+                        remoteDbfsFlow = remoteDbfsFlow,
                         onHoldActiveChanged = { holding -> isHoldingRecord = holding },
                         onStartRecord = onStartRecord,
                         onStopRecord = onStopRecord,
@@ -1584,55 +1624,12 @@ private fun ControllerCenterStageCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    val elapsedFormatted = S.wireless.secShortFormat.withArgs(
-                        "sec" to String.format(Locale.US, "%.1f", recordingTenths / 10f)
+                    RecordingElapsedStatusPill(
+                        isRecording = snapshot.isRecording,
+                        isHoldingRecord = isHoldingRecord,
+                        strictPushToTalk = strictPushToTalk,
+                        autoAdvanceOnHoldRelease = autoAdvanceOnHoldRelease
                     )
-                    val statusHintText = when {
-                        snapshot.isRecording && (isHoldingRecord || strictPushToTalk) ->
-                            if (autoAdvanceOnHoldRelease) {
-                                S.wireless.statusHoldReleaseAdvance.withArgs("time" to elapsedFormatted)
-                            } else {
-                                S.wireless.statusReleaseStop.withArgs("time" to elapsedFormatted)
-                            }
-                        snapshot.isRecording ->
-                            S.wireless.statusTapEnd.withArgs("time" to elapsedFormatted)
-                        strictPushToTalk ->
-                            if (autoAdvanceOnHoldRelease) S.wireless.statusPressHoldAdvance else S.wireless.statusPressHoldStop
-                        else ->
-                            if (autoAdvanceOnHoldRelease) S.wireless.statusTapOrHoldAdvance else S.wireless.statusTapOrHoldStop
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (snapshot.isRecording) {
-                            cs.errorContainer
-                        } else {
-                            cs.surfaceContainerHigh.copy(alpha = 0.72f)
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (snapshot.isRecording) cs.error else cs.primary.copy(alpha = 0.75f)
-                                    )
-                            )
-                            Text(
-                                text = statusHintText,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (snapshot.isRecording) cs.onErrorContainer else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
 
                     val holdAdvInteraction = remember { MutableInteractionSource() }
                     val isHoldAdvHovered by holdAdvInteraction.collectIsHoveredAsState()
@@ -2299,25 +2296,182 @@ private fun RemoteSpeakerOptionItem(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ControllerLiveMeterBox(
+private fun ControllerRecordTriggerOrb(
     isRecording: Boolean,
-    isThisDeviceActiveMic: Boolean = false,
-    dbfs: Float,
-    isClipping: Boolean,
-    waveform: List<Float>,
-    isDenoiserAvailable: Boolean = false,
-    isMonitorDenoiseEnabled: Boolean = false,
-    onToggleMonitorDenoise: () -> Unit = {}
+    enabled: Boolean,
+    strictPushToTalk: Boolean,
+    remoteDbfsFlow: StateFlow<Float>,
+    onHoldActiveChanged: (Boolean) -> Unit,
+    onStartRecord: () -> Unit,
+    onStopRecord: () -> Unit,
+    onStopFromHoldRelease: () -> Unit,
+    onToggleRecord: () -> Unit
+) {
+    val dbfsState = remoteDbfsFlow.collectAsState()
+    StudioRecordTriggerButton(
+        isRecording = isRecording,
+        enabled = enabled,
+        strictPushToTalk = strictPushToTalk,
+        dbfsProvider = { dbfsState.value },
+        outerSize = 90.dp,
+        coreSize = 68.dp,
+        testTag = "controller_record_button",
+        onHoldActiveChanged = onHoldActiveChanged,
+        onStartRecord = onStartRecord,
+        onStopRecord = onStopRecord,
+        onStopFromHoldRelease = onStopFromHoldRelease,
+        onToggleRecord = onToggleRecord
+    )
+}
+
+@Composable
+private fun RecordingElapsedStatusPill(
+    isRecording: Boolean,
+    isHoldingRecord: Boolean,
+    strictPushToTalk: Boolean,
+    autoAdvanceOnHoldRelease: Boolean
 ) {
     val cs = MaterialTheme.colorScheme
+    var recordingTenths by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isRecording) {
+        if (!isRecording) {
+            recordingTenths = 0
+            return@LaunchedEffect
+        }
+        val startMs = System.currentTimeMillis()
+        while (true) {
+            val elapsed = System.currentTimeMillis() - startMs
+            recordingTenths = (elapsed / 100L).toInt()
+            delay(80L)
+        }
+    }
+
+    val elapsedFormatted = S.wireless.secShortFormat.withArgs(
+        "sec" to String.format(Locale.US, "%.1f", recordingTenths / 10f)
+    )
+    val statusHintText = when {
+        isRecording && (isHoldingRecord || strictPushToTalk) ->
+            if (autoAdvanceOnHoldRelease) {
+                S.wireless.statusHoldReleaseAdvance.withArgs("time" to elapsedFormatted)
+            } else {
+                S.wireless.statusReleaseStop.withArgs("time" to elapsedFormatted)
+            }
+        isRecording ->
+            S.wireless.statusTapEnd.withArgs("time" to elapsedFormatted)
+        strictPushToTalk ->
+            if (autoAdvanceOnHoldRelease) S.wireless.statusPressHoldAdvance else S.wireless.statusPressHoldStop
+        else ->
+            if (autoAdvanceOnHoldRelease) S.wireless.statusTapOrHoldAdvance else S.wireless.statusTapOrHoldStop
+    }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (isRecording) {
+            cs.errorContainer
+        } else {
+            cs.surfaceContainerHigh.copy(alpha = 0.72f)
+        }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isRecording) cs.error else cs.primary.copy(alpha = 0.75f)
+                    )
+            )
+            Text(
+                text = statusHintText,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isRecording) cs.onErrorContainer else cs.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControllerMeterLevelLabel(
+    isRecording: Boolean,
+    isClipping: Boolean,
+    dbfsProvider: () -> Float
+) {
+    val cs = MaterialTheme.colorScheme
+    val isQuiet by remember(isRecording, isClipping, dbfsProvider) {
+        derivedStateOf { isRecording && !isClipping && dbfsProvider() < -38f }
+    }
+    val friendlyLevelLabel = when {
+        isClipping -> "声音过响"
+        !isRecording -> "待机"
+        isQuiet -> "声音偏轻"
+        else -> "音量适中"
+    }
+    Text(
+        text = friendlyLevelLabel,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        color = when {
+            isClipping -> cs.error
+            !isRecording -> cs.onSurfaceVariant
+            isQuiet -> cs.tertiary
+            else -> cs.primary
+        },
+        maxLines = 1,
+        softWrap = false
+    )
+}
+
+@Composable
+private fun ControllerMeterProgressBar(
+    isRecording: Boolean,
+    isClipping: Boolean,
+    dbfsProvider: () -> Float
+) {
+    val cs = MaterialTheme.colorScheme
+    val dbfs = dbfsProvider()
     val levelFraction = ((dbfs + 60f) / 60f).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
         targetValue = if (isRecording) levelFraction else 0.02f,
         animationSpec = tween(durationMillis = 65),
         label = "ControllerMeterProgress"
     )
+    LinearProgressIndicator(
+        progress = { smoothProgress },
+        color = if (isClipping) cs.error else cs.primary,
+        trackColor = cs.surfaceContainerHighest,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .clip(RoundedCornerShape(4.dp))
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ControllerLiveMeterBox(
+    isRecording: Boolean,
+    isThisDeviceActiveMic: Boolean = false,
+    remoteDbfsFlow: StateFlow<Float>,
+    remoteIsClippingFlow: StateFlow<Boolean>,
+    remoteWaveformFlow: StateFlow<WaveformSnapshot>,
+    isDenoiserAvailable: Boolean = false,
+    isMonitorDenoiseEnabled: Boolean = false,
+    onToggleMonitorDenoise: () -> Unit = {}
+) {
+    val cs = MaterialTheme.colorScheme
+    val dbfsState = remoteDbfsFlow.collectAsState()
+    val isClipping by remoteIsClippingFlow.collectAsState()
+    val waveformState = remoteWaveformFlow.collectAsState()
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = cs.surfaceContainerLowest,
@@ -2349,35 +2503,17 @@ private fun ControllerLiveMeterBox(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                val friendlyLevelLabel = when {
-                    isClipping -> "声音过响"
-                    !isRecording -> "待机"
-                    dbfs < -38f -> "声音偏轻"
-                    else -> "音量适中"
-                }
-                Text(
-                    text = friendlyLevelLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                        isClipping -> cs.error
-                        !isRecording -> cs.onSurfaceVariant
-                        dbfs < -38f -> cs.tertiary
-                        else -> cs.primary
-                    },
-                    maxLines = 1,
-                    softWrap = false
+                ControllerMeterLevelLabel(
+                    isRecording = isRecording,
+                    isClipping = isClipping,
+                    dbfsProvider = { dbfsState.value }
                 )
             }
 
-            LinearProgressIndicator(
-                progress = { smoothProgress },
-                color = if (isClipping) cs.error else cs.primary,
-                trackColor = cs.surfaceContainerHighest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
+            ControllerMeterProgressBar(
+                isRecording = isRecording,
+                isClipping = isClipping,
+                dbfsProvider = { dbfsState.value }
             )
 
             Canvas(
@@ -2388,10 +2524,12 @@ private fun ControllerLiveMeterBox(
                 val barCount = 36
                 val gap = 4.dp.toPx()
                 val barW = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
-                val pts = waveform.takeLast(barCount)
-                val offsetStart = barCount - pts.size
+                val pts = waveformState.value
+                val start = (pts.size - barCount).coerceAtLeast(0)
+                val visibleCount = pts.size - start
+                val offsetStart = barCount - visibleCount
                 for (i in 0 until barCount) {
-                    val v = if (i >= offsetStart && isRecording) pts[i - offsetStart] else 0.06f
+                    val v = if (i >= offsetStart && isRecording) pts[start + (i - offsetStart)] else 0.06f
                     val h = (size.height * v.coerceIn(0.06f, 1f))
                     val x = i * (barW + gap)
                     val y = (size.height - h) / 2f
@@ -2447,7 +2585,8 @@ private fun ControllerShorthandPane(
     snapshot: RemoteSessionSnapshot,
     currentWord: RemoteWordItem?,
     noteField: TextFieldValue,
-    onNoteFieldChange: (TextFieldValue) -> Unit
+    onNoteFieldChange: (TextFieldValue) -> Unit,
+    onNoteFocusChanged: (Boolean) -> Unit = {}
 ) {
     var selectedSymbolTab by remember { mutableStateOf(0) }
     val tabTitles = S.recording.quickNoteTabs
@@ -2475,6 +2614,7 @@ private fun ControllerShorthandPane(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { onNoteFocusChanged(it.isFocused) }
                 .testTag("controller_note_input")
         )
 

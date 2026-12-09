@@ -7,21 +7,32 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.data.ParsedWord
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.URLDecoder
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -44,14 +55,27 @@ object WordImageManager {
     private const val LINK_CACHE_SUBDIR = "link_word_images"
     private const val MAX_DIMENSION_PX = 1280
     private const val JPEG_QUALITY = 85
-    private const val MAX_MEMORY_CACHE_ENTRIES = 72
+    private const val MAX_MEMORY_CACHE_BYTES = 48L * 1024L * 1024L // 48 MB hard ceiling
+    private const val MIN_MEMORY_CACHE_BYTES = 8L * 1024L * 1024L
+    private const val MAX_SOURCE_IMAGE_BYTES = 25 * 1024 * 1024 // 25 MB
+
+    private data class CachedImageEntry(
+        val bitmap: ImageBitmap,
+        val byteCount: Int
+    )
+
+    private val maxMemoryCacheBytes: Int = min(
+        MAX_MEMORY_CACHE_BYTES,
+        (Runtime.getRuntime().maxMemory() / 6L).coerceAtLeast(MIN_MEMORY_CACHE_BYTES)
+    ).toInt()
 
     private val memoryCacheLock = Any()
-    private val memoryCache = object : LinkedHashMap<String, ImageBitmap>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean {
-            return size > MAX_MEMORY_CACHE_ENTRIES
-        }
+    private val memoryCache = object : LruCache<String, CachedImageEntry>(maxMemoryCacheBytes) {
+        override fun sizeOf(key: String, value: CachedImageEntry): Int = value.byteCount
     }
+    private val cachedKeysByPath = HashMap<String, MutableSet<String>>()
+    private val _cacheVersion = MutableStateFlow(0L)
+    val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
 
     private val LEADING_SEQ_PREFIX_REGEX = Regex(
         """^(?:[(（\[]?\d{1,4}[)）\]]?\s*[-_.、:：\s]+\s*)+"""
@@ -81,29 +105,40 @@ object WordImageManager {
         File(File(context.getExternalFilesDir(null), "project_$projectId"), IMAGES_SUBDIR)
 
     /**
-     * Resolves a stored or staged `imagePath` token to an existing physical [File], or `null` if blank/missing.
+     * Pure zero-I/O path builder for a stored or staged `imagePath` token.
+     * Safe to invoke from main-thread Compose composition without triggering disk `stat()` calls.
      */
-    fun resolveWordImageFile(context: Context, projectId: Long, imagePath: String): File? {
+    fun buildWordImageFilePath(context: Context, projectId: Long, imagePath: String): File? {
         val clean = imagePath.trim()
         if (clean.isEmpty()) return null
-        val file = when {
+        return when {
             clean.startsWith(STAGED_PREFIX) -> {
                 val name = clean.removePrefix(STAGED_PREFIX).substringAfterLast('/').substringAfterLast('\\')
-                File(getDraftStagingDir(context), name)
+                if (name.isEmpty()) null else File(File(context.cacheDir, DRAFT_CACHE_SUBDIR), name)
             }
             clean.startsWith(LINK_PREFIX) -> {
                 val name = clean.removePrefix(LINK_PREFIX).substringAfterLast('/').substringAfterLast('\\')
-                File(getLinkImageCacheDir(context), name)
+                if (name.isEmpty()) null else File(File(context.cacheDir, LINK_CACHE_SUBDIR), name)
             }
             else -> {
                 val safeName = clean.substringAfterLast('/').substringAfterLast('\\')
-                if (projectId > 0L) {
+                if (safeName.isEmpty()) {
+                    null
+                } else if (projectId > 0L) {
                     File(getProjectImagesDir(context, projectId), safeName)
                 } else {
-                    File(getDraftStagingDir(context), safeName)
+                    File(File(context.cacheDir, DRAFT_CACHE_SUBDIR), safeName)
                 }
             }
         }
+    }
+
+    /**
+     * Resolves a stored or staged `imagePath` token to an existing physical [File], or `null` if blank/missing.
+     * Performs disk `stat()` checks; prefer [buildWordImageFilePath] on the UI thread.
+     */
+    fun resolveWordImageFile(context: Context, projectId: Long, imagePath: String): File? {
+        val file = buildWordImageFilePath(context, projectId, imagePath) ?: return null
         return file.takeIf { it.exists() && it.isFile && it.length() > 0L }
     }
 
@@ -190,38 +225,67 @@ object WordImageManager {
     }
 
     /**
-     * Ingests an image from [uri], normalizes EXIF orientation, downscales longest edge to <= 1280px,
-     * flattens alpha onto warm white, writes compressed JPEG into `cacheDir/draft_word_images/`,
-     * and returns a `"staged:<fileName>"` token.
+     * Ingests an image from [uri], enforcing a 25 MB bounded stream read, normalizing EXIF orientation,
+     * downscaling longest edge to <= 1280px, flattening alpha onto warm white, writing compressed JPEG
+     * into `cacheDir/draft_word_images/`, and returning a `"staged:<fileName>"` token.
      */
     suspend fun stageImageFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         val rawBytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                readStreamBounded(input, MAX_SOURCE_IMAGE_BYTES)
+            }
         }.getOrNull() ?: return@withContext null
         stageImageFromBytes(context, rawBytes)
     }
 
     /**
-     * Ingests an image from a local [file] into `cacheDir/draft_word_images/`, returning `"staged:<fileName>"`.
+     * Ingests an image from a local [file] into `cacheDir/draft_word_images/` by streaming
+     * directly from disk (with a 25 MB source size cap), returning `"staged:<fileName>"`.
      */
     suspend fun stageImageFromFile(context: Context, file: File): String? = withContext(Dispatchers.IO) {
-        if (!file.exists() || !file.isFile || file.length() <= 0L) return@withContext null
-        val rawBytes = runCatching { file.readBytes() }.getOrNull() ?: return@withContext null
-        stageImageFromBytes(context, rawBytes)
-    }
-
-    fun stageImageFromBytesSync(context: Context, rawBytes: ByteArray): String? {
-        if (rawBytes.isEmpty()) return null
-        return runCatching {
+        if (!file.exists() || !file.isFile || file.length() <= 0L || file.length() > MAX_SOURCE_IMAGE_BYTES.toLong()) {
+            return@withContext null
+        }
+        runCatching {
             val outName = "wimg_${System.currentTimeMillis()}_${Random.nextInt(10000, 99999)}.jpg"
             val outFile = File(getDraftStagingDir(context), outName)
-            val written = normalizeAndWriteJpeg(rawBytes, outFile)
+            val written = normalizeAndWriteJpegFromFile(file, outFile)
             if (written && outFile.exists() && outFile.length() > 0L) {
+                invalidatePath(outFile.absolutePath)
                 "$STAGED_PREFIX$outName"
             } else {
                 null
             }
         }.getOrNull()
+    }
+
+    fun stageImageFromBytesSync(context: Context, rawBytes: ByteArray): String? {
+        if (rawBytes.isEmpty() || rawBytes.size > MAX_SOURCE_IMAGE_BYTES) return null
+        return runCatching {
+            val outName = "wimg_${System.currentTimeMillis()}_${Random.nextInt(10000, 99999)}.jpg"
+            val outFile = File(getDraftStagingDir(context), outName)
+            val written = normalizeAndWriteJpeg(rawBytes, outFile)
+            if (written && outFile.exists() && outFile.length() > 0L) {
+                invalidatePath(outFile.absolutePath)
+                "$STAGED_PREFIX$outName"
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun readStreamBounded(input: InputStream, maxBytes: Int): ByteArray? {
+        val baos = ByteArrayOutputStream(minOf(maxBytes, 65536))
+        val buf = ByteArray(16384)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return null
+            baos.write(buf, 0, n)
+        }
+        return baos.toByteArray()
     }
 
     suspend fun stageImageFromBytes(context: Context, rawBytes: ByteArray): String? = withContext(Dispatchers.IO) {
@@ -247,8 +311,12 @@ object WordImageManager {
                     src.copyTo(dst, overwrite = true)
                     src.delete()
                 }
+                invalidatePath(src.absolutePath)
             }
-            if (dst.exists() && dst.length() > 0L) fileName else ""
+            if (dst.exists() && dst.length() > 0L) {
+                invalidatePath(dst.absolutePath)
+                fileName
+            } else ""
         } else {
             val fileName = clean.substringAfterLast('/').substringAfterLast('\\')
             val dst = File(projImgDir, fileName)
@@ -259,7 +327,10 @@ object WordImageManager {
                 val stagedCandidate = File(getDraftStagingDir(context), fileName)
                 if (stagedCandidate.exists() && stagedCandidate.isFile) {
                     runCatching { stagedCandidate.copyTo(dst, overwrite = true) }
-                    if (dst.exists() && dst.length() > 0L) fileName else ""
+                    if (dst.exists() && dst.length() > 0L) {
+                        invalidatePath(dst.absolutePath)
+                        fileName
+                    } else ""
                 } else {
                     clean
                 }
@@ -293,6 +364,14 @@ object WordImageManager {
         return freed to count
     }
 
+    private fun computeInSampleSize(rawW: Int, rawH: Int): Int {
+        var sampleSize = 1
+        while ((rawW / sampleSize) > MAX_DIMENSION_PX * 2 || (rawH / sampleSize) > MAX_DIMENSION_PX * 2) {
+            sampleSize *= 2
+        }
+        return sampleSize
+    }
+
     private fun normalizeAndWriteJpeg(rawBytes: ByteArray, destFile: File): Boolean {
         val rotationDeg = readExifRotationDegrees(rawBytes)
 
@@ -302,19 +381,35 @@ object WordImageManager {
         val rawH = boundsOpts.outHeight
         if (rawW <= 0 || rawH <= 0) return false
 
-        var sampleSize = 1
-        while ((rawW / sampleSize) > MAX_DIMENSION_PX * 2 || (rawH / sampleSize) > MAX_DIMENSION_PX * 2) {
-            sampleSize *= 2
-        }
-
         val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
+            inSampleSize = computeInSampleSize(rawW, rawH)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        var bitmap = ByteArrayInputStream(rawBytes).use {
+        val bitmap = ByteArrayInputStream(rawBytes).use {
             BitmapFactory.decodeStream(it, null, decodeOpts)
         } ?: return false
+        return processAndWriteBitmap(bitmap, rotationDeg, destFile)
+    }
 
+    private fun normalizeAndWriteJpegFromFile(sourceFile: File, destFile: File): Boolean {
+        val rotationDeg = readExifRotationDegreesFromFile(sourceFile)
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts)
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return false
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(rawW, rawH)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return false
+        return processAndWriteBitmap(bitmap, rotationDeg, destFile)
+    }
+
+    private fun processAndWriteBitmap(initialBitmap: Bitmap, rotationDeg: Int, destFile: File): Boolean {
+        var bitmap = initialBitmap
         if (rotationDeg != 0) {
             val matrix = Matrix().apply { postRotate(rotationDeg.toFloat()) }
             val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
@@ -382,64 +477,139 @@ object WordImageManager {
     private fun readExifRotationDegrees(rawBytes: ByteArray): Int {
         return runCatching {
             val exif = ExifInterface(ByteArrayInputStream(rawBytes))
-            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
+            extractExifRotationDegrees(exif)
         }.getOrDefault(0)
+    }
+
+    private fun readExifRotationDegreesFromFile(sourceFile: File): Int {
+        return runCatching {
+            val exif = ExifInterface(sourceFile.absolutePath)
+            extractExifRotationDegrees(exif)
+        }.getOrDefault(0)
+    }
+
+    private fun extractExifRotationDegrees(exif: ExifInterface): Int {
+        return when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0
+        }
+    }
+
+    private fun buildCacheKey(absPath: String, maxEdgePx: Int): String = "$absPath:$maxEdgePx"
+
+    private fun isOpaqueThumbnailSafe(file: File): Boolean {
+        val ext = file.extension.lowercase()
+        return ext == "jpg" || ext == "jpeg" || ext == "bmp"
     }
 
     fun loadImageBitmapSync(file: File?, maxEdgePx: Int = MAX_DIMENSION_PX): ImageBitmap? {
         if (file == null || !file.exists() || !file.isFile || file.length() <= 0L) return null
-        val cacheKey = "${file.absolutePath}:${file.lastModified()}:${file.length()}:$maxEdgePx"
+        val targetMaxEdge = maxEdgePx.coerceAtLeast(64)
+        val absPath = file.absolutePath
+        val cacheKey = buildCacheKey(absPath, targetMaxEdge)
         synchronized(memoryCacheLock) {
-            memoryCache[cacheKey]?.let { return it }
+            memoryCache.get(cacheKey)?.let { return it.bitmap }
         }
-        val decoded = runCatching {
+        val decodedEntry = runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            BitmapFactory.decodeFile(absPath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+
             var sample = 1
-            while (bounds.outWidth / sample > maxEdgePx * 2 || bounds.outHeight / sample > maxEdgePx * 2) {
+            while (bounds.outWidth / (sample * 2) >= targetMaxEdge || bounds.outHeight / (sample * 2) >= targetMaxEdge) {
                 sample *= 2
+            }
+            val preferredConfig = if (targetMaxEdge <= 512 && isOpaqueThumbnailSafe(file)) {
+                Bitmap.Config.RGB_565
+            } else {
+                Bitmap.Config.ARGB_8888
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = preferredConfig
             }
-            BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+            val rawBmp = BitmapFactory.decodeFile(absPath, opts) ?: return@runCatching null
+            val longest = max(rawBmp.width, rawBmp.height)
+            val finalBmp = if (longest > targetMaxEdge) {
+                val ratio = targetMaxEdge.toFloat() / longest.toFloat()
+                val scaledW = (rawBmp.width * ratio).roundToInt().coerceAtLeast(1)
+                val scaledH = (rawBmp.height * ratio).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(rawBmp, scaledW, scaledH, true)
+                if (scaled !== rawBmp) {
+                    rawBmp.recycle()
+                }
+                scaled
+            } else {
+                rawBmp
+            }
+            val bytesPerPixel = when (finalBmp.config) {
+                Bitmap.Config.RGB_565 -> 2
+                Bitmap.Config.ALPHA_8 -> 1
+                else -> 4
+            }
+            val byteCount = (finalBmp.width.toLong() * finalBmp.height.toLong() * bytesPerPixel)
+                .coerceIn(1L, Int.MAX_VALUE.toLong())
+                .toInt()
+            CachedImageEntry(bitmap = finalBmp.asImageBitmap(), byteCount = byteCount)
         }.getOrNull() ?: return null
 
         synchronized(memoryCacheLock) {
-            memoryCache[cacheKey] = decoded
+            memoryCache.put(cacheKey, decodedEntry)
+            cachedKeysByPath.getOrPut(absPath) { HashSet(4) }.add(cacheKey)
         }
-        return decoded
+        return decodedEntry.bitmap
     }
 
     fun peekCachedBitmap(file: File?, maxEdgePx: Int = MAX_DIMENSION_PX): ImageBitmap? {
-        if (file == null || !file.exists() || !file.isFile) return null
-        val cacheKey = "${file.absolutePath}:${file.lastModified()}:${file.length()}:$maxEdgePx"
+        if (file == null) return null
+        val targetMaxEdge = maxEdgePx.coerceAtLeast(64)
+        val cacheKey = buildCacheKey(file.absolutePath, targetMaxEdge)
         synchronized(memoryCacheLock) {
-            return memoryCache[cacheKey]
+            return memoryCache.get(cacheKey)?.bitmap
         }
     }
 
-    private fun evictCachedPath(absPath: String) {
+    fun invalidatePath(absPath: String) {
+        if (absPath.isEmpty()) return
         synchronized(memoryCacheLock) {
-            val iter = memoryCache.entries.iterator()
-            while (iter.hasNext()) {
-                if (iter.next().key.startsWith("$absPath:")) {
-                    iter.remove()
-                }
+            cachedKeysByPath.remove(absPath)?.forEach { key ->
+                memoryCache.remove(key)
             }
+        }
+        _cacheVersion.update { it + 1L }
+    }
+
+    private fun evictCachedPath(absPath: String) {
+        invalidatePath(absPath)
+    }
+
+    fun clearMemoryCache(bumpRevision: Boolean = false) {
+        synchronized(memoryCacheLock) {
+            memoryCache.evictAll()
+            cachedKeysByPath.clear()
+        }
+        if (bumpRevision) {
+            _cacheVersion.update { it + 1L }
+        }
+    }
+
+    /**
+     * Releases cached bitmaps under memory pressure or UI backgrounding.
+     * Threshold 10 matches Android's `ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW` (and covers
+     * `RUNNING_CRITICAL` = 15, `UI_HIDDEN` = 20, `BACKGROUND` = 40, `MODERATE` = 60, `COMPLETE` = 80).
+     */
+    fun onTrimMemory(level: Int) {
+        if (level >= 10) {
+            clearMemoryCache(bumpRevision = false)
         }
     }
 }
 
 /**
- * Smooth, main-thread-safe Composable image loader backed by [WordImageManager]'s LRU memory cache.
- * Returns immediately on cache hit so Pager swiping and LazyColumn scrolling never flicker.
+ * Smooth, main-thread-safe Composable image loader backed by [WordImageManager]'s byte-budgeted LRU cache.
+ * Performs zero disk `stat()` calls on the main thread and loads/verifies files asynchronously on [Dispatchers.IO].
  */
 @Composable
 fun rememberWordImageBitmap(
@@ -447,9 +617,12 @@ fun rememberWordImageBitmap(
     maxEdgePx: Int = 1280,
     extraKey: Any? = null
 ): State<ImageBitmap?> {
-    val fileKey = if (file != null) "${file.absolutePath}:${file.lastModified()}" else ""
-    val initial = WordImageManager.peekCachedBitmap(file, maxEdgePx)
-    return produceState(initialValue = initial, key1 = fileKey, key2 = maxEdgePx, key3 = extraKey) {
+    val cacheVersion by WordImageManager.cacheVersion.collectAsState()
+    val filePath = file?.absolutePath ?: ""
+    val initial = remember(filePath, maxEdgePx, cacheVersion) {
+        WordImageManager.peekCachedBitmap(file, maxEdgePx)
+    }
+    return produceState(initialValue = initial, key1 = filePath, key2 = maxEdgePx, key3 = Pair(extraKey, cacheVersion)) {
         if (file == null) {
             value = null
         } else {

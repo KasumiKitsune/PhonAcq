@@ -14,11 +14,13 @@ import android.os.Build
 import com.example.audio.AcousticAlignPlatformBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.atomic.AtomicBoolean
+import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -127,6 +129,27 @@ internal class BoundedPcmRingBuffer(
             }
             copyOutLocked(dst, offset, count)
             return true
+        }
+    }
+
+    fun readAvailableBlocking(
+        dst: ShortArray,
+        shouldContinue: () -> Boolean
+    ): Int {
+        if (dst.isEmpty()) return 0
+        synchronized(lock) {
+            while (size <= 0) {
+                if (!shouldContinue()) return 0
+                try {
+                    lock.wait()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return 0
+                }
+            }
+            val toRead = minOf(size, dst.size)
+            copyOutLocked(dst, 0, toRead)
+            return toRead
         }
     }
 
@@ -303,6 +326,63 @@ internal class EarMonitorResampler3x {
 }
 
 /**
+ * Stateful continuous-phase linear interpolation resampler targeting 16 kHz mono output.
+ * Carries fractional phase and trailing sample across consecutive frame boundaries to
+ * prevent sample-rate underrun drift and frame-boundary phase discontinuities/clicks.
+ */
+internal class ContinuousPhaseResampler16k {
+    private var phase: Double = 0.0
+    private var prevSample: Short = 0
+    private var lastSourceRate: Int = 0
+
+    fun reset() {
+        phase = 0.0
+        prevSample = 0
+        lastSourceRate = 0
+    }
+
+    fun resampleTo16kHz(samples: ShortArray, count: Int, sourceRate: Int): ShortArray {
+        val safeCount = count.coerceAtMost(samples.size)
+        if (safeCount <= 0 || sourceRate <= 0) return ShortArray(0)
+        if (lastSourceRate != sourceRate) {
+            phase = 0.0
+            prevSample = 0
+            lastSourceRate = sourceRate
+        }
+        if (sourceRate == LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE) {
+            prevSample = samples[safeCount - 1]
+            return samples.copyOf(safeCount)
+        }
+
+        val step = sourceRate.toDouble() / LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE.toDouble()
+        val startPhase = phase.coerceAtLeast(-1.0)
+        val maxOut = ceil((safeCount.toDouble() - startPhase) / step).toInt().coerceAtLeast(0) + 1
+        val out = ShortArray(maxOut)
+        var outIdx = 0
+        var k = 0
+        val limit = (safeCount - 1).toDouble()
+        while (true) {
+            val pos = startPhase + k * step
+            if (pos >= limit) {
+                phase = (pos - safeCount.toDouble()).coerceAtLeast(-1.0)
+                break
+            }
+            val idx0 = floor(pos).toInt()
+            val frac = pos - idx0
+            val s0 = if (idx0 < 0) prevSample.toDouble() else samples[idx0].toDouble()
+            val s1 = if (idx0 + 1 < 0) prevSample.toDouble() else samples[idx0 + 1].toDouble()
+            val interp = s0 + frac * (s1 - s0)
+            out[outIdx++] = interp.roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+            k++
+        }
+        prevSample = samples[safeCount - 1]
+        return if (outIdx == out.size) out else out.copyOf(outIdx)
+    }
+}
+
+/**
  * Low-latency 16kHz PCM ear-monitor player for the 遥控端 (Remote Controller),
  * equipped with:
  * - Real-time Headphone Gate (AudioDeviceCallback + ACTION_AUDIO_BECOMING_NOISY) to instantly cut off
@@ -331,30 +411,48 @@ class LiveEarMonitorPlayer internal constructor(
         const val FRAME_16K_SAMPLES = 160
         const val FRAME_48K_SAMPLES = 480
         const val RING_CAPACITY_SAMPLES_16K = 1024 // 64 ms @ 16 kHz
-        private const val HEADPHONE_POLL_INTERVAL_MS = 1200L
+        private const val DESKTOP_HEADPHONE_FALLBACK_POLL_MS = 2000L
+        private const val DENOISE_CREATE_INITIAL_BACKOFF_MS = 200L
+        private const val DENOISE_CREATE_MAX_BACKOFF_MS = 5_000L
+        private const val DENOISE_CREATE_MAX_CONSECUTIVE_FAILURES = 5
+        private const val TRACK_CREATE_INITIAL_BACKOFF_MS = 200L
+        private const val TRACK_CREATE_MAX_BACKOFF_MS = 5_000L
+        private const val TRACK_CREATE_MAX_CONSECUTIVE_FAILURES = 5
+
+        private val downsamplerLock = Any()
+        private val sharedDownsampler = ContinuousPhaseResampler16k()
+
+        private val audioTrackWriteWithModeMethod: Method? by lazy {
+            try {
+                AudioTrack::class.java.getMethod(
+                    "write",
+                    ShortArray::class.java,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun isDesktopRuntime(): Boolean =
+            Build.MANUFACTURER.equals("Desktop", ignoreCase = true)
+
+        internal fun resetDownsampler16kHz() {
+            synchronized(downsamplerLock) {
+                sharedDownsampler.reset()
+            }
+        }
 
         /**
-         * Downsamples an arbitrary PCM frame (e.g. 44.1kHz or 48kHz) to 16kHz mono shorts
-         * using box-averaging anti-alias decimation so UDP packets stay compact (~680 bytes/frame).
+         * Resamples an arbitrary PCM frame (e.g. 44.1kHz, 48kHz, or <16kHz) to 16kHz mono shorts
+         * using a stateful continuous-phase linear interpolation resampler across frame boundaries.
          */
         fun downsampleTo16kHz(samples: ShortArray, count: Int, sourceRate: Int): ShortArray {
-            if (count <= 0) return ShortArray(0)
-            if (sourceRate <= MONITOR_SAMPLE_RATE) {
-                return samples.copyOf(count)
+            synchronized(downsamplerLock) {
+                return sharedDownsampler.resampleTo16kHz(samples, count, sourceRate)
             }
-            val outLen = ((count.toLong() * MONITOR_SAMPLE_RATE) / sourceRate).toInt().coerceAtLeast(1)
-            val out = ShortArray(outLen)
-            val step = sourceRate.toDouble() / MONITOR_SAMPLE_RATE.toDouble()
-            for (i in 0 until outLen) {
-                val start = (i * step).toInt().coerceIn(0, count - 1)
-                val end = (((i + 1) * step).toInt()).coerceIn(start + 1, count)
-                var sum = 0
-                for (k in start until end) {
-                    sum += samples[k].toInt()
-                }
-                out[i] = (sum / (end - start)).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-            }
-            return out
         }
 
         internal fun isHeadphoneOutputDeviceType(type: Int): Boolean {
@@ -388,24 +486,47 @@ class LiveEarMonitorPlayer internal constructor(
     private var audioTrack: AudioTrack? = null
 
     @Volatile
-    private var lastHeadphoneCheckMs: Long = 0L
+    private var cachedHeadphoneConnected: Boolean = false
 
     private val trackLock = Any()
     private val guardLock = Any()
     private val workerLock = Any()
+    private val playbackWorkerLock = Any()
+    private val nativeHandleLock = Any()
 
     @Volatile
     private var guardsRegistered = false
 
+    private val fallbackPollGeneration = AtomicLong(0L)
+    private var fallbackPollThread: Thread? = null
+
+    private var consecutiveTrackFailures: Int = 0
+    private var nextTrackRetryAtNs: Long = 0L
+    private var trackCreateCircuitOpen: Boolean = false
+
     private val denoiseHandle = AtomicLong(0L)
-    private val workerRunning = AtomicBoolean(false)
+    private var denoiseHandleGeneration: Long = 0L
+    private var consecutiveCreateFailures: Int = 0
+    private var nextCreateRetryAtNs: Long = 0L
+    private var denoiseCreateCircuitOpen: Boolean = false
+
+    private val workerGeneration = AtomicLong(0L)
+    private var activeWorkerGeneration: Long = 0L
     private var denoiseWorker: Thread? = null
     internal val denoiseRing = BoundedPcmRingBuffer(RING_CAPACITY_SAMPLES_16K)
-    private val resampler3x = EarMonitorResampler3x()
+
+    private val playbackGeneration = AtomicLong(0L)
+    private var activePlaybackGeneration: Long = 0L
+    private var playbackWorker: Thread? = null
+    private val playbackRing = BoundedPcmRingBuffer(RING_CAPACITY_SAMPLES_16K)
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            refreshHeadphoneState()
+            val nowHasHeadphones = refreshHeadphoneState()
+            val addedHeadphone = addedDevices?.any { isHeadphoneOutputDeviceType(it.type) } == true
+            if (addedHeadphone || nowHasHeadphones) {
+                _allowSpeakerOverride.value = false
+            }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
@@ -419,6 +540,7 @@ class LiveEarMonitorPlayer internal constructor(
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                cachedHeadphoneConnected = false
                 _headphoneDetected.value = false
                 emergencyMuteIfUnprotected()
             }
@@ -447,6 +569,7 @@ class LiveEarMonitorPlayer internal constructor(
             _isDenoiseEnabled.value = false
             return false
         }
+        resetDenoiseFailureBackoff()
         _isDenoiseEnabled.value = true
         if (_isMonitoringEnabled.value) {
             ensureDenoiseWorkerStarted()
@@ -470,9 +593,13 @@ class LiveEarMonitorPlayer internal constructor(
         if (audioWriter != null) return
         synchronized(guardLock) {
             if (guardsRegistered) return
+            var callbackRegistered = false
             try {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.registerAudioDeviceCallback(audioDeviceCallback, null)
+                if (am != null) {
+                    am.registerAudioDeviceCallback(audioDeviceCallback, null)
+                    callbackRegistered = true
+                }
             } catch (_: Exception) {
             }
             try {
@@ -490,26 +617,72 @@ class LiveEarMonitorPlayer internal constructor(
             } catch (_: Exception) {
             }
             guardsRegistered = true
+            // Desktop JavaSound does not fire OS output hotplug events via AudioDeviceCallback;
+            // keep a low-frequency 2s fallback thread off the live audio hot path when needed.
+            if (headphoneChecker == null && (isDesktopRuntime() || !callbackRegistered)) {
+                startHeadphoneFallbackPollThreadLocked()
+            }
         }
     }
 
+    private fun startHeadphoneFallbackPollThreadLocked() {
+        val existing = fallbackPollThread
+        if (existing != null && existing.isAlive) return
+        val gen = fallbackPollGeneration.incrementAndGet()
+        val thread = Thread({
+            while (fallbackPollGeneration.get() == gen && guardsRegistered) {
+                try {
+                    Thread.sleep(DESKTOP_HEADPHONE_FALLBACK_POLL_MS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (fallbackPollGeneration.get() != gen || !guardsRegistered) {
+                    break
+                }
+                if (!_isMonitoringEnabled.value) continue
+                val hasHeadphones = refreshHeadphoneState()
+                if (!hasHeadphones) {
+                    emergencyMuteIfUnprotected()
+                }
+            }
+        }, "PhonAcq-EarMonitor-DevicePoll").apply {
+            isDaemon = true
+        }
+        fallbackPollThread = thread
+        thread.start()
+    }
+
     private fun unregisterDisconnectGuards() {
-        synchronized(guardLock) {
-            if (!guardsRegistered) return
-            try {
-                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.unregisterAudioDeviceCallback(audioDeviceCallback)
-            } catch (_: Exception) {
+        val threadToJoin = synchronized(guardLock) {
+            fallbackPollGeneration.incrementAndGet()
+            val t = fallbackPollThread
+            fallbackPollThread = null
+            if (guardsRegistered) {
+                try {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.unregisterAudioDeviceCallback(audioDeviceCallback)
+                } catch (_: Exception) {
+                }
+                try {
+                    context.applicationContext.unregisterReceiver(becomingNoisyReceiver)
+                } catch (_: Exception) {
+                }
+                guardsRegistered = false
             }
+            t
+        }
+        if (threadToJoin != null && threadToJoin !== Thread.currentThread()) {
+            threadToJoin.interrupt()
             try {
-                context.applicationContext.unregisterReceiver(becomingNoisyReceiver)
-            } catch (_: Exception) {
+                threadToJoin.join(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
-            guardsRegistered = false
         }
     }
 
     fun refreshHeadphoneState(): Boolean {
+        val prevDetected = cachedHeadphoneConnected
         val detected = headphoneChecker?.let { checker ->
             try {
                 checker()
@@ -523,14 +696,18 @@ class LiveEarMonitorPlayer internal constructor(
         } catch (_: Exception) {
             false
         }
-        lastHeadphoneCheckMs = System.currentTimeMillis()
+        cachedHeadphoneConnected = detected
         _headphoneDetected.value = detected
+        if (detected && !prevDetected) {
+            _allowSpeakerOverride.value = false
+        }
         return detected
     }
 
     /**
      * Enables live ear monitoring. Returns `false` if no headphones are detected and
-     * [forceSpeakerOverride] is false (so UI can prompt the investigator first).
+     * [forceSpeakerOverride] is false (so UI can prompt the investigator first), or if
+     * initializing the audio output track fails.
      */
     fun setMonitoringEnabled(enabled: Boolean, forceSpeakerOverride: Boolean = false): Boolean {
         if (!enabled) {
@@ -542,67 +719,141 @@ class LiveEarMonitorPlayer internal constructor(
         if (!hasHeadphones && !forceSpeakerOverride && !_allowSpeakerOverride.value) {
             return false
         }
-        if (forceSpeakerOverride) {
+        if (hasHeadphones) {
+            _allowSpeakerOverride.value = false
+        } else if (forceSpeakerOverride) {
             _allowSpeakerOverride.value = true
         }
+        resetTrackFailureBackoff()
         registerDisconnectGuards()
-        ensureTrackStarted()
+        if (!ensureTrackStarted()) {
+            _isMonitoringEnabled.value = false
+            _allowSpeakerOverride.value = false
+            unregisterDisconnectGuards()
+            return false
+        }
+        resetDenoiseFailureBackoff()
         _isMonitoringEnabled.value = true
+        if (audioWriter == null) {
+            ensurePlaybackWorkerStarted()
+        }
         if (_isDenoiseEnabled.value && isDenoiserAvailable()) {
             ensureDenoiseWorkerStarted()
         }
         return true
     }
 
-    private fun ensureTrackStarted() {
-        if (audioWriter != null) return
+    private fun resetTrackFailureBackoff() {
         synchronized(trackLock) {
-            if (audioTrack?.state == AudioTrack.STATE_INITIALIZED) {
-                audioTrack?.play()
-                return
-            }
-            try {
-                val minBuf = AudioTrack.getMinBufferSize(
-                    MONITOR_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(3200)
-                val builder = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setSampleRate(MONITOR_SAMPLE_RATE)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBuf * 2)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                }
-                val track = builder.build()
-                if (track.state == AudioTrack.STATE_INITIALIZED) {
-                    track.play()
-                    audioTrack = track
-                } else {
-                    track.release()
-                }
-            } catch (_: Exception) {}
+            consecutiveTrackFailures = 0
+            nextTrackRetryAtNs = 0L
+            trackCreateCircuitOpen = false
         }
+    }
+
+    private fun ensureTrackStarted(): Boolean {
+        if (audioWriter != null) return true
+        return synchronized(trackLock) {
+            ensureTrackStartedLocked()
+        }
+    }
+
+    private fun ensureTrackStartedLocked(): Boolean {
+        if (audioWriter != null) return true
+        val existing = audioTrack
+        if (existing != null && existing.state == AudioTrack.STATE_INITIALIZED) {
+            return try {
+                existing.play()
+                consecutiveTrackFailures = 0
+                nextTrackRetryAtNs = 0L
+                trackCreateCircuitOpen = false
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (trackCreateCircuitOpen) {
+            return false
+        }
+        val nowNs = System.nanoTime()
+        if (consecutiveTrackFailures > 0 && nowNs - nextTrackRetryAtNs < 0L) {
+            return false
+        }
+
+        var uninitializedTrack: AudioTrack? = null
+        val started = try {
+            val minBuf = AudioTrack.getMinBufferSize(
+                MONITOR_SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(3200)
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(MONITOR_SAMPLE_RATE)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            val track = builder.build()
+            if (track.state == AudioTrack.STATE_INITIALIZED) {
+                track.play()
+                audioTrack = track
+                true
+            } else {
+                uninitializedTrack = track
+                false
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            if (uninitializedTrack != null) {
+                try {
+                    uninitializedTrack.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        if (started) {
+            consecutiveTrackFailures = 0
+            nextTrackRetryAtNs = 0L
+            trackCreateCircuitOpen = false
+            return true
+        }
+
+        consecutiveTrackFailures += 1
+        if (consecutiveTrackFailures >= TRACK_CREATE_MAX_CONSECUTIVE_FAILURES) {
+            trackCreateCircuitOpen = true
+        } else {
+            val shift = (consecutiveTrackFailures - 1).coerceAtMost(10)
+            val backoffMs = (TRACK_CREATE_INITIAL_BACKOFF_MS shl shift)
+                .coerceAtMost(TRACK_CREATE_MAX_BACKOFF_MS)
+            nextTrackRetryAtNs = nowNs + backoffMs * 1_000_000L
+        }
+        return false
     }
 
     fun feed16kHzPcmFrame(samples16k: ShortArray) {
         if (!_isMonitoringEnabled.value || samples16k.isEmpty()) return
         if (!_allowSpeakerOverride.value) {
-            val now = System.currentTimeMillis()
-            val needsRecheck = !_headphoneDetected.value || (now - lastHeadphoneCheckMs >= HEADPHONE_POLL_INTERVAL_MS)
-            if (needsRecheck && !refreshHeadphoneState()) {
+            val hasHeadphones = if (headphoneChecker != null) {
+                refreshHeadphoneState()
+            } else {
+                cachedHeadphoneConnected
+            }
+            if (!hasHeadphones) {
                 // Headphone unplugged mid-session: immediately mute to prevent feedback howl
                 emergencyMuteIfUnprotected()
                 return
@@ -613,7 +864,7 @@ class LiveEarMonitorPlayer internal constructor(
             denoiseRing.write(samples16k, 0, samples16k.size)
             return
         }
-        // Passthrough path (zero-copy when Clear Monitor is OFF or native denoiser is unavailable)
+        // Passthrough path: synchronous for unit-test audioWriter, non-blocking ring queue for AudioTrack
         writeOutputSamples(samples16k, 0, samples16k.size)
     }
 
@@ -628,34 +879,238 @@ class LiveEarMonitorPlayer internal constructor(
             }
             return
         }
-        synchronized(trackLock) {
-            if (!_isMonitoringEnabled.value) return
-            val track = audioTrack ?: run {
-                ensureTrackStarted()
-                audioTrack
-            } ?: return
-            try {
-                track.write(samples16k, offset, count)
-            } catch (_: Exception) {}
+        if (!_isMonitoringEnabled.value) return
+        ensurePlaybackWorkerStarted()
+        playbackRing.write(samples16k, offset, count)
+    }
+
+    private fun writeSamplesNonBlockingOrBlocking(
+        track: AudioTrack,
+        samples: ShortArray,
+        offset: Int,
+        count: Int
+    ): Int {
+        val nonBlockingWrite = audioTrackWriteWithModeMethod
+        if (nonBlockingWrite != null) {
+            return try {
+                (nonBlockingWrite.invoke(
+                    track,
+                    samples,
+                    offset,
+                    count,
+                    AudioTrack.WRITE_NON_BLOCKING
+                ) as? Int) ?: -1
+            } catch (_: Throwable) {
+                -1
+            }
+        }
+        return try {
+            track.write(samples, offset, count)
+        } catch (_: Throwable) {
+            -1
         }
     }
 
-    internal fun currentDenoiseHandleForTest(): Long = denoiseHandle.get()
+    private fun writeToAudioTrack(myGen: Long, samples: ShortArray, offset: Int, count: Int) {
+        if (count <= 0 || playbackGeneration.get() != myGen || !_isMonitoringEnabled.value) return
+        val track = synchronized(trackLock) {
+            if (playbackGeneration.get() != myGen || !_isMonitoringEnabled.value) return
+            val existing = audioTrack
+            if (existing != null && existing.state == AudioTrack.STATE_INITIALIZED) {
+                existing
+            } else {
+                ensureTrackStartedLocked()
+                audioTrack
+            }
+        } ?: return
+
+        if (playbackGeneration.get() != myGen || !_isMonitoringEnabled.value) return
+
+        // Never hold trackLock across AudioTrack.write so stopTrack() / UI thread never stalls.
+        val written = writeSamplesNonBlockingOrBlocking(track, samples, offset, count)
+        if (written < 0) {
+            synchronized(trackLock) {
+                if (audioTrack === track) {
+                    audioTrack = null
+                    try { track.pause() } catch (_: Exception) {}
+                    try { track.flush() } catch (_: Exception) {}
+                    try { track.stop() } catch (_: Exception) {}
+                    try { track.release() } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun ensurePlaybackWorkerStarted() {
+        if (!_isMonitoringEnabled.value || audioWriter != null) return
+        var previousToJoin: Thread? = null
+        synchronized(playbackWorkerLock) {
+            val current = playbackWorker
+            val currentGen = playbackGeneration.get()
+            if (current != null && current.isAlive && activePlaybackGeneration != 0L && currentGen == activePlaybackGeneration) {
+                return
+            }
+            if (current != null && current.isAlive) {
+                previousToJoin = current
+            }
+        }
+        if (previousToJoin != null && previousToJoin !== Thread.currentThread()) {
+            try {
+                previousToJoin?.join(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        synchronized(playbackWorkerLock) {
+            if (!_isMonitoringEnabled.value || audioWriter != null) return
+            val current = playbackWorker
+            val currentGen = playbackGeneration.get()
+            if (current != null && current.isAlive && activePlaybackGeneration != 0L && currentGen == activePlaybackGeneration) {
+                return
+            }
+            val myGen = playbackGeneration.incrementAndGet()
+            activePlaybackGeneration = myGen
+            val thread = Thread({ runPlaybackWorkerLoop(myGen) }, "PhonAcq-EarMonitor-Playback").apply {
+                isDaemon = true
+                try {
+                    priority = Thread.MAX_PRIORITY - 1
+                } catch (_: SecurityException) {
+                }
+            }
+            playbackWorker = thread
+            thread.start()
+        }
+    }
+
+    private fun wakeAudioTrackAndSignalPlaybackStop() {
+        synchronized(playbackWorkerLock) {
+            playbackGeneration.incrementAndGet()
+            activePlaybackGeneration = 0L
+        }
+        playbackRing.clear()
+        // Wake any blocking write() without acquiring trackLock so stopTrack() never stalls.
+        val trackToWake = audioTrack
+        if (trackToWake != null) {
+            try { trackToWake.pause() } catch (_: Exception) {}
+            try { trackToWake.flush() } catch (_: Exception) {}
+            try { trackToWake.stop() } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopPlaybackWorker() {
+        val toJoin = synchronized(playbackWorkerLock) {
+            playbackGeneration.incrementAndGet()
+            activePlaybackGeneration = 0L
+            val t = playbackWorker
+            if (t != null && t !== Thread.currentThread()) t else null
+        }
+        playbackRing.clear()
+        val trackToWake = audioTrack
+        if (trackToWake != null) {
+            try { trackToWake.pause() } catch (_: Exception) {}
+            try { trackToWake.flush() } catch (_: Exception) {}
+            try { trackToWake.stop() } catch (_: Exception) {}
+        }
+        if (toJoin != null) {
+            try {
+                toJoin.join(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    private fun runPlaybackWorkerLoop(myGen: Long) {
+        val chunk = ShortArray(RING_CAPACITY_SAMPLES_16K)
+        try {
+            while (playbackGeneration.get() == myGen && _isMonitoringEnabled.value) {
+                val count = playbackRing.readAvailableBlocking(chunk) {
+                    playbackGeneration.get() == myGen && _isMonitoringEnabled.value
+                }
+                if (count <= 0) break
+                if (playbackGeneration.get() != myGen || !_isMonitoringEnabled.value) break
+                writeToAudioTrack(myGen, chunk, 0, count)
+            }
+        } finally {
+            synchronized(playbackWorkerLock) {
+                if (playbackWorker === Thread.currentThread()) {
+                    playbackWorker = null
+                }
+                if (activePlaybackGeneration == myGen) {
+                    activePlaybackGeneration = 0L
+                }
+            }
+        }
+    }
+
+    internal fun currentDenoiseHandleForTest(): Long = synchronized(nativeHandleLock) {
+        denoiseHandle.get()
+    }
+
+    private fun resetDenoiseFailureBackoff() {
+        synchronized(nativeHandleLock) {
+            consecutiveCreateFailures = 0
+            nextCreateRetryAtNs = 0L
+            denoiseCreateCircuitOpen = false
+        }
+    }
 
     internal fun releaseNativeHandleOnce(): Boolean {
-        val handle = denoiseHandle.getAndSet(0L)
-        if (handle == 0L) return false
-        try {
-            denoiserBridge.destroyStream48k(handle)
-        } catch (_: Throwable) {
+        return synchronized(nativeHandleLock) {
+            val handle = denoiseHandle.getAndSet(0L)
+            denoiseHandleGeneration = 0L
+            if (handle <= 0L) return@synchronized false
+            try {
+                denoiserBridge.destroyStream48k(handle)
+            } catch (_: Throwable) {
+            }
+            true
         }
-        return true
     }
 
-    private fun ensureDenoiseHandle(): Long {
+    private fun releaseNativeHandleUpToGeneration(maxGen: Long): Boolean {
+        return synchronized(nativeHandleLock) {
+            val current = denoiseHandle.get()
+            if (current <= 0L) {
+                denoiseHandleGeneration = 0L
+                return@synchronized false
+            }
+            if (denoiseHandleGeneration > maxGen) {
+                return@synchronized false
+            }
+            val handle = denoiseHandle.getAndSet(0L)
+            denoiseHandleGeneration = 0L
+            if (handle <= 0L) return@synchronized false
+            try {
+                denoiserBridge.destroyStream48k(handle)
+            } catch (_: Throwable) {
+            }
+            true
+        }
+    }
+
+    private fun ensureDenoiseHandleLocked(myGen: Long): Long {
+        if (workerGeneration.get() != myGen || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
+            return 0L
+        }
         val existing = denoiseHandle.get()
-        if (existing != 0L) return existing
-        if (!_isMonitoringEnabled.value || !_isDenoiseEnabled.value || !isDenoiserAvailable()) {
+        if (existing > 0L) {
+            if (denoiseHandleGeneration == myGen) {
+                return existing
+            }
+            // Destroy stale handle from a previous worker generation before creating a fresh stream.
+            denoiseHandle.set(0L)
+            denoiseHandleGeneration = 0L
+            try {
+                denoiserBridge.destroyStream48k(existing)
+            } catch (_: Throwable) {
+            }
+        }
+        if (!isDenoiserAvailable() || denoiseCreateCircuitOpen) {
+            return 0L
+        }
+        val nowNs = System.nanoTime()
+        if (consecutiveCreateFailures > 0 && nowNs - nextCreateRetryAtNs < 0L) {
             return 0L
         }
         val created = try {
@@ -663,30 +1118,67 @@ class LiveEarMonitorPlayer internal constructor(
         } catch (_: Throwable) {
             0L
         }
-        if (created == 0L) return 0L
-        if (!denoiseHandle.compareAndSet(0L, created)) {
-            val current = denoiseHandle.get()
+        if (created <= 0L) {
+            consecutiveCreateFailures += 1
+            if (consecutiveCreateFailures >= DENOISE_CREATE_MAX_CONSECUTIVE_FAILURES) {
+                denoiseCreateCircuitOpen = true
+            } else {
+                val shift = (consecutiveCreateFailures - 1).coerceAtMost(10)
+                val backoffMs = (DENOISE_CREATE_INITIAL_BACKOFF_MS shl shift)
+                    .coerceAtMost(DENOISE_CREATE_MAX_BACKOFF_MS)
+                nextCreateRetryAtNs = nowNs + backoffMs * 1_000_000L
+            }
+            return 0L
+        }
+        consecutiveCreateFailures = 0
+        nextCreateRetryAtNs = 0L
+        denoiseCreateCircuitOpen = false
+
+        if (workerGeneration.get() != myGen || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
             try {
                 denoiserBridge.destroyStream48k(created)
             } catch (_: Throwable) {
             }
-            return current
-        }
-        if (!workerRunning.get() || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
-            releaseNativeHandleOnce()
             return 0L
         }
+        denoiseHandle.set(created)
+        denoiseHandleGeneration = myGen
         return created
     }
 
+    private fun processFrameWithNativeLock(
+        myGen: Long,
+        frame16k: ShortArray,
+        frame48k: FloatArray,
+        resampler3x: EarMonitorResampler3x
+    ): FloatArray? {
+        return synchronized(nativeHandleLock) {
+            if (workerGeneration.get() != myGen || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
+                return@synchronized null
+            }
+            val handle = ensureDenoiseHandleLocked(myGen)
+            if (handle <= 0L) {
+                return@synchronized null
+            }
+            resampler3x.upsample160To480(frame16k, frame48k)
+            try {
+                denoiserBridge.processFrame48k(handle, frame48k)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
     private fun ensureDenoiseWorkerStarted() {
+        if (!_isMonitoringEnabled.value || !_isDenoiseEnabled.value) return
         var previousToJoin: Thread? = null
         synchronized(workerLock) {
             val current = denoiseWorker
-            if (current != null && current.isAlive && workerRunning.get()) {
+            val currentGen = workerGeneration.get()
+            if (current != null && current.isAlive && activeWorkerGeneration != 0L && currentGen == activeWorkerGeneration) {
                 return
             }
-            if (current != null && current.isAlive && !workerRunning.get()) {
+            if (current != null && current.isAlive) {
                 previousToJoin = current
             }
         }
@@ -698,12 +1190,17 @@ class LiveEarMonitorPlayer internal constructor(
             }
         }
         synchronized(workerLock) {
-            val current = denoiseWorker
-            if (current != null && current.isAlive && workerRunning.get()) {
+            if (!_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
                 return
             }
-            workerRunning.set(true)
-            val thread = Thread(::runDenoiseWorkerLoop, "PhonAcq-EarMonitor-Denoise").apply {
+            val current = denoiseWorker
+            val currentGen = workerGeneration.get()
+            if (current != null && current.isAlive && activeWorkerGeneration != 0L && currentGen == activeWorkerGeneration) {
+                return
+            }
+            val myGen = workerGeneration.incrementAndGet()
+            activeWorkerGeneration = myGen
+            val thread = Thread({ runDenoiseWorkerLoop(myGen) }, "PhonAcq-EarMonitor-Denoise").apply {
                 isDaemon = true
                 try {
                     priority = Thread.MAX_PRIORITY - 1
@@ -715,13 +1212,16 @@ class LiveEarMonitorPlayer internal constructor(
         }
     }
 
-    private fun stopDenoiseWorkerAndReleaseHandle() {
-        workerRunning.set(false)
-        denoiseRing.clear()
+    private fun stopDenoiseWorkerAndReleaseHandle(beforeJoin: (() -> Unit)? = null) {
+        var stopGen = 0L
         val toJoin = synchronized(workerLock) {
+            stopGen = workerGeneration.incrementAndGet()
+            activeWorkerGeneration = 0L
             val t = denoiseWorker
             if (t != null && t !== Thread.currentThread()) t else null
         }
+        denoiseRing.clear()
+        beforeJoin?.invoke()
         if (toJoin != null) {
             try {
                 toJoin.join(250L)
@@ -729,75 +1229,83 @@ class LiveEarMonitorPlayer internal constructor(
                 Thread.currentThread().interrupt()
             }
         }
-        releaseNativeHandleOnce()
-        resampler3x.reset()
+        releaseNativeHandleUpToGeneration(stopGen)
     }
 
-    private fun runDenoiseWorkerLoop() {
+    private fun runDenoiseWorkerLoop(myGen: Long) {
+        val resampler3x = EarMonitorResampler3x()
         val frame16k = ShortArray(FRAME_16K_SAMPLES)
         val frame48k = FloatArray(FRAME_48K_SAMPLES)
         val out16k = ShortArray(FRAME_16K_SAMPLES)
         try {
-            while (workerRunning.get() && _isMonitoringEnabled.value && _isDenoiseEnabled.value) {
+            while (workerGeneration.get() == myGen && _isMonitoringEnabled.value && _isDenoiseEnabled.value) {
                 val readOk = denoiseRing.readBlocking(frame16k, 0, FRAME_16K_SAMPLES) {
-                    workerRunning.get() && _isMonitoringEnabled.value && _isDenoiseEnabled.value
+                    workerGeneration.get() == myGen && _isMonitoringEnabled.value && _isDenoiseEnabled.value
                 }
                 if (!readOk) break
 
-                val handle = ensureDenoiseHandle()
-                if (handle != 0L) {
-                    resampler3x.upsample160To480(frame16k, frame48k)
-                    val denoised48k = try {
-                        denoiserBridge.processFrame48k(handle, frame48k)
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    if (denoised48k != null && denoised48k.size == FRAME_48K_SAMPLES) {
-                        resampler3x.decimate480To160(denoised48k, out16k)
-                        writeOutputSamples(out16k, 0, FRAME_16K_SAMPLES)
-                        continue
-                    }
+                val denoised48k = processFrameWithNativeLock(myGen, frame16k, frame48k, resampler3x)
+                if (workerGeneration.get() != myGen || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
+                    break
                 }
+                if (denoised48k != null && denoised48k.size == FRAME_48K_SAMPLES) {
+                    resampler3x.decimate480To160(denoised48k, out16k)
+                    writeOutputSamples(out16k, 0, FRAME_16K_SAMPLES)
+                    continue
+                }
+                resampler3x.reset()
                 writeOutputSamples(frame16k, 0, FRAME_16K_SAMPLES)
             }
         } finally {
-            val isCurrentWorker = synchronized(workerLock) {
+            synchronized(workerLock) {
                 if (denoiseWorker === Thread.currentThread()) {
                     denoiseWorker = null
-                    true
-                } else {
-                    false
+                }
+                if (activeWorkerGeneration == myGen) {
+                    activeWorkerGeneration = 0L
                 }
             }
-            if (isCurrentWorker) {
-                releaseNativeHandleOnce()
-                resampler3x.reset()
-            }
+            releaseNativeHandleUpToGeneration(myGen)
         }
     }
 
     fun stop() {
         _isMonitoringEnabled.value = false
+        _allowSpeakerOverride.value = false
         stopTrack()
     }
 
     fun stopTrack() {
+        _allowSpeakerOverride.value = false
         unregisterDisconnectGuards()
-        stopDenoiseWorkerAndReleaseHandle()
+        stopDenoiseWorkerAndReleaseHandle(beforeJoin = {
+            wakeAudioTrackAndSignalPlaybackStop()
+        })
+        stopPlaybackWorker()
         synchronized(trackLock) {
-            try {
-                audioTrack?.pause()
-                audioTrack?.flush()
-                audioTrack?.stop()
-                audioTrack?.release()
-            } catch (_: Exception) {}
+            val track = audioTrack
             audioTrack = null
+            if (track != null) {
+                try {
+                    track.pause()
+                } catch (_: Exception) {}
+                try {
+                    track.flush()
+                } catch (_: Exception) {}
+                try {
+                    track.stop()
+                } catch (_: Exception) {}
+                try {
+                    track.release()
+                } catch (_: Exception) {}
+            }
         }
     }
 
     fun release() {
         _isMonitoringEnabled.value = false
         _isDenoiseEnabled.value = false
+        _allowSpeakerOverride.value = false
         stopTrack()
     }
 }

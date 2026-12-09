@@ -37,6 +37,14 @@ object PraatCollectionExporter {
 
     private const val BINARY_MAGIC = "ooBinaryFile"
     private const val COLLECTION_CLASS = "Collection"
+    private const val MAX_PRAAT_COLLECTION_ITEMS = 100_000
+    private const val MAX_PRAAT_SOUND_CHANNELS = 1_024
+    private const val MAX_PRAAT_SOUND_SAMPLES = 100_000_000
+    private const val MAX_PRAAT_TIERS = 10_000
+    private const val MAX_PRAAT_TIER_ITEMS = 2_000_000
+    private const val MAX_PRAAT_TABLE_COLS = 10_000
+    private const val MAX_PRAAT_TABLE_ROWS = 2_000_000
+    private const val MAX_PRAAT_BINARY_STRING_BYTES = 16 * 1024 * 1024
 
     // Exact character set replaced with '_' by Praat's `praat_newWithFile` upon unpacking a Collection
     private val PRAAT_FORBIDDEN_NAME_CHARS: Set<Char> = setOf(
@@ -266,17 +274,28 @@ object PraatCollectionExporter {
         }
     }
 
-    class PraatBinaryReader(private val input: InputStream) {
+    class PraatBinaryReader(
+        private val input: InputStream,
+        private val totalBytes: Long = -1L
+    ) {
         private val scratch = ByteArray(8)
         private val scratchBuf = ByteBuffer.wrap(scratch).order(ByteOrder.BIG_ENDIAN)
+        private var bytesRead: Long = 0L
+
+        val remainingBytes: Long
+            get() = if (totalBytes >= 0L) (totalBytes - bytesRead).coerceAtLeast(0L) else Long.MAX_VALUE
 
         fun readExact(n: Int): ByteArray {
+            if (n < 0 || n > MAX_PRAAT_BINARY_STRING_BYTES || n.toLong() > remainingBytes) {
+                throw IllegalArgumentException("Invalid or truncated Praat binary length: $n (remaining=$remainingBytes)")
+            }
             val out = ByteArray(n)
             var offset = 0
             while (offset < n) {
                 val r = input.read(out, offset, n - offset)
                 if (r < 0) throw EOFException("Early end of Praat binary stream ($offset / $n bytes).")
                 offset += r
+                bytesRead += r
             }
             return out
         }
@@ -287,12 +306,14 @@ object PraatCollectionExporter {
                 val r = input.read(scratch, offset, n - offset)
                 if (r < 0) throw EOFException("Early end of Praat binary stream.")
                 offset += r
+                bytesRead += r
             }
         }
 
         fun u8(): Int {
             val b = input.read()
             if (b < 0) throw EOFException("Early end of Praat binary stream.")
+            bytesRead += 1L
             return b and 0xFF
         }
 
@@ -344,6 +365,9 @@ object PraatCollectionExporter {
         }
 
         private fun readUtf16BeCodePoints(cpCount: Int): String {
+            if (cpCount < 0 || cpCount > MAX_PRAAT_BINARY_STRING_BYTES / 2 || cpCount.toLong() * 2L > remainingBytes) {
+                throw IllegalArgumentException("Invalid or truncated Praat UTF-16 codepoint count: $cpCount (remaining=$remainingBytes)")
+            }
             val sb = StringBuilder(cpCount)
             for (i in 0 until cpCount) {
                 val lead = u16()
@@ -373,6 +397,9 @@ object PraatCollectionExporter {
         private val s: String
         private var pos: Int = 0
         private val n: Int
+
+        val remainingChars: Long
+            get() = (n - pos).coerceAtLeast(0).toLong()
 
         init {
             val strippedBom = if (rawText.startsWith("\uFEFF")) rawText.substring(1) else rawText
@@ -871,10 +898,11 @@ object PraatCollectionExporter {
         exactDomainXmax: Double,
         includeAcousticTags: Boolean = false,
         textGridConfig: TextGridFormatConfig = TextGridFormatConfig(),
-        wavFile: File? = null
+        wavFile: File? = null,
+        precomputedSegmentation: ZipUtility.ResolvedWordSegmentation? = null
     ): PraatTextGridObject {
         val safeXmax = if (exactDomainXmax.isFinite() && exactDomainXmax > 0.002) exactDomainXmax else 0.5
-        val segInfo = ZipUtility.resolveWordSegmentation(
+        val segInfo = precomputedSegmentation ?: ZipUtility.resolveWordSegmentation(
             word = word,
             analysis = analysis,
             exactDurationSec = safeXmax,
@@ -1203,84 +1231,30 @@ object PraatCollectionExporter {
     // =========================================================================
 
     fun scanWavPcmSpec(file: File): WavPcmDataSpec? {
-        val fileLen = file.length()
-        if (!file.exists() || fileLen <= 44L) return null
-        return try {
-            FileInputStream(file).use { fis ->
-                val riffHeader = ByteArray(12)
-                if (readFullyUpTo(fis, riffHeader, 12) < 12) return null
-                val isRiffWave = riffHeader[0] == 'R'.code.toByte() &&
-                    riffHeader[1] == 'I'.code.toByte() &&
-                    riffHeader[2] == 'F'.code.toByte() &&
-                    riffHeader[3] == 'F'.code.toByte() &&
-                    riffHeader[8] == 'W'.code.toByte() &&
-                    riffHeader[9] == 'A'.code.toByte() &&
-                    riffHeader[10] == 'V'.code.toByte() &&
-                    riffHeader[11] == 'E'.code.toByte()
-                if (!isRiffWave) return null
-
-                var pos = 12L
-                var audioFormat = 1
-                var channels = 1
-                var sampleRate = 44100
-                var bitsPerSample = 16
-                var foundFmt = false
-                val chunkHead = ByteArray(8)
-                val chunkHeadBuf = ByteBuffer.wrap(chunkHead).order(ByteOrder.LITTLE_ENDIAN)
-
-                while (pos + 8L <= fileLen) {
-                    if (readFullyUpTo(fis, chunkHead, 8) < 8) break
-                    val c0 = chunkHead[0].toInt().toChar()
-                    val c1 = chunkHead[1].toInt().toChar()
-                    val c2 = chunkHead[2].toInt().toChar()
-                    val c3 = chunkHead[3].toInt().toChar()
-                    val chunkSize = chunkHeadBuf.getInt(4).toLong() and 0xFFFFFFFFL
-                    pos += 8L
-
-                    if (c0 == 'f' && c1 == 'm' && c2 == 't' && c3 == ' ') {
-                        val toRead = chunkSize.coerceIn(0L, 64L).toInt()
-                        val fmtBytes = ByteArray(toRead)
-                        val actual = readFullyUpTo(fis, fmtBytes, toRead)
-                        if (actual >= 16) {
-                            val fb = ByteBuffer.wrap(fmtBytes).order(ByteOrder.LITTLE_ENDIAN)
-                            audioFormat = fb.getShort(0).toInt() and 0xFFFF
-                            channels = (fb.getShort(2).toInt() and 0xFFFF).coerceIn(1, 8)
-                            sampleRate = fb.getInt(4).let { if (it in 4000..384000) it else 44100 }
-                            bitsPerSample = (fb.getShort(14).toInt() and 0xFFFF).let {
-                                if (it in listOf(8, 16, 24, 32)) it else 16
-                            }
-                            foundFmt = true
-                        }
-                        val remaining = chunkSize - actual + (chunkSize % 2L)
-                        if (remaining > 0L) skipExact(fis, remaining)
-                        pos += chunkSize + (chunkSize % 2L)
-                    } else if (c0 == 'd' && c1 == 'a' && c2 == 't' && c3 == 'a') {
-                        val availableDataBytes = (fileLen - pos).coerceAtLeast(0L)
-                        val effectiveBytes = if (chunkSize in 1L..availableDataBytes) chunkSize else availableDataBytes
-                        val bytesPerFrame = channels * (bitsPerSample / 8)
-                        val frameCount = (effectiveBytes / bytesPerFrame.coerceAtLeast(1)).toInt()
-                        if (frameCount <= 0) return null
-                        return WavPcmDataSpec(
-                            audioFormat = if (foundFmt) audioFormat else 1,
-                            channels = channels,
-                            sampleRate = sampleRate,
-                            bitsPerSample = bitsPerSample,
-                            dataOffset = pos,
-                            dataByteLength = frameCount.toLong() * bytesPerFrame,
-                            frameCount = frameCount
-                        )
-                    } else {
-                        val skipLen = chunkSize + (chunkSize % 2L)
-                        if (skipLen <= 0L || pos + skipLen > fileLen) break
-                        skipExact(fis, skipLen)
-                        pos += skipLen
-                    }
-                }
-                null
-            }
-        } catch (_: Exception) {
-            null
+        val hdr = AudioWavNormalizer.scanRiffWaveHeader(file) ?: return null
+        if (hdr.channels !in 1..8) return null
+        if (hdr.sampleRate !in 4000..384000) return null
+        val supportedBits = when (hdr.formatTag) {
+            1 -> hdr.bitsPerSample in listOf(8, 16, 24, 32)
+            3 -> hdr.bitsPerSample == 32 || hdr.bitsPerSample == 64
+            else -> false
         }
+        if (!supportedBits) return null
+
+        val bytesPerSample = hdr.bitsPerSample / 8
+        val bytesPerFrame = hdr.channels * bytesPerSample
+        val frameCountLong = hdr.dataSize / bytesPerFrame.coerceAtLeast(1)
+        if (frameCountLong <= 0L || frameCountLong > Int.MAX_VALUE) return null
+        val frameCount = frameCountLong.toInt()
+        return WavPcmDataSpec(
+            audioFormat = hdr.formatTag,
+            channels = hdr.channels,
+            sampleRate = hdr.sampleRate,
+            bitsPerSample = hdr.bitsPerSample,
+            dataOffset = hdr.dataOffset,
+            dataByteLength = frameCount.toLong() * bytesPerFrame,
+            frameCount = frameCount
+        )
     }
 
     private fun writeWavAsBinarySound2(
@@ -1426,6 +1400,14 @@ object PraatCollectionExporter {
                     s32 / 2147483648.0
                 }
             }
+            64 -> {
+                if (audioFormat == 3) {
+                    val dbl = bb.getDouble(offset)
+                    if (dbl.isFinite()) dbl else 0.0
+                } else {
+                    0.0
+                }
+            }
             else -> 0.0
         }
     }
@@ -1471,6 +1453,23 @@ object PraatCollectionExporter {
         }
     }
 
+    private fun validateAllocationCount(
+        count: Int,
+        maxCount: Int,
+        minBytesPerItem: Long,
+        remainingBudget: Long,
+        label: String
+    ) {
+        if (count < 0 || count > maxCount) {
+            throw IllegalArgumentException("Invalid Praat $label count: $count")
+        }
+        if (minBytesPerItem > 0L && count.toLong() > remainingBudget / minBytesPerItem) {
+            throw IllegalArgumentException(
+                "Praat $label count ($count) exceeds remaining stream size ($remainingBudget bytes)."
+            )
+        }
+    }
+
     fun readBinaryCollection(bytes: ByteArray): List<PraatCollectionItem> {
         if (bytes.size < 27) {
             throw IllegalArgumentException("Binary data too short to be a Praat Collection.")
@@ -1479,13 +1478,14 @@ object PraatCollectionExporter {
         if (magic != BINARY_MAGIC) {
             throw IllegalArgumentException("Missing ooBinaryFile magic header (got '$magic').")
         }
-        val r = PraatBinaryReader(bytes.inputStream(12, bytes.size - 12))
+        val r = PraatBinaryReader(bytes.inputStream(12, bytes.size - 12), totalBytes = (bytes.size - 12).toLong())
         val (topCls, _) = parseClassAndVersion(r.w8())
         if (topCls != COLLECTION_CLASS) {
             throw IllegalArgumentException("Expected top-level Collection, got '$topCls'.")
         }
         val size = r.i32()
-        val items = ArrayList<PraatCollectionItem>(size.coerceAtLeast(0))
+        validateAllocationCount(size, MAX_PRAAT_COLLECTION_ITEMS, 3L, r.remainingBytes, "Collection items")
+        val items = ArrayList<PraatCollectionItem>(size)
         for (i in 0 until size) {
             val (clsName, ver) = parseClassAndVersion(r.w8())
             val objName = r.w16()
@@ -1501,6 +1501,17 @@ object PraatCollectionExporter {
                     val ny = r.i32()
                     r.r64() // dy
                     r.r64() // y1
+                    val sampleByteSize = if (ver < 2) 4L else 8L
+                    validateAllocationCount(ny, MAX_PRAAT_SOUND_CHANNELS, 0L, r.remainingBytes, "Sound channels")
+                    validateAllocationCount(nx, MAX_PRAAT_SOUND_SAMPLES, 0L, r.remainingBytes, "Sound samples")
+                    if (ny > 0 && nx > 0) {
+                        val maxElements = r.remainingBytes / sampleByteSize
+                        if (nx.toLong() > maxElements / ny.toLong()) {
+                            throw IllegalArgumentException(
+                                "Praat Sound dimensions ($ny x $nx) exceed remaining stream size (${r.remainingBytes} bytes)."
+                            )
+                        }
+                    }
                     val channels = List(ny) {
                         DoubleArray(nx) { if (ver < 2) r.r32() else r.r64() }
                     }
@@ -1512,6 +1523,7 @@ object PraatCollectionExporter {
                     val tiers = mutableListOf<PraatTier>()
                     if (r.bool8()) {
                         val nTiers = r.i32()
+                        validateAllocationCount(nTiers, MAX_PRAAT_TIERS, 20L, r.remainingBytes, "TextGrid tiers")
                         for (t in 0 until nTiers) {
                             val (tCls, _) = parseClassAndVersion(r.w8())
                             val tName = r.w16()
@@ -1520,6 +1532,7 @@ object PraatCollectionExporter {
                             when (tCls) {
                                 "IntervalTier" -> {
                                     val nIv = r.i32()
+                                    validateAllocationCount(nIv, MAX_PRAAT_TIER_ITEMS, 18L, r.remainingBytes, "IntervalTier intervals")
                                     val ivs = MutableList(nIv) {
                                         PraatTextInterval(r.r64(), r.r64(), r.w16())
                                     }
@@ -1528,6 +1541,7 @@ object PraatCollectionExporter {
                                 }
                                 "TextTier", "MarkTier" -> {
                                     val nPt = r.i32()
+                                    validateAllocationCount(nPt, MAX_PRAAT_TIER_ITEMS, 10L, r.remainingBytes, "TextTier points")
                                     val pts = List(nPt) { PraatTextPoint(r.r64(), r.w16()) }
                                     tiers.add(PraatTextTier(tName, tXmin, tXmax, pts))
                                 }
@@ -1539,10 +1553,13 @@ object PraatCollectionExporter {
                 }
                 "Table" -> {
                     val nCols = r.i32()
+                    validateAllocationCount(nCols, MAX_PRAAT_TABLE_COLS, 2L, r.remainingBytes, "Table columns")
                     val headers = List(nCols) { r.w16() }
                     val nRows = r.i32()
+                    validateAllocationCount(nRows, MAX_PRAAT_TABLE_ROWS, 4L, r.remainingBytes, "Table rows")
                     val rows = List(nRows) {
                         val rowCols = r.i32()
+                        validateAllocationCount(rowCols, MAX_PRAAT_TABLE_COLS, 2L, r.remainingBytes, "Table row cells")
                         List(rowCols) { r.w16() }
                     }
                     items.add(PraatTableObject(objName, headers, rows))
@@ -1560,7 +1577,8 @@ object PraatCollectionExporter {
             throw IllegalArgumentException("Expected top-level Collection, got '$topCls'.")
         }
         val size = sc.getInt()
-        val items = ArrayList<PraatCollectionItem>(size.coerceAtLeast(0))
+        validateAllocationCount(size, MAX_PRAAT_COLLECTION_ITEMS, 4L, sc.remainingChars, "Collection items")
+        val items = ArrayList<PraatCollectionItem>(size)
         for (i in 0 until size) {
             val (clsName, _) = parseClassAndVersion(sc.getString())
             val objName = sc.getString()
@@ -1576,6 +1594,13 @@ object PraatCollectionExporter {
                     val ny = sc.getInt()
                     sc.getDouble() // dy
                     sc.getDouble() // y1
+                    validateAllocationCount(ny, MAX_PRAAT_SOUND_CHANNELS, 0L, sc.remainingChars, "Sound channels")
+                    validateAllocationCount(nx, MAX_PRAAT_SOUND_SAMPLES, 0L, sc.remainingChars, "Sound samples")
+                    if (ny > 0 && nx > 0 && nx.toLong() > sc.remainingChars / ny.toLong()) {
+                        throw IllegalArgumentException(
+                            "Praat text Sound dimensions ($ny x $nx) exceed remaining stream size (${sc.remainingChars} chars)."
+                        )
+                    }
                     val channels = List(ny) {
                         DoubleArray(nx) { sc.getDouble() }
                     }
@@ -1587,6 +1612,7 @@ object PraatCollectionExporter {
                     val tiers = mutableListOf<PraatTier>()
                     if (sc.getEnum() == "exists") {
                         val nTiers = sc.getInt()
+                        validateAllocationCount(nTiers, MAX_PRAAT_TIERS, 6L, sc.remainingChars, "TextGrid tiers")
                         for (t in 0 until nTiers) {
                             val (tCls, _) = parseClassAndVersion(sc.getString())
                             val tName = sc.getString()
@@ -1595,6 +1621,7 @@ object PraatCollectionExporter {
                             when (tCls) {
                                 "IntervalTier" -> {
                                     val nIv = sc.getInt()
+                                    validateAllocationCount(nIv, MAX_PRAAT_TIER_ITEMS, 4L, sc.remainingChars, "IntervalTier intervals")
                                     val ivs = MutableList(nIv) {
                                         PraatTextInterval(sc.getDouble(), sc.getDouble(), sc.getString())
                                     }
@@ -1603,6 +1630,7 @@ object PraatCollectionExporter {
                                 }
                                 "TextTier", "MarkTier" -> {
                                     val nPt = sc.getInt()
+                                    validateAllocationCount(nPt, MAX_PRAAT_TIER_ITEMS, 3L, sc.remainingChars, "TextTier points")
                                     val pts = List(nPt) { PraatTextPoint(sc.getDouble(), sc.getString()) }
                                     tiers.add(PraatTextTier(tName, tXmin, tXmax, pts))
                                 }
@@ -1614,10 +1642,13 @@ object PraatCollectionExporter {
                 }
                 "Table" -> {
                     val nCols = sc.getInt()
+                    validateAllocationCount(nCols, MAX_PRAAT_TABLE_COLS, 2L, sc.remainingChars, "Table columns")
                     val headers = List(nCols) { sc.getString() }
                     val nRows = sc.getInt()
+                    validateAllocationCount(nRows, MAX_PRAAT_TABLE_ROWS, 1L, sc.remainingChars, "Table rows")
                     val rows = List(nRows) {
                         val rowCols = sc.getInt()
+                        validateAllocationCount(rowCols, MAX_PRAAT_TABLE_COLS, 2L, sc.remainingChars, "Table row cells")
                         List(rowCols) { sc.getString() }
                     }
                     items.add(PraatTableObject(objName, headers, rows))

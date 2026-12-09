@@ -2,14 +2,20 @@ package com.example.ui.filepicker
 
 import java.awt.FileDialog
 import java.awt.Frame
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilenameFilter
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 import javax.swing.JFileChooser
+import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import javax.swing.filechooser.FileNameExtensionFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 enum class DesktopFilePickerMode {
@@ -131,12 +137,189 @@ object ModernNativeFileDialogs {
             File("Z:\\usr\\bin\\kdialog").exists()
     }
 
+    private val WINDOWS_COMMON_ITEM_DIALOG_ENCODED_CMD: String by lazy {
+        val psScript = """
+            |${'$'}ErrorActionPreference = 'Stop'
+            |[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            |Add-Type -AssemblyName System.Windows.Forms
+            |[System.Windows.Forms.Application]::EnableVisualStyles()
+            |${'$'}hwndVal = [Int64]0
+            |if (-not [string]::IsNullOrWhiteSpace(${'$'}env:PHONACQ_HWND)) {
+            |    [void][Int64]::TryParse(${'$'}env:PHONACQ_HWND, [ref]${'$'}hwndVal)
+            |}
+            |${'$'}owner = ${'$'}null
+            |if (${'$'}hwndVal -ne 0) {
+            |    Add-Type -TypeDefinition @"
+            |using System;
+            |using System.Windows.Forms;
+            |public class PhonAcqWinOwner : IWin32Window {
+            |    private IntPtr _h;
+            |    public PhonAcqWinOwner(long h) { _h = new IntPtr(h); }
+            |    public IntPtr Handle { get { return _h; } }
+            |}
+            |"@ -ReferencedAssemblies System.Windows.Forms
+            |    ${'$'}owner = New-Object PhonAcqWinOwner(${'$'}hwndVal)
+            |}
+            |${'$'}mode = ${'$'}env:PHONACQ_MODE
+            |if (${'$'}mode -eq 'OPEN_DIRECTORY') {
+            |    ${'$'}dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+            |    ${'$'}dlg.Description = [string]${'$'}env:PHONACQ_TITLE
+            |    ${'$'}dlg.SelectedPath = [string]${'$'}env:PHONACQ_START_DIR
+            |    ${'$'}dlg.ShowNewFolderButton = ${'$'}false
+            |    if (${'$'}null -ne ${'$'}owner) {
+            |        ${'$'}res = ${'$'}dlg.ShowDialog(${'$'}owner)
+            |    } else {
+            |        ${'$'}res = ${'$'}dlg.ShowDialog()
+            |    }
+            |    if (${'$'}res -eq [System.Windows.Forms.DialogResult]::OK) {
+            |        [Console]::Out.WriteLine('PATH:' + ${'$'}dlg.SelectedPath)
+            |    } else {
+            |        [Console]::Out.WriteLine('CANCELLED')
+            |    }
+            |} else {
+            |    if (${'$'}mode -eq 'SAVE_FILE') {
+            |        ${'$'}dlg = New-Object System.Windows.Forms.SaveFileDialog
+            |        ${'$'}dlg.OverwritePrompt = ${'$'}true
+            |        ${'$'}dlg.AddExtension = ${'$'}true
+            |        if (-not [string]::IsNullOrEmpty(${'$'}env:PHONACQ_DEFAULT_EXT)) {
+            |            ${'$'}dlg.DefaultExt = ${'$'}env:PHONACQ_DEFAULT_EXT
+            |        }
+            |        if (-not [string]::IsNullOrWhiteSpace(${'$'}env:PHONACQ_SUGGESTED_NAME)) {
+            |            ${'$'}dlg.FileName = ${'$'}env:PHONACQ_SUGGESTED_NAME
+            |        }
+            |    } else {
+            |        ${'$'}dlg = New-Object System.Windows.Forms.OpenFileDialog
+            |        ${'$'}dlg.CheckFileExists = ${'$'}true
+            |        ${'$'}dlg.Multiselect = (${'$'}mode -eq 'OPEN_MULTIPLE')
+            |    }
+            |    ${'$'}dlg.AutoUpgradeEnabled = ${'$'}true
+            |    ${'$'}dlg.RestoreDirectory = ${'$'}true
+            |    ${'$'}dlg.Title = [string]${'$'}env:PHONACQ_TITLE
+            |    ${'$'}dlg.InitialDirectory = [string]${'$'}env:PHONACQ_START_DIR
+            |    ${'$'}dlg.Filter = [string]${'$'}env:PHONACQ_FILTER
+            |    if (${'$'}null -ne ${'$'}owner) {
+            |        ${'$'}res = ${'$'}dlg.ShowDialog(${'$'}owner)
+            |    } else {
+            |        ${'$'}res = ${'$'}dlg.ShowDialog()
+            |    }
+            |    if (${'$'}res -eq [System.Windows.Forms.DialogResult]::OK) {
+            |        if (${'$'}mode -eq 'OPEN_MULTIPLE') {
+            |            foreach (${'$'}f in ${'$'}dlg.FileNames) { [Console]::Out.WriteLine('PATH:' + ${'$'}f) }
+            |        } else {
+            |            [Console]::Out.WriteLine('PATH:' + ${'$'}dlg.FileName)
+            |        }
+            |    } else {
+            |        [Console]::Out.WriteLine('CANCELLED')
+            |    }
+            |}
+        """.trimMargin()
+        Base64.getEncoder().encodeToString(psScript.toByteArray(StandardCharsets.UTF_16LE))
+    }
+
+    private const val DIALOG_PROCESS_TIMEOUT_MS = 10 * 60 * 1000L
+    private const val HELPER_PROCESS_TIMEOUT_MS = 5_000L
+    private const val MAX_DIALOG_STDOUT_BYTES = 1024 * 1024
+    private const val MAX_DIALOG_STDERR_BYTES = 64 * 1024
+
+    private data class ProcessCaptureResult(
+        val exitCode: Int,
+        val stdout: String,
+        val stderr: String,
+        val timedOut: Boolean
+    )
+
+    private fun startBoundedStreamReader(
+        stream: InputStream,
+        maxBytes: Int,
+        threadName: String
+    ): Pair<Thread, ByteArrayOutputStream> {
+        val buffer = ByteArrayOutputStream(minOf(4096, maxBytes.coerceAtLeast(256)))
+        val thread = Thread({
+            try {
+                val chunk = ByteArray(4096)
+                var captured = 0
+                while (true) {
+                    val n = stream.read(chunk)
+                    if (n < 0) break
+                    if (n > 0 && captured < maxBytes) {
+                        val toWrite = minOf(n, maxBytes - captured)
+                        synchronized(buffer) {
+                            buffer.write(chunk, 0, toWrite)
+                        }
+                        captured += toWrite
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, threadName).apply {
+            isDaemon = true
+            start()
+        }
+        return thread to buffer
+    }
+
+    private suspend fun runProcessBounded(
+        pb: ProcessBuilder,
+        timeoutMs: Long,
+        maxStdoutBytes: Int = MAX_DIALOG_STDOUT_BYTES,
+        maxStderrBytes: Int = MAX_DIALOG_STDERR_BYTES,
+        name: String
+    ): ProcessCaptureResult? = runInterruptible(Dispatchers.IO) {
+        var proc: Process? = null
+        var outThread: Thread? = null
+        var errThread: Thread? = null
+        try {
+            val started = pb.start()
+            proc = started
+            runCatching { started.outputStream.close() }
+            val (ot, outBuf) = startBoundedStreamReader(started.inputStream, maxStdoutBytes, "$name-stdout")
+            val (et, errBuf) = startBoundedStreamReader(started.errorStream, maxStderrBytes, "$name-stderr")
+            outThread = ot
+            errThread = et
+
+            val finished = started.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                started.destroyForcibly()
+                runCatching { started.waitFor(500L, TimeUnit.MILLISECONDS) }
+                runCatching { started.inputStream.close() }
+                runCatching { started.errorStream.close() }
+                runCatching { ot.join(300L) }
+                runCatching { et.join(300L) }
+                val outStr = synchronized(outBuf) { outBuf.toString(StandardCharsets.UTF_8) }
+                val errStr = synchronized(errBuf) { errBuf.toString(StandardCharsets.UTF_8) }
+                return@runInterruptible ProcessCaptureResult(-1, outStr, errStr, timedOut = true)
+            }
+
+            runCatching { ot.join(1000L) }
+            runCatching { et.join(1000L) }
+            val outStr = synchronized(outBuf) { outBuf.toString(StandardCharsets.UTF_8) }
+            val errStr = synchronized(errBuf) { errBuf.toString(StandardCharsets.UTF_8) }
+            ProcessCaptureResult(started.exitValue(), outStr, errStr, timedOut = false)
+        } catch (ie: InterruptedException) {
+            proc?.destroyForcibly()
+            Thread.currentThread().interrupt()
+            throw ie
+        } catch (ce: CancellationException) {
+            proc?.destroyForcibly()
+            throw ce
+        } catch (_: Exception) {
+            proc?.destroyForcibly()
+            null
+        } finally {
+            runCatching { proc?.inputStream?.close() }
+            runCatching { proc?.errorStream?.close() }
+            runCatching { outThread?.join(300L) }
+            runCatching { errThread?.join(300L) }
+        }
+    }
+
     /**
      * Launches Windows 10/11 modern `IFileOpenDialog` / `IFileSaveDialog` via hidden STA PowerShell.
-     * Uses UTF-16LE `-EncodedCommand` so arbitrary Chinese/Unicode characters in titles, filters,
-     * and directory names never break escaping or codepages.
+     * Uses a completely static UTF-16LE `-EncodedCommand` script and passes all dynamic paths, titles,
+     * suggested file names, and filter strings strictly through `PHONACQ_*` environment variables so
+     * ASCII/Unicode quotes or metacharacters can never inject commands or break parsing.
      */
-    private fun showWindowsModernCommonItemDialog(
+    private suspend fun showWindowsModernCommonItemDialog(
         windowHandle: Long?,
         mode: DesktopFilePickerMode,
         title: String,
@@ -149,84 +332,7 @@ object ModernNativeFileDialogs {
             val defaultExt = suggestedFileName.substringAfterLast('.', "").lowercase()
             val hwndValue = windowHandle ?: 0L
 
-            val psScript = buildString {
-                appendLine("\$ErrorActionPreference = 'Stop'")
-                appendLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8")
-                appendLine("Add-Type -AssemblyName System.Windows.Forms")
-                appendLine("[System.Windows.Forms.Application]::EnableVisualStyles()")
-                if (hwndValue != 0L) {
-                    appendLine(
-                        """
-                        Add-Type -TypeDefinition @"
-                        using System;
-                        using System.Windows.Forms;
-                        public class PhonAcqWinOwner : IWin32Window {
-                            private IntPtr _h;
-                            public PhonAcqWinOwner(long h) { _h = new IntPtr(h); }
-                            public IntPtr Handle { get { return _h; } }
-                        }
-"@ -ReferencedAssemblies System.Windows.Forms
-                        """.trimIndent()
-                    )
-                }
-                if (mode == DesktopFilePickerMode.OPEN_DIRECTORY) {
-                    appendLine("\$dlg = New-Object System.Windows.Forms.FolderBrowserDialog")
-                    appendLine("\$dlg.Description = '${escapePsSingleQuoted(title)}'")
-                    appendLine("\$dlg.SelectedPath = '${escapePsSingleQuoted(startDir.absolutePath)}'")
-                    appendLine("\$dlg.ShowNewFolderButton = \$false")
-                    if (hwndValue != 0L) {
-                        appendLine("\$owner = New-Object PhonAcqWinOwner($hwndValue)")
-                        appendLine("\$res = \$dlg.ShowDialog(\$owner)")
-                    } else {
-                        appendLine("\$res = \$dlg.ShowDialog()")
-                    }
-                    appendLine("if (\$res -eq [System.Windows.Forms.DialogResult]::OK) {")
-                    appendLine("  [Console]::Out.WriteLine('PATH:' + \$dlg.SelectedPath)")
-                    appendLine("} else {")
-                    appendLine("  [Console]::Out.WriteLine('CANCELLED')")
-                    appendLine("}")
-                } else {
-                    if (mode == DesktopFilePickerMode.SAVE_FILE) {
-                        appendLine("\$dlg = New-Object System.Windows.Forms.SaveFileDialog")
-                        appendLine("\$dlg.OverwritePrompt = \$true")
-                        appendLine("\$dlg.AddExtension = \$true")
-                        if (defaultExt.isNotEmpty()) {
-                            appendLine("\$dlg.DefaultExt = '${escapePsSingleQuoted(defaultExt)}'")
-                        }
-                        if (suggestedFileName.isNotBlank()) {
-                            appendLine("\$dlg.FileName = '${escapePsSingleQuoted(suggestedFileName)}'")
-                        }
-                    } else {
-                        appendLine("\$dlg = New-Object System.Windows.Forms.OpenFileDialog")
-                        appendLine("\$dlg.CheckFileExists = \$true")
-                        appendLine("\$dlg.Multiselect = ${if (mode == DesktopFilePickerMode.OPEN_MULTIPLE) "\$true" else "\$false"}")
-                    }
-                    appendLine("\$dlg.AutoUpgradeEnabled = \$true")
-                    appendLine("\$dlg.RestoreDirectory = \$true")
-                    appendLine("\$dlg.Title = '${escapePsSingleQuoted(title)}'")
-                    appendLine("\$dlg.InitialDirectory = '${escapePsSingleQuoted(startDir.absolutePath)}'")
-                    appendLine("\$dlg.Filter = '${escapePsSingleQuoted(winFilterSpec)}'")
-
-                    if (hwndValue != 0L) {
-                        appendLine("\$owner = New-Object PhonAcqWinOwner($hwndValue)")
-                        appendLine("\$res = \$dlg.ShowDialog(\$owner)")
-                    } else {
-                        appendLine("\$res = \$dlg.ShowDialog()")
-                    }
-                    appendLine("if (\$res -eq [System.Windows.Forms.DialogResult]::OK) {")
-                    if (mode == DesktopFilePickerMode.OPEN_MULTIPLE) {
-                        appendLine("  foreach (\$f in \$dlg.FileNames) { [Console]::Out.WriteLine('PATH:' + \$f) }")
-                    } else {
-                        appendLine("  [Console]::Out.WriteLine('PATH:' + \$dlg.FileName)")
-                    }
-                    appendLine("} else {")
-                    appendLine("  [Console]::Out.WriteLine('CANCELLED')")
-                    appendLine("}")
-                }
-            }
-
-            val encoded = Base64.getEncoder().encodeToString(psScript.toByteArray(StandardCharsets.UTF_16LE))
-            val proc = ProcessBuilder(
+            val pb = ProcessBuilder(
                 "powershell.exe",
                 "-NoProfile",
                 "-NonInteractive",
@@ -236,13 +342,29 @@ object ModernNativeFileDialogs {
                 "Hidden",
                 "-Sta",
                 "-EncodedCommand",
-                encoded
-            ).redirectErrorStream(true).start()
+                WINDOWS_COMMON_ITEM_DIALOG_ENCODED_CMD
+            )
+            val env = pb.environment()
+            env["PHONACQ_MODE"] = mode.name
+            env["PHONACQ_HWND"] = hwndValue.toString()
+            env["PHONACQ_TITLE"] = title
+            env["PHONACQ_START_DIR"] = startDir.absolutePath
+            env["PHONACQ_FILTER"] = winFilterSpec
+            if (suggestedFileName.isNotBlank()) {
+                env["PHONACQ_SUGGESTED_NAME"] = suggestedFileName
+            } else {
+                env.remove("PHONACQ_SUGGESTED_NAME")
+            }
+            if (defaultExt.isNotEmpty()) {
+                env["PHONACQ_DEFAULT_EXT"] = defaultExt
+            } else {
+                env.remove("PHONACQ_DEFAULT_EXT")
+            }
 
-            val outputLines = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readLines()
-            val exitCode = proc.waitFor()
-            if (exitCode != 0) return null
+            val res = runProcessBounded(pb, DIALOG_PROCESS_TIMEOUT_MS, name = "PhonAcq-WinFileDlg") ?: return null
+            if (res.timedOut || res.exitCode != 0) return null
 
+            val outputLines = res.stdout.lines()
             if (outputLines.any { it.trim() == "CANCELLED" }) {
                 return emptyList()
             }
@@ -251,6 +373,8 @@ object ModernNativeFileDialogs {
                 .map { File(it.removePrefix("PATH:").trim()) }
                 .filter { it.path.isNotBlank() }
             if (selected.isNotEmpty()) selected else null
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
@@ -273,15 +397,11 @@ object ModernNativeFileDialogs {
         return entries.joinToString("|")
     }
 
-    private fun escapePsSingleQuoted(value: String): String {
-        return value.replace("'", "''")
-    }
-
     /**
      * When running Windows `.exe` under Wine on Linux, bridges to host `zenity` (GTK4 / XDG Portal)
      * via `Z:\usr\bin\zenity` so Wine users get a modern Linux file dialog instead of Wine's 1998 dialog.
      */
-    private fun showWineLinuxBridgeDialog(
+    private suspend fun showWineLinuxBridgeDialog(
         mode: DesktopFilePickerMode,
         title: String,
         startDir: File,
@@ -304,42 +424,59 @@ object ModernNativeFileDialogs {
                 filenameArg = targetPath,
                 filters = filters
             )
-            val proc = ProcessBuilder(args).start()
-            val stdout = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
-            val code = proc.waitFor()
-            if (code != 0) return emptyList()
+            val res = runProcessBounded(ProcessBuilder(args), DIALOG_PROCESS_TIMEOUT_MS, name = "PhonAcq-WineZenity")
+                ?: return null
+            if (res.timedOut) return null
+            if (res.exitCode != 0) return emptyList()
+            val stdout = res.stdout.trim()
             if (stdout.isBlank()) return emptyList()
             stdout.split('\n', '|')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .mapNotNull { unixPathToWineFile(it) }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun winePathToUnix(winPath: String): String? {
+    private suspend fun winePathToUnix(winPath: String): String? {
         if (winPath.startsWith("Z:\\", ignoreCase = true) || winPath.startsWith("Z:/", ignoreCase = true)) {
             return "/" + winPath.substring(3).replace('\\', '/')
         }
         return try {
-            val p = ProcessBuilder("winepath", "-u", winPath).start()
-            val out = p.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
-            if (p.waitFor() == 0 && out.isNotEmpty()) out else null
+            val res = runProcessBounded(
+                ProcessBuilder("winepath", "-u", winPath),
+                HELPER_PROCESS_TIMEOUT_MS,
+                maxStdoutBytes = 32 * 1024,
+                name = "PhonAcq-WinePathU"
+            ) ?: return null
+            val out = res.stdout.trim()
+            if (!res.timedOut && res.exitCode == 0 && out.isNotEmpty()) out else null
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun unixPathToWineFile(unixPath: String): File? {
+    private suspend fun unixPathToWineFile(unixPath: String): File? {
         return try {
-            val p = ProcessBuilder("winepath", "-w", unixPath).start()
-            val out = p.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
-            if (p.waitFor() == 0 && out.isNotEmpty()) {
+            val res = runProcessBounded(
+                ProcessBuilder("winepath", "-w", unixPath),
+                HELPER_PROCESS_TIMEOUT_MS,
+                maxStdoutBytes = 32 * 1024,
+                name = "PhonAcq-WinePathW"
+            )
+            val out = res?.stdout?.trim().orEmpty()
+            if (res != null && !res.timedOut && res.exitCode == 0 && out.isNotEmpty()) {
                 File(out)
             } else {
                 File("Z:" + unixPath.replace('/', '\\'))
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             File("Z:" + unixPath.replace('/', '\\'))
         }
@@ -348,7 +485,7 @@ object ModernNativeFileDialogs {
     /**
      * Launches native macOS Cocoa `NSOpenPanel` / `NSSavePanel` via `osascript` with safe `argv` passing.
      */
-    private fun showMacCocoaPanel(
+    private suspend fun showMacCocoaPanel(
         mode: DesktopFilePickerMode,
         title: String,
         startDir: File,
@@ -438,23 +575,24 @@ object ModernNativeFileDialogs {
                 exts.joinToString(",")
             }
 
-            val proc = ProcessBuilder(
+            val pb = ProcessBuilder(
                 osascriptBin.absolutePath,
                 "-e",
                 script,
                 title,
                 startDir.absolutePath,
                 thirdArg
-            ).start()
-
-            val stdout = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
-            val code = proc.waitFor()
-            if (code != 0) return null
+            )
+            val res = runProcessBounded(pb, DIALOG_PROCESS_TIMEOUT_MS, name = "PhonAcq-MacCocoaDlg") ?: return null
+            if (res.timedOut || res.exitCode != 0) return null
+            val stdout = res.stdout.trim()
             if (stdout == "__CANCELLED__" || stdout.isBlank()) return emptyList()
             stdout.lines()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .map { File(it) }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             null
         }
@@ -463,7 +601,7 @@ object ModernNativeFileDialogs {
     /**
      * Launches modern Linux XDG Desktop Portal / GTK (`zenity`) or KDE Plasma (`kdialog`) dialogs.
      */
-    private fun showLinuxPortalDialog(
+    private suspend fun showLinuxPortalDialog(
         mode: DesktopFilePickerMode,
         title: String,
         startDir: File,
@@ -480,17 +618,19 @@ object ModernNativeFileDialogs {
                     startDir.absolutePath.trimEnd(File.separatorChar) + File.separator
                 }
                 val cmd = buildZenityCommand(zenityBin, mode, title, targetPath, filters)
-                val proc = ProcessBuilder(cmd).start()
-                val stdout = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
-                val exit = proc.waitFor()
-                return if (exit == 0 && stdout.isNotBlank()) {
-                    stdout.split('\n')
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .map { File(it) }
-                } else {
-                    emptyList()
+                val res = runProcessBounded(ProcessBuilder(cmd), DIALOG_PROCESS_TIMEOUT_MS, name = "PhonAcq-Zenity")
+                if (res != null && !res.timedOut) {
+                    if (res.exitCode == 0 && res.stdout.isNotBlank()) {
+                        return res.stdout.split('\n')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .map { File(it) }
+                    } else if (res.exitCode == 1) {
+                        return emptyList()
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
                 // Fall through to kdialog or Swing system LAF
             }
@@ -520,14 +660,16 @@ object ModernNativeFileDialogs {
                         cmd += listOf("--getopenfilename", startDir.absolutePath, kFilter)
                     }
                 }
-                val proc = ProcessBuilder(cmd).start()
-                val stdout = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
-                val exit = proc.waitFor()
-                return if (exit == 0 && stdout.isNotBlank()) {
-                    stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { File(it) }
-                } else {
-                    emptyList()
+                val res = runProcessBounded(ProcessBuilder(cmd), DIALOG_PROCESS_TIMEOUT_MS, name = "PhonAcq-KDialog")
+                if (res != null && !res.timedOut) {
+                    if (res.exitCode == 0 && res.stdout.isNotBlank()) {
+                        return res.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { File(it) }
+                    } else if (res.exitCode == 1) {
+                        return emptyList()
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
             }
         }
@@ -581,7 +723,7 @@ object ModernNativeFileDialogs {
         return cmd
     }
 
-    private fun showParentedFallbackDialog(
+    private suspend fun showParentedFallbackDialog(
         ownerFrame: Frame?,
         mode: DesktopFilePickerMode,
         title: String,
@@ -591,17 +733,20 @@ object ModernNativeFileDialogs {
         maxSelectionCount: Int
     ): List<File> {
         val result = ArrayList<File>()
-        try {
-            javax.swing.SwingUtilities.invokeAndWait {
-                try {
-                    UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-                } catch (_: Exception) {
+        val showOnEdt = {
+            try {
+                val systemLaf = UIManager.getSystemLookAndFeelClassName()
+                if (UIManager.getLookAndFeel()?.javaClass?.name != systemLaf) {
+                    UIManager.setLookAndFeel(systemLaf)
                 }
+            } catch (_: Exception) {
+            }
 
-                val osName = System.getProperty("os.name", "").lowercase()
-                if ((osName.contains("mac") || osName.contains("darwin")) && mode != DesktopFilePickerMode.OPEN_DIRECTORY) {
-                    val dialogMode = if (mode == DesktopFilePickerMode.SAVE_FILE) FileDialog.SAVE else FileDialog.LOAD
-                    val dialog = FileDialog(ownerFrame, title, dialogMode)
+            val osName = System.getProperty("os.name", "").lowercase()
+            if ((osName.contains("mac") || osName.contains("darwin")) && mode != DesktopFilePickerMode.OPEN_DIRECTORY) {
+                val dialogMode = if (mode == DesktopFilePickerMode.SAVE_FILE) FileDialog.SAVE else FileDialog.LOAD
+                val dialog = FileDialog(ownerFrame, title, dialogMode)
+                try {
                     dialog.directory = startDir.absolutePath
                     if (mode == DesktopFilePickerMode.SAVE_FILE && suggestedFileName.isNotBlank()) {
                         dialog.file = suggestedFileName
@@ -620,45 +765,61 @@ object ModernNativeFileDialogs {
                     } else if (dialog.directory != null && dialog.file != null) {
                         result.add(File(dialog.directory, dialog.file))
                     }
-                } else {
-                    val chooser = JFileChooser(startDir).apply {
-                        dialogTitle = title
-                        if (mode == DesktopFilePickerMode.OPEN_DIRECTORY) {
-                            fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                            isAcceptAllFileFilterUsed = false
-                        } else {
-                            isAcceptAllFileFilterUsed = true
-                            isMultiSelectionEnabled = (mode == DesktopFilePickerMode.OPEN_MULTIPLE)
-                            var firstExtFilter: FileNameExtensionFilter? = null
-                            for (cat in filters) {
-                                if (cat.extensions.isNotEmpty()) {
-                                    val f = FileNameExtensionFilter(cat.label, *cat.extensions.toTypedArray())
-                                    addChoosableFileFilter(f)
-                                    if (firstExtFilter == null) firstExtFilter = f
-                                }
-                            }
-                            if (firstExtFilter != null) {
-                                fileFilter = firstExtFilter
-                            }
-                            if (mode == DesktopFilePickerMode.SAVE_FILE && suggestedFileName.isNotBlank()) {
-                                selectedFile = File(startDir, suggestedFileName)
+                } finally {
+                    runCatching { dialog.dispose() }
+                }
+            } else {
+                val chooser = JFileChooser(startDir).apply {
+                    dialogTitle = title
+                    if (mode == DesktopFilePickerMode.OPEN_DIRECTORY) {
+                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                        isAcceptAllFileFilterUsed = false
+                    } else {
+                        isAcceptAllFileFilterUsed = true
+                        isMultiSelectionEnabled = (mode == DesktopFilePickerMode.OPEN_MULTIPLE)
+                        var firstExtFilter: FileNameExtensionFilter? = null
+                        for (cat in filters) {
+                            if (cat.extensions.isNotEmpty()) {
+                                val f = FileNameExtensionFilter(cat.label, *cat.extensions.toTypedArray())
+                                addChoosableFileFilter(f)
+                                if (firstExtFilter == null) firstExtFilter = f
                             }
                         }
-                    }
-                    val status = if (mode == DesktopFilePickerMode.SAVE_FILE) {
-                        chooser.showSaveDialog(ownerFrame)
-                    } else {
-                        chooser.showOpenDialog(ownerFrame)
-                    }
-                    if (status == JFileChooser.APPROVE_OPTION) {
-                        if (mode == DesktopFilePickerMode.OPEN_MULTIPLE) {
-                            result.addAll(chooser.selectedFiles?.toList().orEmpty().take(maxSelectionCount))
-                        } else {
-                            chooser.selectedFile?.let { result.add(it) }
+                        if (firstExtFilter != null) {
+                            fileFilter = firstExtFilter
+                        }
+                        if (mode == DesktopFilePickerMode.SAVE_FILE && suggestedFileName.isNotBlank()) {
+                            selectedFile = File(startDir, suggestedFileName)
                         }
                     }
                 }
+                val status = if (mode == DesktopFilePickerMode.SAVE_FILE) {
+                    chooser.showSaveDialog(ownerFrame)
+                } else {
+                    chooser.showOpenDialog(ownerFrame)
+                }
+                if (status == JFileChooser.APPROVE_OPTION) {
+                    if (mode == DesktopFilePickerMode.OPEN_MULTIPLE) {
+                        result.addAll(chooser.selectedFiles?.toList().orEmpty().take(maxSelectionCount))
+                    } else {
+                        chooser.selectedFile?.let { result.add(it) }
+                    }
+                }
             }
+        }
+
+        try {
+            if (SwingUtilities.isEventDispatchThread()) {
+                showOnEdt()
+            } else {
+                runInterruptible(Dispatchers.IO) {
+                    SwingUtilities.invokeAndWait { showOnEdt() }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ie: InterruptedException) {
+            Thread.currentThread().interrupt()
         } catch (_: Exception) {
         }
         return result

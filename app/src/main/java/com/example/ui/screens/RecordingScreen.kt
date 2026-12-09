@@ -162,14 +162,21 @@ fun RecordingScreen(
     var showOnboardingTip by remember { mutableStateOf(false) }
     var showOverwriteConfirmDialog by remember { mutableStateOf(false) }
 
-    SuspendDesktopShortcutsWhen(
-        showSettingsSheet ||
-            showSpeakerDialog ||
-            showDeleteConfirmDialog ||
-            showClearAllConfirmDialog ||
-            showOnboardingTip ||
-            showOverwriteConfirmDialog
-    )
+    val hasBlockingOverlay = showSettingsSheet ||
+        showSpeakerDialog ||
+        showDeleteConfirmDialog ||
+        showClearAllConfirmDialog ||
+        showOnboardingTip ||
+        showOverwriteConfirmDialog
+
+    SuspendDesktopShortcutsWhen(hasBlockingOverlay)
+
+    DisposableEffect(viewModel, hasBlockingOverlay) {
+        viewModel.setRecordingStageActive(!hasBlockingOverlay)
+        onDispose {
+            viewModel.setRecordingStageActive(false)
+        }
+    }
 
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current

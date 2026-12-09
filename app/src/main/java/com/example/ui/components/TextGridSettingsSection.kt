@@ -88,16 +88,22 @@ fun TextGridSettingsSection(
         onDispose { onCustomInputActiveChange(false) }
     }
 
-    val sampleRawSource = remember(config) {
-        TextGridFormatConfig.buildLiveSamplePreview(config)
-    }
-    val sampleDocument = remember(config, sampleRawSource) {
-        TextGridCodec.parseText(sampleRawSource, defaultName = S.textGrid.sampleWordText).document
-            ?: TextGridOps.buildSampleDocumentFromFormatConfig(config)
-    }
     val sampleVariant = remember(config.shortTextFormat) {
         if (config.shortTextFormat) TextGridFormatVariant.SHORT_TEXT else TextGridFormatVariant.LONG_TEXT
     }
+    val sampleWordText = S.textGrid.sampleWordText
+    val sampleBundle = remember(config, sampleVariant, sampleWordText) {
+        val doc = TextGridOps.buildSampleDocumentFromFormatConfig(config)
+        val (rawSrc, spanMap) = TextGridCodec.serializeWithSpanMap(
+            doc = doc,
+            variant = sampleVariant,
+            timeDecimals = config.effectiveTimeDecimals()
+        )
+        Triple(doc, rawSrc, spanMap)
+    }
+    val sampleDocument = sampleBundle.first
+    val sampleRawSource = sampleBundle.second
+    val sampleSpanMap = sampleBundle.third
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -229,6 +235,7 @@ fun TextGridSettingsSection(
                 timeDecimals = config.effectiveTimeDecimals(),
                 formatVariant = sampleVariant,
                 rawSourceOverride = sampleRawSource,
+                precomputedSpanMap = sampleSpanMap,
                 enableDemoPlaySweep = true,
                 maxScoreHeight = 280.dp,
                 modifier = Modifier
@@ -649,6 +656,7 @@ fun TextGridSettingsSection(
             timeDecimals = config.effectiveTimeDecimals(),
             formatVariant = sampleVariant,
             rawSourceOverride = sampleRawSource,
+            precomputedSpanMap = sampleSpanMap,
             enableDemoPlaySweep = true,
             maxScoreHeight = 300.dp,
             modifier = Modifier

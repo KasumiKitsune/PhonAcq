@@ -79,10 +79,13 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -138,7 +141,11 @@ import com.example.utils.StagedImportItem
 import com.example.viewmodel.RecordingViewModel
 import com.example.viewmodel.executeSmartImportPlan
 import com.example.viewmodel.loadProjectWordsForSmartImport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class PairingPreviewFilter {
     ALL,
@@ -177,15 +184,18 @@ fun SmartImportWorkspaceScreen(
     val stagingCleanupGuard = remember {
         object {
             var isImportRunning: Boolean = false
+            var isScanning: Boolean = false
             var cleanupRequestedOnDispose: Boolean = false
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            if (stagingCleanupGuard.isImportRunning) {
+            if (stagingCleanupGuard.isImportRunning || stagingCleanupGuard.isScanning) {
                 stagingCleanupGuard.cleanupRequestedOnDispose = true
             } else {
-                SmartImportEngine.cleanupSessionStagingDir(sessionStagingDir)
+                CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+                    SmartImportEngine.cleanupSessionStagingDir(sessionStagingDir)
+                }
             }
         }
     }
@@ -205,13 +215,28 @@ fun SmartImportWorkspaceScreen(
     var customProjectName by remember { mutableStateOf("") }
     var hasUserEditedProjectName by remember { mutableStateOf(false) }
 
-    var selectedMergeProjectId by remember(projects, initialMergeProject?.id) {
+    var selectedMergeProjectId by remember(initialMergeProject?.id) {
         mutableStateOf(initialMergeProject?.id ?: currentProject?.id ?: projects.firstOrNull()?.id)
     }
     var mergeTargetWords by remember { mutableStateOf<List<Word>>(emptyList()) }
 
-    var selectedSpeakerId by remember(speakers, currentSpeaker) {
+    var selectedSpeakerId by remember {
         mutableStateOf(currentSpeaker?.id ?: speakers.firstOrNull()?.id)
+    }
+    LaunchedEffect(projects, speakers) {
+        if (projects.isNotEmpty() && (selectedMergeProjectId == null || projects.none { it.id == selectedMergeProjectId })) {
+            selectedMergeProjectId = initialMergeProject?.id?.takeIf { id -> projects.any { it.id == id } }
+                ?: currentProject?.id?.takeIf { id -> projects.any { it.id == id } }
+                ?: projects.firstOrNull()?.id
+        } else if (projects.isEmpty() && initialMergeProject == null && currentProject == null) {
+            selectedMergeProjectId = null
+        }
+        if (speakers.isNotEmpty() && (selectedSpeakerId == null || speakers.none { it.id == selectedSpeakerId })) {
+            selectedSpeakerId = currentSpeaker?.id?.takeIf { id -> speakers.any { it.id == id } }
+                ?: speakers.firstOrNull()?.id
+        } else if (speakers.isEmpty() && currentSpeaker == null) {
+            selectedSpeakerId = null
+        }
     }
     val selectedSpeakerObj: Speaker? = remember(speakers, selectedSpeakerId) {
         speakers.firstOrNull { it.id == selectedSpeakerId } ?: speakers.firstOrNull()
@@ -263,6 +288,7 @@ fun SmartImportWorkspaceScreen(
         stagingQueueState.pendingBatches.addLast(uris)
         if (stagingQueueState.draining) return
         stagingQueueState.draining = true
+        stagingCleanupGuard.isScanning = true
         isScanningFiles = true
         scope.launch {
             try {
@@ -277,8 +303,14 @@ fun SmartImportWorkspaceScreen(
                     stagedItems = updated
                 }
             } finally {
+                stagingCleanupGuard.isScanning = false
                 stagingQueueState.draining = false
                 isScanningFiles = false
+                if (stagingCleanupGuard.cleanupRequestedOnDispose && !stagingCleanupGuard.isImportRunning) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        SmartImportEngine.cleanupSessionStagingDir(sessionStagingDir)
+                    }
+                }
             }
         }
     }
@@ -305,25 +337,60 @@ fun SmartImportWorkspaceScreen(
         }
     }
 
-    val planConfig = SmartImportPlanConfig(
-        targetMode = targetMode,
-        customNewProjectName = customProjectName,
-        mergeTargetProjectId = selectedMergeProjectId,
-        defaultSpeakerName = selectedSpeakerObj?.name ?: "默认发音人",
-        autoDetectSubfolderSpeakers = autoDetectSubfolderSpeakers,
-        mergeAudioPolicy = mergeAudioPolicy,
-        autoCreateWordsForUnmatchedAudio = autoCreateWordsForUnmatchedAudio,
-        pairBySequentialOrder = pairBySequentialOrder,
-        manualWordOverrides = manualWordOverrides.toMap()
-    )
+    val manualOverridesSnapshot by remember {
+        derivedStateOf { manualWordOverrides.toMap() }
+    }
 
-    val plan = remember(stagedItems, mergeTargetWords, speakers, planConfig) {
-        SmartImportEngine.buildImportPlan(
-            stagedItems = stagedItems,
-            existingWordsInMergeTarget = mergeTargetWords,
-            knownSpeakers = speakers,
-            config = planConfig
+    // customNewProjectName only affects final import execution, never pairing/planning.
+    val planComputationConfig = remember(
+        targetMode,
+        selectedMergeProjectId,
+        selectedSpeakerObj?.name,
+        autoDetectSubfolderSpeakers,
+        mergeAudioPolicy,
+        autoCreateWordsForUnmatchedAudio,
+        pairBySequentialOrder,
+        manualOverridesSnapshot
+    ) {
+        SmartImportPlanConfig(
+            targetMode = targetMode,
+            customNewProjectName = "",
+            mergeTargetProjectId = selectedMergeProjectId,
+            defaultSpeakerName = selectedSpeakerObj?.name ?: "默认发音人",
+            autoDetectSubfolderSpeakers = autoDetectSubfolderSpeakers,
+            mergeAudioPolicy = mergeAudioPolicy,
+            autoCreateWordsForUnmatchedAudio = autoCreateWordsForUnmatchedAudio,
+            pairBySequentialOrder = pairBySequentialOrder,
+            manualWordOverrides = manualOverridesSnapshot
         )
+    }
+
+    val emptyInitialPlan = remember {
+        SmartImportEngine.buildImportPlan(
+            stagedItems = emptyList(),
+            existingWordsInMergeTarget = emptyList(),
+            knownSpeakers = emptyList(),
+            config = SmartImportPlanConfig()
+        )
+    }
+    var isBuildingPlan by remember { mutableStateOf(false) }
+    val plan by produceState(
+        initialValue = emptyInitialPlan,
+        keys = arrayOf(stagedItems, mergeTargetWords, speakers, planComputationConfig)
+    ) {
+        isBuildingPlan = true
+        try {
+            value = withContext(Dispatchers.Default) {
+                SmartImportEngine.buildImportPlan(
+                    stagedItems = stagedItems,
+                    existingWordsInMergeTarget = mergeTargetWords,
+                    knownSpeakers = speakers,
+                    config = planComputationConfig
+                )
+            }
+        } finally {
+            isBuildingPlan = false
+        }
     }
 
     // Auto-fill suggested project name when user hasn't typed a custom name yet
@@ -332,6 +399,17 @@ fun SmartImportWorkspaceScreen(
             customProjectName = plan.suggestedProjectName
         } else if (stagedItems.isEmpty() && !hasUserEditedProjectName) {
             customProjectName = ""
+        }
+    }
+
+    val hasAutoNewFilterTab = plan.autoCreatedWordCount > 0 || autoCreateWordsForUnmatchedAudio
+    val hasUnassignedFilterTab = plan.unassignedAudioCount > 0
+    LaunchedEffect(previewFilter, hasAutoNewFilterTab, hasUnassignedFilterTab, plan.audioItems.isEmpty()) {
+        val activeTabMissing = plan.audioItems.isEmpty() ||
+            (previewFilter == PairingPreviewFilter.AUTO_NEW && !hasAutoNewFilterTab) ||
+            (previewFilter == PairingPreviewFilter.UNASSIGNED && !hasUnassignedFilterTab)
+        if (activeTabMissing && previewFilter != PairingPreviewFilter.ALL) {
+            previewFilter = PairingPreviewFilter.ALL
         }
     }
 
@@ -354,7 +432,7 @@ fun SmartImportWorkspaceScreen(
         plan.audioPairings.count { it.targetWordKey != null && it.matchKind != PairingMatchKind.AUTO_NEW_WORD }
     }
 
-    val canStartImport = !isExecutingImport && !isScanningFiles && (
+    val canStartImport = !isExecutingImport && !isScanningFiles && !isBuildingPlan && (
         plan.archiveItems.isNotEmpty() ||
             (targetMode == ImportTargetMode.CREATE_NEW_PROJECT && (plan.candidateWords.isNotEmpty() || plan.readyAudioCount > 0)) ||
             (targetMode == ImportTargetMode.MERGE_EXISTING_PROJECT && selectedMergeProjectId != null && (
@@ -366,18 +444,21 @@ fun SmartImportWorkspaceScreen(
 
     fun triggerImportExecution() {
         if (!canStartImport) return
+        val executionConfig = planComputationConfig.copy(customNewProjectName = customProjectName)
         isExecutingImport = true
         stagingCleanupGuard.isImportRunning = true
         activeProgress = SmartImportProgress(0.05f, SSmartImport.progressScanningFiles)
         viewModel.executeSmartImportPlan(
             plan = plan,
-            config = planConfig,
+            config = executionConfig,
             defaultSpeakerId = selectedSpeakerObj?.id,
             onProgress = { prog -> activeProgress = prog },
             onFinished = { result ->
                 stagingCleanupGuard.isImportRunning = false
-                if (stagingCleanupGuard.cleanupRequestedOnDispose) {
-                    SmartImportEngine.cleanupSessionStagingDir(sessionStagingDir)
+                if (stagingCleanupGuard.cleanupRequestedOnDispose && !stagingCleanupGuard.isScanning) {
+                    CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+                        SmartImportEngine.cleanupSessionStagingDir(sessionStagingDir)
+                    }
                 }
                 isExecutingImport = false
                 activeProgress = null
@@ -511,8 +592,13 @@ fun SmartImportWorkspaceScreen(
                                 animationSpec = StudioMotion.mediumInTween(),
                                 label = "SmartImportProgressBar"
                             )
-                            var cachedStageMsg by remember { mutableStateOf("") }
-                            activeProgress?.stageMessage?.let { cachedStageMsg = it }
+                            val cachedStageMsgRef = remember {
+                                object { var value: String = "" }
+                            }
+                            val cachedStageMsg = activeProgress?.stageMessage ?: cachedStageMsgRef.value
+                            SideEffect {
+                                activeProgress?.stageMessage?.let { cachedStageMsgRef.value = it }
+                            }
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AnimatedVisibility(
@@ -857,7 +943,7 @@ fun SmartImportWorkspaceScreen(
                                                         onClick = { previewFilter = PairingPreviewFilter.MATCHED },
                                                         labelText = SSmartImport.filterMatched.withArgs("count" to matchedCount)
                                                     )
-                                                    if (plan.autoCreatedWordCount > 0 || autoCreateWordsForUnmatchedAudio) {
+                                                    if (hasAutoNewFilterTab) {
                                                         val autoRows = plan.audioPairings.count { it.matchKind == PairingMatchKind.AUTO_NEW_WORD }
                                                         StudioFilterChip(
                                                             selected = previewFilter == PairingPreviewFilter.AUTO_NEW,
@@ -865,7 +951,7 @@ fun SmartImportWorkspaceScreen(
                                                             labelText = SSmartImport.filterAutoNew.withArgs("count" to autoRows)
                                                         )
                                                     }
-                                                    if (plan.unassignedAudioCount > 0) {
+                                                    if (hasUnassignedFilterTab) {
                                                         StudioFilterChip(
                                                             selected = previewFilter == PairingPreviewFilter.UNASSIGNED,
                                                             onClick = { previewFilter = PairingPreviewFilter.UNASSIGNED },
@@ -923,188 +1009,200 @@ fun SmartImportWorkspaceScreen(
                     }
                 }
             } else {
-                // Mobile / Compact Single-Column Scrollable Page
-                val compactScrollState = rememberScrollState()
+                // Mobile / Compact Single-Column Virtualized Page
+                val compactListState = rememberLazyListState()
                 ResponsiveContentContainer(
                     maxWidth = 680.dp,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(compactScrollState)
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        val onlyStandaloneArchives = plan.archiveItems.isNotEmpty() &&
+                            plan.wordlistItems.isEmpty() &&
+                            plan.audioItems.isEmpty() &&
+                            plan.imageItems.isEmpty() &&
+                            plan.textGridItems.isEmpty()
+
+                        LazyColumn(
+                            state = compactListState,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            SmartImportDropzoneBox(
-                                isDesktop = isDesktop,
-                                isDragHovering = isDragHovering,
-                                isScanning = isScanningFiles,
-                                enabled = !isExecutingImport,
-                                onPickFiles = { multiDocsLauncher.launch(arrayOf("*/*")) },
-                                onScanFolder = { folderTreeLauncher.launch(null) }
-                            )
-
-                    if (stagedItems.isNotEmpty()) {
-                        StagedCategorySummaryRow(
-                            archiveCount = plan.archiveItems.size,
-                            wordlistCount = plan.wordlistItems.size,
-                            totalParsedWords = plan.wordlistItems.sumOf { it.parsedWords.size },
-                            audioCount = plan.audioItems.size,
-                            imageCount = plan.imageItems.size,
-                            textGridCount = plan.textGridItems.size,
-                            onClearAll = if (!isExecutingImport) {
-                                {
-                                    stagedItems = emptyList()
-                                    manualWordOverrides.clear()
-                                }
-                            } else null
-                        )
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val visibleStaged = if (mobileStagedExpanded) stagedItems else stagedItems.take(6)
-                            visibleStaged.forEach { item ->
-                                StagedImportFileRow(
-                                    item = item,
+                            item(key = "mobile_dropzone") {
+                                SmartImportDropzoneBox(
+                                    isDesktop = isDesktop,
+                                    isDragHovering = isDragHovering,
+                                    isScanning = isScanningFiles,
                                     enabled = !isExecutingImport,
-                                    onRemove = {
-                                        stagedItems = stagedItems.filterNot { it.id == item.id }
-                                        manualWordOverrides.remove(item.id)
-                                    }
+                                    onPickFiles = { multiDocsLauncher.launch(arrayOf("*/*")) },
+                                    onScanFolder = { folderTreeLauncher.launch(null) }
                                 )
                             }
-                            if (stagedItems.size > 6) {
-                                TextButton(
-                                    onClick = { mobileStagedExpanded = !mobileStagedExpanded },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                                ) {
-                                    Text(
-                                        text = if (mobileStagedExpanded) {
-                                            "收起已添加列表（共 ${stagedItems.size} 个文件）"
-                                        } else {
-                                            "展开查看全部 ${stagedItems.size} 个已添加文件（还有 ${stagedItems.size - 6} 个）"
-                                        },
-                                        fontSize = 11.5.sp,
-                                        color = cs.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
 
-                    if (plan.archiveItems.isNotEmpty()) {
-                        ArchiveQueuePreviewCard(archiveItems = plan.archiveItems)
-                    }
-
-                    if (plan.textGridPairings.isNotEmpty()) {
-                        TextGridQueuePreviewCard(
-                            textGridPairings = plan.textGridPairings,
-                            visualConfig = textGridVisualConfig,
-                            enabled = !isExecutingImport,
-                            onOpenVisualViewer = { tgFile, pairedAudio ->
-                                viewModel.openExternalTextGridViewer(tgFile, pairedAudio)
-                            }
-                        )
-                    }
-
-                    val onlyStandaloneArchives = plan.archiveItems.isNotEmpty() &&
-                        plan.wordlistItems.isEmpty() &&
-                        plan.audioItems.isEmpty() &&
-                        plan.imageItems.isEmpty() &&
-                        plan.textGridItems.isEmpty()
-
-                    if (!onlyStandaloneArchives) {
-                        TargetDestinationSection(
-                            targetMode = targetMode,
-                            onTargetModeChanged = { targetMode = it },
-                            customProjectName = customProjectName,
-                            suggestedProjectName = plan.suggestedProjectName,
-                            onCustomProjectNameChanged = {
-                                customProjectName = it
-                                hasUserEditedProjectName = true
-                            },
-                            projects = projects,
-                            selectedMergeProjectId = selectedMergeProjectId,
-                            onSelectMergeProject = { selectedMergeProjectId = it },
-                            speakers = speakers,
-                            selectedSpeaker = selectedSpeakerObj,
-                            onSelectSpeaker = { selectedSpeakerId = it.id },
-                            mergeAudioPolicy = mergeAudioPolicy,
-                            onMergeAudioPolicyChanged = { mergeAudioPolicy = it },
-                            hasAudioItems = plan.audioItems.isNotEmpty(),
-                            hasBaseWordlist = plan.wordlistItems.isNotEmpty() ||
-                                (targetMode == ImportTargetMode.MERGE_EXISTING_PROJECT && mergeTargetWords.isNotEmpty()),
-                            autoCreateWords = autoCreateWordsForUnmatchedAudio,
-                            onAutoCreateWordsChanged = { autoCreateWordsForUnmatchedAudio = it },
-                            pairSequential = pairBySequentialOrder,
-                            onPairSequentialChanged = { pairBySequentialOrder = it },
-                            autoDetectSpeakers = autoDetectSubfolderSpeakers,
-                            onAutoDetectSpeakersChanged = { autoDetectSubfolderSpeakers = it },
-                            enabled = !isExecutingImport
-                        )
-                    }
-
-                    if (plan.audioItems.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = cs.surfaceContainerLow,
-                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { mobilePairingsExpanded = !mobilePairingsExpanded },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = SSmartImport.previewSectionTitle,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = cs.onSurface
-                                        )
-                                        Text(
-                                            text = if (mobilePairingsExpanded) {
-                                                SSmartImport.collapsePairingsMobile
-                                            } else {
-                                                SSmartImport.expandPairingsMobile.withArgs("count" to plan.audioPairings.size)
-                                            },
-                                            fontSize = 11.5.sp,
-                                            color = cs.primary
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Default.ExpandMore,
-                                        contentDescription = null,
-                                        tint = cs.primary,
-                                        modifier = Modifier.studioRotateOn(mobilePairingsExpanded)
+                            if (stagedItems.isNotEmpty()) {
+                                item(key = "mobile_staged_summary") {
+                                    StagedCategorySummaryRow(
+                                        archiveCount = plan.archiveItems.size,
+                                        wordlistCount = plan.wordlistItems.size,
+                                        totalParsedWords = plan.wordlistItems.sumOf { it.parsedWords.size },
+                                        audioCount = plan.audioItems.size,
+                                        imageCount = plan.imageItems.size,
+                                        textGridCount = plan.textGridItems.size,
+                                        onClearAll = if (!isExecutingImport) {
+                                            {
+                                                stagedItems = emptyList()
+                                                manualWordOverrides.clear()
+                                            }
+                                        } else null
                                     )
                                 }
 
-                                AnimatedVisibility(
-                                    visible = mobilePairingsExpanded,
-                                    enter = StudioMotion.verticalPanelEnter,
-                                    exit = StudioMotion.verticalPanelExit
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        val visiblePairings = if (mobileShowAllPairings) plan.audioPairings else plan.audioPairings.take(80)
-                                        visiblePairings.forEach { row ->
-                                            AudioPairingPreviewRow(
-                                                row = row,
-                                                enabled = !isExecutingImport,
-                                                onClickRebind = { rebindTargetRow = row }
+                                val visibleStaged = if (mobileStagedExpanded) stagedItems else stagedItems.take(6)
+                                items(
+                                    items = visibleStaged,
+                                    key = { "mobile_staged_${it.id}" }
+                                ) { item ->
+                                    StagedImportFileRow(
+                                        item = item,
+                                        enabled = !isExecutingImport,
+                                        onRemove = {
+                                            stagedItems = stagedItems.filterNot { it.id == item.id }
+                                            manualWordOverrides.remove(item.id)
+                                        }
+                                    )
+                                }
+
+                                if (stagedItems.size > 6) {
+                                    item(key = "mobile_staged_toggle") {
+                                        TextButton(
+                                            onClick = { mobileStagedExpanded = !mobileStagedExpanded },
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                        ) {
+                                            Text(
+                                                text = if (mobileStagedExpanded) {
+                                                    "收起已添加列表（共 ${stagedItems.size} 个文件）"
+                                                } else {
+                                                    "展开查看全部 ${stagedItems.size} 个已添加文件（还有 ${stagedItems.size - 6} 个）"
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = cs.primary
                                             )
                                         }
-                                        if (plan.audioPairings.size > 80) {
+                                    }
+                                }
+                            }
+
+                            if (plan.archiveItems.isNotEmpty()) {
+                                item(key = "mobile_archive_queue") {
+                                    ArchiveQueuePreviewCard(archiveItems = plan.archiveItems)
+                                }
+                            }
+
+                            if (plan.textGridPairings.isNotEmpty()) {
+                                item(key = "mobile_textgrid_queue") {
+                                    TextGridQueuePreviewCard(
+                                        textGridPairings = plan.textGridPairings,
+                                        visualConfig = textGridVisualConfig,
+                                        enabled = !isExecutingImport,
+                                        onOpenVisualViewer = { tgFile, pairedAudio ->
+                                            viewModel.openExternalTextGridViewer(tgFile, pairedAudio)
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (!onlyStandaloneArchives) {
+                                item(key = "mobile_target_destination") {
+                                    TargetDestinationSection(
+                                        targetMode = targetMode,
+                                        onTargetModeChanged = { targetMode = it },
+                                        customProjectName = customProjectName,
+                                        suggestedProjectName = plan.suggestedProjectName,
+                                        onCustomProjectNameChanged = {
+                                            customProjectName = it
+                                            hasUserEditedProjectName = true
+                                        },
+                                        projects = projects,
+                                        selectedMergeProjectId = selectedMergeProjectId,
+                                        onSelectMergeProject = { selectedMergeProjectId = it },
+                                        speakers = speakers,
+                                        selectedSpeaker = selectedSpeakerObj,
+                                        onSelectSpeaker = { selectedSpeakerId = it.id },
+                                        mergeAudioPolicy = mergeAudioPolicy,
+                                        onMergeAudioPolicyChanged = { mergeAudioPolicy = it },
+                                        hasAudioItems = plan.audioItems.isNotEmpty(),
+                                        hasBaseWordlist = plan.wordlistItems.isNotEmpty() ||
+                                            (targetMode == ImportTargetMode.MERGE_EXISTING_PROJECT && mergeTargetWords.isNotEmpty()),
+                                        autoCreateWords = autoCreateWordsForUnmatchedAudio,
+                                        onAutoCreateWordsChanged = { autoCreateWordsForUnmatchedAudio = it },
+                                        pairSequential = pairBySequentialOrder,
+                                        onPairSequentialChanged = { pairBySequentialOrder = it },
+                                        autoDetectSpeakers = autoDetectSubfolderSpeakers,
+                                        onAutoDetectSpeakersChanged = { autoDetectSubfolderSpeakers = it },
+                                        enabled = !isExecutingImport
+                                    )
+                                }
+                            }
+
+                            if (plan.audioItems.isNotEmpty()) {
+                                item(key = "mobile_pairings_header") {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = cs.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { mobilePairingsExpanded = !mobilePairingsExpanded }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = SSmartImport.previewSectionTitle,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.onSurface
+                                                )
+                                                Text(
+                                                    text = if (mobilePairingsExpanded) {
+                                                        SSmartImport.collapsePairingsMobile
+                                                    } else {
+                                                        SSmartImport.expandPairingsMobile.withArgs("count" to plan.audioPairings.size)
+                                                    },
+                                                    fontSize = 11.5.sp,
+                                                    color = cs.primary
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Default.ExpandMore,
+                                                contentDescription = null,
+                                                tint = cs.primary,
+                                                modifier = Modifier.studioRotateOn(mobilePairingsExpanded)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (mobilePairingsExpanded) {
+                                    val visiblePairings = if (mobileShowAllPairings) plan.audioPairings else plan.audioPairings.take(80)
+                                    items(
+                                        items = visiblePairings,
+                                        key = { "mobile_pair_${it.audioItem.id}" }
+                                    ) { row ->
+                                        AudioPairingPreviewRow(
+                                            row = row,
+                                            enabled = !isExecutingImport,
+                                            onClickRebind = { rebindTargetRow = row }
+                                        )
+                                    }
+                                    if (plan.audioPairings.size > 80) {
+                                        item(key = "mobile_pairings_toggle") {
                                             TextButton(
                                                 onClick = { mobileShowAllPairings = !mobileShowAllPairings },
                                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
@@ -1122,17 +1220,17 @@ fun SmartImportWorkspaceScreen(
                                         }
                                     }
                                 }
+                            } else if (plan.candidateWords.isNotEmpty()) {
+                                item(key = "mobile_wordlist_preview") {
+                                    WordlistOnlyPreviewCard(
+                                        candidateWords = plan.candidateWords,
+                                        isMergeMode = targetMode == ImportTargetMode.MERGE_EXISTING_PROJECT
+                                    )
+                                }
                             }
                         }
-                    } else if (plan.candidateWords.isNotEmpty()) {
-                        WordlistOnlyPreviewCard(
-                            candidateWords = plan.candidateWords,
-                            isMergeMode = targetMode == ImportTargetMode.MERGE_EXISTING_PROJECT
-                        )
-                    }
-                        }
                         PlatformVerticalScrollbar(
-                            scrollState = compactScrollState,
+                            listState = compactListState,
                             modifier = Modifier.align(Alignment.CenterEnd)
                         )
                     }

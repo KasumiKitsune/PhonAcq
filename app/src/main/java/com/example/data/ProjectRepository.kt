@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.room.*
 import com.example.i18n.S
 import com.example.utils.WordImageManager
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +19,8 @@ class ProjectRepository(private val database: AppDatabase) {
     val allProjects: Flow<List<Project>> = projectDao.getAllProjects()
     val allSpeakers: Flow<List<Speaker>> = speakerDao.getAllSpeakers()
 
+    suspend fun <R> runInTransaction(block: suspend () -> R): R = database.withTransaction(block)
+
     fun getWordsForProject(projectId: Long): Flow<List<Word>> {
         return wordDao.getWordsForProject(projectId)
     }
@@ -34,40 +37,40 @@ class ProjectRepository(private val database: AppDatabase) {
         return wordDao.getWordsForProjectSync(projectId)
     }
 
-    fun getProjectWordCounts(projectId: Long): Flow<Pair<Int, Int>> {
+    fun getProjectWordCounts(projectId: Long): Flow<ProjectCountPair> {
         return combine(
             wordDao.getWordCountFlow(projectId),
             wordDao.getRecordedCountFlow(projectId, 1L)
         ) { total, recorded ->
-            total to recorded
+            ProjectCountPair(totalWords = total, recordedWords = recorded)
         }
     }
 
-    fun getProjectWordCountsForSpeaker(projectId: Long, speakerId: Long): Flow<Pair<Int, Int>> {
+    fun getProjectWordCountsForSpeaker(projectId: Long, speakerId: Long): Flow<ProjectCountPair> {
         return combine(
             wordDao.getWordCountFlow(projectId),
             wordDao.getRecordedCountFlow(projectId, speakerId)
         ) { total, recorded ->
-            total to recorded
+            ProjectCountPair(totalWords = total, recordedWords = recorded)
         }
     }
 
-    suspend fun getProjectWordCountsSync(projectId: Long): Pair<Int, Int> {
-        return wordDao.getWordCount(projectId) to wordDao.getRecordedCount(projectId, 1L)
+    suspend fun getProjectWordCountsSync(projectId: Long): ProjectCountPair {
+        return ProjectCountPair(
+            totalWords = wordDao.getWordCount(projectId),
+            recordedWords = wordDao.getRecordedCount(projectId, 1L)
+        )
     }
 
-    suspend fun getProjectWordCountsForSpeakerSync(projectId: Long, speakerId: Long): Pair<Int, Int> {
-        return wordDao.getWordCount(projectId) to wordDao.getRecordedCount(projectId, speakerId)
+    suspend fun getProjectWordCountsForSpeakerSync(projectId: Long, speakerId: Long): ProjectCountPair {
+        return ProjectCountPair(
+            totalWords = wordDao.getWordCount(projectId),
+            recordedWords = wordDao.getRecordedCount(projectId, speakerId)
+        )
     }
 
     suspend fun getRecordedSpeakerIdsInProjectSync(projectId: Long): Set<Long> {
-        val result = LinkedHashSet<Long>()
-        for (t in wordDao.getAllProjectSpeakerRecordingCounts()) {
-            if (t.projectId == projectId && t.recordedCount > 0) {
-                result.add(t.speakerId)
-            }
-        }
-        return result
+        return LinkedHashSet(speakerRecordingDao.getRecordedSpeakerIdsForProject(projectId))
     }
 
     suspend fun getProjectMultiSpeakerSummarySync(
@@ -76,12 +79,18 @@ class ProjectRepository(private val database: AppDatabase) {
         ignoreSpeakerGroups: Boolean = false
     ): ProjectMultiSpeakerSummary {
         val totalWords = wordDao.getWordCount(project.id)
-        val totalRecs = wordDao.getTotalRecordingsInProject(project.id)
+        val countTuples = wordDao.getSpeakerRecordingCountsForProject(project.id)
+        val recCountBySpeaker = HashMap<Long, Int>(countTuples.size * 2)
+        var totalRecs = 0
+        for (t in countTuples) {
+            recCountBySpeaker[t.speakerId] = t.recordedCount
+            totalRecs += t.recordedCount
+        }
         val progressList = mutableListOf<SpeakerProgressInfo>()
         val assignedSet = project.assignedSpeakerIdSet
 
         for (spk in allSpeakers) {
-            val recCount = wordDao.getRecordedCount(project.id, spk.id)
+            val recCount = recCountBySpeaker[spk.id] ?: 0
             if (project.isSpeakerCandidate(spk, recCount, ignoreSpeakerGroups, assignedSet)) {
                 progressList.add(
                     SpeakerProgressInfo(
@@ -108,8 +117,8 @@ class ProjectRepository(private val database: AppDatabase) {
         allSpeakers: List<Speaker>,
         activeSpeakerId: Long?,
         ignoreSpeakerGroups: Boolean = false
-    ): Pair<Map<Long, Pair<Int, Int>>, Map<Long, ProjectMultiSpeakerSummary>> {
-        if (projects.isEmpty()) return emptyMap<Long, Pair<Int, Int>>() to emptyMap()
+    ): Pair<Map<Long, ProjectCountPair>, Map<Long, ProjectMultiSpeakerSummary>> {
+        if (projects.isEmpty()) return emptyMap<Long, ProjectCountPair>() to emptyMap()
 
         val wordCountsByProject = wordDao.getAllProjectWordCounts()
             .associate { it.projectId to it.wordCount }
@@ -123,13 +132,13 @@ class ProjectRepository(private val database: AppDatabase) {
         }
 
         val fallbackSpkId = activeSpeakerId ?: 1L
-        val countsMap = HashMap<Long, Pair<Int, Int>>(projects.size * 2)
+        val countsMap = HashMap<Long, ProjectCountPair>(projects.size * 2)
         val summariesMap = HashMap<Long, ProjectMultiSpeakerSummary>(projects.size * 2)
 
         for (p in projects) {
             val totalWords = wordCountsByProject[p.id] ?: 0
             val activeRecorded = recByProjectAndSpeaker[p.id to fallbackSpkId] ?: 0
-            countsMap[p.id] = totalWords to activeRecorded
+            countsMap[p.id] = ProjectCountPair(totalWords = totalWords, recordedWords = activeRecorded)
 
             val totalRecs = totalRecsByProject[p.id] ?: 0
             val assignedSet = p.assignedSpeakerIdSet
@@ -157,6 +166,10 @@ class ProjectRepository(private val database: AppDatabase) {
 
     suspend fun getProjectById(id: Long): Project? {
         return projectDao.getProjectById(id)
+    }
+
+    suspend fun getAllProjectIdsSync(): List<Long> {
+        return projectDao.getAllProjectIdsSync()
     }
 
     suspend fun getWordById(id: Long): Word? {
@@ -220,25 +233,28 @@ class ProjectRepository(private val database: AppDatabase) {
             enablePicturePrompts = enablePicturePrompts,
             assignedSpeakerIds = normalizedAssigned
         )
-        val projectId = projectDao.insertProject(project)
-
-        val words = parsedWords.mapIndexed { index, parsed ->
-            val committedImg = if (context != null && parsed.imagePath.isNotBlank()) {
-                WordImageManager.commitImageToProjectSync(context, projectId, parsed.imagePath)
-            } else {
-                parsed.imagePath.trim()
+        return database.withTransaction {
+            val projectId = projectDao.insertProject(project)
+            val words = parsedWords.mapIndexed { index, parsed ->
+                val committedImg = if (context != null && parsed.imagePath.isNotBlank()) {
+                    WordImageManager.commitImageToProjectSync(context, projectId, parsed.imagePath)
+                } else {
+                    parsed.imagePath.trim()
+                }
+                Word(
+                    projectId = projectId,
+                    text = parsed.text,
+                    originalIndex = index,
+                    remark = parsed.remark,
+                    groupName = parsed.groupName,
+                    imagePath = committedImg
+                )
             }
-            Word(
-                projectId = projectId,
-                text = parsed.text,
-                originalIndex = index,
-                remark = parsed.remark,
-                groupName = parsed.groupName,
-                imagePath = committedImg
-            )
+            if (words.isNotEmpty()) {
+                wordDao.insertWords(words)
+            }
+            projectId
         }
-        wordDao.insertWords(words)
-        return projectId
     }
 
     suspend fun createProject(
@@ -317,57 +333,92 @@ class ProjectRepository(private val database: AppDatabase) {
         val cleanText = variantText.trim()
         if (cleanText.isEmpty()) return null
 
-        wordDao.shiftOriginalIndicesAfter(baseWord.projectId, baseWord.originalIndex)
-        val insertedId = wordDao.insertWord(
-            Word(
-                projectId = baseWord.projectId,
-                text = cleanText,
-                originalIndex = baseWord.originalIndex + 1,
-                remark = variantRemark.trim(),
-                groupName = baseWord.groupName.trim(),
-                imagePath = baseWord.imagePath.trim()
-            )
-        )
-
-        if (speakerId != null) {
-            if (speakerNote.isNotBlank()) {
-                saveSpeakerWordNote(insertedId, speakerId, speakerNote)
-            }
-            if (copyFromWavFile != null && copyFromWavFile.exists() && copyFromWavFile.length() > 44L) {
-                val projDir = File(context.getExternalFilesDir(null), "project_${baseWord.projectId}").apply { mkdirs() }
-                val destName = "word_${insertedId}_speaker_${speakerId}_${System.currentTimeMillis()}.wav"
-                val destFile = File(projDir, destName)
-                copyFromWavFile.copyTo(destFile, overwrite = true)
-
-                val eval = com.example.audio.SpeechQualityEvaluator.evaluate(destFile)
-                val durMs = eval.totalDurationMs.toLong().coerceAtLeast(100L)
-                saveSpeakerRecording(
-                    wordId = insertedId,
-                    speakerId = speakerId,
-                    recordingFile = destName,
-                    durationMs = durMs,
-                    qualityStatus = qualityStatus ?: eval.primaryStatus,
-                    avgRms = eval.avgSpeechRms.coerceAtLeast(0f),
-                    peakAmplitude = eval.peakAmplitude.coerceIn(0, 32767)
-                )
-            }
-            return wordDao.getWordByIdWithSpeaker(insertedId, speakerId) ?: wordDao.getWordById(insertedId)
+        val hasCopyAudio = speakerId != null &&
+            copyFromWavFile != null &&
+            copyFromWavFile.exists() &&
+            copyFromWavFile.length() > 44L
+        val preEvaluatedCopy = if (hasCopyAudio) {
+            com.example.audio.SpeechQualityEvaluator.evaluate(copyFromWavFile!!)
+        } else {
+            null
         }
-        return wordDao.getWordById(insertedId)
+        var copiedDestFile: File? = null
+
+        return try {
+            database.withTransaction {
+                wordDao.shiftOriginalIndicesAfter(baseWord.projectId, baseWord.originalIndex)
+                val insertedId = wordDao.insertWord(
+                    Word(
+                        projectId = baseWord.projectId,
+                        text = cleanText,
+                        originalIndex = baseWord.originalIndex + 1,
+                        remark = variantRemark.trim(),
+                        groupName = baseWord.groupName.trim(),
+                        imagePath = baseWord.imagePath.trim()
+                    )
+                )
+
+                if (speakerId != null) {
+                    if (speakerNote.isNotBlank()) {
+                        saveSpeakerWordNote(insertedId, speakerId, speakerNote)
+                    }
+                    if (hasCopyAudio && copyFromWavFile != null) {
+                        val projDir = File(context.getExternalFilesDir(null), "project_${baseWord.projectId}").apply { mkdirs() }
+                        val destName = "word_${insertedId}_speaker_${speakerId}_${System.currentTimeMillis()}.wav"
+                        val destFile = File(projDir, destName)
+                        copyFromWavFile.copyTo(destFile, overwrite = true)
+                        copiedDestFile = destFile
+
+                        val eval = preEvaluatedCopy ?: com.example.audio.SpeechQualityEvaluator.evaluate(destFile)
+                        val durMs = eval.totalDurationMs.toLong().coerceAtLeast(100L)
+                        saveSpeakerRecording(
+                            wordId = insertedId,
+                            speakerId = speakerId,
+                            recordingFile = destName,
+                            durationMs = durMs,
+                            qualityStatus = qualityStatus ?: eval.primaryStatus,
+                            avgRms = eval.avgSpeechRms.coerceAtLeast(0f),
+                            peakAmplitude = eval.peakAmplitude.coerceIn(0, 32767)
+                        )
+                    }
+                    wordDao.getWordByIdWithSpeaker(insertedId, speakerId) ?: wordDao.getWordById(insertedId)
+                } else {
+                    wordDao.getWordById(insertedId)
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { copiedDestFile?.delete() }
+            throw t
+        }
+    }
+
+    private fun extractWordIdFromFileName(fileName: String): Long? {
+        if (!fileName.startsWith("word_")) return null
+        val endIdx = fileName.indexOf('_', startIndex = 5)
+        if (endIdx <= 5) return null
+        return fileName.substring(5, endIdx).toLongOrNull()
     }
 
     suspend fun deleteWordFromProject(word: Word, context: Context) {
-        val projDir = File(context.getExternalFilesDir(null), "project_${word.projectId}")
-        if (projDir.exists()) {
-            projDir.listFiles { _, name -> name.startsWith("word_${word.id}_") }?.forEach {
-                try { it.delete() } catch (ignored: Exception) {}
+        val remainingRefs: Set<String>? = database.withTransaction {
+            wordDao.deleteWordById(word.id)
+            if (word.imagePath.isNotBlank()) {
+                wordDao.getWordsForProjectSync(word.projectId)
+                    .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
+                    .toSet()
+            } else {
+                null
             }
         }
-        wordDao.deleteWordById(word.id)
-        if (word.imagePath.isNotBlank()) {
-            val remainingRefs = wordDao.getWordsForProjectSync(word.projectId)
-                .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
-                .toSet()
+        val projDir = File(context.getExternalFilesDir(null), "project_${word.projectId}")
+        if (projDir.exists()) {
+            projDir.listFiles()?.forEach { file ->
+                if (file.isFile && extractWordIdFromFileName(file.name) == word.id) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+        if (remainingRefs != null) {
             WordImageManager.pruneUnreferencedProjectImages(context, word.projectId, remainingRefs)
         }
     }
@@ -469,17 +520,7 @@ class ProjectRepository(private val database: AppDatabase) {
         }
 
         val removedWords = existingWords.filter { it.id !in claimedExistingIds }
-        if (removedWords.isNotEmpty()) {
-            val projDir = File(context.getExternalFilesDir(null), "project_${project.id}")
-            if (projDir.exists()) {
-                val removedPrefixes = removedWords.map { "word_${it.id}_" }
-                projDir.listFiles()?.forEach { file ->
-                    if (file.isFile && removedPrefixes.any { file.name.startsWith(it) }) {
-                        try { file.delete() } catch (ignored: Exception) {}
-                    }
-                }
-            }
-        }
+        val removedIds = removedWords.map { it.id }
 
         val wordsToUpdate = ArrayList<Word>(resolvedDrafts.size)
         val wordsToInsert = ArrayList<Word>()
@@ -526,15 +567,33 @@ class ProjectRepository(private val database: AppDatabase) {
             }
         }
 
-        projectDao.updateProject(updatedProject)
-        if (removedWords.isNotEmpty()) {
-            wordDao.deleteWordsByIds(removedWords.map { it.id })
+        database.withTransaction {
+            projectDao.updateProject(updatedProject)
+            if (removedIds.isNotEmpty()) {
+                removedIds.chunked(900).forEach { chunk ->
+                    wordDao.deleteWordsByIds(chunk)
+                }
+            }
+            if (wordsToUpdate.isNotEmpty()) {
+                wordDao.updateWords(wordsToUpdate)
+            }
+            if (wordsToInsert.isNotEmpty()) {
+                wordDao.insertWords(wordsToInsert)
+            }
         }
-        if (wordsToUpdate.isNotEmpty()) {
-            wordDao.updateWords(wordsToUpdate)
-        }
-        if (wordsToInsert.isNotEmpty()) {
-            wordDao.insertWords(wordsToInsert)
+
+        // Delete removed words' WAV and companion .TextGrid files ONLY AFTER DB commit succeeds
+        if (removedIds.isNotEmpty()) {
+            val projDir = File(context.getExternalFilesDir(null), "project_${project.id}")
+            if (projDir.exists()) {
+                val removedIdSet = removedIds.toHashSet()
+                projDir.listFiles()?.forEach { file ->
+                    val wid = if (file.isFile) extractWordIdFromFileName(file.name) else null
+                    if (wid != null && wid in removedIdSet) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
         }
         WordImageManager.pruneUnreferencedProjectImages(context, project.id, activeImageNames)
 
@@ -562,7 +621,57 @@ class ProjectRepository(private val database: AppDatabase) {
     }
 
     suspend fun deleteSpeaker(speakerId: Long) {
-        speakerDao.deleteSpeakerById(speakerId)
+        database.withTransaction {
+            speakerDao.deleteSpeakerById(speakerId)
+            val fallbackSpeakerId = speakerDao.getAllSpeakersSync().firstOrNull()?.id ?: 1L
+            val allProjs = projectDao.getAllProjectsSync()
+            for (proj in allProjs) {
+                val assignedSet = proj.assignedSpeakerIdSet
+                val hadAssigned = speakerId in assignedSet
+                val hadDefault = proj.speakerId == speakerId
+                if (hadAssigned || hadDefault) {
+                    val cleanedAssigned = if (hadAssigned) {
+                        formatAssignedSpeakerIds(assignedSet.filter { it != speakerId })
+                    } else {
+                        proj.assignedSpeakerIds
+                    }
+                    val nextSpeakerId = if (hadDefault) {
+                        parseAssignedSpeakerIds(cleanedAssigned).firstOrNull() ?: fallbackSpeakerId
+                    } else {
+                        proj.speakerId
+                    }
+                    projectDao.updateProject(
+                        proj.copy(
+                            assignedSpeakerIds = cleanedAssigned,
+                            speakerId = nextSpeakerId
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun deleteSpeakerWithCleanup(speakerId: Long, context: Context) {
+        val recordedEntries = speakerRecordingDao.getRecordingEntriesForSpeaker(speakerId)
+        deleteSpeaker(speakerId)
+
+        val rootDir = context.getExternalFilesDir(null) ?: return
+        for (entry in recordedEntries) {
+            val fileName = entry.recordingFile.trim()
+            if (fileName.isEmpty()) continue
+            val projDir = File(rootDir, "project_${entry.projectId}")
+            val wavFile = File(projDir, fileName)
+            runCatching { if (wavFile.isFile) wavFile.delete() }
+            val stem = fileName.substringBeforeLast('.', fileName)
+            val tgFile = File(projDir, "$stem.TextGrid")
+            runCatching { if (tgFile.isFile) tgFile.delete() }
+        }
+        // Also remove any backup takes or sidecars following standard naming for this speaker
+        rootDir.listFiles { _, name -> name.startsWith("project_") }?.forEach { projDir ->
+            projDir.listFiles { _, name -> name.contains("_speaker_${speakerId}_") }?.forEach { f ->
+                runCatching { if (f.isFile) f.delete() }
+            }
+        }
     }
 
     suspend fun updateSpeaker(speaker: Speaker) {
@@ -597,6 +706,18 @@ class ProjectRepository(private val database: AppDatabase) {
 
     suspend fun deleteSpeakerRecording(wordId: Long, speakerId: Long) {
         speakerRecordingDao.deleteRecording(wordId, speakerId)
+    }
+
+    suspend fun deleteSpeakerRecordingsInProject(projectId: Long, speakerId: Long) {
+        speakerRecordingDao.deleteRecordingsForSpeakerInProject(projectId, speakerId)
+    }
+
+    suspend fun getRecordingFilesForSpeakerInProject(projectId: Long, speakerId: Long): List<String> {
+        return speakerRecordingDao.getRecordingFilesForSpeakerInProject(projectId, speakerId)
+    }
+
+    suspend fun getRecordingEntriesForSpeaker(speakerId: Long): List<ProjectRecordingEntryTuple> {
+        return speakerRecordingDao.getRecordingEntriesForSpeaker(speakerId)
     }
 
     suspend fun getSpeakerRecording(wordId: Long, speakerId: Long): SpeakerRecording? {

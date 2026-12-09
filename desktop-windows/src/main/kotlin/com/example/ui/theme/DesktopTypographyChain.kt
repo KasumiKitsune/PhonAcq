@@ -1,8 +1,12 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.Paragraph
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
@@ -13,6 +17,11 @@ import androidx.compose.ui.text.platform.FontLoadResult
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.paragraph.TypefaceFontProviderWithFallback
 import java.util.Collections
 import java.util.WeakHashMap
@@ -29,11 +38,11 @@ import java.util.WeakHashMap
  *   Chao five-level tone letters (`˥`, `˦`, `˧`, `˨`, `˩`), dotted circle (`◌`), and GPOS combining marks
  *   (`◌̃`, `◌̥`, `◌̱`, `p̚`, `t͡ɕ`), preventing missing IPA symbols (`ɕ`, `ʅ`, `ᴇ`) from falling through to OS fonts.
  *
- * Layer 3 — `Plangothic P1` (遍黑体 P1 Regular, 65,440 glyphs):
+ * Layer 3 — `Plangothic P1` (遍黑体 P1 Regular, 65,440 glyphs, ~19.6 MB — prewarmed asynchronously on IO):
  *   Complete sans-serif coverage of CJK Unified Ideographs Extension B, C, D, and E (`U+20000..U+2CEAF`),
  *   preventing Windows from substituting mismatched serif `SimSun-ExtB` on Cantonese/Min/Hakka/Wu dialect words.
  *
- * Layer 4 — `Plangothic P2` (遍黑体 P2 Regular, 42,152 glyphs):
+ * Layer 4 — `Plangothic P2` (遍黑体 P2 Regular, 42,152 glyphs, ~11.8 MB — prewarmed asynchronously on IO):
  *   Complete sans-serif coverage of CJK Unified Ideographs Extension F, G, H, and I (`U+2CEB0..U+323AF`, `U+2EBF0..U+2EE5F`).
  */
 object DesktopTypographyChain {
@@ -43,30 +52,34 @@ object DesktopTypographyChain {
     const val UNIFIED_PLANGOTHIC_P1_ALIAS = "PhonAcqPlangothicP1"
     const val UNIFIED_PLANGOTHIC_P2_ALIAS = "PhonAcqPlangothicP2"
 
+    private fun sarasaFontList(): List<Font> = listOf(
+        Font(resource = "fonts/SarasaUiSC-Regular.ttf", weight = FontWeight.Light),
+        Font(resource = "fonts/SarasaUiSC-Regular.ttf", weight = FontWeight.Normal),
+        Font(resource = "fonts/SarasaUiSC-Regular.ttf", weight = FontWeight.Medium),
+        Font(resource = "fonts/SarasaUiSC-SemiBold.ttf", weight = FontWeight.SemiBold),
+        Font(resource = "fonts/SarasaUiSC-SemiBold.ttf", weight = FontWeight.Bold),
+        Font(resource = "fonts/SarasaUiSC-SemiBold.ttf", weight = FontWeight.ExtraBold)
+    )
+
+    private fun ipaFontList(): List<Font> = listOf(
+        Font(resource = "fonts/phonacq_ipa_sans.ttf", weight = FontWeight.Light),
+        Font(resource = "fonts/phonacq_ipa_sans.ttf", weight = FontWeight.Normal),
+        Font(resource = "fonts/phonacq_ipa_sans.ttf", weight = FontWeight.Medium),
+        Font(resource = "fonts/phonacq_ipa_sans_bold.ttf", weight = FontWeight.SemiBold),
+        Font(resource = "fonts/phonacq_ipa_sans_bold.ttf", weight = FontWeight.Bold),
+        Font(resource = "fonts/phonacq_ipa_sans_bold.ttf", weight = FontWeight.ExtraBold)
+    )
+
     val studioUiFontFamily: FontFamily by lazy {
-        runCatching {
-            FontFamily(
-                Font(resource = "fonts/SarasaUiSC-Regular.ttf", weight = FontWeight.Light),
-                Font(resource = "fonts/SarasaUiSC-Regular.ttf", weight = FontWeight.Normal),
-                Font(resource = "fonts/SarasaUiSC-Regular.ttf", weight = FontWeight.Medium),
-                Font(resource = "fonts/SarasaUiSC-SemiBold.ttf", weight = FontWeight.SemiBold),
-                Font(resource = "fonts/SarasaUiSC-SemiBold.ttf", weight = FontWeight.Bold),
-                Font(resource = "fonts/SarasaUiSC-SemiBold.ttf", weight = FontWeight.ExtraBold)
-            )
-        }.getOrDefault(FontFamily.Default)
+        runCatching { FontFamily(sarasaFontList()) }
+            .onFailure { warn("Failed to build studioUiFontFamily", it) }
+            .getOrDefault(FontFamily.Default)
     }
 
     val phoneticIpaFontFamily: FontFamily by lazy {
-        runCatching {
-            FontFamily(
-                Font(resource = "fonts/phonacq_ipa_sans.ttf", weight = FontWeight.Light),
-                Font(resource = "fonts/phonacq_ipa_sans.ttf", weight = FontWeight.Normal),
-                Font(resource = "fonts/phonacq_ipa_sans.ttf", weight = FontWeight.Medium),
-                Font(resource = "fonts/phonacq_ipa_sans_bold.ttf", weight = FontWeight.SemiBold),
-                Font(resource = "fonts/phonacq_ipa_sans_bold.ttf", weight = FontWeight.Bold),
-                Font(resource = "fonts/phonacq_ipa_sans_bold.ttf", weight = FontWeight.ExtraBold)
-            )
-        }.getOrDefault(FontFamily.Default)
+        runCatching { FontFamily(ipaFontList()) }
+            .onFailure { warn("Failed to build phoneticIpaFontFamily", it) }
+            .getOrDefault(FontFamily.Default)
     }
 
     val plangothicP1FontFamily: FontFamily by lazy {
@@ -74,7 +87,8 @@ object DesktopTypographyChain {
             FontFamily(
                 Font(resource = "fonts/PlangothicP1-Regular.ttf", weight = FontWeight.Normal)
             )
-        }.getOrDefault(FontFamily.Default)
+        }.onFailure { warn("Failed to build plangothicP1FontFamily", it) }
+            .getOrDefault(FontFamily.Default)
     }
 
     val plangothicP2FontFamily: FontFamily by lazy {
@@ -82,17 +96,49 @@ object DesktopTypographyChain {
             FontFamily(
                 Font(resource = "fonts/PlangothicP2-Regular.ttf", weight = FontWeight.Normal)
             )
-        }.getOrDefault(FontFamily.Default)
+        }.onFailure { warn("Failed to build plangothicP2FontFamily", it) }
+            .getOrDefault(FontFamily.Default)
     }
 
-    val typography: Typography by lazy {
-        buildPhonAcqTypography(studioUiFontFamily)
+    private val fullCompositeUiFontFamily: FontFamily by lazy {
+        runCatching {
+            FontFamily(
+                sarasaFontList() + ipaFontList() + listOf(
+                    Font(resource = "fonts/PlangothicP1-Regular.ttf", weight = FontWeight.Normal),
+                    Font(resource = "fonts/PlangothicP2-Regular.ttf", weight = FontWeight.Normal)
+                )
+            )
+        }.onFailure { warn("Failed to build fullCompositeUiFontFamily", it) }
+            .getOrDefault(studioUiFontFamily)
     }
 
-    private val configuredResolvers = Collections.synchronizedMap(WeakHashMap<FontFamily.Resolver, Boolean>())
+    private val fullCompositePhoneticFontFamily: FontFamily by lazy {
+        runCatching {
+            FontFamily(
+                ipaFontList() + sarasaFontList() + listOf(
+                    Font(resource = "fonts/PlangothicP1-Regular.ttf", weight = FontWeight.Normal),
+                    Font(resource = "fonts/PlangothicP2-Regular.ttf", weight = FontWeight.Normal)
+                )
+            )
+        }.onFailure { warn("Failed to build fullCompositePhoneticFontFamily", it) }
+            .getOrDefault(phoneticIpaFontFamily)
+    }
 
-    @Volatile
-    private var genericMappingPatched = false
+    private val _extensionsLoadedFlow = MutableStateFlow(false)
+    val extensionsLoadedFlow: StateFlow<Boolean> = _extensionsLoadedFlow.asStateFlow()
+
+    var extensionsLoaded: Boolean by mutableStateOf(false)
+        private set
+
+    var typography: Typography by mutableStateOf(buildPhonAcqTypography(studioUiFontFamily))
+        private set
+
+    var activePhoneticFontFamily: FontFamily by mutableStateOf(phoneticIpaFontFamily)
+        private set
+
+    private val chainLock = Any()
+    private val configuredCoreResolvers = Collections.synchronizedMap(WeakHashMap<FontFamily.Resolver, Boolean>())
+    private val configuredFullResolvers = Collections.synchronizedMap(WeakHashMap<FontFamily.Resolver, Boolean>())
 
     private val weightsToBind = listOf(
         FontWeight.Light,
@@ -104,17 +150,97 @@ object DesktopTypographyChain {
     )
 
     /**
-     * Deterministically binds the 4-layer font fallback chain into [resolver]'s Skia `FontCache`
-     * and permanent `FontLoadResult` entries so Skia resolves bundled fonts in exact priority order
-     * before querying OS DirectWrite / CoreText fallback managers.
+     * Synchronously installs ONLY the lightweight core UI & IPA fonts (`Sarasa UI SC` + `IPA Sans`)
+     * for an instant, non-blocking first frame. Call [prewarmExtensions] on `Dispatchers.IO`
+     * afterwards to load the 31 MB `Plangothic P1/P2` CJK Extension fonts and upgrade the UI.
+     */
+    fun installCoreSync(resolver: FontFamily.Resolver) {
+        if (configuredCoreResolvers[resolver] == true) return
+        synchronized(chainLock) {
+            if (configuredCoreResolvers[resolver] == true) return
+
+            val sarasaResultsByWeight = weightsToBind.associateWith { w ->
+                resolveLoadResult(resolver, studioUiFontFamily, w)
+            }
+            val ipaResultsByWeight = weightsToBind.associateWith { w ->
+                resolveLoadResult(resolver, phoneticIpaFontFamily, w)
+            }
+
+            registerUnifiedAliasesInFontProvider(
+                resolver = resolver,
+                sarasaRegular = sarasaResultsByWeight[FontWeight.Normal]?.typeface,
+                sarasaSemiBold = sarasaResultsByWeight[FontWeight.SemiBold]?.typeface,
+                ipaRegular = ipaResultsByWeight[FontWeight.Normal]?.typeface,
+                ipaBold = ipaResultsByWeight[FontWeight.Bold]?.typeface,
+                plangothicP1 = null,
+                plangothicP2 = null
+            )
+
+            patchChainAliasesForFamilies(
+                sarasaResultsByWeight = sarasaResultsByWeight,
+                ipaResultsByWeight = ipaResultsByWeight,
+                p1Aliases = emptyList(),
+                p2Aliases = emptyList()
+            )
+
+            configuredCoreResolvers[resolver] = true
+        }
+    }
+
+    /**
+     * Prewarms the 31 MB `Plangothic P1` & `Plangothic P2` CJK Extension fonts off the UI thread on
+     * `Dispatchers.IO`, registers them into Skia's `TypefaceFontProviderWithFallback`, patches the
+     * composite fallback aliases, and reactively upgrades [typography] and [activePhoneticFontFamily]
+     * so all visible Compose text seamlessly gains Ext-B..I coverage.
+     */
+    suspend fun prewarmExtensions(resolver: FontFamily.Resolver) {
+        if (configuredFullResolvers[resolver] == true && extensionsLoaded) return
+
+        val (p1Result, p2Result) = withContext(Dispatchers.IO) {
+            installCoreSync(resolver)
+            val p1 = resolveLoadResult(resolver, plangothicP1FontFamily, FontWeight.Normal)
+            val p2 = resolveLoadResult(resolver, plangothicP2FontFamily, FontWeight.Normal)
+            p1 to p2
+        }
+
+        withContext(Dispatchers.IO) {
+            bindFullChainLocked(resolver, p1Result, p2Result)
+        }
+
+        // Back on caller's coroutine context (UI/main): publish upgraded Typography & Phonetic FontFamily
+        if (!extensionsLoaded) {
+            typography = buildPhonAcqTypography(fullCompositeUiFontFamily)
+            activePhoneticFontFamily = fullCompositePhoneticFontFamily
+            extensionsLoaded = true
+            _extensionsLoadedFlow.value = true
+        }
+    }
+
+    /**
+     * Deterministically binds the complete 4-layer font fallback chain synchronously into [resolver]
+     * (used by headless CLI verification [DesktopTypographyVerificationRunner]).
      */
     fun installInto(resolver: FontFamily.Resolver) {
-        if (configuredResolvers[resolver] == true) return
-        synchronized(configuredResolvers) {
-            if (configuredResolvers[resolver] == true) return
+        installCoreSync(resolver)
+        val p1Result = resolveLoadResult(resolver, plangothicP1FontFamily, FontWeight.Normal)
+        val p2Result = resolveLoadResult(resolver, plangothicP2FontFamily, FontWeight.Normal)
+        bindFullChainLocked(resolver, p1Result, p2Result)
+        if (!extensionsLoaded) {
+            typography = buildPhonAcqTypography(fullCompositeUiFontFamily)
+            activePhoneticFontFamily = fullCompositePhoneticFontFamily
+            extensionsLoaded = true
+            _extensionsLoadedFlow.value = true
+        }
+    }
 
-            val p1Result = resolveLoadResult(resolver, plangothicP1FontFamily, FontWeight.Normal)
-            val p2Result = resolveLoadResult(resolver, plangothicP2FontFamily, FontWeight.Normal)
+    private fun bindFullChainLocked(
+        resolver: FontFamily.Resolver,
+        p1Result: FontLoadResult?,
+        p2Result: FontLoadResult?
+    ) {
+        synchronized(chainLock) {
+            if (configuredFullResolvers[resolver] == true) return
+
             val p1Aliases = p1Result?.aliases.orEmpty()
             val p2Aliases = p2Result?.aliases.orEmpty()
 
@@ -124,9 +250,13 @@ object DesktopTypographyChain {
             val ipaResultsByWeight = weightsToBind.associateWith { w ->
                 resolveLoadResult(resolver, phoneticIpaFontFamily, w)
             }
+            val fullUiResultsByWeight = weightsToBind.associateWith { w ->
+                resolveLoadResult(resolver, fullCompositeUiFontFamily, w)
+            }
+            val fullIpaResultsByWeight = weightsToBind.associateWith { w ->
+                resolveLoadResult(resolver, fullCompositePhoneticFontFamily, w)
+            }
 
-            // 1. Register unified multi-weight family aliases directly into Skia's TypefaceFontProviderWithFallback
-            //    so GenericFontFamily / DefaultFontFamily (e.g., Canvas TextMeasurer) also honor weight 400 vs 600/700.
             registerUnifiedAliasesInFontProvider(
                 resolver = resolver,
                 sarasaRegular = sarasaResultsByWeight[FontWeight.Normal]?.typeface,
@@ -137,37 +267,59 @@ object DesktopTypographyChain {
                 plangothicP2 = p2Result?.typeface
             )
 
-            // 2. Patch permanent FontLoadResult.aliases on each weight entry in AsyncTypefaceCache:
-            //    - Studio UI Typography: Sarasa UI SC (weight) -> IPA Sans (weight) -> Plangothic P1 -> Plangothic P2
-            //    - Phonetic Chips / IPA: IPA Sans (weight) -> Sarasa UI SC (weight) -> Plangothic P1 -> Plangothic P2
-            for (weight in weightsToBind) {
-                val sarasaRes = sarasaResultsByWeight[weight]
-                val ipaRes = ipaResultsByWeight[weight]
-                if (sarasaRes != null) {
-                    val mergedUiAliases = buildList {
-                        addAll(sarasaRes.aliases)
-                        if (ipaRes != null) addAll(ipaRes.aliases)
-                        addAll(p1Aliases)
-                        addAll(p2Aliases)
-                    }.distinct()
-                    setFontLoadResultAliases(sarasaRes, mergedUiAliases)
-                }
-                if (ipaRes != null) {
-                    val mergedIpaAliases = buildList {
-                        addAll(ipaRes.aliases)
-                        if (sarasaRes != null) addAll(sarasaRes.aliases)
-                        addAll(p1Aliases)
-                        addAll(p2Aliases)
-                    }.distinct()
-                    setFontLoadResultAliases(ipaRes, mergedIpaAliases)
-                }
+            patchChainAliasesForFamilies(
+                sarasaResultsByWeight = sarasaResultsByWeight,
+                ipaResultsByWeight = ipaResultsByWeight,
+                p1Aliases = p1Aliases,
+                p2Aliases = p2Aliases
+            )
+            patchChainAliasesForFamilies(
+                sarasaResultsByWeight = fullUiResultsByWeight,
+                ipaResultsByWeight = fullIpaResultsByWeight,
+                p1Aliases = p1Aliases,
+                p2Aliases = p2Aliases,
+                fallbackSarasaAliases = sarasaResultsByWeight,
+                fallbackIpaAliases = ipaResultsByWeight
+            )
+
+            configuredFullResolvers[resolver] = true
+        }
+    }
+
+    private fun patchChainAliasesForFamilies(
+        sarasaResultsByWeight: Map<FontWeight, FontLoadResult?>,
+        ipaResultsByWeight: Map<FontWeight, FontLoadResult?>,
+        p1Aliases: List<String>,
+        p2Aliases: List<String>,
+        fallbackSarasaAliases: Map<FontWeight, FontLoadResult?> = sarasaResultsByWeight,
+        fallbackIpaAliases: Map<FontWeight, FontLoadResult?> = ipaResultsByWeight
+    ) {
+        for (weight in weightsToBind) {
+            val sarasaRes = sarasaResultsByWeight[weight]
+            val ipaRes = ipaResultsByWeight[weight]
+            val baseSarasaAliases = fallbackSarasaAliases[weight]?.aliases.orEmpty()
+            val baseIpaAliases = fallbackIpaAliases[weight]?.aliases.orEmpty()
+
+            if (sarasaRes != null) {
+                val mergedUiAliases = buildList {
+                    addAll(sarasaRes.aliases)
+                    addAll(baseSarasaAliases)
+                    addAll(baseIpaAliases)
+                    addAll(p1Aliases)
+                    addAll(p2Aliases)
+                }.distinct()
+                setFontLoadResultAliases(sarasaRes, mergedUiAliases)
             }
-
-            // 3. Patch Compose Desktop's GenericFontFamiliesMapping so FontFamily.Default, FontFamily.SansSerif,
-            //    FontFamily.Monospace, and FontFamily.Serif permanently include the 4-layer chain even across LruCache evictions.
-            patchGenericFontFamiliesMappingOnce()
-
-            configuredResolvers[resolver] = true
+            if (ipaRes != null) {
+                val mergedIpaAliases = buildList {
+                    addAll(ipaRes.aliases)
+                    addAll(baseIpaAliases)
+                    addAll(baseSarasaAliases)
+                    addAll(p1Aliases)
+                    addAll(p2Aliases)
+                }.distinct()
+                setFontLoadResultAliases(ipaRes, mergedIpaAliases)
+            }
         }
     }
 
@@ -183,6 +335,8 @@ object DesktopTypographyChain {
                 fontStyle = FontStyle.Normal,
                 fontSynthesis = FontSynthesis.None
             ).value as? FontLoadResult
+        }.onFailure {
+            warn("Failed to resolve font weight=${weight.weight}", it)
         }.getOrNull()
     }
 
@@ -192,6 +346,8 @@ object DesktopTypographyChain {
             val field = FontLoadResult::class.java.getDeclaredField("aliases")
             field.isAccessible = true
             field.set(target, newAliases)
+        }.onFailure {
+            warn("Failed to update FontLoadResult.aliases (JDK module/reflection constraint)", it)
         }
     }
 
@@ -207,7 +363,10 @@ object DesktopTypographyChain {
         runCatching {
             val loaderMethod = resolver.javaClass.methods.firstOrNull {
                 it.name.startsWith("getPlatformFontLoader") && it.parameterCount == 0
-            } ?: return
+            } ?: run {
+                warn("Could not locate getPlatformFontLoader on ${resolver.javaClass.name}")
+                return
+            }
             val loader = loaderMethod.invoke(resolver) ?: return
             val fontCacheField = loader.javaClass.getDeclaredField("fontCache").apply { isAccessible = true }
             val fontCache = fontCacheField.get(loader) ?: return
@@ -216,6 +375,8 @@ object DesktopTypographyChain {
             @Suppress("UNCHECKED_CAST")
             val registeredSet = runCatching {
                 fontCache.javaClass.getDeclaredField("registered").apply { isAccessible = true }.get(fontCache) as? MutableSet<String>
+            }.onFailure {
+                warn("Could not inspect FontCache.registered set", it)
             }.getOrNull()
 
             fun reg(tf: org.jetbrains.skia.Typeface?, alias: String, dedupKey: String) {
@@ -230,43 +391,14 @@ object DesktopTypographyChain {
             reg(ipaBold, UNIFIED_IPA_ALIAS, "$UNIFIED_IPA_ALIAS|700")
             reg(plangothicP1, UNIFIED_PLANGOTHIC_P1_ALIAS, "$UNIFIED_PLANGOTHIC_P1_ALIAS|400")
             reg(plangothicP2, UNIFIED_PLANGOTHIC_P2_ALIAS, "$UNIFIED_PLANGOTHIC_P2_ALIAS|400")
+        }.onFailure {
+            warn("Failed to register unified font aliases into Skia TypefaceFontProviderWithFallback", it)
         }
     }
 
-    private fun patchGenericFontFamiliesMappingOnce() {
-        if (genericMappingPatched) return
-        runCatching {
-            val ktCls = Class.forName("androidx.compose.ui.text.platform.PlatformFont_skikoKt")
-            val getter = ktCls.getDeclaredMethod("getGenericFontFamiliesMapping").apply { isAccessible = true }
-            @Suppress("UNCHECKED_CAST")
-            val currentMap = getter.invoke(null) as? Map<String, List<String>> ?: return
-
-            val studioChain = listOf(
-                UNIFIED_SARASA_ALIAS,
-                UNIFIED_IPA_ALIAS,
-                UNIFIED_PLANGOTHIC_P1_ALIAS,
-                UNIFIED_PLANGOTHIC_P2_ALIAS
-            )
-            val serifTail = listOf(
-                UNIFIED_IPA_ALIAS,
-                UNIFIED_PLANGOTHIC_P1_ALIAS,
-                UNIFIED_PLANGOTHIC_P2_ALIAS
-            )
-
-            val updatedMap = LinkedHashMap<String, List<String>>(currentMap.size + 2)
-            for ((k, v) in currentMap) {
-                updatedMap[k] = when (k) {
-                    "sans-serif" -> (studioChain + v).distinct()
-                    "monospace" -> (v + studioChain).distinct()
-                    "serif" -> (v + serifTail).distinct()
-                    else -> (v + studioChain).distinct()
-                }
-            }
-
-            val delegateField = ktCls.getDeclaredField("GenericFontFamiliesMapping\$delegate").apply { isAccessible = true }
-            delegateField.set(null, lazyOf(updatedMap))
-            genericMappingPatched = true
-        }
+    private fun warn(message: String, throwable: Throwable? = null) {
+        val detail = throwable?.let { " (${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
+        System.err.println("[DesktopTypographyChain] $message$detail")
     }
 }
 
@@ -312,14 +444,8 @@ object DesktopTypographyVerificationRunner {
             "Expected 4-layer alias chain on studioUiFontFamily, got ${normalRes.aliases}"
         }
 
-        // 2. Verify every target dialect & phonetic test string lays out in Skia with ZERO .notdef glyphs!
-        // Includes:
-        // - Standard Mainland SC UI text & punctuation
-        // - Missing-in-Sarasa IPA & Sinological symbols: ɕ (U+0255), ɿ (U+027F), ʅ (U+0285), ʮ (U+02AE), ʯ (U+02AF),
-        //   ȶ (U+0236), ȡ (U+0221), ȵ (U+0235), ᴇ (U+1D07), Chao tones ˥˦˧˨˩, combining ◌̃ ◌̥ ◌̱ p̚ t͡ɕʰ
-        // - CJK Ext-B..E (Plangothic P1): 𠮶 (U+20BB6), 𠲎 (U+20C8E), 𡃁 (U+210C1), 𥄫 (U+2512B), 𪜶 (U+2A736 Ext-C),
-        //   𫝛 (U+2B75B Ext-D), 𫠜 (U+2B81C Ext-D), 𬮦 (U+2CBA6 Ext-E)
-        // - CJK Ext-F..I (Plangothic P2): 𬺰 (U+2CEB0 Ext-F), 𰣻 (U+308FB Ext-G), 𱍐 (U+31350 Ext-H), 𮯰 (U+2EBF0 Ext-I)
+        // 2. Verify every target dialect & phonetic test string lays out in Skia with ZERO .notdef glyphs
+        // through DesktopTheme's composite Typography & Phonetic FontFamilies.
         val samples = listOf(
             "UI+Dialect+IPA(Normal)" to Pair(
                 DesktopTypographyChain.typography.bodyMedium,
@@ -331,18 +457,18 @@ object DesktopTypographyVerificationRunner {
             ),
             "PhoneticChip(IPA-First)" to Pair(
                 TextStyle(
-                    fontFamily = DesktopTypographyChain.phoneticIpaFontFamily,
+                    fontFamily = DesktopTypographyChain.activePhoneticFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp
                 ),
                 "tɕʰ ȶ ȡ ȵ ɿ ʅ ʮ ʯ ᴇ ◌̃ ◌̥ ◌̱ p̚ t̚ k̚ ˥ ˦ ˧ ˨ ˩ 鼻化音 𠮶 𰣻"
             ),
-            "DefaultFontFamily(CanvasMeasurer)" to Pair(
-                TextStyle(fontFamily = FontFamily.Default, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                "F1/F2 元音图 Canvas 默认字体：i y ɿ ʅ ʮ ʯ ᴇ u ɤ · 𠮶 𪜶 𫝛 𰣻 𮯰"
+            "CompositeTypography(CanvasMeasurer)" to Pair(
+                DesktopTypographyChain.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                "F1/F2 元音图 Canvas 主题字体：i y ɿ ʅ ʮ ʯ ᴇ u ɤ · 𠮶 𪜶 𫝛 𰣻 𮯰"
             ),
-            "MonospacePreview(TextGrid)" to Pair(
-                TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            "CompositeTypography(TextGrid)" to Pair(
+                DesktopTypographyChain.typography.bodySmall.copy(fontSize = 12.sp),
                 "intervals [1]: xmin = 0.000, text = \"𠮶 [kɔ˧˥] ʅ ◌̃ 𰣻\""
             )
         )
@@ -357,7 +483,6 @@ object DesktopTypographyVerificationRunner {
                 density = density,
                 fontFamilyResolver = resolver
             )
-            // Extract underlying org.jetbrains.skia.paragraph.Paragraph to assert unresolvedGlyphsCount == 0
             val skiaParaField = composeParagraph.javaClass.getDeclaredField("paragraphIntrinsics").apply {
                 isAccessible = true
             }

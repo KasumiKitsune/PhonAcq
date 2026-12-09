@@ -10,6 +10,7 @@ import com.example.textgrid.model.TextGridVisualConfig
 import com.example.textgrid.model.TextGridWrapMode
 import com.example.textgrid.model.TimeRange
 import java.util.Locale
+import java.util.TreeMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -38,7 +39,8 @@ data class VisibleInterval(
     val rich: RichTextLayout?,
     val linearWidth: Float,
     val stretchRatio: Float,
-    val isStretched: Boolean
+    val isStretched: Boolean,
+    val continuationGhostText: String? = null
 )
 
 data class VisibleZeroInterval(
@@ -186,12 +188,17 @@ data class BandLayout(
         if (t <= linearSegs.first().t0) return linearSegs.first().x0
         val last = linearSegs.last()
         if (t >= last.t1) return last.x1
-        for (seg in linearSegs) {
-            if (t >= seg.t0 && t <= seg.t1) {
-                val dt = seg.t1 - seg.t0
-                val raw = if (dt <= 0.0) seg.x0 else (seg.x0 + ((t - seg.t0) / dt) * (seg.x1 - seg.x0)).toFloat()
-                return TextGridSafeMath.safeFinite(raw, seg.x0)
-            }
+        var lo = 0
+        var hi = linearSegs.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (linearSegs[mid].t1 < t) lo = mid + 1 else hi = mid
+        }
+        val seg = linearSegs[lo]
+        if (t >= seg.t0 && t <= seg.t1) {
+            val dt = seg.t1 - seg.t0
+            val raw = if (dt <= 0.0) seg.x0 else (seg.x0 + ((t - seg.t0) / dt) * (seg.x1 - seg.x0)).toFloat()
+            return TextGridSafeMath.safeFinite(raw, seg.x0)
         }
         return originX
     }
@@ -225,14 +232,18 @@ data class BandLayout(
         if (x <= spineCols.first().x) return spineCols.first().time
         val last = spineCols.last()
         if (x >= last.x) return last.time
-        for (i in 0 until spineCols.lastIndex) {
-            val a = spineCols[i]
-            val b = spineCols[i + 1]
-            if (x >= a.x && x <= b.x) {
-                val span = b.x - a.x
-                val raw = if (span <= 0f) a.time else a.time + ((x - a.x) / span.toDouble()) * (b.time - a.time)
-                return TextGridSafeMath.safeFinite(raw, a.time)
-            }
+        var lo = 0
+        var hi = spineCols.lastIndex - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (spineCols[mid + 1].x < x) lo = mid + 1 else hi = mid
+        }
+        val a = spineCols[lo]
+        val b = spineCols[lo + 1]
+        if (x >= a.x && x <= b.x) {
+            val span = b.x - a.x
+            val raw = if (span <= 0f) a.time else a.time + ((x - a.x) / span.toDouble()) * (b.time - a.time)
+            return TextGridSafeMath.safeFinite(raw, a.time)
         }
         return last.time
     }
@@ -242,12 +253,17 @@ data class BandLayout(
         if (x <= linearSegs.first().x0) return linearSegs.first().t0
         val last = linearSegs.last()
         if (x >= last.x1) return last.t1
-        for (seg in linearSegs) {
-            if (x >= seg.x0 && x <= seg.x1) {
-                val w = seg.x1 - seg.x0
-                val raw = if (w <= 0f) seg.t0 else seg.t0 + ((x - seg.x0) / w.toDouble()) * (seg.t1 - seg.t0)
-                return TextGridSafeMath.safeFinite(raw, seg.t0)
-            }
+        var lo = 0
+        var hi = linearSegs.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (linearSegs[mid].x1 < x) lo = mid + 1 else hi = mid
+        }
+        val seg = linearSegs[lo]
+        if (x >= seg.x0 && x <= seg.x1) {
+            val w = seg.x1 - seg.x0
+            val raw = if (w <= 0f) seg.t0 else seg.t0 + ((x - seg.x0) / w.toDouble()) * (seg.t1 - seg.t0)
+            return TextGridSafeMath.safeFinite(raw, seg.t0)
         }
         return last.t1
     }
@@ -273,8 +289,10 @@ data class DualScaleLayoutOptions(
             hiddenTierIndices: Set<Int> = emptySet(),
             wrapOverride: TextGridWrapMode? = null,
             scaleOverride: TextGridScaleMode? = null,
-            compactMode: Boolean = false
+            compactMode: Boolean = false,
+            fontScale: Float = 1f
         ): DualScaleLayoutOptions {
+            val safeFontScale = TextGridSafeMath.safeCoerceIn(fontScale, 0.75f, 1.8f, 1f)
             return DualScaleLayoutOptions(
                 wrapMode = wrapOverride ?: config.wrapMode,
                 targetWidthDp = targetWidthDp,
@@ -283,8 +301,10 @@ data class DualScaleLayoutOptions(
                 viewDomain = viewDomain,
                 richOptions = RichLayoutOptions(
                     hideMetaSymbols = !config.showRichWhitespace,
-                    trigraphMode = if (config.showRichWhitespace) TrigraphDisplayMode.AUTO else TrigraphDisplayMode.RAW_ONLY
+                    trigraphMode = if (config.showRichWhitespace) TrigraphDisplayMode.AUTO else TrigraphDisplayMode.RAW_ONLY,
+                    fontScale = safeFontScale
                 ),
+                fontScale = safeFontScale,
                 hiddenTierIndices = hiddenTierIndices,
                 compactMode = compactMode
             )
@@ -322,6 +342,8 @@ object DualScaleLayoutEngine {
 
     const val VIRTUALIZATION_COLUMN_THRESHOLD = 2500
     const val SILENCE_THRESHOLD_SEC = 1.6
+    const val MAX_LOGICAL_DIMENSION_DP = 16_777_216f
+    private val CONTINUATION_WS_REGEX = Regex("[\n\t]+")
 
     fun computeLayout(
         doc: TextGridDocument,
@@ -474,7 +496,7 @@ object DualScaleLayoutEngine {
             isTinyView -> 88f
             isCompactView -> 114f
             else -> 148f
-        }
+        } * max(1f, fontScale)
         val gutterFull = TextGridSafeMath.safeCoerceIn(
             ceil((if (isTinyView || options.compactMode) 28f else 36f) + maxTierNameW + 10f),
             gutterMin,
@@ -526,63 +548,123 @@ object DualScaleLayoutEngine {
         var hasAnyActiveTextAll = false
 
         // Precompute per-column activity, structural anomalies, exact single-tier atoms, and interior points
-        for (i in 0 until numCols) {
-            val a = spineT[i]
-            val b = spineT[i + 1]
+        // in O(C + I + (A + P) log C) using difference arrays, two-pointer scans, and binary search.
+        if (numCols > 0) {
+            val activeDiff = IntArray(numCols + 1)
+            val anomalyDiff = IntArray(numCols + 1)
+
+            fun markAnomalySpanRange(sMin: Double, sMax: Double) {
+                var lo = 0
+                var hi = numCols
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (sMin < spineT[mid + 1] - 1e-12) hi = mid else lo = mid + 1
+                }
+                val startCol = lo
+                lo = startCol
+                hi = numCols
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (sMax > spineT[mid] + 1e-12) lo = mid + 1 else hi = mid
+                }
+                val endCol = lo
+                if (startCol < endCol) {
+                    anomalyDiff[startCol]++
+                    anomalyDiff[endCol]--
+                }
+            }
+
             for (ti in doc.tiers.indices) {
                 if (!isTierVisible(ti)) continue
                 when (val tm = tierMetas[ti]) {
                     is TierLayoutMeta.IntervalMeta -> {
+                        var exactPtr = 0
                         for (piv in tm.normalIntervals) {
                             val iv = piv.interval
-                            if (abs(iv.xmin - a) <= 1e-12 && abs(iv.xmax - b) <= 1e-12) {
-                                colExactAtom[i] = true
+                            while (exactPtr < numCols && iv.xmin - spineT[exactPtr] > 1e-12) {
+                                exactPtr++
                             }
-                            if (iv.xmin <= a && iv.xmax >= b && iv.text.isNotEmpty()) {
-                                colHasActive[i] = true
+                            var k = exactPtr
+                            while (k < numCols && spineT[k] - iv.xmin <= 1e-12) {
+                                if (abs(iv.xmin - spineT[k]) <= 1e-12 && abs(iv.xmax - spineT[k + 1]) <= 1e-12) {
+                                    colExactAtom[k] = true
+                                }
+                                k++
                             }
-                        }
-                        if (!colHasAnomaly[i]) {
-                            for (g in tm.gaps) {
-                                if (g.xmin < b - 1e-12 && g.xmax > a + 1e-12) {
-                                    colHasAnomaly[i] = true
-                                    break
+                            if (iv.text.isNotEmpty()) {
+                                val aIdx = tToIdx[iv.xmin] ?: lowerBoundDouble(spineT, iv.xmin)
+                                val bIdx = tToIdx[iv.xmax] ?: (upperBoundDouble(spineT, iv.xmax) - 1)
+                                val startCol = aIdx.coerceIn(0, numCols)
+                                val endCol = bIdx.coerceIn(0, numCols)
+                                if (startCol < endCol) {
+                                    activeDiff[startCol]++
+                                    activeDiff[endCol]--
                                 }
                             }
                         }
-                        if (!colHasAnomaly[i]) {
-                            for (ov in tm.overlaps) {
-                                if (ov.xmin < b - 1e-12 && ov.xmax > a + 1e-12) {
-                                    colHasAnomaly[i] = true
-                                    break
-                                }
-                            }
+                        for (g in tm.gaps) {
+                            markAnomalySpanRange(g.xmin, g.xmax)
                         }
-                        if (!colHasAnomaly[i]) {
-                            for (z in tm.zeroIntervals) {
-                                if (z.interval.xmin >= a - 1e-12 && z.interval.xmin <= b + 1e-12) {
-                                    colHasAnomaly[i] = true
-                                    break
-                                }
+                        for (ov in tm.overlaps) {
+                            markAnomalySpanRange(ov.xmin, ov.xmax)
+                        }
+                        for (z in tm.zeroIntervals) {
+                            val zt = z.interval.xmin
+                            var lo = 0
+                            var hi = numCols
+                            while (lo < hi) {
+                                val mid = (lo + hi) ushr 1
+                                if (zt <= spineT[mid + 1] + 1e-12) hi = mid else lo = mid + 1
+                            }
+                            val startCol = lo
+                            lo = startCol
+                            hi = numCols
+                            while (lo < hi) {
+                                val mid = (lo + hi) ushr 1
+                                if (zt >= spineT[mid] - 1e-12) lo = mid + 1 else hi = mid
+                            }
+                            val endCol = lo
+                            if (startCol < endCol) {
+                                anomalyDiff[startCol]++
+                                anomalyDiff[endCol]--
                             }
                         }
                     }
                     is TierLayoutMeta.TextMeta -> {
+                        var lastCol = -1
                         for (ppt in tm.finitePoints) {
-                            if (ppt.point.number >= b) break
-                            if (ppt.point.number > a) {
-                                colHasActive[i] = true
-                                if (ppt.point.mark.isNotEmpty()) colInteriorPt[i] = true
-                                break
+                            val t = ppt.point.number
+                            if (t <= spineT[0]) continue
+                            if (t >= spineT[numCols]) break
+                            val u = lowerBoundDouble(spineT, t)
+                            if (u <= 0 || u > numCols || spineT[u] == t) continue
+                            val col = u - 1
+                            if (col != lastCol) {
+                                lastCol = col
+                                colHasActive[col] = true
+                                if (ppt.point.mark.isNotEmpty()) colInteriorPt[col] = true
                             }
                         }
                     }
                 }
             }
-            if (colHasActive[i]) hasAnyActiveTextAll = true
+
+            var activeAcc = 0
+            var anomalyAcc = 0
+            for (i in 0 until numCols) {
+                activeAcc += activeDiff[i]
+                anomalyAcc += anomalyDiff[i]
+                if (activeAcc > 0) colHasActive[i] = true
+                if (anomalyAcc > 0) colHasAnomaly[i] = true
+                if (colHasActive[i]) hasAnyActiveTextAll = true
+            }
         }
 
         // 6. Solve column widths (LINEAR vs ELASTIC)
+        val unwrappedRichCache = HashMap<Long, RichTextLayout>()
+        val zeroRichCache = HashMap<Long, RichTextLayout>()
+        fun richCacheKey(ti: Int, origIdx: Int): Long = (ti.toLong() shl 32) or (origIdx.toLong() and 0xFFFF_FFFFL)
+
         if (isLinear) {
             val spanRaw = if (spineT.size >= 2) spineT.last() - spineT.first() else 0.0
             val totalSpanT = TextGridSafeMath.safeAtLeast(spanRaw, 1e-6)
@@ -683,6 +765,7 @@ object DualScaleLayoutEngine {
                         isEditMode = false,
                         options = effectiveRichOpts
                     )
+                    unwrappedRichCache[richCacheKey(ti, piv.origIndex)] = unwrapped
                     val capW = if (unwrapped.gloss != null || unwrapped.glossLines.isNotEmpty()) {
                         maxGlossIntervalW
                     } else {
@@ -723,53 +806,75 @@ object DualScaleLayoutEngine {
                 }
 
                 // Zero-duration interval neighbor column widening so badges don't crush adjacent text
-                for (zIv in tm.zeroIntervals) {
-                    if (zIv.interval.text.isEmpty()) continue
-                    val zIdx = tToIdx[zIv.interval.xmin] ?: continue
-                    val zRich = TextGridRichText.layoutRichText(
-                        str = zIv.interval.text,
-                        maxWidthPx = 120f,
-                        role = ScoreFontRole.POINT_TEXT,
-                        measurer = measurer,
-                        isEditMode = false,
-                        options = effectiveRichOpts
-                    )
-                    val halfNeed = min(84f, TextGridSafeMath.safeCeil((zRich.width + 8f) * 0.5f, 16f) + 4f)
-                    val cL = zIdx - 1
-                    val cR = zIdx
-                    if (cL >= 0 && !colCollapsed[cL]) {
-                        val hasLabeledLeft = tm.normalIntervals.any {
-                            abs(it.interval.xmax - zIv.interval.xmin) <= 1e-12 && it.interval.text.isNotEmpty()
+                if (tm.zeroIntervals.any { it.interval.text.isNotEmpty() }) {
+                    val labeledEndTimes = DoubleArray(tm.normalIntervals.size)
+                    var labeledEndCount = 0
+                    for (piv in tm.normalIntervals) {
+                        if (piv.interval.text.isNotEmpty()) {
+                            labeledEndTimes[labeledEndCount++] = piv.interval.xmax
                         }
-                        val targetL = if (hasLabeledLeft) {
-                            dx[cL] + min(36f, TextGridSafeMath.safeCeil(halfNeed * 0.65f, 0f))
-                        } else {
-                            max(dx[cL], halfNeed)
-                        }
-                        val floorL = if (hasLabeledLeft) {
-                            colFloor[cL] + min(28f, TextGridSafeMath.safeCeil(halfNeed * 0.55f, 0f))
-                        } else {
-                            max(colFloor[cL], min(72f, halfNeed))
-                        }
-                        dx[cL] = max(dx[cL], targetL)
-                        colFloor[cL] = min(dx[cL], max(colFloor[cL], floorL))
                     }
-                    if (cR < numCols && !colCollapsed[cR]) {
-                        val hasLabeledRight = tm.normalIntervals.any {
-                            abs(it.interval.xmin - zIv.interval.xmin) <= 1e-12 && it.interval.text.isNotEmpty()
+                    val sortedLabeledEnds = if (labeledEndCount == labeledEndTimes.size) {
+                        labeledEndTimes.also { it.sort() }
+                    } else {
+                        labeledEndTimes.copyOf(labeledEndCount).also { it.sort() }
+                    }
+                    fun hasLabeledEndingAt(t: Double): Boolean {
+                        if (sortedLabeledEnds.isEmpty()) return false
+                        var lo = 0
+                        var hi = sortedLabeledEnds.size
+                        while (lo < hi) {
+                            val mid = (lo + hi) ushr 1
+                            if (t - sortedLabeledEnds[mid] > 1e-12) lo = mid + 1 else hi = mid
                         }
-                        val targetR = if (hasLabeledRight) {
-                            dx[cR] + min(36f, TextGridSafeMath.safeCeil(halfNeed * 0.65f, 0f))
-                        } else {
-                            max(dx[cR], halfNeed)
+                        return lo < sortedLabeledEnds.size && abs(sortedLabeledEnds[lo] - t) <= 1e-12
+                    }
+
+                    for (zIv in tm.zeroIntervals) {
+                        if (zIv.interval.text.isEmpty()) continue
+                        val zIdx = tToIdx[zIv.interval.xmin] ?: continue
+                        val zRich = TextGridRichText.layoutRichText(
+                            str = zIv.interval.text,
+                            maxWidthPx = 120f,
+                            role = ScoreFontRole.POINT_TEXT,
+                            measurer = measurer,
+                            isEditMode = false,
+                            options = effectiveRichOpts
+                        )
+                        zeroRichCache[richCacheKey(ti, zIv.origIndex)] = zRich
+                        val halfNeed = min(84f, TextGridSafeMath.safeCeil((zRich.width + 8f) * 0.5f, 16f) + 4f)
+                        val cL = zIdx - 1
+                        val cR = zIdx
+                        if (cL >= 0 && !colCollapsed[cL]) {
+                            val hasLabeledLeft = hasLabeledEndingAt(zIv.interval.xmin)
+                            val targetL = if (hasLabeledLeft) {
+                                dx[cL] + min(36f, TextGridSafeMath.safeCeil(halfNeed * 0.65f, 0f))
+                            } else {
+                                max(dx[cL], halfNeed)
+                            }
+                            val floorL = if (hasLabeledLeft) {
+                                colFloor[cL] + min(28f, TextGridSafeMath.safeCeil(halfNeed * 0.55f, 0f))
+                            } else {
+                                max(colFloor[cL], min(72f, halfNeed))
+                            }
+                            dx[cL] = max(dx[cL], targetL)
+                            colFloor[cL] = min(dx[cL], max(colFloor[cL], floorL))
                         }
-                        val floorR = if (hasLabeledRight) {
-                            colFloor[cR] + min(28f, TextGridSafeMath.safeCeil(halfNeed * 0.55f, 0f))
-                        } else {
-                            max(colFloor[cR], min(72f, halfNeed))
+                        if (cR < numCols && !colCollapsed[cR]) {
+                            val hasLabeledRight = hasLabeledIntervalStartingAt(tm.normalIntervals, zIv.interval.xmin)
+                            val targetR = if (hasLabeledRight) {
+                                dx[cR] + min(36f, TextGridSafeMath.safeCeil(halfNeed * 0.65f, 0f))
+                            } else {
+                                max(dx[cR], halfNeed)
+                            }
+                            val floorR = if (hasLabeledRight) {
+                                colFloor[cR] + min(28f, TextGridSafeMath.safeCeil(halfNeed * 0.55f, 0f))
+                            } else {
+                                max(colFloor[cR], min(72f, halfNeed))
+                            }
+                            dx[cR] = max(dx[cR], targetR)
+                            colFloor[cR] = min(dx[cR], max(colFloor[cR], floorR))
                         }
-                        dx[cR] = max(dx[cR], targetR)
-                        colFloor[cR] = min(dx[cR], max(colFloor[cR], floorR))
                     }
                 }
             }
@@ -971,14 +1076,23 @@ object DualScaleLayoutEngine {
             for (ti in doc.tiers.indices) {
                 if (!isTierVisible(ti)) continue
                 val tm = tierMetas[ti] as? TierLayoutMeta.IntervalMeta ?: continue
-                for (piv in tm.normalIntervals) {
-                    if (abs(piv.interval.xmin - breakT) <= 1e-12 && piv.interval.text.isNotEmpty()) {
-                        return true
-                    }
+                if (hasLabeledIntervalStartingAt(tm.normalIntervals, breakT)) {
+                    return true
                 }
             }
             return false
         }
+
+        // Prefix sum for O(1) collapsed-column range queries across any interval span
+        val collapsedPrefix = IntArray(numCols + 1)
+        for (c in 0 until numCols) {
+            collapsedPrefix[c + 1] = collapsedPrefix[c] + if (colCollapsed[c]) 1 else 0
+        }
+
+        // Sweep-line cursors & active-spanning lists per IntervalTier so multi-band layout
+        // never re-scans all document intervals per band (O(I + totalVisible) across all bands).
+        val intervalCursors = IntArray(doc.tiers.size)
+        val activeSpanningIntervals = Array(doc.tiers.size) { ArrayList<PositionedInterval>() }
 
         // 9. Build concrete BandLayout geometries (with Weighted PAVA optimal redistribution)
         var curY = padTop
@@ -1302,14 +1416,18 @@ object DualScaleLayoutEngine {
                 if (t <= spineCols.first().time) return spineCols.first().x
                 val last = spineCols.last()
                 if (t >= last.time) return last.x
-                for (i in 0 until spineCols.lastIndex) {
-                    val a = spineCols[i]
-                    val b = spineCols[i + 1]
-                    if (t >= a.time && t <= b.time) {
-                        val dt = b.time - a.time
-                        val raw = if (dt <= 0.0) a.x else (a.x + ((t - a.time) / dt) * (b.x - a.x)).toFloat()
-                        return TextGridSafeMath.safeFinite(raw, a.x)
-                    }
+                var lo = 0
+                var hi = spineCols.lastIndex - 1
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (spineCols[mid + 1].time < t) lo = mid + 1 else hi = mid
+                }
+                val a = spineCols[lo]
+                val b = spineCols[lo + 1]
+                if (t >= a.time && t <= b.time) {
+                    val dt = b.time - a.time
+                    val raw = if (dt <= 0.0) a.x else (a.x + ((t - a.time) / dt) * (b.x - a.x)).toFloat()
+                    return TextGridSafeMath.safeFinite(raw, a.x)
                 }
                 return originX
             }
@@ -1319,12 +1437,17 @@ object DualScaleLayoutEngine {
                 if (t <= linearSegs.first().t0) return linearSegs.first().x0
                 val last = linearSegs.last()
                 if (t >= last.t1) return last.x1
-                for (seg in linearSegs) {
-                    if (t >= seg.t0 && t <= seg.t1) {
-                        val dt = seg.t1 - seg.t0
-                        val raw = if (dt <= 0.0) seg.x0 else (seg.x0 + ((t - seg.t0) / dt) * (seg.x1 - seg.x0)).toFloat()
-                        return TextGridSafeMath.safeFinite(raw, seg.x0)
-                    }
+                var lo = 0
+                var hi = linearSegs.lastIndex
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (linearSegs[mid].t1 < t) lo = mid + 1 else hi = mid
+                }
+                val seg = linearSegs[lo]
+                if (t >= seg.t0 && t <= seg.t1) {
+                    val dt = seg.t1 - seg.t0
+                    val raw = if (dt <= 0.0) seg.x0 else (seg.x0 + ((t - seg.t0) / dt) * (seg.x1 - seg.x0)).toFloat()
+                    return TextGridSafeMath.safeFinite(raw, seg.x0)
                 }
                 return originX
             }
@@ -1334,9 +1457,25 @@ object DualScaleLayoutEngine {
             val hasNextBand = bandIndex < bandRanges.lastIndex
             val deferEndBoundary = hasNextBand && endT < effectiveDocMax && hasNonEmptyOnsetAt(endT)
 
-            // Priority-based horizontal tick placement with strict measured bounding-box non-overlap
-            val placedBoxes = ArrayList<Pair<Float, Float>>(spineCols.size)
+            // Priority-based horizontal tick placement with strict measured bounding-box non-overlap (O(C log C))
+            val placedBoxes = TreeMap<Float, Float>()
             val tickPadGap = if (isTinyView) 10f else 12f
+
+            fun conflictsWithPlaced(
+                pL: Float,
+                pR: Float,
+                desiredLeft: Float,
+                desiredRight: Float,
+                anchorX: Float,
+                minAnchorGap: Float
+            ): Boolean {
+                if (desiredLeft < pR + tickPadGap && desiredRight + tickPadGap > pL) return true
+                if (minAnchorGap > 0f) {
+                    val pCenter = (pL + pR) * 0.5f
+                    if (abs(anchorX - pCenter) < minAnchorGap) return true
+                }
+                return false
+            }
 
             fun tryPlaceTickBox(anchorX: Float, labelW: Float, isFirst: Boolean, isLast: Boolean, minAnchorGap: Float): Float? {
                 val desiredLeft = when {
@@ -1345,12 +1484,13 @@ object DualScaleLayoutEngine {
                     else -> (anchorX - labelW * 0.5f).coerceIn(originX, (bandRightX - labelW).coerceAtLeast(originX))
                 }
                 val desiredRight = desiredLeft + labelW
-                for ((pL, pR) in placedBoxes) {
-                    val pCenter = (pL + pR) * 0.5f
-                    if (desiredLeft < pR + tickPadGap && desiredRight + tickPadGap > pL) return null
-                    if (minAnchorGap > 0f && abs(anchorX - pCenter) < minAnchorGap) return null
+                placedBoxes.floorEntry(desiredLeft)?.let { e ->
+                    if (conflictsWithPlaced(e.key, e.value, desiredLeft, desiredRight, anchorX, minAnchorGap)) return null
                 }
-                placedBoxes.add(desiredLeft to desiredRight)
+                placedBoxes.ceilingEntry(desiredLeft)?.let { e ->
+                    if (conflictsWithPlaced(e.key, e.value, desiredLeft, desiredRight, anchorX, minAnchorGap)) return null
+                }
+                placedBoxes[desiredLeft] = desiredRight
                 return desiredLeft
             }
 
@@ -1384,13 +1524,15 @@ object DualScaleLayoutEngine {
             for (ti in doc.tiers.indices) {
                 if (!isTierVisible(ti)) continue
                 val tm = tierMetas[ti] as? TierLayoutMeta.TextMeta ?: continue
-                for (ppt in tm.finitePoints) {
-                    val t = ppt.point.number
-                    val inBand = (if (includeStartBoundary) t >= startT else t > startT) &&
-                        (if (deferEndBoundary) t < endT else t <= endT)
-                    if (inBand && !tToIdx.containsKey(t)) {
+                val pts = tm.finitePoints
+                var ptIdx = lowerBoundPoint(pts, startT, includeStartBoundary)
+                while (ptIdx < pts.size) {
+                    val t = pts[ptIdx].point.number
+                    if (if (deferEndBoundary) t >= endT else t > endT) break
+                    if (!tToIdx.containsKey(t)) {
                         isoTimeSet.add(t)
                     }
+                    ptIdx++
                 }
             }
             val isoTimes = isoTimeSet.toDoubleArray().also { it.sort() }
@@ -1456,13 +1598,37 @@ object DualScaleLayoutEngine {
                 val dispNum = tier.displayNum ?: (ti + 1)
                 when (val tm = tierMetas[ti]) {
                     is TierLayoutMeta.IntervalMeta -> {
-                        val visibleIvs = ArrayList<VisibleInterval>()
+                        val activeList = activeSpanningIntervals[ti]
+                        if (activeList.isNotEmpty()) {
+                            var writeIdx = 0
+                            for (readIdx in 0 until activeList.size) {
+                                val existing = activeList[readIdx]
+                                if (existing.interval.xmax > startT) {
+                                    if (writeIdx != readIdx) activeList[writeIdx] = existing
+                                    writeIdx++
+                                }
+                            }
+                            while (activeList.size > writeIdx) {
+                                activeList.removeAt(activeList.lastIndex)
+                            }
+                        }
+                        var ivCursor = intervalCursors[ti]
+                        val allNormal = tm.normalIntervals
+                        while (ivCursor < allNormal.size && allNormal[ivCursor].interval.xmin < endT) {
+                            val cand = allNormal[ivCursor]
+                            if (cand.interval.xmax > startT) {
+                                activeList.add(cand)
+                            }
+                            ivCursor++
+                        }
+                        intervalCursors[ti] = ivCursor
+
+                        val visibleIvs = ArrayList<VisibleInterval>(activeList.size)
                         val baseLaneH = (if (options.compactMode) 26f else 34f) * fontScale
                         val laneMaxH = FloatArray(tm.laneCount) { baseLaneH }
 
-                        for (piv in tm.normalIntervals) {
+                        for (piv in activeList) {
                             val iv = piv.interval
-                            if (iv.xmax <= startT || iv.xmin >= endT) continue
                             val clippedLeft = iv.xmin < startT
                             val clippedRight = iv.xmax > endT
                             val x0 = if (clippedLeft) originX else tToIdx[iv.xmin]?.let(::xForGlobalIdx) ?: elasticXLocal(iv.xmin)
@@ -1476,19 +1642,38 @@ object DualScaleLayoutEngine {
                             }
                             val richMaxW = max(14f, w - horizMargin)
                             val rich = if (showText) {
-                                TextGridRichText.layoutRichText(
-                                    str = iv.text,
-                                    maxWidthPx = richMaxW,
-                                    role = ScoreFontRole.INTERVAL_TEXT,
+                                val cachedUnwrapped = unwrappedRichCache[richCacheKey(ti, piv.origIndex)]
+                                if (cachedUnwrapped != null &&
+                                    cachedUnwrapped.width + 8f * fontScale <= richMaxW &&
+                                    cachedUnwrapped.lines.all { it.tokens.isNotEmpty() }
+                                ) {
+                                    cachedUnwrapped
+                                } else {
+                                    TextGridRichText.layoutRichText(
+                                        str = iv.text,
+                                        maxWidthPx = richMaxW,
+                                        role = ScoreFontRole.INTERVAL_TEXT,
+                                        measurer = measurer,
+                                        isEditMode = false,
+                                        options = effectiveRichOpts
+                                    )
+                                }
+                            } else null
+
+                            val continuationGhost = if (clippedLeft && iv.text.isNotEmpty() && w >= 34f) {
+                                val availGhostDp = w - (if (clippedRight) 22f else 16f)
+                                buildContinuationGhostText(
+                                    rawText = iv.text,
+                                    availWidthDp = availGhostDp,
                                     measurer = measurer,
-                                    isEditMode = false,
+                                    fontScale = fontScale,
                                     options = effectiveRichOpts
                                 )
                             } else null
 
                             val hasGloss = rich != null && (rich.gloss != null || rich.glossLines.isNotEmpty())
                             val needH = if (rich != null) {
-                                val vPad = if (options.compactMode) 8f else (if (hasGloss) 16f else 12f) * fontScale
+                                val vPad = (if (options.compactMode) 8f else if (hasGloss) 16f else 12f) * fontScale
                                 max(baseLaneH, rich.height + vPad)
                             } else baseLaneH
                             if (needH > laneMaxH[piv.lane]) laneMaxH[piv.lane] = needH
@@ -1496,13 +1681,19 @@ object DualScaleLayoutEngine {
                             val segT0 = max(iv.xmin, startT)
                             val segT1 = min(iv.xmax, endT)
                             val linW = max(0f, TextGridSafeMath.safeFinite(linearXLocal(segT1) - linearXLocal(segT0), 0f))
-                            var hasCollapsedCol = false
-                            for (c in startIdx until endIdx) {
-                                if (colCollapsed[c] && spineT[c] >= segT0 && spineT[c + 1] <= segT1) {
-                                    hasCollapsedCol = true
-                                    break
-                                }
+                            val segStartIdx = if (segT0 == startT) {
+                                startIdx
+                            } else {
+                                tToIdx[segT0]?.coerceIn(startIdx, endIdx) ?: lowerBoundDouble(spineT, segT0, startIdx, endIdx)
                             }
+                            val segEndIdx = if (segT1 == endT) {
+                                endIdx
+                            } else {
+                                tToIdx[segT1]?.coerceIn(startIdx, endIdx)
+                                    ?: (upperBoundDouble(spineT, segT1, startIdx, endIdx + 1) - 1).coerceIn(startIdx, endIdx)
+                            }
+                            val hasCollapsedCol = segStartIdx < segEndIdx &&
+                                (collapsedPrefix[segEndIdx] - collapsedPrefix[segStartIdx]) > 0
                             val stretchRatio = if (!isLinear && !hasCollapsedCol && linW > 0.5f) {
                                 TextGridSafeMath.safeCoerceIn(w / linW, 0.1f, 100f, 1f)
                             } else 1f
@@ -1519,32 +1710,34 @@ object DualScaleLayoutEngine {
                                     rich = rich,
                                     linearWidth = linW,
                                     stretchRatio = stretchRatio,
-                                    isStretched = isStretched
+                                    isStretched = isStretched,
+                                    continuationGhostText = continuationGhost
                                 )
                             )
                         }
 
-                        // Deduplicated wrap-boundary assignment for zero-duration intervals
-                        val visibleZeros = tm.zeroIntervals
-                            .filter { piv ->
-                                val t = piv.interval.xmin
-                                (if (includeStartBoundary) t >= startT else t > startT) &&
-                                    (if (deferEndBoundary) t < endT else t <= endT)
-                            }
-                            .map { piv ->
-                                val x = tToIdx[piv.interval.xmin]?.let(::xForGlobalIdx) ?: elasticXLocal(piv.interval.xmin)
-                                val rich = if (piv.interval.text.isNotEmpty()) {
-                                    TextGridRichText.layoutRichText(
-                                        str = piv.interval.text,
-                                        maxWidthPx = 120f,
-                                        role = ScoreFontRole.POINT_TEXT,
-                                        measurer = measurer,
-                                        isEditMode = false,
-                                        options = effectiveRichOpts
-                                    )
-                                } else null
-                                VisibleZeroInterval(piv, x, rich)
-                            }
+                        // Deduplicated wrap-boundary assignment for zero-duration intervals (binary-search window)
+                        val zeros = tm.zeroIntervals
+                        val visibleZeros = ArrayList<VisibleZeroInterval>()
+                        var zIdx = lowerBoundZero(zeros, startT, includeStartBoundary)
+                        while (zIdx < zeros.size) {
+                            val piv = zeros[zIdx]
+                            val t = piv.interval.xmin
+                            if (if (deferEndBoundary) t >= endT else t > endT) break
+                            val x = tToIdx[t]?.let(::xForGlobalIdx) ?: elasticXLocal(t)
+                            val rich = if (piv.interval.text.isNotEmpty()) {
+                                zeroRichCache[richCacheKey(ti, piv.origIndex)] ?: TextGridRichText.layoutRichText(
+                                    str = piv.interval.text,
+                                    maxWidthPx = 120f,
+                                    role = ScoreFontRole.POINT_TEXT,
+                                    measurer = measurer,
+                                    isEditMode = false,
+                                    options = effectiveRichOpts
+                                )
+                            } else null
+                            visibleZeros.add(VisibleZeroInterval(piv, x, rich))
+                            zIdx++
+                        }
 
                         val laneOffsets = FloatArray(tm.laneCount)
                         var totalH = 0f
@@ -1552,7 +1745,8 @@ object DualScaleLayoutEngine {
                             laneOffsets[l] = totalH
                             totalH += laneMaxH[l]
                         }
-                        if (visibleZeros.isNotEmpty() && totalH < 36f) totalH = 36f
+                        val minZeroTierH = 36f * fontScale
+                        if (visibleZeros.isNotEmpty() && totalH < minZeroTierH) totalH = minZeroTierH
 
                         val headerBox = RectF(padX, ty, max(24f, gutterW - 6f), totalH)
                         tiersLayoutMap[ti] = TierLayout(
@@ -1577,31 +1771,32 @@ object DualScaleLayoutEngine {
                         val bandLeft = originX
                         val bandRight = bandRightX
                         val maxFlagW = min(184f, max(88f, bandContentW))
-                        // Deduplicated wrap-boundary assignment for points (attaching onset points to next band)
-                        val visiblePts = tm.finitePoints
-                            .filter { ppt ->
-                                val t = ppt.point.number
-                                (if (includeStartBoundary) t >= startT else t > startT) &&
-                                    (if (deferEndBoundary) t < endT else t <= endT)
-                            }
-                            .map { ppt ->
-                                val x = elasticXLocal(ppt.point.number)
-                                val rich = if (ppt.point.mark.isNotEmpty()) {
-                                    TextGridRichText.layoutRichText(
-                                        str = ppt.point.mark,
-                                        maxWidthPx = max(48f, maxFlagW - 14f),
-                                        role = ScoreFontRole.POINT_TEXT,
-                                        measurer = measurer,
-                                        isEditMode = false,
-                                        options = effectiveRichOpts
-                                    )
-                                } else null
-                                val boxW = if (rich != null) max(18f, TextGridSafeMath.safeCeil(rich.width, 18f) + 12f) else 0f
-                                val boxH = if (rich != null) max(20f, rich.height + 6f) else 0f
-                                val maxBoxLeft = max(bandLeft, bandRight - boxW)
-                                val clampedBx = TextGridSafeMath.safeCoerceIn(x - boxW * 0.5f, bandLeft, maxBoxLeft, bandLeft)
-                                VisiblePoint(ppt, x, clampedBx, rich, boxW, boxH, level = 0)
-                            }
+                        // Deduplicated wrap-boundary assignment for points (binary-search window)
+                        val pts = tm.finitePoints
+                        val visiblePts = ArrayList<VisiblePoint>()
+                        var ptIdx = lowerBoundPoint(pts, startT, includeStartBoundary)
+                        while (ptIdx < pts.size) {
+                            val ppt = pts[ptIdx]
+                            val t = ppt.point.number
+                            if (if (deferEndBoundary) t >= endT else t > endT) break
+                            val x = elasticXLocal(t)
+                            val rich = if (ppt.point.mark.isNotEmpty()) {
+                                TextGridRichText.layoutRichText(
+                                    str = ppt.point.mark,
+                                    maxWidthPx = max(48f, maxFlagW - 14f),
+                                    role = ScoreFontRole.POINT_TEXT,
+                                    measurer = measurer,
+                                    isEditMode = false,
+                                    options = effectiveRichOpts
+                                )
+                            } else null
+                            val boxW = if (rich != null) max(18f, TextGridSafeMath.safeCeil(rich.width, 18f) + 12f) else 0f
+                            val boxH = if (rich != null) max(20f * fontScale, rich.height + 6f * fontScale) else 0f
+                            val maxBoxLeft = max(bandLeft, bandRight - boxW)
+                            val clampedBx = TextGridSafeMath.safeCoerceIn(x - boxW * 0.5f, bandLeft, maxBoxLeft, bandLeft)
+                            visiblePts.add(VisiblePoint(ppt, x, clampedBx, rich, boxW, boxH, level = 0))
+                            ptIdx++
+                        }
 
                         val levelRightEdge = ArrayList<Float>()
                         val levelMaxH = ArrayList<Float>()
@@ -1638,7 +1833,7 @@ object DualScaleLayoutEngine {
                             levelY[l] = top
                             extraStemH = top + levelMaxH[l] + 4f
                         }
-                        val totalH = max(if (options.compactMode) 24f else 30f, extraStemH)
+                        val totalH = max((if (options.compactMode) 24f else 30f) * fontScale, extraStemH)
                         val wireY = ty + wireOffsetY
                         val headerBox = RectF(padX, wireY - 12f, max(24f, gutterW - 6f), 24f)
 
@@ -1690,8 +1885,8 @@ object DualScaleLayoutEngine {
             curY = ty + bandGap
         }
 
-        val finalW = TextGridSafeMath.safeCoerceIn(TextGridSafeMath.safeCeil(totalWidth, targetW), 220f, 65536f, targetW)
-        val finalH = TextGridSafeMath.safeCoerceIn(TextGridSafeMath.safeCeil(curY - bandGap + padBottom, 96f), 84f, 65536f, 120f)
+        val finalW = TextGridSafeMath.safeCoerceIn(TextGridSafeMath.safeCeil(totalWidth, targetW), 220f, MAX_LOGICAL_DIMENSION_DP, targetW)
+        val finalH = TextGridSafeMath.safeCoerceIn(TextGridSafeMath.safeCeil(curY - bandGap + padBottom, 96f), 84f, MAX_LOGICAL_DIMENSION_DP, 120f)
 
         return ScoreLayout(
             widthDp = finalW,
@@ -1712,6 +1907,75 @@ object DualScaleLayoutEngine {
             fontScale = fontScale,
             richOptions = effectiveRichOpts
         )
+    }
+
+    private fun lowerBoundDouble(arr: DoubleArray, target: Double, fromIndex: Int = 0, toIndex: Int = arr.size): Int {
+        var lo = fromIndex
+        var hi = toIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (arr[mid] < target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private fun upperBoundDouble(arr: DoubleArray, target: Double, fromIndex: Int = 0, toIndex: Int = arr.size): Int {
+        var lo = fromIndex
+        var hi = toIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (arr[mid] <= target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private fun lowerBoundZero(list: List<PositionedInterval>, target: Double, inclusive: Boolean): Int {
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val v = list[mid].interval.xmin
+            if (if (inclusive) v < target else v <= target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private fun lowerBoundPoint(list: List<PositionedPoint>, target: Double, inclusive: Boolean): Int {
+        var lo = 0
+        var hi = list.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val v = list[mid].point.number
+            if (if (inclusive) v < target else v <= target) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private fun hasLabeledIntervalStartingAt(intervals: List<PositionedInterval>, t: Double): Boolean {
+        if (intervals.isEmpty()) return false
+        var lo = 0
+        var hi = intervals.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (t - intervals[mid].interval.xmin > 1e-12) lo = mid + 1 else hi = mid
+        }
+        var k = lo
+        while (k < intervals.size && intervals[k].interval.xmin - t <= 1e-12) {
+            val iv = intervals[k].interval
+            if (abs(iv.xmin - t) <= 1e-12 && iv.text.isNotEmpty()) return true
+            k++
+        }
+        return false
+    }
+
+    private fun firstAnomalyAfter(spans: List<AnomalySpan>, startT: Double): Int {
+        var lo = 0
+        var hi = spans.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (spans[mid].xmax <= startT) lo = mid + 1 else hi = mid
+        }
+        return lo
     }
 
     private fun buildIntervalTierMeta(tier: TextGridTier.IntervalTier): TierLayoutMeta.IntervalMeta {
@@ -1852,7 +2116,7 @@ object DualScaleLayoutEngine {
         }
         val ghostSrc = decoded ?: rawText
         val flatText = if (options.hideMetaSymbols) {
-            ghostSrc.replace(Regex("[\n\t]+"), " ")
+            ghostSrc.replace(CONTINUATION_WS_REGEX, " ")
         } else {
             ghostSrc.replace("\n", "↵").replace("\t", "⇥")
         }
@@ -1865,22 +2129,27 @@ object DualScaleLayoutEngine {
         if (measureGhost(candidate) > availWidthDp) {
             val graphemes = TextGridRichText.splitGraphemes(flatText)
             if (graphemes.isEmpty()) return null
-            var keep = graphemes.size
-            while (keep > 1) {
-                val trimmed = buildString {
-                    append('…')
-                    for (i in 0 until keep) append(graphemes[i])
-                    append('…')
+            val prefixEnd = IntArray(graphemes.size + 1)
+            val joined = buildString(flatText.length) {
+                for (i in graphemes.indices) {
+                    append(graphemes[i])
+                    prefixEnd[i + 1] = length
                 }
+            }
+            var lo = 1
+            var hi = graphemes.size
+            var best: String? = null
+            while (lo <= hi) {
+                val keep = (lo + hi) ushr 1
+                val trimmed = "…${joined.substring(0, prefixEnd[keep])}…"
                 if (measureGhost(trimmed) <= availWidthDp) {
-                    candidate = trimmed
-                    break
+                    best = trimmed
+                    lo = keep + 1
+                } else {
+                    hi = keep - 1
                 }
-                keep--
             }
-            if (keep == 1) {
-                candidate = "…${graphemes[0]}…"
-            }
+            candidate = best ?: "…${graphemes[0]}…"
         }
         return if (measureGhost(candidate) <= availWidthDp + 2f) candidate else null
     }
@@ -1923,8 +2192,8 @@ object DualScaleLayoutEngine {
         val baseScale = TextGridSafeMath.safeCoerceIn(layout.fontScale, 0.75f, 1.8f, 1f)
         val isLinearMode = layout.scaleMode == TextGridScaleMode.LINEAR
 
-        val w = TextGridSafeMath.safeCoerceIn(layout.widthDp, 220f, 65536f, 360f)
-        val h = TextGridSafeMath.safeCoerceIn(layout.heightDp, 84f, 65536f, 120f)
+        val w = TextGridSafeMath.safeCoerceIn(layout.widthDp, 220f, MAX_LOGICAL_DIMENSION_DP, 360f)
+        val h = TextGridSafeMath.safeCoerceIn(layout.heightDp, 84f, MAX_LOGICAL_DIMENSION_DP, 120f)
 
         val defsBuf = StringBuilder(1024)
         val bodyBuf = StringBuilder(4096)
@@ -2048,10 +2317,15 @@ object DualScaleLayoutEngine {
                 val avgSpacing = if (band.spineCols.size > 1) band.bandContentWidth / (band.spineCols.size - 1) else 99f
                 val dense = avgSpacing < 18f
                 val midY = (band.neckTopY + band.neckBottomY) * 0.5f
+                val canDirectIndex = band.linearSegs.size == band.spineCols.size - 1 && band.linearSegs.isNotEmpty()
                 for ((idx, col) in band.spineCols.withIndex()) {
                     val isMajor = idx == 0 || idx == band.spineCols.lastIndex || col.usage >= 2
                     if (dense && !isMajor) continue
-                    val linX = band.linearXForTime(col.time)
+                    val linX = if (canDirectIndex) {
+                        if (idx < band.linearSegs.size) band.linearSegs[idx].x0 else band.linearSegs.last().x1
+                    } else {
+                        band.linearXForTime(col.time)
+                    }
                     val opacity = if (isMajor) 0.55f else 0.30f
                     bodyBuf.append(
                         String.format(
@@ -2087,6 +2361,14 @@ object DualScaleLayoutEngine {
                     ).append('\n')
                 }
             }
+
+            val bandCollapsedCols = ArrayList<Int>()
+            for (c in band.startIdx until band.endIdx) {
+                if (c < layout.colCollapsed.size && layout.colCollapsed[c]) {
+                    bandCollapsedCols.add(c)
+                }
+            }
+            val canDirectSpine = band.spineCols.size == band.endIdx - band.startIdx + 1
 
             // Tiers
             for (ti in band.displayOrder) {
@@ -2135,7 +2417,10 @@ object DualScaleLayoutEngine {
 
                 when (val meta = tl.meta) {
                     is TierLayoutMeta.IntervalMeta -> {
-                        for (gap in meta.gaps) {
+                        var gIdx = firstAnomalyAfter(meta.gaps, band.startT)
+                        while (gIdx < meta.gaps.size) {
+                            val gap = meta.gaps[gIdx++]
+                            if (gap.xmin >= band.endT) break
                             val gx0 = band.elasticXForTime(max(gap.xmin, band.startT))
                             val gx1 = band.elasticXForTime(min(gap.xmax, band.endT))
                             if (gx1 > gx0 + 0.5f) {
@@ -2177,33 +2462,40 @@ object DualScaleLayoutEngine {
                                 )
                             ).append('\n')
 
-                            // Collapsed silence `//` cue inside empty cells
-                            if (isEmpty) {
+                            // Collapsed silence `//` cue inside empty cells (O(log K + K_iv))
+                            if (isEmpty && bandCollapsedCols.isNotEmpty()) {
                                 val iv = viv.positioned.interval
-                                for (c in band.startIdx until band.endIdx) {
-                                    if (!layout.colCollapsed[c]) continue
+                                var lo = 0
+                                var hi = bandCollapsedCols.size
+                                while (lo < hi) {
+                                    val mid = (lo + hi) ushr 1
+                                    if (layout.spineT[bandCollapsedCols[mid]] < iv.xmin) lo = mid + 1 else hi = mid
+                                }
+                                var k = lo
+                                while (k < bandCollapsedCols.size) {
+                                    val c = bandCollapsedCols[k++]
                                     val ct0 = layout.spineT[c]
                                     val ct1 = layout.spineT[c + 1]
-                                    if (iv.xmin <= ct0 && iv.xmax >= ct1) {
-                                        val cx0 = band.elasticXForTime(ct0)
-                                        val cx1 = band.elasticXForTime(ct1)
-                                        val mx = (cx0 + cx1) * 0.5f
-                                        val my = laneY + laneH * 0.5f
-                                        bodyBuf.append(
-                                            String.format(
-                                                Locale.US,
-                                                """<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="0.9"/>""",
-                                                mx - 4f, my + 4.5f, mx - 0.5f, my - 4.5f, muted
-                                            )
-                                        ).append('\n')
-                                        bodyBuf.append(
-                                            String.format(
-                                                Locale.US,
-                                                """<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="0.9"/>""",
-                                                mx + 1.5f, my + 4.5f, mx + 5f, my - 4.5f, muted
-                                            )
-                                        ).append('\n')
-                                    }
+                                    if (ct1 > iv.xmax) break
+                                    val localIdx = c - band.startIdx
+                                    val cx0 = if (canDirectSpine) band.spineCols[localIdx].x else band.elasticXForTime(ct0)
+                                    val cx1 = if (canDirectSpine) band.spineCols[localIdx + 1].x else band.elasticXForTime(ct1)
+                                    val mx = (cx0 + cx1) * 0.5f
+                                    val my = laneY + laneH * 0.5f
+                                    bodyBuf.append(
+                                        String.format(
+                                            Locale.US,
+                                            """<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="0.9"/>""",
+                                            mx - 4f, my + 4.5f, mx - 0.5f, my - 4.5f, muted
+                                        )
+                                    ).append('\n')
+                                    bodyBuf.append(
+                                        String.format(
+                                            Locale.US,
+                                            """<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="0.9"/>""",
+                                            mx + 1.5f, my + 4.5f, mx + 5f, my - 4.5f, muted
+                                        )
+                                    ).append('\n')
                                 }
                             }
 
@@ -2228,13 +2520,7 @@ object DualScaleLayoutEngine {
                                 var renderedGhost = false
                                 if (!isEmpty && viv.width >= 34f) {
                                     val availGhostW = viv.width - (if (viv.clippedRight) 22f else 16f)
-                                    val ghostStr = buildContinuationGhostText(
-                                        rawText = viv.positioned.interval.text,
-                                        availWidthDp = availGhostW,
-                                        measurer = HeuristicTextWidthMeasurer,
-                                        fontScale = baseScale,
-                                        options = layout.richOptions
-                                    )
+                                    val ghostStr = viv.continuationGhostText
                                     if (ghostStr != null) {
                                         val cid = "ivc-b${band.bandIndex}-t$ti-c${clipCounter++}"
                                         defsBuf.append(
@@ -2333,7 +2619,10 @@ object DualScaleLayoutEngine {
                             }
                         }
 
-                        for (ov in meta.overlaps) {
+                        var ovIdx = firstAnomalyAfter(meta.overlaps, band.startT)
+                        while (ovIdx < meta.overlaps.size) {
+                            val ov = meta.overlaps[ovIdx++]
+                            if (ov.xmin >= band.endT) break
                             val ox0 = band.elasticXForTime(max(ov.xmin, band.startT))
                             val ox1 = band.elasticXForTime(min(ov.xmax, band.endT))
                             if (ox1 > ox0 + 0.5f) {

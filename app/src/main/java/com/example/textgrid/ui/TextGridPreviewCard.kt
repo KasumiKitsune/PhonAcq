@@ -43,7 +43,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -64,6 +67,7 @@ import com.example.textgrid.codec.TextGridCodec
 import com.example.textgrid.layout.DualScaleLayoutEngine
 import com.example.textgrid.layout.DualScaleLayoutOptions
 import com.example.textgrid.layout.TextGridSafeMath
+import com.example.textgrid.model.SourceSpanMap
 import com.example.textgrid.model.TextGridDocument
 import com.example.textgrid.model.TextGridFormatVariant
 import com.example.textgrid.model.TextGridOpenMode
@@ -72,6 +76,9 @@ import com.example.textgrid.model.TextGridTier
 import com.example.textgrid.model.TextGridVisualConfig
 import com.example.textgrid.model.TimeRange
 import com.example.ui.theme.LocalPhoneticFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -100,16 +107,19 @@ fun TextGridPreviewCard(
     onStopPlayback: (() -> Unit)? = null,
     onOpenFullViewer: (() -> Unit)? = null,
     onCopiedMessage: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playheadTimeProvider: (() -> Double?)? = null,
+    precomputedSpanMap: SourceSpanMap? = null
 ) {
     val str = TextGridUiStrings.current
     val palette = rememberTextGridScorePalette(visualConfig.scoreTheme)
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val phoneticFont = LocalPhoneticFontFamily.current
     val textMeasurer = rememberTextMeasurer()
     val widthMeasurer = remember(textMeasurer, density, phoneticFont) {
-        ComposeScoreTextWidthMeasurer(textMeasurer, density.density, phoneticFont)
+        ComposeScoreTextWidthMeasurer(textMeasurer, density.density, phoneticFont, density.fontScale)
     }
 
     var showSource by remember(visualConfig.defaultOpenMode) {
@@ -117,13 +127,15 @@ fun TextGridPreviewCard(
     }
     var selection by remember(doc) { mutableStateOf<TextGridSelection?>(null) }
 
-    // Optional lightweight 60fps demo sweep when previewing without real audio (e.g., Settings card)
+    // Optional lightweight 60fps demo sweep when previewing without real audio (e.g., Settings card).
+    // Held as a State object and read only inside the playhead overlay / source tab so 60fps sweeps
+    // trigger 0 recompositions of TextGridPreviewCard and 0 redraws of ScoreBaseLayerCanvas.
     var demoSweepRange by remember(doc) { mutableStateOf<TimeRange?>(null) }
-    var demoPlayhead by remember(doc) { mutableDoubleStateOf(Double.NaN) }
+    val demoPlayheadState = remember(doc) { mutableDoubleStateOf(Double.NaN) }
 
     LaunchedEffect(demoSweepRange) {
         val range = demoSweepRange ?: run {
-            demoPlayhead = Double.NaN
+            demoPlayheadState.doubleValue = Double.NaN
             return@LaunchedEffect
         }
         if (!range.isValid) {
@@ -135,56 +147,28 @@ fun TextGridPreviewCard(
             val elapsedSec = (withFrameNanos { it } - startNanos) / 1_000_000_000.0
             val t = range.start + elapsedSec
             if (t >= range.end) {
-                demoPlayhead = Double.NaN
+                demoPlayheadState.doubleValue = Double.NaN
                 demoSweepRange = null
                 break
             }
-            demoPlayhead = t
+            demoPlayheadState.doubleValue = t
         }
     }
 
-    val effectivePlayhead = when {
-        playheadTimeSec != null && playheadTimeSec.isFinite() -> playheadTimeSec
-        demoPlayhead.isFinite() -> demoPlayhead
-        else -> null
+    val currentLegacyPlayhead by rememberUpdatedState(playheadTimeSec)
+    val currentPlayheadProvider by rememberUpdatedState(playheadTimeProvider)
+    val effectivePlayheadProvider: () -> Double? = remember(demoPlayheadState) {
+        {
+            val external = currentPlayheadProvider?.invoke() ?: currentLegacyPlayhead
+            when {
+                external != null && external.isFinite() -> external
+                demoPlayheadState.doubleValue.isFinite() -> demoPlayheadState.doubleValue
+                else -> null
+            }
+        }
     }
     val effectivePlayRange = activePlayRange ?: demoSweepRange
     val effectiveIsPlaying = isPlaying || demoSweepRange != null
-
-    val serialized = remember(doc, formatVariant, timeDecimals, rawSourceOverride) {
-        if (rawSourceOverride != null) {
-            val parsed = TextGridCodec.parseText(rawSourceOverride)
-            rawSourceOverride to parsed.spanMap
-        } else {
-            val (text, spans) = TextGridCodec.serializeWithSpanMap(
-                doc = doc,
-                variant = formatVariant,
-                timeDecimals = timeDecimals
-            )
-            text to spans
-        }
-    }
-    val sourceText = serialized.first
-    val spanMap = serialized.second
-
-    val highlightedLines = remember(effectivePlayhead, selection, doc, spanMap) {
-        val set = LinkedHashSet<Int>()
-        if (effectivePlayhead != null) {
-            set.addAll(spanMap.linesForTime(effectivePlayhead, doc, selection?.tierIndexOrNull))
-        }
-        val selSpan = spanMap.spanForSelection(selection, doc)
-        if (selSpan != null) {
-            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
-        }
-        set
-    }
-    val scrollToLine = remember(effectivePlayhead, selection, doc, spanMap) {
-        if (effectivePlayhead != null) {
-            spanMap.primaryLineForTime(effectivePlayhead, doc, selection?.tierIndexOrNull)
-        } else {
-            spanMap.spanForSelection(selection, doc)?.startLine
-        }
-    }
 
     val safeDurationText = String.format(Locale.US, "%.2f", TextGridSafeMath.safeAtLeast(doc.duration, 0.0))
     val metaText = str.metaSummary(doc.tierCount, safeDurationText)
@@ -249,7 +233,9 @@ fun TextGridPreviewCard(
                                 onStopPlayback?.invoke()
                             } else {
                                 val (s, e) = selectedRangeOrDoc(selection, doc)
-                                onPlayRange(s, e)
+                                if (s.isFinite() && e.isFinite() && e > s) {
+                                    onPlayRange(s, e)
+                                }
                             }
                         },
                         modifier = Modifier.size(30.dp)
@@ -268,7 +254,7 @@ fun TextGridPreviewCard(
                                 demoSweepRange = null
                             } else {
                                 val (s, e) = selectedRangeOrDoc(selection, doc)
-                                if (e > s) demoSweepRange = TimeRange(s, e)
+                                if (s.isFinite() && e.isFinite() && e > s) demoSweepRange = TimeRange(s, e)
                             }
                         },
                         modifier = Modifier.size(30.dp)
@@ -284,8 +270,22 @@ fun TextGridPreviewCard(
 
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(sourceText))
-                        onCopiedMessage?.invoke(str.copiedSource)
+                        if (rawSourceOverride != null) {
+                            clipboard.setText(AnnotatedString(rawSourceOverride))
+                            onCopiedMessage?.invoke(str.copiedSource)
+                        } else {
+                            scope.launch {
+                                val src = withContext(Dispatchers.Default) {
+                                    TextGridCodec.serialize(
+                                        doc = doc,
+                                        variant = formatVariant,
+                                        timeDecimals = timeDecimals
+                                    )
+                                }
+                                clipboard.setText(AnnotatedString(src))
+                                onCopiedMessage?.invoke(str.copiedSource)
+                            }
+                        }
                     },
                     modifier = Modifier.size(30.dp)
                 ) {
@@ -316,11 +316,15 @@ fun TextGridPreviewCard(
 
             // Main content area: Score Canvas OR Read-Only Source Viewer
             if (showSource) {
-                TextGridSourceViewer(
-                    sourceText = sourceText,
+                PreviewSourceTabContent(
+                    doc = doc,
+                    formatVariant = formatVariant,
+                    timeDecimals = timeDecimals,
+                    rawSourceOverride = rawSourceOverride,
+                    precomputedSpanMap = precomputedSpanMap,
+                    selection = selection,
+                    playheadTimeProvider = effectivePlayheadProvider,
                     palette = palette,
-                    highlightedLines = highlightedLines,
-                    scrollToLine = scrollToLine,
                     maxHeight = sourceHeight
                 )
             } else {
@@ -331,17 +335,19 @@ fun TextGridPreviewCard(
                     } else {
                         360f
                     }
-                    val layoutOptions = remember(visualConfig, containerW) {
+                    val layoutOptions = remember(visualConfig, containerW, density.fontScale) {
                         DualScaleLayoutOptions.fromVisualConfig(
                             config = visualConfig,
-                            targetWidthDp = containerW
+                            targetWidthDp = containerW,
+                            fontScale = density.fontScale
                         )
                     }
                     val layout = remember(doc, layoutOptions, widthMeasurer) {
                         DualScaleLayoutEngine.computeLayout(doc, layoutOptions, widthMeasurer)
                     }
 
-                    val needsHScroll = layout.widthDp > containerW + 2f
+                    val useWindowedHScroll = shouldUseWindowedScoreViewport(layout, density.density)
+                    val needsHScroll = !useWindowedHScroll && layout.widthDp > containerW + 2f
                     val needsVScroll = maxScoreHeight != Dp.Unspecified && layout.heightDp > maxScoreHeight.value + 2f
                     val hScroll = rememberScrollState()
                     val vScroll = rememberScrollState()
@@ -360,15 +366,17 @@ fun TextGridPreviewCard(
                             layout = layout,
                             palette = palette,
                             selection = selection,
-                            playheadTimeSec = effectivePlayhead,
                             activePlayRange = effectivePlayRange,
+                            playheadTimeProvider = effectivePlayheadProvider,
+                            widthMeasurer = widthMeasurer,
+                            viewportWidthDp = containerW,
                             onSelect = { nextSel ->
                                 selection = nextSel
                                 when (nextSel) {
                                     is TextGridSelection.Interval -> {
                                         val iv = (doc.tiers.getOrNull(nextSel.tierIndex) as? TextGridTier.IntervalTier)
                                             ?.intervals?.getOrNull(nextSel.itemIndex)
-                                        if (iv != null && iv.xmax > iv.xmin) {
+                                        if (iv != null && iv.xmin.isFinite() && iv.xmax.isFinite() && iv.xmax > iv.xmin) {
                                             if (hasPairedAudio && onPlayRange != null) {
                                                 onPlayRange(iv.xmin, iv.xmax)
                                             } else if (enableDemoPlaySweep) {
@@ -380,9 +388,11 @@ fun TextGridPreviewCard(
                                         val pt = (doc.tiers.getOrNull(nextSel.tierIndex) as? TextGridTier.TextTier)
                                             ?.points?.getOrNull(nextSel.itemIndex)
                                         if (pt != null && pt.number.isFinite()) {
-                                            val start = (pt.number - 0.12).coerceAtLeast(doc.xmin)
-                                            val end = (pt.number + 0.12).coerceAtMost(doc.xmax)
-                                            if (end > start) {
+                                            val docMin = TextGridSafeMath.safeFinite(doc.xmin, 0.0)
+                                            val docMax = TextGridSafeMath.safeFinite(doc.xmax, docMin)
+                                            val start = (pt.number - 0.12).coerceAtLeast(docMin)
+                                            val end = (pt.number + 0.12).coerceAtMost(docMax)
+                                            if (start.isFinite() && end.isFinite() && end > start) {
                                                 if (hasPairedAudio && onPlayRange != null) {
                                                     onPlayRange(start, end)
                                                 } else if (enableDemoPlaySweep) {
@@ -395,11 +405,12 @@ fun TextGridPreviewCard(
                                 }
                             },
                             onSeekTime = { t ->
-                                if (t.isFinite() && doc.xmax > t) {
+                                val docMax = TextGridSafeMath.safeFinite(doc.xmax, 0.0)
+                                if (t.isFinite() && docMax > t) {
                                     if (hasPairedAudio && onPlayRange != null) {
-                                        onPlayRange(t, doc.xmax)
+                                        onPlayRange(t, docMax)
                                     } else if (enableDemoPlaySweep) {
-                                        demoSweepRange = TimeRange(t, doc.xmax)
+                                        demoSweepRange = TimeRange(t, docMax)
                                     }
                                 }
                             }
@@ -552,25 +563,102 @@ fun TextGridModePillToggle(
     }
 }
 
+@Composable
+private fun PreviewSourceTabContent(
+    doc: TextGridDocument,
+    formatVariant: TextGridFormatVariant,
+    timeDecimals: Int?,
+    rawSourceOverride: String?,
+    precomputedSpanMap: SourceSpanMap?,
+    selection: TextGridSelection?,
+    playheadTimeProvider: () -> Double?,
+    palette: TextGridScorePalette,
+    maxHeight: Dp
+) {
+    val sourcePair by produceState(
+        initialValue = if (rawSourceOverride != null && precomputedSpanMap != null) {
+            rawSourceOverride to precomputedSpanMap
+        } else {
+            (rawSourceOverride ?: "") to SourceSpanMap.EMPTY
+        },
+        key1 = Triple(doc, rawSourceOverride, precomputedSpanMap),
+        key2 = Pair(formatVariant, timeDecimals)
+    ) {
+        value = if (rawSourceOverride != null && precomputedSpanMap != null) {
+            rawSourceOverride to precomputedSpanMap
+        } else {
+            withContext(Dispatchers.Default) {
+                if (rawSourceOverride != null) {
+                    val parsed = TextGridCodec.parseText(rawSourceOverride)
+                    rawSourceOverride to parsed.spanMap
+                } else {
+                    TextGridCodec.serializeWithSpanMap(
+                        doc = doc,
+                        variant = formatVariant,
+                        timeDecimals = timeDecimals
+                    )
+                }
+            }
+        }
+    }
+
+    val sourceText = sourcePair.first
+    val spanMap = sourcePair.second
+    val effectivePlayhead = playheadTimeProvider()?.takeIf { it.isFinite() }
+
+    val highlightResult = remember(effectivePlayhead, selection, doc, spanMap) {
+        val set = LinkedHashSet<Int>()
+        var primary: Int? = null
+        if (effectivePlayhead != null) {
+            val playLines = spanMap.linesForTime(effectivePlayhead, doc, selection?.tierIndexOrNull)
+            if (playLines.isNotEmpty()) {
+                primary = playLines.first()
+                set.addAll(playLines)
+            }
+        }
+        val selSpan = spanMap.spanForSelection(selection, doc)
+        if (selSpan != null) {
+            if (primary == null) primary = selSpan.startLine
+            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
+        }
+        set to primary
+    }
+
+    TextGridSourceViewer(
+        sourceText = sourceText,
+        palette = palette,
+        highlightedLines = highlightResult.first,
+        scrollToLine = highlightResult.second,
+        maxHeight = maxHeight
+    )
+}
+
 internal fun selectedRangeOrDoc(selection: TextGridSelection?, doc: TextGridDocument): Pair<Double, Double> {
+    val docStart = TextGridSafeMath.safeFinite(doc.xmin, 0.0)
+    val docEndRaw = TextGridSafeMath.safeFinite(doc.xmax, docStart)
+    val docEnd = if (docEndRaw >= docStart) docEndRaw else docStart
     return when (selection) {
         is TextGridSelection.Interval -> {
             val iv = (doc.tiers.getOrNull(selection.tierIndex) as? TextGridTier.IntervalTier)
                 ?.intervals?.getOrNull(selection.itemIndex)
-            if (iv != null && iv.xmax > iv.xmin) iv.xmin to iv.xmax else doc.xmin to doc.xmax
+            if (iv != null && iv.xmin.isFinite() && iv.xmax.isFinite() && iv.xmax > iv.xmin) {
+                iv.xmin to iv.xmax
+            } else {
+                docStart to docEnd
+            }
         }
         is TextGridSelection.Point -> {
             val pt = (doc.tiers.getOrNull(selection.tierIndex) as? TextGridTier.TextTier)
                 ?.points?.getOrNull(selection.itemIndex)
             if (pt != null && pt.number.isFinite()) {
-                val s = (pt.number - 0.15).coerceAtLeast(doc.xmin)
-                val e = (pt.number + 0.15).coerceAtMost(doc.xmax)
-                if (e > s) s to e else doc.xmin to doc.xmax
+                val s = (pt.number - 0.15).coerceAtLeast(docStart)
+                val e = (pt.number + 0.15).coerceAtMost(docEnd)
+                if (s.isFinite() && e.isFinite() && e > s) s to e else docStart to docEnd
             } else {
-                doc.xmin to doc.xmax
+                docStart to docEnd
             }
         }
-        else -> doc.xmin to doc.xmax
+        else -> docStart to docEnd
     }
 }
 
@@ -583,9 +671,11 @@ internal fun buildSelectionSummaryText(
         is TextGridSelection.Interval -> {
             val tier = doc.tiers.getOrNull(selection.tierIndex) as? TextGridTier.IntervalTier ?: return null
             val iv = tier.intervals.getOrNull(selection.itemIndex) ?: return null
-            val dur = TextGridSafeMath.safeAtLeast(iv.xmax - iv.xmin, 0.0)
+            val safeXmin = TextGridSafeMath.safeFinite(iv.xmin, 0.0)
+            val safeXmax = TextGridSafeMath.safeFinite(iv.xmax, safeXmin)
+            val dur = TextGridSafeMath.safeAtLeast(safeXmax - safeXmin, 0.0)
             val label = iv.text.ifEmpty { str.emptyIntervalLabel }
-            String.format(Locale.US, "%s · %.3f–%.3fs (%.3fs) · %s", tier.name.ifEmpty { "∅" }, iv.xmin, iv.xmax, dur, label)
+            String.format(Locale.US, "%s · %.3f–%.3fs (%.3fs) · %s", tier.name.ifEmpty { "∅" }, safeXmin, safeXmax, dur, label)
         }
         is TextGridSelection.Point -> {
             val tier = doc.tiers.getOrNull(selection.tierIndex) as? TextGridTier.TextTier ?: return null

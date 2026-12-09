@@ -5,6 +5,7 @@ package com.example.utils
 import android.content.Context
 import java.awt.Desktop
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
@@ -20,6 +21,8 @@ data class InstallLaunchResult(
  * installer launch (`.exe` / `.msi` / `.dmg`), and system file explorer reveal.
  */
 object AppUpdatePlatformBridge {
+
+    private val SHA256_HEX_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
 
     fun currentPlatform(): UpdatePlatform {
         val osName = System.getProperty("os.name", "").lowercase(Locale.ROOT)
@@ -40,30 +43,62 @@ object AppUpdatePlatformBridge {
     fun supportsRevealFolder(): Boolean = true
 
     fun getUpdateDownloadDir(context: Context): File {
-        val userHome = System.getProperty("user.home").orEmpty()
-        if (userHome.isNotBlank()) {
-            val downloadsDir = File(File(userHome, "Downloads"), "PhonAcq-Updates")
-            if (downloadsDir.exists() || downloadsDir.mkdirs()) {
-                return downloadsDir
-            }
+        val appContext = context.applicationContext ?: context
+        val updatesDir = File(appContext.filesDir, "updates").apply { mkdirs() }
+        runCatching {
+            updatesDir.setReadable(false, false)
+            updatesDir.setWritable(false, false)
+            updatesDir.setExecutable(false, false)
+            updatesDir.setReadable(true, true)
+            updatesDir.setWritable(true, true)
+            updatesDir.setExecutable(true, true)
         }
-        return File(context.cacheDir, "updates")
+        return updatesDir
     }
 
-    fun installUpdateFile(context: Context, file: File): InstallLaunchResult {
+    fun installUpdateFile(
+        context: Context,
+        file: File,
+        expectedSha256: String? = null,
+        sha256Verified: Boolean = false
+    ): InstallLaunchResult {
         if (!file.isFile) {
             return InstallLaunchResult(launched = false, message = "安装包文件不存在，请重新下载。")
         }
+        val cleanExpected = expectedSha256?.trim().orEmpty()
+        if (!sha256Verified || !SHA256_HEX_REGEX.matches(cleanExpected)) {
+            return InstallLaunchResult(
+                launched = false,
+                message = "缺少已验证的 SHA-256 校验摘要，出于安全策略已禁止启动未校验安装程序，请前往发布页手动下载。"
+            )
+        }
+        val privateUpdatesDir = runCatching { getUpdateDownloadDir(context).canonicalFile }.getOrNull()
+        val canonicalFile = runCatching { file.canonicalFile }.getOrNull()
+        if (privateUpdatesDir == null || canonicalFile == null || canonicalFile.parentFile != privateUpdatesDir) {
+            return InstallLaunchResult(
+                launched = false,
+                message = "安装包不在受信任的应用私有更新目录中，已拒绝启动。"
+            )
+        }
+        val actualHash = runCatching { computeFileSha256(canonicalFile) }.getOrNull()
+        if (actualHash == null || !actualHash.equals(cleanExpected, ignoreCase = true)) {
+            runCatching { canonicalFile.delete() }
+            return InstallLaunchResult(
+                launched = false,
+                message = "安装包 SHA-256 校验失败（文件可能已被修改或损坏），已删除该文件。"
+            )
+        }
+
         val osName = System.getProperty("os.name", "").lowercase(Locale.ROOT)
-        val ext = file.extension.lowercase(Locale.ROOT)
+        val ext = canonicalFile.extension.lowercase(Locale.ROOT)
 
         return runCatching {
             when {
                 osName.contains("win") -> {
                     if (ext == "msi") {
-                        ProcessBuilder("msiexec", "/i", file.absolutePath).start()
+                        ProcessBuilder("msiexec", "/i", canonicalFile.absolutePath).start()
                     } else {
-                        ProcessBuilder(file.absolutePath).start()
+                        ProcessBuilder(canonicalFile.absolutePath).start()
                     }
                     // Release file locks so the Windows setup wizard can overwrite PhonAcq cleanly
                     thread(isDaemon = true, name = "phonacq-update-exit") {
@@ -76,7 +111,7 @@ object AppUpdatePlatformBridge {
                     )
                 }
                 osName.contains("mac") || osName.contains("darwin") -> {
-                    ProcessBuilder("open", file.absolutePath).start()
+                    ProcessBuilder("open", canonicalFile.absolutePath).start()
                     InstallLaunchResult(
                         launched = true,
                         message = "已打开 DMG 安装镜像，请将 PhonAcq 拖入「应用程序」覆盖原版本。"
@@ -84,11 +119,11 @@ object AppUpdatePlatformBridge {
                 }
                 else -> {
                     if (Desktop.isDesktopSupported()) {
-                        Desktop.getDesktop().open(file)
+                        Desktop.getDesktop().open(canonicalFile)
                     }
                     InstallLaunchResult(
                         launched = true,
-                        message = "已打开安装包：${file.name}"
+                        message = "已打开安装包：${canonicalFile.name}"
                     )
                 }
             }
@@ -98,6 +133,19 @@ object AppUpdatePlatformBridge {
                 message = "无法启动安装包：${e.message ?: e.javaClass.simpleName}"
             )
         }
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
     }
 
     fun openDownloadFolder(context: Context, file: File): Boolean {

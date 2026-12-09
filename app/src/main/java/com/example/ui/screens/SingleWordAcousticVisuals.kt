@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -39,8 +40,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -245,6 +249,12 @@ fun circledSyllableBadge(idx1Based: Int): String {
     return if (idx1Based in 1..badges.size) badges[idx1Based - 1] else "($idx1Based)"
 }
 
+private data class SpectrogramAudioMeta(
+    val exists: Boolean,
+    val lastModified: Long,
+    val length: Long
+)
+
 /**
  * Wideband Spectrogram (0..5000 Hz) + F1/F2/F3 Formant Track + F0 Pitch Track + Active Core Window
  * with live synchronized audio playback cursor.
@@ -258,39 +268,115 @@ fun SingleWordWidebandSpectrogramCard(
     isPlaying: Boolean,
     onTogglePlay: (() -> Unit)?,
     segments: List<AcousticAnalyzer.SegmentInterval> = emptyList(),
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pitchCalibrationVersion: Long = 0L,
+    playbackTimeProvider: (() -> Double?)? = null,
+    onStopPlayback: (() -> Unit)? = null,
+    audioRefreshKey: Long = 0L
 ) {
     var showFormants by remember { mutableStateOf(true) }
     var showPitchTrack by remember { mutableStateOf(true) }
     var showCoreWindow by remember { mutableStateOf(true) }
     val specTextMeasurer = rememberTextMeasurer()
+    val specDensity = LocalDensity.current
+    val specLabelLayoutCache = remember(specTextMeasurer, specDensity) {
+        mutableMapOf<String, TextLayoutResult>()
+    }
 
-    val specData by produceState<WidebandSpectrogramData?>(
-        initialValue = null,
-        key1 = audioFile?.absolutePath,
-        key2 = audioFile?.lastModified(),
-        key3 = speakerGender
-    ) {
-        value = withContext(Dispatchers.Default) {
-            FormantTrajectoryAndSpectrogramExtractor.extractWidebandSpectrogram(
-                file = audioFile,
-                speakerGender = speakerGender,
-                pitchRange = pitchRange
-            )
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestOnStopPlayback by rememberUpdatedState(onStopPlayback)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (latestIsPlaying) {
+                latestOnStopPlayback?.invoke()
+            }
         }
     }
 
-    // Track real-time playback cursor progress synced to VSync without recomposing the card
+    val audioMeta by produceState<SpectrogramAudioMeta?>(
+        initialValue = if (audioFile == null) SpectrogramAudioMeta(false, 0L, 0L) else null,
+        keys = arrayOf(audioFile?.absolutePath, pitchCalibrationVersion, audioRefreshKey)
+    ) {
+        value = if (audioFile == null) {
+            SpectrogramAudioMeta(false, 0L, 0L)
+        } else {
+            withContext(Dispatchers.IO) {
+                val exists = audioFile.exists()
+                SpectrogramAudioMeta(
+                    exists = exists,
+                    lastModified = if (exists) audioFile.lastModified() else 0L,
+                    length = if (exists) audioFile.length() else 0L
+                )
+            }
+        }
+    }
+
+    val specData by produceState<WidebandSpectrogramData?>(
+        initialValue = null,
+        keys = arrayOf(
+            audioFile?.absolutePath,
+            audioMeta,
+            speakerGender,
+            pitchRange,
+            pitchCalibrationVersion
+        )
+    ) {
+        val meta = audioMeta
+        value = if (audioFile == null || meta == null || !meta.exists) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                FormantTrajectoryAndSpectrogramExtractor.extractWidebandSpectrogram(
+                    file = audioFile,
+                    speakerGender = speakerGender,
+                    pitchRange = pitchRange
+                )
+            }
+        }
+    }
+
+    // Track real-time playback cursor progress synced to MediaPlayer + VSync without recomposing the card
     var playProgressSec by remember { mutableFloatStateOf(-1f) }
     LaunchedEffect(isPlaying, specData) {
         val data = specData
         if (isPlaying && data != null && data.durationSec > 0.05f) {
-            val startNs = withFrameNanos { it }
-            while (isPlaying) {
-                val nowNs = withFrameNanos { it }
-                val elapsedSec = (nowNs - startNs) / 1_000_000_000f
-                playProgressSec = elapsedSec.coerceAtMost(data.durationSec)
-                if (elapsedSec > data.durationSec + 0.08f) break
+            val provider = playbackTimeProvider
+            if (provider != null) {
+                val startNs = withFrameNanos { it }
+                val initialVmSec = provider()
+                var hasLiveTick = false
+                var anchorVmSec = -1f
+                var anchorNs = startNs
+                while (isPlaying) {
+                    val nowNs = withFrameNanos { it }
+                    val vmSec = provider()
+                    if (vmSec != null && vmSec.isFinite() && vmSec >= 0.0) {
+                        val vmSecF = vmSec.toFloat()
+                        if (!hasLiveTick && (vmSec != initialVmSec || nowNs - startNs >= 150_000_000L)) {
+                            hasLiveTick = true
+                            anchorVmSec = vmSecF
+                            anchorNs = nowNs
+                        } else if (hasLiveTick && abs(vmSecF - anchorVmSec) > 0.0005f) {
+                            anchorVmSec = vmSecF
+                            anchorNs = nowNs
+                        }
+                        if (hasLiveTick) {
+                            val interp = anchorVmSec + ((nowNs - anchorNs) / 1_000_000_000f).coerceIn(0f, 0.045f)
+                            playProgressSec = interp.coerceIn(0f, data.durationSec)
+                        }
+                    } else {
+                        val elapsedSec = (nowNs - startNs) / 1_000_000_000f
+                        playProgressSec = elapsedSec.coerceAtMost(data.durationSec)
+                    }
+                }
+            } else {
+                val startNs = withFrameNanos { it }
+                while (isPlaying) {
+                    val nowNs = withFrameNanos { it }
+                    val elapsedSec = (nowNs - startNs) / 1_000_000_000f
+                    playProgressSec = elapsedSec.coerceAtMost(data.durationSec)
+                    if (elapsedSec > data.durationSec + 0.08f) break
+                }
             }
         } else {
             playProgressSec = -1f
@@ -335,7 +421,7 @@ fun SingleWordWidebandSpectrogramCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (onTogglePlay != null && audioFile != null && audioFile.exists()) {
+                if (onTogglePlay != null && audioMeta?.exists == true) {
                     FilledTonalIconButton(
                         onClick = onTogglePlay,
                         modifier = Modifier
@@ -432,37 +518,42 @@ fun SingleWordWidebandSpectrogramCard(
             }
             val cursorColor = colorScheme.tertiary
 
-            val specBitmap = remember(data, specBg, specPalette) {
-                if (data == null) {
+            val specBitmap by produceState<ImageBitmap?>(
+                initialValue = null,
+                keys = arrayOf(data, specBg, specPalette)
+            ) {
+                value = if (data == null) {
                     null
                 } else {
-                    val cols = data.timeCols.coerceAtLeast(1)
-                    val bins = data.freqBins.coerceAtLeast(1)
-                    val bgArgb = specBg.toArgb()
-                    val paletteArgb = IntArray(specPalette.size) { specPalette[it].toArgb() }
-                    val pixels = IntArray(cols * bins) { bgArgb }
-                    val grid = data.normalizedDbGrid
-                    for (c in 0 until cols) {
-                        val colBase = c * bins
-                        for (b in 0 until bins) {
-                            val idx = colBase + b
-                            if (idx < grid.size) {
-                                val v = grid[idx]
-                                if (v > 0.05f) {
-                                    val norm = ((v - 0.05f) / 0.95f).coerceIn(0f, 1f).pow(1.12f)
-                                    val lutIdx = (norm * 63f).toInt().coerceIn(0, 63)
-                                    val row = bins - 1 - b
-                                    pixels[row * cols + c] = paletteArgb[lutIdx]
+                    withContext(Dispatchers.Default) {
+                        val cols = data.timeCols.coerceAtLeast(1)
+                        val bins = data.freqBins.coerceAtLeast(1)
+                        val bgArgb = specBg.toArgb()
+                        val paletteArgb = IntArray(specPalette.size) { specPalette[it].toArgb() }
+                        val pixels = IntArray(cols * bins) { bgArgb }
+                        val grid = data.normalizedDbGrid
+                        for (c in 0 until cols) {
+                            val colBase = c * bins
+                            for (b in 0 until bins) {
+                                val idx = colBase + b
+                                if (idx < grid.size) {
+                                    val v = grid[idx]
+                                    if (v > 0.05f) {
+                                        val norm = ((v - 0.05f) / 0.95f).coerceIn(0f, 1f).pow(1.12f)
+                                        val lutIdx = (norm * 63f).toInt().coerceIn(0, 63)
+                                        val row = bins - 1 - b
+                                        pixels[row * cols + c] = paletteArgb[lutIdx]
+                                    }
                                 }
                             }
                         }
+                        android.graphics.Bitmap.createBitmap(
+                            pixels,
+                            cols,
+                            bins,
+                            android.graphics.Bitmap.Config.ARGB_8888
+                        ).asImageBitmap()
                     }
-                    android.graphics.Bitmap.createBitmap(
-                        pixels,
-                        cols,
-                        bins,
-                        android.graphics.Bitmap.Config.ARGB_8888
-                    ).asImageBitmap()
                 }
             }
 
@@ -475,33 +566,71 @@ fun SingleWordWidebandSpectrogramCard(
                         .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (audioFile == null || !audioFile.exists()) {
+                    if (audioFile == null || audioMeta?.exists == false) {
                         Text(S.acoustics.noAudioForSpectrogram, fontSize = 12.sp, color = colorScheme.outline)
                     } else {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
                     }
                 }
             } else {
+                val maxFreqHz = data.maxFreqHz.coerceAtLeast(1000)
+                val gridStepHz = if (maxFreqHz > 6500) 2000 else 1000
+                val tickFreqsHz = remember(maxFreqHz, gridStepHz) {
+                    buildList {
+                        var hz = 0
+                        while (hz <= maxFreqHz) {
+                            add(hz)
+                            hz += gridStepHz
+                        }
+                        if (last() != maxFreqHz && maxFreqHz - last() >= 400) {
+                            add(maxFreqHz)
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(176.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left Frequency Axis (5kHz -> 0Hz)
-                    Column(
+                    // Left Frequency Axis aligned to exact Canvas freqToY mapping
+                    Layout(
+                        content = {
+                            tickFreqsHz.forEach { hz ->
+                                val label = when {
+                                    hz == 0 -> "0"
+                                    hz % 1000 == 0 -> "${hz / 1000}k"
+                                    else -> String.format(Locale.US, "%.1fk", hz / 1000f)
+                                }
+                                Text(
+                                    text = label,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colorScheme.outline,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxHeight()
                             .width(34.dp)
-                            .padding(vertical = 2.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.End
-                    ) {
-                        Text("5k", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.outline)
-                        Text("3k", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.outline)
-                        Text("2k", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.outline)
-                        Text("1k", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.outline)
-                        Text("0", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.outline)
+                    ) { measurables, constraints ->
+                        val h = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                        val w = constraints.maxWidth
+                        val maxFreqF = maxFreqHz.toFloat()
+                        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeables.forEachIndexed { idx, placeable ->
+                                val hz = tickFreqsHz[idx].toFloat()
+                                val yCenter = (h - (hz / maxFreqF) * h).coerceIn(2f, h - 2f)
+                                val topY = (yCenter - placeable.height * 0.5f)
+                                    .roundToInt()
+                                    .coerceIn(0, (constraints.maxHeight - placeable.height).coerceAtLeast(0))
+                                val leftX = (w - placeable.width).coerceAtLeast(0)
+                                placeable.placeRelative(leftX, topY)
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(6.dp))
@@ -519,9 +648,10 @@ fun SingleWordWidebandSpectrogramCard(
                             val h = size.height
 
                             // 1. Blit cached Material You wideband spectrogram bitmap in 1 GPU draw call
-                            if (specBitmap != null && w.isFinite() && h.isFinite() && w > 0f && h > 0f) {
+                            val cachedBitmap = specBitmap
+                            if (cachedBitmap != null && w.isFinite() && h.isFinite() && w > 0f && h > 0f) {
                                 drawImage(
-                                    image = specBitmap,
+                                    image = cachedBitmap,
                                     dstSize = IntSize(
                                         w.roundToInt().coerceAtLeast(1),
                                         h.roundToInt().coerceAtLeast(1)
@@ -534,11 +664,12 @@ fun SingleWordWidebandSpectrogramCard(
                             fun timeToX(sec: Float): Float =
                                 (((sec - data.windowStartSec) / winSpan) * w).coerceIn(0f, w)
                             fun freqToY(hz: Float): Float =
-                                (h - (hz / data.maxFreqHz.toFloat()) * h).coerceIn(2f, h - 2f)
+                                (h - (hz / maxFreqHz.toFloat()) * h).coerceIn(2f, h - 2f)
 
-                            // Subtle horizontal kHz guide lines
-                            for (khz in 1..4) {
-                                val gy = freqToY(khz * 1000f)
+                            // Subtle horizontal kHz guide lines aligned with left axis ticks
+                            var gridHz = gridStepHz
+                            while (gridHz < maxFreqHz) {
+                                val gy = freqToY(gridHz.toFloat())
                                 drawLine(
                                     color = gridLineColor,
                                     start = Offset(0f, gy),
@@ -546,6 +677,7 @@ fun SingleWordWidebandSpectrogramCard(
                                     strokeWidth = 0.8.dp.toPx(),
                                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                                 )
+                                gridHz += gridStepHz
                             }
 
                             // 2. Highlight active vowel rime measurement core window (or multi-syllable boundaries)
@@ -590,10 +722,12 @@ fun SingleWordWidebandSpectrogramCard(
                                     }
                                     val midX = ((sx0 + sx1) * 0.5f).coerceIn(10f, (w - 28f).coerceAtLeast(10f))
                                     val badgeTxt = "${circledSyllableBadge(idx + 1)}${seg.label.take(2)}"
-                                    val measured = specTextMeasurer.measure(
-                                        text = badgeTxt,
-                                        style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                    )
+                                    val measured = specLabelLayoutCache.getOrPut(badgeTxt) {
+                                        specTextMeasurer.measure(
+                                            text = badgeTxt,
+                                            style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        )
+                                    }
                                     drawRoundRect(
                                         color = specBg.copy(alpha = 0.85f),
                                         topLeft = Offset((midX - measured.size.width * 0.5f - 3.dp.toPx()).coerceAtLeast(2f), 3.dp.toPx()),
@@ -782,6 +916,46 @@ private fun LegendDotLabel(color: Color, label: String) {
     }
 }
 
+private data class SpeakerLobanovParams(
+    val m1: Float,
+    val m2: Float,
+    val safeS1: Float,
+    val safeS2: Float
+)
+
+private fun computeSpeakerLobanovParams(projectId: Long, spk: Speaker?): SpeakerLobanovParams? {
+    val spkId = spk?.id ?: return null
+    val cachedRep = CorpusPhonologyAnalyzer.lookupCachedSpeakerReport(projectId, spkId) ?: return null
+    val tokens = cachedRep.vowelTokens
+    if (tokens.size < 5 || !cachedRep.lobanovValid) return null
+    val n = tokens.size.toDouble()
+    var sum1 = 0.0
+    var sum2 = 0.0
+    for (t in tokens) {
+        sum1 += t.nucleusF1Hz
+        sum2 += t.nucleusF2Hz
+    }
+    val m1 = (sum1 / n).toFloat()
+    val m2 = (sum2 / n).toFloat()
+    var var1 = 0.0
+    var var2 = 0.0
+    for (t in tokens) {
+        val d1 = t.nucleusF1Hz - m1
+        val d2 = t.nucleusF2Hz - m2
+        var1 += d1 * d1
+        var2 += d2 * d2
+    }
+    val s1 = sqrt(var1 / n).toFloat()
+    val s2 = sqrt(var2 / n).toFloat()
+    if (!m1.isFinite() || !m2.isFinite() || !s1.isFinite() || !s2.isFinite()) return null
+    return SpeakerLobanovParams(
+        m1 = m1,
+        m2 = m2,
+        safeS1 = s1.coerceAtLeast(80f),
+        safeS2 = s2.coerceAtLeast(240f)
+    )
+}
+
 /**
  * Dynamic Vowel Space Card for a single word:
  * - Automatically distinguishes Monophthongs (steady nucleus point) vs Diphthongs/Triphthongs
@@ -797,11 +971,13 @@ fun SingleWordDynamicVowelCard(
     otherSpeakersEntries: List<CrossSpeakerWordAnalysis> = emptyList(),
     hiddenOtherSpeakerIds: Set<Long> = emptySet(),
     onToggleOtherSpeakerVisibility: ((Long) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pitchCalibrationVersion: Long = 0L
 ) {
     val context = LocalContext.current
     val vowelOverrideRevision by VowelGlideOverrideStore.overrideRevision.collectAsState()
-    var overlayOtherSpeakers by remember { mutableStateOf(otherSpeakersEntries.isNotEmpty()) }
+    var userToggledOverlay by remember(word.id) { mutableStateOf<Boolean?>(null) }
+    val overlayOtherSpeakers = userToggledOverlay ?: otherSpeakersEntries.isNotEmpty()
     var useVocalTractNormOnOverlay by remember { mutableStateOf(true) }
     var localHiddenIds by remember(word.id) { mutableStateOf(emptySet<Long>()) }
     val effectiveHiddenIds = if (onToggleOtherSpeakerVisibility != null) hiddenOtherSpeakerIds else localHiddenIds
@@ -819,6 +995,64 @@ fun SingleWordDynamicVowelCard(
             if (forced != null) VowelGlideOverrideStore.applyOverrideToTrajectory(rawTraj, forced) else rawTraj
         }
     }
+    val resolvedOtherTrajectories = remember(
+        otherSpeakersEntries,
+        word.projectId,
+        word.id,
+        word.groupName,
+        vowelOverrideRevision
+    ) {
+        val maxSyl = otherSpeakersEntries.maxOfOrNull { it.analysis.formantTrajectories.size } ?: 0
+        val overridesBySyl = List(maxSyl) { sIdx ->
+            VowelGlideOverrideStore.resolveEffectiveOverride(
+                context = context,
+                projectId = word.projectId,
+                wordId = word.id,
+                syllableIndex = sIdx,
+                groupKeyOrName = word.groupName
+            )
+        }
+        otherSpeakersEntries.map { entry ->
+            entry.analysis.formantTrajectories.mapIndexed { sIdx, rawOTraj ->
+                val forcedOther = overridesBySyl.getOrNull(sIdx)
+                if (forcedOther != null) {
+                    VowelGlideOverrideStore.applyOverrideToTrajectory(rawOTraj, forcedOther)
+                } else {
+                    rawOTraj
+                }
+            }
+        }
+    }
+    val activeLobanovParams = remember(
+        speaker?.id,
+        word.projectId,
+        overlayOtherSpeakers,
+        useVocalTractNormOnOverlay,
+        pitchCalibrationVersion,
+        vowelOverrideRevision
+    ) {
+        if (overlayOtherSpeakers && useVocalTractNormOnOverlay) {
+            computeSpeakerLobanovParams(word.projectId, speaker)
+        } else {
+            null
+        }
+    }
+    val otherLobanovParamsBySpeakerId = remember(
+        otherSpeakersEntries,
+        word.projectId,
+        overlayOtherSpeakers,
+        useVocalTractNormOnOverlay,
+        pitchCalibrationVersion,
+        vowelOverrideRevision
+    ) {
+        if (!overlayOtherSpeakers || !useVocalTractNormOnOverlay || otherSpeakersEntries.isEmpty()) {
+            emptyMap()
+        } else {
+            otherSpeakersEntries.associate { entry ->
+                entry.speaker.id to computeSpeakerLobanovParams(word.projectId, entry.speaker)
+            }
+        }
+    }
     val isPolysyllabic = trajectories.size > 1 || analysis.segmentCount > 1
     val activeOverrideSylIndex = if (selectedSyllableIndex in trajectories.indices) selectedSyllableIndex else 0
     val focusedTraj = if (selectedSyllableIndex in trajectories.indices) {
@@ -830,6 +1064,10 @@ fun SingleWordDynamicVowelCard(
         VowelGlideOverrideStore.getWordSyllableOverride(context, word.id, activeOverrideSylIndex)
     }
     val vowelTextMeasurer = rememberTextMeasurer()
+    val vowelDensity = LocalDensity.current
+    val vowelLabelLayoutCache = remember(vowelTextMeasurer, vowelDensity) {
+        mutableMapOf<String, TextLayoutResult>()
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -888,7 +1126,7 @@ fun SingleWordDynamicVowelCard(
                 if (otherSpeakersEntries.isNotEmpty()) {
                     StudioFilterChip(
                         selected = overlayOtherSpeakers,
-                        onClick = { overlayOtherSpeakers = !overlayOtherSpeakers },
+                        onClick = { userToggledOverlay = !overlayOtherSpeakers },
                         labelText = S.acoustics.multiSpeakerOverlayChip
                     )
                 }
@@ -1164,24 +1402,20 @@ fun SingleWordDynamicVowelCard(
                         )
                     )
 
-                    fun normalizeHzForSpeaker(spk: Speaker?, rawF1: Int, rawF2: Int): Pair<Int, Int> {
+                    fun normalizeHzForSpeaker(
+                        spk: Speaker?,
+                        lobanovParams: SpeakerLobanovParams?,
+                        rawF1: Int,
+                        rawF2: Int
+                    ): Pair<Int, Int> {
                         if (!overlayOtherSpeakers || !useVocalTractNormOnOverlay) return rawF1 to rawF2
-                        val cachedRep = spk?.id?.let { CorpusPhonologyAnalyzer.lookupCachedSpeakerReport(word.projectId, it) }
-                        if (cachedRep != null && cachedRep.vowelTokens.size >= 5 && cachedRep.lobanovValid) {
-                            val m1 = cachedRep.vowelTokens.map { it.nucleusF1Hz }.average().toFloat()
-                            val m2 = cachedRep.vowelTokens.map { it.nucleusF2Hz }.average().toFloat()
-                            val s1 = sqrt(cachedRep.vowelTokens.map { (it.nucleusF1Hz - m1) * (it.nucleusF1Hz - m1) }.average()).toFloat()
-                            val s2 = sqrt(cachedRep.vowelTokens.map { (it.nucleusF2Hz - m2) * (it.nucleusF2Hz - m2) }.average()).toFloat()
-                            if (m1.isFinite() && m2.isFinite() && s1.isFinite() && s2.isFinite()) {
-                                val safeS1 = s1.coerceAtLeast(80f)
-                                val safeS2 = s2.coerceAtLeast(240f)
-                                val z1 = ((rawF1 - m1) / safeS1).coerceIn(-2.6f, 2.6f)
-                                val z2 = ((rawF2 - m2) / safeS2).coerceIn(-2.6f, 2.6f)
-                                val eq1 = PhoneticScaleUtils.lobanovZ1ToEquivHz(z1)
-                                val eq2 = PhoneticScaleUtils.lobanovZ2ToEquivHz(z2)
-                                if (eq1.isFinite() && eq2.isFinite()) {
-                                    return eq1.roundToInt() to eq2.roundToInt()
-                                }
+                        if (lobanovParams != null) {
+                            val z1 = ((rawF1 - lobanovParams.m1) / lobanovParams.safeS1).coerceIn(-2.6f, 2.6f)
+                            val z2 = ((rawF2 - lobanovParams.m2) / lobanovParams.safeS2).coerceIn(-2.6f, 2.6f)
+                            val eq1 = PhoneticScaleUtils.lobanovZ1ToEquivHz(z1)
+                            val eq2 = PhoneticScaleUtils.lobanovZ2ToEquivHz(z2)
+                            if (eq1.isFinite() && eq2.isFinite()) {
+                                return eq1.roundToInt() to eq2.roundToInt()
                             }
                         }
                         val g = spk?.gender?.trim()?.lowercase(Locale.ROOT).orEmpty()
@@ -1195,7 +1429,7 @@ fun SingleWordDynamicVowelCard(
                     }
 
                     fun mapActiveSpeaker(f1: Int, f2: Int): Offset {
-                        val (nf1, nf2) = normalizeHzForSpeaker(speaker, f1, f2)
+                        val (nf1, nf2) = normalizeHzForSpeaker(speaker, activeLobanovParams, f1, f2)
                         return mapToCanvas(nf1, nf2)
                     }
 
@@ -1203,25 +1437,16 @@ fun SingleWordDynamicVowelCard(
                     if (overlayOtherSpeakers) {
                         otherSpeakersEntries.forEachIndexed { idx, other ->
                             if (other.speaker.id in effectiveHiddenIds) return@forEachIndexed
-                            val oTrajs = other.analysis.formantTrajectories
+                            val oTrajs = resolvedOtherTrajectories.getOrNull(idx) ?: other.analysis.formantTrajectories
+                            val otherLobanov = otherLobanovParamsBySpeakerId[other.speaker.id]
                             val col = cmpCols[idx % cmpCols.size].copy(alpha = 0.72f)
-                            oTrajs.forEachIndexed { sIdx, rawOTraj ->
+                            oTrajs.forEachIndexed { sIdx, oTraj ->
                                 if (selectedSyllableIndex != -1 && selectedSyllableIndex != sIdx) return@forEachIndexed
-                                val forcedOther = VowelGlideOverrideStore.resolveEffectiveOverride(
-                                    context = context,
-                                    projectId = word.projectId,
-                                    wordId = word.id,
-                                    syllableIndex = sIdx,
-                                    groupKeyOrName = word.groupName
-                                )
-                                val oTraj = if (forcedOther != null) {
-                                    VowelGlideOverrideStore.applyOverrideToTrajectory(rawOTraj, forcedOther)
-                                } else rawOTraj
                                 if (oTraj.nucleusF1 > 0) {
                                     drawSyllableVowelElement(
                                         traj = oTraj,
                                         mapFn = { f1, f2 ->
-                                            val (nf1, nf2) = normalizeHzForSpeaker(other.speaker, f1, f2)
+                                            val (nf1, nf2) = normalizeHzForSpeaker(other.speaker, otherLobanov, f1, f2)
                                             mapToCanvas(nf1, nf2)
                                         },
                                         color = col,
@@ -1281,10 +1506,12 @@ fun SingleWordDynamicVowelCard(
                                         mapActiveSpeaker(traj.onsetF1, traj.onsetF2)
                                     }
                                     val badgeStr = "${circledSyllableBadge(sIdx + 1)}${traj.syllableLabel.take(2)}"
-                                    val measured = vowelTextMeasurer.measure(
-                                        text = badgeStr,
-                                        style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    )
+                                    val measured = vowelLabelLayoutCache.getOrPut(badgeStr) {
+                                        vowelTextMeasurer.measure(
+                                            text = badgeStr,
+                                            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        )
+                                    }
                                     val lx = (labelAnchor.x + 6.dp.toPx()).coerceIn(4f, (size.width - measured.size.width - 4f).coerceAtLeast(4f))
                                     val ly = (labelAnchor.y - measured.size.height - 4.dp.toPx()).coerceIn(4f, (size.height - measured.size.height - 4f).coerceAtLeast(4f))
                                     drawText(

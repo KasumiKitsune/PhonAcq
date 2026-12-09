@@ -184,37 +184,20 @@ object FormantTrajectoryAndSpectrogramExtractor {
         )
 
         val segLen = segEnd - segStart
-        if (segLen < 1024 || sampleRate < 8000) return emptyFallback
+        val minSegSamples = (sampleRate * 0.023).roundToInt().coerceAtLeast(256)
+        if (segLen < minSegSamples || sampleRate < 8000) return emptyFallback
 
-        // 1. Anti-aliased Blackman-windowed sinc decimation to ~11,025 Hz (female) / ~10,000 Hz (male)
+        // 1. Anti-aliased Blackman-windowed sinc resampling/decimation to ~11,025 Hz (female) / ~10,000 Hz (male)
         val targetFs = if (isHighRegister) 11025.0 else 10000.0
-        val decimation = (sampleRate / targetFs).roundToInt().coerceIn(1, 8)
-        val fsLpc = (sampleRate / decimation).coerceAtLeast(8000)
-        val decLen = segLen / decimation
+        val resampled = resampleForLpc(pcm, segStart, segEnd, sampleRate, targetFs)
+        val decimated = resampled.samples
+        val decLen = decimated.size
+        val fsLpc = resampled.fsLpc.roundToInt().coerceAtLeast(4000)
+        val stepSamples = resampled.stepSamples
         // Praat canonical physical Gaussian window is 2 * 25ms = 50ms for high F1/F2 resolution!
-        val scanWinLen = (fsLpc * 0.025).roundToInt().coerceIn(128, 384)
-        val winLen = (fsLpc * 0.050).roundToInt().coerceIn(256, 768).coerceAtMost((decLen - 4).coerceAtLeast(128))
+        val scanWinLen = (fsLpc * 0.025).roundToInt().coerceIn(128, 512)
+        val winLen = (fsLpc * 0.050).roundToInt().coerceIn(256, 1024).coerceAtMost((decLen - 4).coerceAtLeast(128))
         if (decLen < scanWinLen + 8 || decLen < winLen + 4) return emptyFallback
-
-        val decimated = DoubleArray(decLen)
-        if (decimation >= 2) {
-            val firTaps = 21
-            val firHalf = firTaps / 2
-            val fir = designBlackmanSincLowpass(decimation, firTaps)
-            for (i in 0 until decLen) {
-                val center = segStart + i * decimation
-                var acc = 0.0
-                for (t in -firHalf..firHalf) {
-                    val idx = (center + t).coerceIn(0, pcm.size - 1)
-                    acc += pcm[idx] * fir[t + firHalf]
-                }
-                decimated[i] = acc
-            }
-        } else {
-            for (i in 0 until decLen) {
-                decimated[i] = pcm[(segStart + i).coerceIn(0, pcm.size - 1)].toDouble()
-            }
-        }
 
         // 2. Scan 5ms hops with dual-band oral/nasal energy ratios + fricative rejection
         //    to isolate the true oral vowel core (trimming m-/n- nasal onsets and -n/-ng nasal codas
@@ -331,7 +314,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
             val rawNasality = FloatArray(nScan)
             val rawSonority = FloatArray(nScan)
             for (i in 0 until nScan) {
-                val tSec = (segStart + scanFrames[i].centerIdx * decimation).toDouble() / sampleRate.toDouble()
+                val tSec = (segStart + scanFrames[i].centerIdx * stepSamples) / sampleRate.toDouble()
                 rawPVowel[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_VOWEL)
                 rawPNasal[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_NASAL)
                 rawPObs[i] = activeProfile.sample(tSec, SegAcousticProfile.CH_OBSTRUENT)
@@ -438,7 +421,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
                     if (pNasal[k] > pNasTail) pNasTail = pNasal[k]
                     if (nScore[k] > nTail) nTail = nScore[k]
                 }
-                val tTrimR = (segStart + scanFrames[trimR].centerIdx * decimation).toDouble() / sampleRate.toDouble()
+                val tTrimR = (segStart + scanFrames[trimR].centerIdx * stepSamples) / sampleRate.toDouble()
                 val coveredPastRMs = (extEndIdx - trimR) * hopMs
                 if (coveredPastRMs < 40.0) {
                     var dtMs = maxOf(5.0, coveredPastRMs + 5.0)
@@ -592,7 +575,9 @@ object FormantTrajectoryAndSpectrogramExtractor {
         }
 
         val preEmphAlpha = exp(-2.0 * Math.PI * 50.0 / fsLpc)
-        val lpcOrder = if (isHighRegister) 11 else 12
+        val baseLpcOrder = if (isHighRegister) 11 else 12
+        val lpcOrder = (if (fsLpc > 12500) (fsLpc / 1000.0).roundToInt() + 2 else baseLpcOrder)
+            .coerceIn(baseLpcOrder, 22)
 
         val anchorCandidatesList = ArrayList<List<AnchorTupleCand>>(anchorCount)
         val anchorConfidences = FloatArray(anchorCount)
@@ -609,7 +594,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
             val localRms = sqrt(rawSumSq / winLen)
             var conf = (localRms / refRms).toFloat().coerceIn(0.15f, 1.0f)
             if (neuralApplied && activeProfile != null) {
-                val anchorCenterSec = (segStart + (fStart + winLen / 2) * decimation).toDouble() / sampleRate.toDouble()
+                val anchorCenterSec = (segStart + (fStart + winLen / 2) * stepSamples) / sampleRate.toDouble()
                 val aNasal = activeProfile.sample(anchorCenterSec, SegAcousticProfile.CH_NASAL)
                 val aNasality = activeProfile.sample(anchorCenterSec, SegAcousticProfile.CH_NASALITY)
                 val aNs = (0.60f * aNasal + 0.40f * aNasality).coerceIn(0f, 1f)
@@ -678,11 +663,11 @@ object FormantTrajectoryAndSpectrogramExtractor {
         }
 
         val anchorFrames = (0 until anchorCount).map { i ->
-            val centerSampleInPcm = segStart + (anchorStarts[i] + winLen / 2) * decimation
-            val relPos = ((centerSampleInPcm - segStart).toFloat() / segLen.toFloat()).coerceIn(0.05f, 0.95f)
+            val centerOffsetInPcm = (anchorStarts[i] + winLen / 2) * stepSamples
+            val relPos = (centerOffsetInPcm.toFloat() / segLen.toFloat()).coerceIn(0.05f, 0.95f)
             FormantAnchorFrame(
                 normPos = relPos,
-                timeSec = centerSampleInPcm.toFloat() / sampleRate.toFloat(),
+                timeSec = ((segStart + centerOffsetInPcm) / sampleRate.toDouble()).toFloat(),
                 f1Hz = smoothF1[i],
                 f2Hz = smoothF2[i],
                 f3Hz = smoothF3[i],
@@ -966,12 +951,13 @@ object FormantTrajectoryAndSpectrogramExtractor {
         pitchRange: Pair<Float, Float>? = null
     ): WidebandSpectrogramData? {
         if (file == null || !file.exists() || file.length() <= 44L) return null
-        val cacheKey = "${file.absolutePath}_${file.lastModified()}_${speakerGender ?: ""}_${pitchRange?.first?.toInt() ?: 0}"
+        val normGender = speakerGender?.trim() ?: ""
+        val cacheKey = "${file.absolutePath}_${file.lastModified()}_${file.length()}_${normGender}_${pitchRange?.first?.toInt() ?: 0}_${pitchRange?.second?.toInt() ?: 0}"
         spectrogramCache[cacheKey]?.let { return it }
 
-        val fmt = AcousticAnalyzer.readWavHeaderFormat(file)
-        val sampleRate = fmt.sampleRate.coerceIn(8000, 192000)
-        val rawSamples = readMonoPcmFromWav(file, fmt) ?: return null
+        val decoded = WavPcmDecoder.decodeMonoFloat(file) ?: return null
+        val sampleRate = decoded.header.sampleRate.coerceIn(8000, 192000)
+        val rawSamples = decoded.samples
         val specData = extractWidebandSpectrogram(
             pcm = RawFieldPcm(rawSamples),
             sampleRate = sampleRate,
@@ -1032,8 +1018,25 @@ object FormantTrajectoryAndSpectrogramExtractor {
             blockRms[b] = if (r.isFinite()) r else 0f
             if (blockRms[b] > maxRms) maxRms = blockRms[b]
         }
-        val physBlocks = blockRms.filter { it.isFinite() && it > 1.5e-4f }.ifEmpty { blockRms.toList() }.sorted()
-        val floorRmsRaw = physBlocks.take((physBlocks.size * 0.2).toInt().coerceAtLeast(1)).average().toFloat()
+        val physBuf = FloatArray(numBlocks)
+        var physCount = 0
+        for (b in 0 until numBlocks) {
+            val v = blockRms[b]
+            if (v.isFinite() && v > 1.5e-4f) {
+                physBuf[physCount++] = v
+            }
+        }
+        if (physCount == 0) {
+            for (b in 0 until numBlocks) {
+                physBuf[b] = blockRms[b]
+            }
+            physCount = numBlocks
+        }
+        java.util.Arrays.sort(physBuf, 0, physCount)
+        val floorCount = (physCount * 0.2).toInt().coerceAtLeast(1)
+        var floorSum = 0.0
+        for (i in 0 until floorCount) floorSum += physBuf[i]
+        val floorRmsRaw = (floorSum / floorCount).toFloat()
         val floorRms = if (floorRmsRaw.isFinite()) floorRmsRaw else 0f
         val vadThresh = maxOf(floorRms * 2.4f, maxRms * 0.09f, 0.0025f)
 
@@ -1048,11 +1051,16 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val viewEndSample = (speechEndSample + marginSamples).coerceAtMost(pcm.size)
         val viewSamples = (viewEndSample - viewStartSample).coerceAtLeast(512)
 
-        // Wideband ~6.0ms Gaussian window (resolves glottal pulses + crisp dark formant bars)
-        val winSamples = (sampleRate * 0.0062f).roundToInt().coerceIn(96, 512)
-        val fftSize = 512
-        val maxFreqHz = minOf(5000, sampleRate / 2 - 100)
-        val freqBins = ((maxFreqHz.toDouble() / sampleRate.toDouble()) * fftSize).roundToInt().coerceIn(24, fftSize / 2)
+        // Wideband ~6.2ms Gaussian window (resolves glottal pulses + crisp dark formant bars)
+        // Adaptive FFT size keeps frequency step <= 90 Hz across 8..192 kHz recordings
+        val winSamples = (sampleRate * 0.0062f).roundToInt().coerceIn(64, 2048)
+        val targetFftMin = maxOf(512, winSamples, ceil(sampleRate / 90.0).toInt())
+        var fftSize = 512
+        while (fftSize < targetFftMin && fftSize < 4096) fftSize = fftSize shl 1
+        val targetMaxFreqHz = minOf(5000, sampleRate / 2 - 100).coerceAtLeast(1000)
+        val freqBins = ((targetMaxFreqHz.toDouble() / sampleRate.toDouble()) * fftSize).roundToInt().coerceIn(24, fftSize / 2)
+        val renderedMaxFreqHz = (((freqBins - 1).coerceAtLeast(1) * sampleRate.toDouble()) / fftSize.toDouble())
+            .roundToInt().coerceAtLeast(1000)
 
         val timeCols = 168
         val rawDbGrid = FloatArray(timeCols * freqBins)
@@ -1110,7 +1118,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val pitchSteps = 72
         val pitchTimes = FloatArray(pitchSteps)
         val rawPitchTrack = FloatArray(pitchSteps)
-        val acfWin = (sampleRate * 0.024f).roundToInt().coerceIn(256, 2048)
+        val acfWin = (sampleRate * 0.024f).roundToInt().coerceIn(256, 8192)
         val minLag = (sampleRate / maxF0).toInt().coerceAtLeast(20)
         val maxLag = (sampleRate / minF0).toInt().coerceAtMost(acfWin - 2)
 
@@ -1128,8 +1136,8 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 if (i > 0 && (v >= 0f) != (pcm[start + i - 1] >= 0f)) zc++
             }
             val rms = sqrt(sq / acfWin).toFloat()
-            val zcr = zc.toFloat() / acfWin
-            if (rms < vadThresh * 0.70f || zcr > 0.27f) continue
+            val zcrHz = zc.toFloat() * sampleRate / (2.0f * acfWin)
+            if (rms < vadThresh * 0.70f || zcrHz > 5950f) continue
 
             var bestLag = -1
             var bestScore = -1f
@@ -1202,7 +1210,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
             windowEndSec = viewEndSample.toFloat() / sampleRate.toFloat(),
             coreStartSec = coreStartSec,
             coreEndSec = coreEndSec,
-            maxFreqHz = maxFreqHz,
+            maxFreqHz = renderedMaxFreqHz,
             timeCols = timeCols,
             freqBins = freqBins,
             normalizedDbGrid = normGrid,
@@ -1222,33 +1230,27 @@ object FormantTrajectoryAndSpectrogramExtractor {
         isMidRegister: Boolean
     ): List<FormantAnchorFrame> {
         val segLen = speechEnd - speechStart
-        if (segLen < 1024) return emptyList()
+        val minSegSamples = (sampleRate * 0.023).roundToInt().coerceAtLeast(256)
+        if (segLen < minSegSamples || sampleRate < 8000) return emptyList()
 
-        val decimation = (sampleRate / 11025).coerceIn(1, 8)
-        val fsLpc = sampleRate / decimation
-        val decLen = segLen / decimation
+        val targetFs = if (isHighRegister) 11025.0 else 10000.0
+        val resampled = resampleForLpc(pcm, speechStart, speechEnd, sampleRate, targetFs)
+        val decimated = resampled.samples
+        val decLen = decimated.size
+        val fsLpc = resampled.fsLpc.roundToInt().coerceAtLeast(4000)
+        val stepSamples = resampled.stepSamples
         val winLen = (fsLpc * 0.025).roundToInt().coerceIn(128, 512)
         if (decLen < winLen + 8) return emptyList()
 
-        val fir = doubleArrayOf(0.025, 0.065, 0.125, 0.185, 0.200, 0.185, 0.125, 0.065, 0.025)
-        val decimated = DoubleArray(decLen)
-        for (i in 0 until decLen) {
-            val center = speechStart + i * decimation
-            var acc = 0.0
-            for (t in -4..4) {
-                val idx = (center + t).coerceIn(0, pcm.size - 1)
-                acc += pcm[idx] * fir[t + 4]
-            }
-            decimated[i] = acc
-        }
-
         val numPts = 15
         val preEmphAlpha = exp(-2.0 * Math.PI * 50.0 / fsLpc)
-        val order = if (isHighRegister) 10 else 11
+        val baseOrder = if (isHighRegister) 10 else 11
+        val order = (if (fsLpc > 12500) (fsLpc / 1000.0).roundToInt() + 2 else baseOrder)
+            .coerceIn(baseOrder, 22)
 
         var maxRms = 1e-6
         val frameRms = DoubleArray(numPts)
-        val frameZcr = DoubleArray(numPts)
+        val frameZcrHz = DoubleArray(numPts)
         val starts = IntArray(numPts) { idx ->
             val frac = 0.10 + 0.80 * (idx.toDouble() / (numPts - 1.0))
             ((decLen - winLen) * frac).roundToInt().coerceIn(0, decLen - winLen)
@@ -1264,14 +1266,14 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 if (k > 0 && (v >= 0.0) != (decimated[st + k - 1] >= 0.0)) zc++
             }
             frameRms[i] = sqrt(sq / winLen)
-            frameZcr[i] = zc.toDouble() / winLen
+            frameZcrHz[i] = zc.toDouble() * fsLpc / (2.0 * winLen)
             if (frameRms[i] > maxRms) maxRms = frameRms[i]
         }
 
         val candLists = ArrayList<List<AnchorTupleCand>>()
         val validIndices = ArrayList<Int>()
         for (i in 0 until numPts) {
-            if (frameRms[i] >= maxRms * 0.18 && frameZcr[i] <= 0.25) {
+            if (frameRms[i] >= maxRms * 0.18 && frameZcrHz[i] <= 1380.0) {
                 val cands = extractFrameFormantTuples(
                     decimated = decimated,
                     frameStart = starts[i],
@@ -1294,10 +1296,10 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val chosen = solveViterbiFormantTrack(candLists)
         return chosen.mapIndexed { k, tup ->
             val origIdx = validIndices[k]
-            val centerPcm = speechStart + (starts[origIdx] + winLen / 2) * decimation
+            val centerOffset = (starts[origIdx] + winLen / 2) * stepSamples
             FormantAnchorFrame(
-                normPos = ((centerPcm - speechStart).toFloat() / segLen.toFloat()).coerceIn(0f, 1f),
-                timeSec = centerPcm.toFloat() / sampleRate.toFloat(),
+                normPos = (centerOffset.toFloat() / segLen.toFloat()).coerceIn(0f, 1f),
+                timeSec = ((speechStart + centerOffset) / sampleRate.toDouble()).toFloat(),
                 f1Hz = tup.f1,
                 f2Hz = tup.f2,
                 f3Hz = tup.f3,
@@ -1403,6 +1405,104 @@ object FormantTrajectoryAndSpectrogramExtractor {
         return poles.sortedBy { it.freqHz }
     }
 
+    internal class ResampledLpcBuffer(
+        val samples: DoubleArray,
+        val fsLpc: Double,
+        val stepSamples: Double
+    )
+
+    /**
+     * Downsamples `[startIdx, endIdx)` into the canonical Praat LPC rate (`targetFs` ≈ 10–11.025 kHz).
+     * Uses fast integer Blackman-sinc decimation when integer division already lands `<= 12.5 kHz`
+     * (e.g. 22.05/44.1/48/96/192 kHz), and 64-phase polyphase Blackman-sinc resampling for non-integer
+     * ratios above 12.5 kHz (notably 16 kHz -> 10/11.025 kHz) so LPC poles never starve or overfit.
+     */
+    internal fun resampleForLpc(
+        pcm: FloatArray,
+        startIdx: Int,
+        endIdx: Int,
+        sampleRate: Int,
+        targetFs: Double
+    ): ResampledLpcBuffer {
+        val safeStart = startIdx.coerceIn(0, pcm.size)
+        val safeEnd = endIdx.coerceIn(safeStart, pcm.size)
+        val segLen = safeEnd - safeStart
+        if (segLen <= 0 || pcm.isEmpty()) {
+            return ResampledLpcBuffer(DoubleArray(0), sampleRate.toDouble().coerceAtLeast(4000.0), 1.0)
+        }
+        val decimation = floor(sampleRate.toDouble() / targetFs).toInt().coerceIn(1, 20)
+        val intFs = sampleRate.toDouble() / decimation
+        if (intFs <= 12500.0) {
+            val decLen = segLen / decimation
+            val out = DoubleArray(decLen)
+            if (decimation >= 2) {
+                val firTaps = (decimation * 6 + 1).coerceIn(21, 101)
+                val firHalf = firTaps / 2
+                val fir = designBlackmanSincLowpass(decimation, firTaps)
+                for (i in 0 until decLen) {
+                    val center = safeStart + i * decimation
+                    var acc = 0.0
+                    for (t in -firHalf..firHalf) {
+                        val idx = (center + t).coerceIn(0, pcm.size - 1)
+                        acc += pcm[idx] * fir[t + firHalf]
+                    }
+                    out[i] = acc
+                }
+            } else {
+                for (i in 0 until decLen) {
+                    out[i] = pcm[(safeStart + i).coerceIn(0, pcm.size - 1)].toDouble()
+                }
+            }
+            return ResampledLpcBuffer(out, intFs, decimation.toDouble())
+        }
+
+        val step = sampleRate.toDouble() / targetFs
+        val decLen = floor(segLen / step).toInt()
+        if (decLen <= 0) {
+            return ResampledLpcBuffer(DoubleArray(0), targetFs, step)
+        }
+        val out = DoubleArray(decLen)
+        val firHalf = ceil(step * 6.0).toInt().coerceIn(10, 40)
+        val numTaps = 2 * firHalf + 1
+        val fc = 0.45 / step
+        val numPhases = 64
+        val phaseTable = Array(numPhases + 1) { pIdx ->
+            val phaseFrac = pIdx.toDouble() / numPhases
+            val taps = DoubleArray(numTaps)
+            var sum = 0.0
+            for (t in -firHalf..firHalf) {
+                val d = t - phaseFrac
+                val u = (d + firHalf) / (2.0 * firHalf)
+                if (u in 0.0..1.0) {
+                    val sinc = if (abs(d) < 1e-9) 2.0 * fc else sin(2.0 * Math.PI * fc * d) / (Math.PI * d)
+                    val w = 0.42 - 0.5 * cos(2.0 * Math.PI * u) + 0.08 * cos(4.0 * Math.PI * u)
+                    val weight = sinc * w
+                    taps[t + firHalf] = weight
+                    sum += weight
+                }
+            }
+            if (abs(sum) > 1e-12) {
+                for (k in 0 until numTaps) taps[k] /= sum
+            } else {
+                taps[firHalf] = 1.0
+            }
+            taps
+        }
+        for (i in 0 until decLen) {
+            val c = safeStart + i * step
+            val base = floor(c).toInt()
+            val pIdx = ((c - base) * numPhases).roundToInt().coerceIn(0, numPhases)
+            val taps = phaseTable[pIdx]
+            var acc = 0.0
+            for (t in -firHalf..firHalf) {
+                val idx = (base + t).coerceIn(0, pcm.size - 1)
+                acc += pcm[idx] * taps[t + firHalf]
+            }
+            out[i] = acc
+        }
+        return ResampledLpcBuffer(out, targetFs, step)
+    }
+
     private fun designBlackmanSincLowpass(decimation: Int, numTaps: Int): DoubleArray {
         val fc = 0.45 / decimation.coerceAtLeast(1)
         val half = numTaps / 2
@@ -1505,21 +1605,27 @@ object FormantTrajectoryAndSpectrogramExtractor {
         if (effectiveOrder < 4) return emptyList()
 
         val minFreq = 180
-        val maxFreq = 4200
+        val maxFreq = minOf(4200, (fsLpc * 0.48).toInt()).coerceAtLeast(minFreq + 64)
         val freqStep = 16
         val numBins = (maxFreq - minFreq) / freqStep + 1
-        val envPowerDb = DoubleArray(numBins)
-        for (b in 0 until numBins) {
-            val freq = minFreq + b * freqStep
-            val omega = 2.0 * Math.PI * freq / fsLpc
-            var re = 1.0
-            var im = 0.0
-            for (k in 1..effectiveOrder) {
-                re -= a[k] * cos(omega * k)
-                im += a[k] * sin(omega * k)
+        var lazyEnvPowerDb: DoubleArray? = null
+        fun getEnvPowerDb(): DoubleArray {
+            lazyEnvPowerDb?.let { return it }
+            val env = DoubleArray(numBins)
+            for (b in 0 until numBins) {
+                val freq = minFreq + b * freqStep
+                val omega = 2.0 * Math.PI * freq / fsLpc
+                var re = 1.0
+                var im = 0.0
+                for (k in 1..effectiveOrder) {
+                    re -= a[k] * cos(omega * k)
+                    im += a[k] * sin(omega * k)
+                }
+                val magSq = (re * re + im * im).coerceAtLeast(1e-10)
+                env[b] = 10.0 * log10(1.0 / magSq)
             }
-            val magSq = (re * re + im * im).coerceAtLeast(1e-10)
-            envPowerDb[b] = 10.0 * log10(1.0 / magSq)
+            lazyEnvPowerDb = env
+            return env
         }
 
         // Exact complex roots of the Burg LPC polynomial
@@ -1559,7 +1665,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
 
             val f2Indices = (i + 1 until m).filter { j -> cleanPoles[j].freqHz in f2Min..f2MaxPhys }
             if (f2Indices.isEmpty()) {
-                val f2Sh = findShoulderFreq(envPowerDb, minFreq, freqStep, numBins, maxOf(560, f1 + 160), f2MaxPhys)
+                val f2Sh = findShoulderFreq(getEnvPowerDb(), minFreq, freqStep, numBins, maxOf(560, f1 + 160), f2MaxPhys)
                 val f3Best = (i + 1 until m)
                     .map { cleanPoles[it] }
                     .filter { it.freqHz in maxOf(f3MinBase, f2Sh + 280)..f3Max }
@@ -1816,32 +1922,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
         }
     }
 
-    private fun readMonoPcmFromWav(file: File, fmt: AcousticAnalyzer.WavHeaderFormat): FloatArray? {
-        return try {
-            val bytes = file.readBytes()
-            val offset = fmt.dataOffset.coerceAtMost(bytes.size)
-            val dataBytes = bytes.size - offset
-            if (dataBytes <= 0) return null
-            val bytesPerSample = fmt.bytesPerSample
-            val blockAlign = fmt.blockAlign
-            val frames = dataBytes / blockAlign
-            if (frames <= 0) return null
-            val pcm = FloatArray(frames)
-            for (i in 0 until frames) {
-                val base = offset + i * blockAlign
-                val sample = when (bytesPerSample) {
-                    1 -> ((bytes[base].toInt() and 0xFF) - 128) / 128f
-                    else -> {
-                        val b1 = bytes[base].toInt() and 0xFF
-                        val b2 = bytes[base + 1].toInt()
-                        ((b2 shl 8) or b1).toFloat() / 32768f
-                    }
-                }
-                pcm[i] = sample
-            }
-            pcm
-        } catch (e: Exception) {
-            null
-        }
+    private fun readMonoPcmFromWav(file: File): FloatArray? {
+        return WavPcmDecoder.decodeMonoFloat(file)?.samples
     }
 }

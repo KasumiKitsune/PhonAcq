@@ -51,7 +51,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +72,7 @@ import com.example.textgrid.codec.TextGridCodec
 import com.example.textgrid.layout.DualScaleLayoutEngine
 import com.example.textgrid.layout.DualScaleLayoutOptions
 import com.example.textgrid.layout.TextGridSafeMath
+import com.example.textgrid.model.SourceSpanMap
 import com.example.textgrid.model.TextGridAnomaly
 import com.example.textgrid.model.TextGridDocument
 import com.example.textgrid.model.TextGridFormatVariant
@@ -78,6 +82,9 @@ import com.example.textgrid.model.TextGridTier
 import com.example.textgrid.model.TextGridVisualConfig
 import com.example.textgrid.model.TimeRange
 import com.example.ui.theme.LocalPhoneticFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
@@ -115,16 +122,19 @@ fun TextGridFullViewerScreen(
     onExportSvg: ((TextGridDocument, String) -> Unit)? = null,
     onNotify: (String) -> Unit = {},
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playheadTimeProvider: (() -> Double?)? = null,
+    precomputedSpanMap: SourceSpanMap? = null
 ) {
     val str = TextGridUiStrings.current
     val palette = rememberTextGridScorePalette(visualConfig.scoreTheme)
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val phoneticFont = LocalPhoneticFontFamily.current
     val textMeasurer = rememberTextMeasurer()
     val widthMeasurer = remember(textMeasurer, density, phoneticFont) {
-        ComposeScoreTextWidthMeasurer(textMeasurer, density.density, phoneticFont)
+        ComposeScoreTextWidthMeasurer(textMeasurer, density.density, phoneticFont, density.fontScale)
     }
 
     val docs = remember(document, collectionDocuments) {
@@ -153,41 +163,18 @@ fun TextGridFullViewerScreen(
         }
     }
 
-    val serialized = remember(activeDoc, formatVariant, timeDecimals, rawSourceOverride, activeCollectionIdx) {
-        if (rawSourceOverride != null && activeCollectionIdx == 0 && docs.size == 1) {
-            val parsed = TextGridCodec.parseText(rawSourceOverride)
-            rawSourceOverride to parsed.spanMap
-        } else {
-            TextGridCodec.serializeWithSpanMap(
-                doc = activeDoc,
-                variant = formatVariant,
-                timeDecimals = timeDecimals
-            )
-        }
-    }
-    val sourceText = serialized.first
-    val spanMap = serialized.second
+    val useRawOverride = rawSourceOverride != null && activeCollectionIdx == 0 && docs.size == 1
 
-    val highlightedLines = remember(playheadTimeSec, selection, activeDoc, spanMap) {
-        val set = LinkedHashSet<Int>()
-        if (playheadTimeSec != null && playheadTimeSec.isFinite()) {
-            set.addAll(spanMap.linesForTime(playheadTimeSec, activeDoc, selection?.tierIndexOrNull))
-        }
-        val selSpan = spanMap.spanForSelection(selection, activeDoc)
-        if (selSpan != null) {
-            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
-        }
-        set
-    }
-    val scrollToLine = remember(playheadTimeSec, selection, activeDoc, spanMap) {
-        if (playheadTimeSec != null && playheadTimeSec.isFinite()) {
-            spanMap.primaryLineForTime(playheadTimeSec, activeDoc, selection?.tierIndexOrNull)
-        } else {
-            spanMap.spanForSelection(selection, activeDoc)?.startLine
-        }
+    val currentLegacyPlayhead by rememberUpdatedState(playheadTimeSec)
+    val effectivePlayheadProvider: () -> Double? = playheadTimeProvider ?: remember {
+        { currentLegacyPlayhead }
     }
 
-    val hasAudio = pairedAudioFile != null && pairedAudioFile.isFile
+    val hasAudio by produceState(initialValue = false, key1 = pairedAudioFile) {
+        value = withContext(Dispatchers.IO) {
+            pairedAudioFile != null && pairedAudioFile.isFile
+        }
+    }
     val durText = String.format(Locale.US, "%.2f", TextGridSafeMath.safeAtLeast(activeDoc.duration, 0.0))
     val detailMeta = str.metaDetailSummary(
         activeDoc.tierCount,
@@ -287,8 +274,22 @@ fun TextGridFullViewerScreen(
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 showMoreMenu = false
-                                clipboard.setText(AnnotatedString(sourceText))
-                                onNotify(str.copiedSource)
+                                if (useRawOverride && rawSourceOverride != null) {
+                                    clipboard.setText(AnnotatedString(rawSourceOverride))
+                                    onNotify(str.copiedSource)
+                                } else {
+                                    scope.launch {
+                                        val src = withContext(Dispatchers.Default) {
+                                            TextGridCodec.serialize(
+                                                doc = activeDoc,
+                                                variant = formatVariant,
+                                                timeDecimals = timeDecimals
+                                            )
+                                        }
+                                        clipboard.setText(AnnotatedString(src))
+                                        onNotify(str.copiedSource)
+                                    }
+                                }
                             }
                         )
                         if (onExportTextGrid != null) {
@@ -297,7 +298,20 @@ fun TextGridFullViewerScreen(
                                 leadingIcon = { Icon(Icons.Default.Download, null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onExportTextGrid(activeDoc, sourceText)
+                                    if (useRawOverride && rawSourceOverride != null) {
+                                        onExportTextGrid(activeDoc, rawSourceOverride)
+                                    } else {
+                                        scope.launch {
+                                            val src = withContext(Dispatchers.Default) {
+                                                TextGridCodec.serialize(
+                                                    doc = activeDoc,
+                                                    variant = formatVariant,
+                                                    timeDecimals = timeDecimals
+                                                )
+                                            }
+                                            onExportTextGrid(activeDoc, src)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -307,21 +321,25 @@ fun TextGridFullViewerScreen(
                                 leadingIcon = { Icon(Icons.Default.Image, null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMoreMenu = false
-                                    val svgLayout = DualScaleLayoutEngine.computeLayout(
-                                        doc = activeDoc,
-                                        options = DualScaleLayoutOptions.fromVisualConfig(
-                                            config = visualConfig,
-                                            targetWidthDp = 960f,
-                                            viewDomain = viewDomain,
-                                            hiddenTierIndices = hiddenTierIndices
-                                        )
-                                    )
-                                    val svg = DualScaleLayoutEngine.exportStaticSvg(
-                                        doc = activeDoc,
-                                        layout = svgLayout,
-                                        isBw = palette.isBw
-                                    )
-                                    onExportSvg(activeDoc, svg)
+                                    scope.launch {
+                                        val svg = withContext(Dispatchers.Default) {
+                                            val svgLayout = DualScaleLayoutEngine.computeLayout(
+                                                doc = activeDoc,
+                                                options = DualScaleLayoutOptions.fromVisualConfig(
+                                                    config = visualConfig,
+                                                    targetWidthDp = 960f,
+                                                    viewDomain = viewDomain,
+                                                    hiddenTierIndices = hiddenTierIndices
+                                                )
+                                            )
+                                            DualScaleLayoutEngine.exportStaticSvg(
+                                                doc = activeDoc,
+                                                layout = svgLayout,
+                                                isBw = palette.isBw
+                                            )
+                                        }
+                                        onExportSvg(activeDoc, svg)
+                                    }
                                 }
                             )
                         }
@@ -395,12 +413,15 @@ fun TextGridFullViewerScreen(
                     .fillMaxWidth()
             ) {
                 if (showSource) {
-                    TextGridSourceViewer(
-                        sourceText = sourceText,
+                    FullViewerSourceTabContent(
+                        activeDoc = activeDoc,
+                        formatVariant = formatVariant,
+                        timeDecimals = timeDecimals,
+                        rawSourceOverride = if (useRawOverride) rawSourceOverride else null,
+                        precomputedSpanMap = if (useRawOverride) precomputedSpanMap else null,
+                        selection = selection,
+                        playheadTimeProvider = effectivePlayheadProvider,
                         palette = palette,
-                        highlightedLines = highlightedLines,
-                        scrollToLine = scrollToLine,
-                        maxHeight = Dp.Unspecified,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -411,12 +432,19 @@ fun TextGridFullViewerScreen(
                         } else {
                             360f
                         }
-                        val layoutOptions = remember(visualConfig, containerW, viewDomain, hiddenTierIndices) {
+                        val layoutOptions = remember(
+                            visualConfig,
+                            containerW,
+                            viewDomain,
+                            hiddenTierIndices,
+                            density.fontScale
+                        ) {
                             DualScaleLayoutOptions.fromVisualConfig(
                                 config = visualConfig,
                                 targetWidthDp = containerW,
                                 viewDomain = viewDomain,
-                                hiddenTierIndices = hiddenTierIndices
+                                hiddenTierIndices = hiddenTierIndices,
+                                fontScale = density.fontScale
                             )
                         }
                         val layout = remember(activeDoc, layoutOptions, widthMeasurer) {
@@ -425,7 +453,8 @@ fun TextGridFullViewerScreen(
 
                         val vScroll = rememberScrollState()
                         val hScroll = rememberScrollState()
-                        val needsHScroll = layout.widthDp > containerW + 2f
+                        val useWindowedHScroll = shouldUseWindowedScoreViewport(layout, density.density)
+                        val needsHScroll = !useWindowedHScroll && layout.widthDp > containerW + 2f
 
                         Column(
                             modifier = Modifier
@@ -450,29 +479,36 @@ fun TextGridFullViewerScreen(
                                     layout = layout,
                                     palette = palette,
                                     selection = selection,
-                                    playheadTimeSec = playheadTimeSec,
                                     activePlayRange = activePlayRange,
+                                    playheadTimeProvider = effectivePlayheadProvider,
+                                    widthMeasurer = widthMeasurer,
+                                    viewportWidthDp = containerW,
                                     onSelect = { nextSel ->
                                         selection = nextSel
                                         if (hasAudio && nextSel is TextGridSelection.Interval) {
                                             val iv = (activeDoc.tiers.getOrNull(nextSel.tierIndex) as? TextGridTier.IntervalTier)
                                                 ?.intervals?.getOrNull(nextSel.itemIndex)
-                                            if (iv != null && iv.xmax > iv.xmin) {
+                                            if (iv != null && iv.xmin.isFinite() && iv.xmax.isFinite() && iv.xmax > iv.xmin) {
                                                 onPlayRange(iv.xmin, iv.xmax, playbackSpeed, loopEnabled)
                                             }
                                         } else if (hasAudio && nextSel is TextGridSelection.Point) {
                                             val pt = (activeDoc.tiers.getOrNull(nextSel.tierIndex) as? TextGridTier.TextTier)
                                                 ?.points?.getOrNull(nextSel.itemIndex)
                                             if (pt != null && pt.number.isFinite()) {
-                                                val s = (pt.number - 0.15).coerceAtLeast(activeDoc.xmin)
-                                                val e = (pt.number + 0.15).coerceAtMost(activeDoc.xmax)
-                                                if (e > s) onPlayRange(s, e, playbackSpeed, loopEnabled)
+                                                val docMin = TextGridSafeMath.safeFinite(activeDoc.xmin, 0.0)
+                                                val docMax = TextGridSafeMath.safeFinite(activeDoc.xmax, docMin)
+                                                val s = (pt.number - 0.15).coerceAtLeast(docMin)
+                                                val e = (pt.number + 0.15).coerceAtMost(docMax)
+                                                if (s.isFinite() && e.isFinite() && e > s) {
+                                                    onPlayRange(s, e, playbackSpeed, loopEnabled)
+                                                }
                                             }
                                         }
                                     },
                                     onSeekTime = { t ->
-                                        if (hasAudio && t.isFinite() && activeDoc.xmax > t) {
-                                            onPlayRange(t, activeDoc.xmax, playbackSpeed, loopEnabled)
+                                        val docMax = TextGridSafeMath.safeFinite(activeDoc.xmax, 0.0)
+                                        if (hasAudio && t.isFinite() && docMax > t) {
+                                            onPlayRange(t, docMax, playbackSpeed, loopEnabled)
                                         }
                                     },
                                     onPinchZoom = { zoomDelta, focusT ->
@@ -580,7 +616,9 @@ fun TextGridFullViewerScreen(
                                 onStopPlayback()
                             } else {
                                 val (s, e) = selectedRangeOrDoc(selection, activeDoc)
-                                onPlayRange(s, e, playbackSpeed, loopEnabled)
+                                if (s.isFinite() && e.isFinite() && e > s) {
+                                    onPlayRange(s, e, playbackSpeed, loopEnabled)
+                                }
                             }
                         }
                     ) {
@@ -593,21 +631,13 @@ fun TextGridFullViewerScreen(
                     }
                 }
 
-                // Audio status / live time readout
+                // Audio status / live time readout (isolated so 60fps playhead only recomposes this Text)
                 Column(modifier = Modifier.weight(1f)) {
-                    val curSec = playheadTimeSec?.takeIf { it.isFinite() } ?: activeDoc.xmin
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "%.2fs / %.2fs",
-                            TextGridSafeMath.safeAtLeast(curSec, 0.0),
-                            TextGridSafeMath.safeAtLeast(activeDoc.xmax, 0.0)
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.ink,
-                        maxLines = 1
+                    FullViewerPlayheadReadout(
+                        playheadTimeProvider = effectivePlayheadProvider,
+                        minSec = TextGridSafeMath.safeAtLeast(activeDoc.xmin, 0.0),
+                        maxSec = TextGridSafeMath.safeAtLeast(activeDoc.xmax, 0.0),
+                        color = palette.ink
                     )
                     Text(
                         text = if (hasAudio) {
@@ -669,5 +699,99 @@ fun TextGridFullViewerScreen(
         config = visualConfig,
         onConfigChange = onVisualConfigChange,
         onDismiss = { showQuickSettings = false }
+    )
+}
+
+@Composable
+private fun FullViewerPlayheadReadout(
+    playheadTimeProvider: () -> Double?,
+    minSec: Double,
+    maxSec: Double,
+    color: androidx.compose.ui.graphics.Color
+) {
+    val curSec = playheadTimeProvider()?.takeIf { it.isFinite() } ?: minSec
+    Text(
+        text = String.format(
+            Locale.US,
+            "%.2fs / %.2fs",
+            TextGridSafeMath.safeAtLeast(curSec, 0.0),
+            TextGridSafeMath.safeAtLeast(maxSec, 0.0)
+        ),
+        style = MaterialTheme.typography.labelMedium,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        color = color,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun FullViewerSourceTabContent(
+    activeDoc: TextGridDocument,
+    formatVariant: TextGridFormatVariant,
+    timeDecimals: Int?,
+    rawSourceOverride: String?,
+    precomputedSpanMap: SourceSpanMap?,
+    selection: TextGridSelection?,
+    playheadTimeProvider: () -> Double?,
+    palette: TextGridScorePalette,
+    modifier: Modifier = Modifier
+) {
+    val sourcePair by produceState(
+        initialValue = if (rawSourceOverride != null && precomputedSpanMap != null) {
+            rawSourceOverride to precomputedSpanMap
+        } else {
+            (rawSourceOverride ?: "") to SourceSpanMap.EMPTY
+        },
+        key1 = Triple(activeDoc, rawSourceOverride, precomputedSpanMap),
+        key2 = Pair(formatVariant, timeDecimals)
+    ) {
+        value = if (rawSourceOverride != null && precomputedSpanMap != null) {
+            rawSourceOverride to precomputedSpanMap
+        } else {
+            withContext(Dispatchers.Default) {
+                if (rawSourceOverride != null) {
+                    val parsed = TextGridCodec.parseText(rawSourceOverride)
+                    rawSourceOverride to parsed.spanMap
+                } else {
+                    TextGridCodec.serializeWithSpanMap(
+                        doc = activeDoc,
+                        variant = formatVariant,
+                        timeDecimals = timeDecimals
+                    )
+                }
+            }
+        }
+    }
+
+    val sourceText = sourcePair.first
+    val spanMap = sourcePair.second
+    val playhead = playheadTimeProvider()?.takeIf { it.isFinite() }
+
+    val highlightResult = remember(playhead, selection, activeDoc, spanMap) {
+        val set = LinkedHashSet<Int>()
+        var primary: Int? = null
+        if (playhead != null) {
+            val playLines = spanMap.linesForTime(playhead, activeDoc, selection?.tierIndexOrNull)
+            if (playLines.isNotEmpty()) {
+                primary = playLines.first()
+                set.addAll(playLines)
+            }
+        }
+        val selSpan = spanMap.spanForSelection(selection, activeDoc)
+        if (selSpan != null) {
+            if (primary == null) primary = selSpan.startLine
+            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
+        }
+        set to primary
+    }
+
+    TextGridSourceViewer(
+        sourceText = sourceText,
+        palette = palette,
+        highlightedLines = highlightResult.first,
+        scrollToLine = highlightResult.second,
+        maxHeight = Dp.Unspecified,
+        modifier = modifier
     )
 }

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +80,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -216,43 +218,56 @@ fun SoundCheckScreen(
         detectActiveMicHardware(context)
     }
 
-    // 实时监测状态（使用原生 FloatState 保证 120Hz 高刷零重组开销）
-    var liveDb by remember { mutableFloatStateOf(-58f) }
-    var livePeakRatio by remember { mutableFloatStateOf(0f) }
+    // 实时监测状态（保留 State 对象并下沉读取至叶节点，避免根作用域重组风暴）
+    val liveDbState = remember { mutableFloatStateOf(-58f) }
+    val livePeakRatioState = remember { mutableFloatStateOf(0f) }
+    val waveformLock = remember { Any() }
     val waveformBars = remember { FloatArray(44) { 0.04f } }
-    var waveformWriteIdx by remember { mutableIntStateOf(0) }
-    var waveformFrameTick by remember { mutableIntStateOf(0) }
+    val waveformFrameTickState = remember { mutableIntStateOf(0) }
 
     // 3 秒环境安静度测量状态
     var isMeasuringAmbient by remember { mutableStateOf(false) }
-    var ambientProgress by remember { mutableFloatStateOf(0f) }
+    val ambientProgressState = remember { mutableFloatStateOf(0f) }
     var ambientResult by remember { mutableStateOf<AmbientNoiseCheckResult?>(null) }
 
     // 5 秒试录与回放状态
     val tempWavFile = remember { File(context.cacheDir, "sound_check_temp.wav") }
     var isTestRecording by remember { mutableStateOf(false) }
-    var testRecordProgress by remember { mutableFloatStateOf(0f) }
-    var testRecordElapsedSec by remember { mutableFloatStateOf(0f) }
+    val testRecordProgressState = remember { mutableFloatStateOf(0f) }
+    val testRecordElapsedSecState = remember { mutableFloatStateOf(0f) }
     var stopTestRecordEarlySignal by remember { mutableStateOf(false) }
     var isAnalyzingTest by remember { mutableStateOf(false) }
     var testReport by remember { mutableStateOf<TestRecordingReport?>(null) }
 
     // 试录回放状态
+    val playerLock = remember { Any() }
     var isPlayingBack by remember { mutableStateOf(false) }
-    var playbackProgress by remember { mutableFloatStateOf(0f) }
+    var isPreparingPlayback by remember { mutableStateOf(false) }
+    val playbackProgressState = remember { mutableFloatStateOf(0f) }
     val activePlayerRef = remember { arrayOfNulls<MediaPlayer>(1) }
 
+    // 麦克风初始化/采集错误状态与重试触发器
+    var audioInitError by remember { mutableStateOf<String?>(null) }
+    var isMicMonitorActive by remember { mutableStateOf(false) }
+    var monitorRetryTick by remember { mutableIntStateOf(0) }
+
     fun stopPlaybackIfNeeded() {
-        try {
-            activePlayerRef[0]?.let { mp ->
-                if (mp.isPlaying) mp.stop()
-                mp.release()
-            }
-        } catch (_: Exception) {
-        } finally {
+        synchronized(playerLock) {
+            val mp = activePlayerRef[0]
             activePlayerRef[0] = null
+            isPreparingPlayback = false
             isPlayingBack = false
-            playbackProgress = 0f
+            playbackProgressState.floatValue = 0f
+            if (mp != null) {
+                try {
+                    if (mp.isPlaying) mp.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    mp.release()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -269,11 +284,31 @@ fun SoundCheckScreen(
         }
     }
 
+    suspend fun resetAudioMonitorState(errorMessage: String?) {
+        withContext(Dispatchers.Main) {
+            isMicMonitorActive = false
+            isTestRecording = false
+            isMeasuringAmbient = false
+            stopTestRecordEarlySignal = false
+            isAnalyzingTest = false
+            testRecordElapsedSecState.floatValue = 0f
+            testRecordProgressState.floatValue = 0f
+            ambientProgressState.floatValue = 0f
+            liveDbState.floatValue = -58f
+            livePeakRatioState.floatValue = 0f
+            audioInitError = errorMessage
+        }
+    }
+
     // 后台音频监听与试录协程（在回放期间暂停占用麦克风，避免回声自激）
-    LaunchedEffect(hasAudioPermission, sampleRateHz, audioSourceStrategy, isPlayingBack) {
+    LaunchedEffect(hasAudioPermission, sampleRateHz, audioSourceStrategy, isPlayingBack, monitorRetryTick) {
         if (!hasAudioPermission || isPlayingBack) {
-            liveDb = -58f
-            livePeakRatio = 0f
+            isMicMonitorActive = false
+            isTestRecording = false
+            isMeasuringAmbient = false
+            stopTestRecordEarlySignal = false
+            liveDbState.floatValue = -58f
+            livePeakRatioState.floatValue = 0f
             return@LaunchedEffect
         }
 
@@ -302,29 +337,54 @@ fun SoundCheckScreen(
                 )
             }
 
-            var recorder: AudioRecord? = null
-            for (src in sourceCandidates) {
-                try {
-                    val candidate = AudioRecord(
-                        src,
-                        rate,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        bufSize
-                    )
-                    if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-                        candidate.startRecording()
-                        if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                            recorder = candidate
-                            break
+            fun tryOpenRecorder(): AudioRecord? {
+                for (src in sourceCandidates) {
+                    var candidate: AudioRecord? = null
+                    try {
+                        candidate = AudioRecord(
+                            src,
+                            rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            bufSize
+                        )
+                        if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                            candidate.startRecording()
+                            if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                                return candidate
+                            }
+                        }
+                        candidate.release()
+                    } catch (_: Exception) {
+                        try {
+                            candidate?.release()
+                        } catch (_: Exception) {
                         }
                     }
-                    candidate.release()
-                } catch (_: Exception) {
+                }
+                return null
+            }
+
+            var recorder: AudioRecord? = tryOpenRecorder()
+            if (recorder == null && isActive) {
+                // Allow brief 150ms navigation teardown on previous screen to release AudioRecord
+                delay(180)
+                if (isActive) {
+                    recorder = tryOpenRecorder()
                 }
             }
 
-            if (recorder == null) return@withContext
+            if (recorder == null) {
+                if (isActive) {
+                    resetAudioMonitorState(errorMessage = S.soundCheck.micNotReady)
+                }
+                return@withContext
+            }
+
+            withContext(Dispatchers.Main) {
+                isMicMonitorActive = true
+                audioInitError = null
+            }
 
             val readBuf = ShortArray(1024)
             var smoothedDb = -55f
@@ -345,10 +405,15 @@ fun SoundCheckScreen(
             var testSampleCount = 0
             var testStartMs = 0L
 
+            var consecutiveZeroReads = 0
+            val ioWaveformRing = FloatArray(waveformBars.size) { 0.04f }
+            var ioWaveformWriteIdx = 0
+            var lastUiEmitMs = 0L
             try {
                 while (isActive) {
                     val read = recorder.read(readBuf, 0, readBuf.size)
                     if (read > 0) {
+                        consecutiveZeroReads = 0
                         var sumSq = 0.0
                         var lowFreqSumSq = 0.0
                         var maxAbs = 0
@@ -372,15 +437,14 @@ fun SoundCheckScreen(
                         val lowDb = (20.0 * log10((lowRms / 32768f).toDouble().coerceAtLeast(1e-5))).toFloat().coerceIn(-60f, 0f)
                         val lowRatio = if (sumSq > 1.0) (lowFreqSumSq / sumSq).toFloat().coerceIn(0f, 1f) else 0f
 
-                        liveDb = smoothedDb
-                        livePeakRatio = peakRatio
-
                         val normalizedBar = ((smoothedDb + 58f) / 56f).coerceIn(0.04f, 1f)
-                        waveformBars[waveformWriteIdx] = normalizedBar
-                        waveformWriteIdx = (waveformWriteIdx + 1) % waveformBars.size
-                        waveformFrameTick++
+                        ioWaveformRing[ioWaveformWriteIdx] = normalizedBar
+                        ioWaveformWriteIdx = (ioWaveformWriteIdx + 1) % ioWaveformRing.size
 
                         val nowMs = System.currentTimeMillis()
+                        var nextAmbientProgress: Float? = null
+                        var nextTestElapsedSec: Float? = null
+                        var nextTestProgress: Float? = null
 
                         // 1. Handle 4-second multi-condition ambient noise check
                         if (isMeasuringAmbient) {
@@ -397,17 +461,23 @@ fun SoundCheckScreen(
                             ambientLowFreqRatios.add(lowRatio)
 
                             val elapsed = nowMs - ambientStartMs
-                            ambientProgress = (elapsed / 4000f).coerceIn(0f, 1f)
                             if (elapsed >= 4000L) {
-                                ambientResult = evaluateMultiConditionAmbientNoise(
+                                val evaluatedAmbient = evaluateMultiConditionAmbientNoise(
                                     frameDbs = ambientFrameDbs.toList(),
                                     framePeakDbs = ambientPeakDbs.toList(),
                                     lowFreqDbs = ambientLowFreqDbs.toList(),
                                     lowFreqRatios = ambientLowFreqRatios.toList()
                                 )
-                                isMeasuringAmbient = false
                                 ambientStartMs = 0L
-                                ambientProgress = 0f
+                                withContext(Dispatchers.Main) {
+                                    Snapshot.withMutableSnapshot {
+                                        ambientResult = evaluatedAmbient
+                                        isMeasuringAmbient = false
+                                        ambientProgressState.floatValue = 0f
+                                    }
+                                }
+                            } else {
+                                nextAmbientProgress = (elapsed / 4000f).coerceIn(0f, 1f)
                             }
                         } else {
                             ambientStartMs = 0L
@@ -430,21 +500,27 @@ fun SoundCheckScreen(
                                 }
                             }
                             val elapsedMs = nowMs - testStartMs
-                            testRecordElapsedSec = elapsedMs / 1000f
-                            testRecordProgress = (elapsedMs / 5000f).coerceIn(0f, 1f)
-
                             val finishedByTime = elapsedMs >= 5000L || testSampleCount >= maxTestSamples
                             val finishedEarly = stopTestRecordEarlySignal && elapsedMs >= 1200L
 
                             if (finishedByTime || finishedEarly) {
                                 val recordedSamples = testPcmBuffer?.copyOfRange(0, testSampleCount)
-                                isTestRecording = false
-                                stopTestRecordEarlySignal = false
                                 testStartMs = 0L
                                 testPcmBuffer = null
+                                val hasEnoughSamples = recordedSamples != null && recordedSamples.size > rate / 2
+                                withContext(Dispatchers.Main) {
+                                    Snapshot.withMutableSnapshot {
+                                        isTestRecording = false
+                                        stopTestRecordEarlySignal = false
+                                        testRecordElapsedSecState.floatValue = elapsedMs / 1000f
+                                        testRecordProgressState.floatValue = (elapsedMs / 5000f).coerceIn(0f, 1f)
+                                        if (hasEnoughSamples) {
+                                            isAnalyzingTest = true
+                                        }
+                                    }
+                                }
 
-                                if (recordedSamples != null && recordedSamples.size > rate / 2) {
-                                    isAnalyzingTest = true
+                                if (hasEnoughSamples && recordedSamples != null) {
                                     writeMono16BitWav(tempWavFile, recordedSamples, rate)
                                     val latestMic = detectActiveMicHardware(context)
                                     val report = withContext(Dispatchers.Default) {
@@ -454,19 +530,66 @@ fun SoundCheckScreen(
                                             isBluetoothMic = latestMic.isBluetooth
                                         )
                                     }
-                                    testReport = report
-                                    isAnalyzingTest = false
+                                    withContext(Dispatchers.Main) {
+                                        Snapshot.withMutableSnapshot {
+                                            testReport = report
+                                            isAnalyzingTest = false
+                                        }
+                                    }
                                 }
+                            } else {
+                                nextTestElapsedSec = elapsedMs / 1000f
+                                nextTestProgress = (elapsedMs / 5000f).coerceIn(0f, 1f)
                             }
                         } else {
                             testStartMs = 0L
                             testPcmBuffer = null
                         }
+
+                        // Throttle UI emission to ~30fps (>= 33ms) and double-buffer waveform under lock
+                        if (nowMs - lastUiEmitMs >= 33L) {
+                            lastUiEmitMs = nowMs
+                            synchronized(waveformLock) {
+                                val count = ioWaveformRing.size
+                                val tailLen = count - ioWaveformWriteIdx
+                                System.arraycopy(ioWaveformRing, ioWaveformWriteIdx, waveformBars, 0, tailLen)
+                                if (ioWaveformWriteIdx > 0) {
+                                    System.arraycopy(ioWaveformRing, 0, waveformBars, tailLen, ioWaveformWriteIdx)
+                                }
+                            }
+                            withContext(Dispatchers.Main) {
+                                Snapshot.withMutableSnapshot {
+                                    liveDbState.floatValue = smoothedDb
+                                    livePeakRatioState.floatValue = peakRatio
+                                    waveformFrameTickState.intValue++
+                                    if (nextAmbientProgress != null) {
+                                        ambientProgressState.floatValue = nextAmbientProgress
+                                    }
+                                    if (nextTestElapsedSec != null) {
+                                        testRecordElapsedSecState.floatValue = nextTestElapsedSec
+                                    }
+                                    if (nextTestProgress != null) {
+                                        testRecordProgressState.floatValue = nextTestProgress
+                                    }
+                                }
+                            }
+                        }
+                    } else if (read < 0) {
+                        resetAudioMonitorState(
+                            errorMessage = S.common.errorOccurred.withArgs("msg" to "AudioRecord ($read)")
+                        )
+                        break
                     } else {
+                        consecutiveZeroReads++
+                        if (consecutiveZeroReads >= 100) {
+                            resetAudioMonitorState(errorMessage = S.soundCheck.micNotReady)
+                            break
+                        }
                         delay(15)
                     }
                 }
             } finally {
+                isMicMonitorActive = false
                 try {
                     recorder.stop()
                 } catch (_: Exception) {
@@ -513,7 +636,13 @@ fun SoundCheckScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { deviceRefreshTick++ },
+                        onClick = {
+                            deviceRefreshTick++
+                            if (audioInitError != null) {
+                                audioInitError = null
+                                monitorRetryTick++
+                            }
+                        },
                         modifier = Modifier.testTag("refresh_mic_device_button")
                     ) {
                         Icon(
@@ -532,44 +661,124 @@ fun SoundCheckScreen(
     ) { innerPadding ->
         val startTestRecordAction: () -> Unit = {
             stopPlaybackIfNeeded()
+            val hadError = audioInitError != null
+            audioInitError = null
             isMeasuringAmbient = false
             testReport = null
-            testRecordElapsedSec = 0f
-            testRecordProgress = 0f
+            testRecordElapsedSecState.floatValue = 0f
+            testRecordProgressState.floatValue = 0f
             isTestRecording = true
+            if (hadError || !isMicMonitorActive) {
+                monitorRetryTick++
+            }
         }
         val togglePlaybackAction: () -> Unit = {
-            if (isPlayingBack) {
-                stopPlaybackIfNeeded()
-            } else if (tempWavFile.exists()) {
-                scope.launch(Dispatchers.IO) {
-                    try {
-                        val mp = MediaPlayer().apply {
-                            setDataSource(tempWavFile.absolutePath)
-                            prepare()
-                        }
-                        activePlayerRef[0] = mp
-                        isPlayingBack = true
-                        playbackProgress = 0f
-                        val totalDur = mp.duration.coerceAtLeast(1)
-                        mp.setOnCompletionListener {
+            val action = synchronized(playerLock) {
+                when {
+                    isPlayingBack -> 1
+                    isPreparingPlayback -> 0
+                    tempWavFile.exists() -> {
+                        isPreparingPlayback = true
+                        2
+                    }
+                    else -> 0
+                }
+            }
+            when (action) {
+                1 -> stopPlaybackIfNeeded()
+                2 -> {
+                    scope.launch(Dispatchers.IO) {
+                        var createdPlayer: MediaPlayer? = null
+                        try {
+                            val mp = MediaPlayer().apply {
+                                setDataSource(tempWavFile.absolutePath)
+                                prepare()
+                            }
+                            createdPlayer = mp
+                            var totalDur = 1
+                            val started = synchronized(playerLock) {
+                                if (!isActive || !isPreparingPlayback || activePlayerRef[0] != null) {
+                                    false
+                                } else {
+                                    activePlayerRef[0] = mp
+                                    isPreparingPlayback = false
+                                    isPlayingBack = true
+                                    playbackProgressState.floatValue = 0f
+                                    totalDur = mp.duration.coerceAtLeast(1)
+                                    mp.setOnCompletionListener {
+                                        stopPlaybackIfNeeded()
+                                    }
+                                    mp.start()
+                                    true
+                                }
+                            }
+                            if (!started) {
+                                try {
+                                    mp.release()
+                                } catch (_: Exception) {
+                                }
+                                return@launch
+                            }
+
+                            val startedAt = System.currentTimeMillis()
+                            while (isActive) {
+                                val keepLooping = synchronized(playerLock) {
+                                    if (!isPlayingBack || activePlayerRef[0] !== mp) {
+                                        false
+                                    } else {
+                                        val elapsed = System.currentTimeMillis() - startedAt
+                                        val playingNow = try {
+                                            mp.isPlaying
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                        if (!playingNow && elapsed > 300L) {
+                                            false
+                                        } else {
+                                            val pos = try {
+                                                mp.currentPosition
+                                            } catch (_: Exception) {
+                                                0
+                                            }
+                                            playbackProgressState.floatValue = (pos.toFloat() / totalDur).coerceIn(0f, 1f)
+                                            elapsed <= totalDur + 1000L
+                                        }
+                                    }
+                                }
+                                if (!keepLooping) break
+                                delay(30)
+                            }
+
+                            val stillOwns = synchronized(playerLock) {
+                                isPlayingBack && activePlayerRef[0] === mp
+                            }
+                            if (stillOwns) {
+                                stopPlaybackIfNeeded()
+                            }
+                        } catch (ce: CancellationException) {
+                            createdPlayer?.let { orphan ->
+                                val isRegistered = synchronized(playerLock) { activePlayerRef[0] === orphan }
+                                if (!isRegistered) {
+                                    try {
+                                        orphan.release()
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                            stopPlaybackIfNeeded()
+                            throw ce
+                        } catch (_: Exception) {
+                            createdPlayer?.let { orphan ->
+                                val isRegistered = synchronized(playerLock) { activePlayerRef[0] === orphan }
+                                if (!isRegistered) {
+                                    try {
+                                        orphan.release()
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
                             stopPlaybackIfNeeded()
                         }
-                        mp.start()
-                        val startedAt = System.currentTimeMillis()
-                        while (isPlayingBack) {
-                            val elapsed = System.currentTimeMillis() - startedAt
-                            val playingNow = try { mp.isPlaying } catch (_: Exception) { false }
-                            if (!playingNow && elapsed > 300L) break
-                            playbackProgress = (mp.currentPosition.toFloat() / totalDur).coerceIn(0f, 1f)
-                            if (elapsed > totalDur + 1000L) break
-                            delay(30)
-                        }
-                        if (isPlayingBack && activePlayerRef[0] === mp) {
-                            stopPlaybackIfNeeded()
-                        }
-                    } catch (_: Exception) {
-                        stopPlaybackIfNeeded()
                     }
                 }
             }
@@ -602,6 +811,14 @@ fun SoundCheckScreen(
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         )
+                    } else if (audioInitError != null) {
+                        AudioCaptureErrorBanner(
+                            message = audioInitError.orEmpty(),
+                            onRetry = {
+                                audioInitError = null
+                                monitorRetryTick++
+                            }
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -619,18 +836,23 @@ fun SoundCheckScreen(
                             )
                             RealTimeMonitorCard(
                                 hasPermission = hasAudioPermission,
-                                liveDb = liveDb,
-                                livePeakRatio = livePeakRatio,
+                                liveDbProvider = { liveDbState.floatValue },
+                                livePeakRatioProvider = { livePeakRatioState.floatValue },
                                 waveformBars = waveformBars,
-                                waveformWriteIdx = waveformWriteIdx,
-                                waveformFrameTick = waveformFrameTick,
+                                waveformLock = waveformLock,
+                                waveformFrameTickProvider = { waveformFrameTickState.intValue },
                                 isMeasuringAmbient = isMeasuringAmbient,
-                                ambientProgress = ambientProgress,
+                                ambientProgressProvider = { ambientProgressState.floatValue },
                                 ambientResult = ambientResult,
                                 enabled = hasAudioPermission && !isTestRecording && !isPlayingBack,
                                 onStartAmbientCheck = {
+                                    val hadError = audioInitError != null
+                                    audioInitError = null
                                     ambientResult = null
                                     isMeasuringAmbient = true
+                                    if (hadError || !isMicMonitorActive) {
+                                        monitorRetryTick++
+                                    }
                                 }
                             )
                         }
@@ -641,12 +863,12 @@ fun SoundCheckScreen(
                             TestRecordAndPlaybackCard(
                                 hasPermission = hasAudioPermission,
                                 isTestRecording = isTestRecording,
-                                testRecordProgress = testRecordProgress,
-                                testRecordElapsedSec = testRecordElapsedSec,
+                                testRecordProgressProvider = { testRecordProgressState.floatValue },
+                                testRecordElapsedSecProvider = { testRecordElapsedSecState.floatValue },
                                 isAnalyzingTest = isAnalyzingTest,
                                 testReport = testReport,
                                 isPlayingBack = isPlayingBack,
-                                playbackProgress = playbackProgress,
+                                playbackProgressProvider = { playbackProgressState.floatValue },
                                 onStartTestRecord = startTestRecordAction,
                                 onStopTestRecordEarly = { stopTestRecordEarlySignal = true },
                                 onTogglePlayback = togglePlaybackAction
@@ -702,6 +924,14 @@ fun SoundCheckScreen(
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         )
+                    } else if (audioInitError != null) {
+                        AudioCaptureErrorBanner(
+                            message = audioInitError.orEmpty(),
+                            onRetry = {
+                                audioInitError = null
+                                monitorRetryTick++
+                            }
+                        )
                     }
 
                     // 模块 1：当前收音麦克风与采录参数卡片（含蓝牙高频裁切预警）
@@ -714,18 +944,23 @@ fun SoundCheckScreen(
                     // 模块 2：实时环境与说话音量监测看板 + 3 秒测安静度
                     RealTimeMonitorCard(
                         hasPermission = hasAudioPermission,
-                        liveDb = liveDb,
-                        livePeakRatio = livePeakRatio,
+                        liveDbProvider = { liveDbState.floatValue },
+                        livePeakRatioProvider = { livePeakRatioState.floatValue },
                         waveformBars = waveformBars,
-                        waveformWriteIdx = waveformWriteIdx,
-                        waveformFrameTick = waveformFrameTick,
+                        waveformLock = waveformLock,
+                        waveformFrameTickProvider = { waveformFrameTickState.intValue },
                         isMeasuringAmbient = isMeasuringAmbient,
-                        ambientProgress = ambientProgress,
+                        ambientProgressProvider = { ambientProgressState.floatValue },
                         ambientResult = ambientResult,
                         enabled = hasAudioPermission && !isTestRecording && !isPlayingBack,
                         onStartAmbientCheck = {
+                            val hadError = audioInitError != null
+                            audioInitError = null
                             ambientResult = null
                             isMeasuringAmbient = true
+                            if (hadError || !isMicMonitorActive) {
+                                monitorRetryTick++
+                            }
                         }
                     )
 
@@ -733,12 +968,12 @@ fun SoundCheckScreen(
                     TestRecordAndPlaybackCard(
                         hasPermission = hasAudioPermission,
                         isTestRecording = isTestRecording,
-                        testRecordProgress = testRecordProgress,
-                        testRecordElapsedSec = testRecordElapsedSec,
+                        testRecordProgressProvider = { testRecordProgressState.floatValue },
+                        testRecordElapsedSecProvider = { testRecordElapsedSecState.floatValue },
                         isAnalyzingTest = isAnalyzingTest,
                         testReport = testReport,
                         isPlayingBack = isPlayingBack,
-                        playbackProgress = playbackProgress,
+                        playbackProgressProvider = { playbackProgressState.floatValue },
                         onStartTestRecord = startTestRecordAction,
                         onStopTestRecordEarly = {
                             stopTestRecordEarlySignal = true
@@ -831,6 +1066,63 @@ private fun PermissionRequiredBanner(
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(S.permissions.allowMicButton, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioCaptureErrorBanner(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sound_check_audio_error_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = S.soundCheck.micNotReady,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            if (message.isNotBlank() && message != S.soundCheck.micNotReady) {
+                Text(
+                    text = message,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
+                    lineHeight = 19.sp
+                )
+            }
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("sound_check_retry_mic_button")
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(S.soundCheck.refreshMicDesc, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -980,55 +1272,217 @@ private fun MicHardwareInfoCard(
     }
 }
 
+private enum class SoundCheckLiveZone {
+    DISABLED,
+    CLIPPING,
+    SPEAKING,
+    SLIGHT_NOISE,
+    QUIET
+}
+
+@Composable
+private fun rememberSoundCheckLiveZone(
+    hasPermission: Boolean,
+    enabled: Boolean,
+    liveDbProvider: () -> Float,
+    livePeakRatioProvider: () -> Float
+): State<SoundCheckLiveZone> {
+    return remember(hasPermission, enabled, liveDbProvider, livePeakRatioProvider) {
+        derivedStateOf {
+            if (!hasPermission || !enabled) {
+                SoundCheckLiveZone.DISABLED
+            } else {
+                val db = liveDbProvider()
+                val peak = livePeakRatioProvider()
+                when {
+                    peak >= 0.94f || db > -3.5f -> SoundCheckLiveZone.CLIPPING
+                    db >= -34f -> SoundCheckLiveZone.SPEAKING
+                    db in -42f..-34f -> SoundCheckLiveZone.SLIGHT_NOISE
+                    else -> SoundCheckLiveZone.QUIET
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun liveZoneColorFor(zone: SoundCheckLiveZone): State<Color> {
+    val colorScheme = MaterialTheme.colorScheme
+    val targetLiveZoneColor = when (zone) {
+        SoundCheckLiveZone.DISABLED -> colorScheme.outline
+        SoundCheckLiveZone.CLIPPING -> colorScheme.error
+        SoundCheckLiveZone.SPEAKING -> colorScheme.primary
+        SoundCheckLiveZone.SLIGHT_NOISE -> colorScheme.tertiary
+        SoundCheckLiveZone.QUIET -> colorScheme.secondary
+    }
+    return animateColorAsState(
+        targetValue = targetLiveZoneColor,
+        animationSpec = StudioMotion.shortInTween(),
+        label = "soundCheckLiveZoneColor"
+    )
+}
+
+@Composable
+private fun LiveDbBadge(
+    hasPermission: Boolean,
+    enabled: Boolean,
+    liveDbProvider: () -> Float,
+    livePeakRatioProvider: () -> Float
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val zone by rememberSoundCheckLiveZone(hasPermission, enabled, liveDbProvider, livePeakRatioProvider)
+    val liveZoneColor by liveZoneColorFor(zone)
+    val roundedDb by remember(hasPermission, liveDbProvider) {
+        derivedStateOf {
+            if (hasPermission) Math.round(liveDbProvider()) else Int.MIN_VALUE
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = colorScheme.surfaceContainerHigh
+    ) {
+        Text(
+            text = if (hasPermission) {
+                S.soundCheck.dbValueFormat.withArgs("db" to roundedDb.toString())
+            } else {
+                S.soundCheck.dbUnavailableLabel
+            },
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = liveZoneColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun LiveZoneMeterSection(
+    hasPermission: Boolean,
+    enabled: Boolean,
+    liveDbProvider: () -> Float,
+    livePeakRatioProvider: () -> Float
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val zone by rememberSoundCheckLiveZone(hasPermission, enabled, liveDbProvider, livePeakRatioProvider)
+    val liveZoneColor by liveZoneColorFor(zone)
+
+    val liveZoneTitle = when (zone) {
+        SoundCheckLiveZone.DISABLED -> if (!hasPermission) S.soundCheck.meterNeedPermission else S.soundCheck.meterRecordingOrPlaying
+        SoundCheckLiveZone.CLIPPING -> if (DesktopAdaptiveState.isDesktopPlatform) {
+            S.soundCheck.meterClippingDesktop
+        } else {
+            S.soundCheck.meterClippingMobile
+        }
+        SoundCheckLiveZone.SPEAKING -> S.soundCheck.meterOptimal
+        SoundCheckLiveZone.SLIGHT_NOISE -> S.soundCheck.meterSlightNoise
+        SoundCheckLiveZone.QUIET -> S.soundCheck.meterQuiet
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = liveZoneTitle,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = liveZoneColor
+        )
+
+        val rawNormProgress = ((liveDbProvider() + 60f) / 60f).coerceIn(0.02f, 1f)
+        val prevTargetHolder = remember { FloatArray(1) { 0.02f } }
+        val isRising = rawNormProgress >= prevTargetHolder[0]
+        SideEffect { prevTargetHolder[0] = rawNormProgress }
+        val smoothNormProgress by animateFloatAsState(
+            targetValue = rawNormProgress,
+            animationSpec = tween(
+                durationMillis = if (isRising) 40 else 160,
+                easing = FastOutSlowInEasing
+            ),
+            label = "soundCheckLiveDbBar"
+        )
+        LinearProgressIndicator(
+            progress = { smoothNormProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+                .clip(RoundedCornerShape(5.dp)),
+            color = liveZoneColor,
+            trackColor = colorScheme.surfaceContainerHighest,
+            gapSize = 0.dp,
+            drawStopIndicator = {}
+        )
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val compactLegend = maxWidth < 330.dp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (compactLegend) S.soundCheck.legendQuietCompact else S.soundCheck.legendQuietFull,
+                    fontSize = 11.sp,
+                    color = colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = if (compactLegend) S.soundCheck.legendSpeechCompact else S.soundCheck.legendSpeechFull,
+                    fontSize = 11.sp,
+                    color = colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = S.soundCheck.legendClipping,
+                    fontSize = 11.sp,
+                    color = colorScheme.outline,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmbientCheckButtonText(
+    isMeasuringAmbient: Boolean,
+    hasAmbientResult: Boolean,
+    ambientProgressProvider: () -> Float
+) {
+    Text(
+        text = if (isMeasuringAmbient) {
+            S.soundCheck.measuringProgress.withArgs("percent" to (ambientProgressProvider() * 100).toInt())
+        } else if (hasAmbientResult) {
+            S.soundCheck.remeasureAmbient
+        } else {
+            S.soundCheck.measure4sAmbient
+        },
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false
+    )
+}
+
 /**
  * 模块 2：实时环境与音量监测看板 + 3 秒环境安静度检测
  */
 @Composable
 private fun RealTimeMonitorCard(
     hasPermission: Boolean,
-    liveDb: Float,
-    livePeakRatio: Float,
+    liveDbProvider: () -> Float,
+    livePeakRatioProvider: () -> Float,
     waveformBars: FloatArray,
-    waveformWriteIdx: Int,
-    waveformFrameTick: Int,
+    waveformLock: Any,
+    waveformFrameTickProvider: () -> Int,
     isMeasuringAmbient: Boolean,
-    ambientProgress: Float,
+    ambientProgressProvider: () -> Float,
     ambientResult: AmbientNoiseCheckResult?,
     enabled: Boolean,
     onStartAmbientCheck: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-
-    // Live Zone Classification
-    val isClippingNow = livePeakRatio >= 0.94f || liveDb > -3.5f
-    val isSpeakingRange = !isClippingNow && liveDb >= -34f
-    val isSlightNoise = !isClippingNow && liveDb in -42f..-34f
-
-    val liveZoneTitle = when {
-        !hasPermission -> S.soundCheck.meterNeedPermission
-        !enabled -> S.soundCheck.meterRecordingOrPlaying
-        isClippingNow -> if (DesktopAdaptiveState.isDesktopPlatform) {
-            S.soundCheck.meterClippingDesktop
-        } else {
-            S.soundCheck.meterClippingMobile
-        }
-        isSpeakingRange -> S.soundCheck.meterOptimal
-        isSlightNoise -> S.soundCheck.meterSlightNoise
-        else -> S.soundCheck.meterQuiet
-    }
-
-    val targetLiveZoneColor = when {
-        !hasPermission || !enabled -> colorScheme.outline
-        isClippingNow -> colorScheme.error
-        isSpeakingRange -> colorScheme.primary
-        isSlightNoise -> colorScheme.tertiary
-        else -> colorScheme.secondary
-    }
-    val liveZoneColor by animateColorAsState(
-        targetValue = targetLiveZoneColor,
-        animationSpec = StudioMotion.shortInTween(),
-        label = "soundCheckLiveZoneColor"
-    )
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -1063,23 +1517,12 @@ private fun RealTimeMonitorCard(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = if (hasPermission) {
-                            S.soundCheck.dbValueFormat.withArgs("db" to String.format(Locale.US, "%.0f", liveDb))
-                        } else {
-                            S.soundCheck.dbUnavailableLabel
-                        },
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = liveZoneColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                LiveDbBadge(
+                    hasPermission = hasPermission,
+                    enabled = enabled,
+                    liveDbProvider = liveDbProvider,
+                    livePeakRatioProvider = livePeakRatioProvider
+                )
             }
 
             // 实时滚动声波画布（GPU 直接绘制，无重组负担）
@@ -1087,6 +1530,7 @@ private fun RealTimeMonitorCard(
             val barSpeakColor = colorScheme.primary
             val barLoudColor = colorScheme.error
             val trackBgColor = colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+            val drawBarsScratch = remember(waveformBars.size) { FloatArray(waveformBars.size) }
 
             Box(
                 modifier = Modifier
@@ -1097,17 +1541,19 @@ private fun RealTimeMonitorCard(
                     .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Read tick inside DrawScope so only Canvas redraws at 25fps
-                    val unusedTick = waveformFrameTick
-                    val count = waveformBars.size
+                    // Read tick inside DrawScope so only Canvas redraws at <=30fps
+                    val unusedTick = waveformFrameTickProvider()
+                    val count = drawBarsScratch.size
+                    synchronized(waveformLock) {
+                        System.arraycopy(waveformBars, 0, drawBarsScratch, 0, count)
+                    }
                     val totalW = size.width
                     val totalH = size.height
                     val step = totalW / count
                     val barW = (step * 0.62f).coerceAtLeast(2f)
 
                     for (i in 0 until count) {
-                        val ringIndex = (waveformWriteIdx + i) % count
-                        val norm = waveformBars[ringIndex].coerceIn(0.04f, 1f)
+                        val norm = drawBarsScratch[i].coerceIn(0.04f, 1f)
                         val barH = (norm * totalH).coerceAtLeast(4f)
                         val x = i * step + (step - barW) / 2f
                         val y = (totalH - barH) / 2f
@@ -1129,68 +1575,12 @@ private fun RealTimeMonitorCard(
             }
 
             // 三段式音量区间指示条
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = liveZoneTitle,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = liveZoneColor
-                )
-
-                val rawNormProgress = ((liveDb + 60f) / 60f).coerceIn(0.02f, 1f)
-                var prevTargetProgress by remember { mutableFloatStateOf(0.02f) }
-                val isRising = rawNormProgress >= prevTargetProgress
-                SideEffect { prevTargetProgress = rawNormProgress }
-                val smoothNormProgress by animateFloatAsState(
-                    targetValue = rawNormProgress,
-                    animationSpec = tween(
-                        durationMillis = if (isRising) 40 else 160,
-                        easing = FastOutSlowInEasing
-                    ),
-                    label = "soundCheckLiveDbBar"
-                )
-                LinearProgressIndicator(
-                    progress = { smoothNormProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(9.dp)
-                        .clip(RoundedCornerShape(5.dp)),
-                    color = liveZoneColor,
-                    trackColor = colorScheme.surfaceContainerHighest,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
-                )
-
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val compactLegend = maxWidth < 330.dp
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (compactLegend) S.soundCheck.legendQuietCompact else S.soundCheck.legendQuietFull,
-                            fontSize = 11.sp,
-                            color = colorScheme.outline,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = if (compactLegend) S.soundCheck.legendSpeechCompact else S.soundCheck.legendSpeechFull,
-                            fontSize = 11.sp,
-                            color = colorScheme.outline,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = S.soundCheck.legendClipping,
-                            fontSize = 11.sp,
-                            color = colorScheme.outline,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
+            LiveZoneMeterSection(
+                hasPermission = hasPermission,
+                enabled = enabled,
+                liveDbProvider = liveDbProvider,
+                livePeakRatioProvider = livePeakRatioProvider
+            )
 
             HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
 
@@ -1233,18 +1623,10 @@ private fun RealTimeMonitorCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isMeasuringAmbient) {
-                            S.soundCheck.measuringProgress.withArgs("percent" to (ambientProgress * 100).toInt())
-                        } else if (ambientResult != null) {
-                            S.soundCheck.remeasureAmbient
-                        } else {
-                            S.soundCheck.measure4sAmbient
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
+                    AmbientCheckButtonText(
+                        isMeasuringAmbient = isMeasuringAmbient,
+                        hasAmbientResult = ambientResult != null,
+                        ambientProgressProvider = ambientProgressProvider
                     )
                 }
             }
@@ -1376,6 +1758,53 @@ private fun RealTimeMonitorCard(
     }
 }
 
+@Composable
+private fun TestRecordElapsedText(
+    elapsedSecProvider: () -> Float,
+    color: Color
+) {
+    Text(
+        text = S.soundCheck.testRecordingProgress.withArgs(
+            "sec" to String.format(Locale.US, "%.1f", elapsedSecProvider())
+        ),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = color
+    )
+}
+
+@Composable
+private fun TestRecordEarlyStopButton(
+    elapsedSecProvider: () -> Float,
+    onStopTestRecordEarly: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val canFinishEarly by remember(elapsedSecProvider) {
+        derivedStateOf { elapsedSecProvider() >= 1.2f }
+    }
+    Button(
+        onClick = onStopTestRecordEarly,
+        enabled = canFinishEarly,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colorScheme.error,
+            contentColor = colorScheme.onError
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+    ) {
+        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = if (!canFinishEarly) S.soundCheck.waitSentenceFinish else S.soundCheck.generateDiagnosisNow,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 /**
  * 模块 3：5 秒试录与回放自检（含环境底噪、说话音量、喷麦爆音、高频完整度四项体检）
  */
@@ -1383,12 +1812,12 @@ private fun RealTimeMonitorCard(
 private fun TestRecordAndPlaybackCard(
     hasPermission: Boolean,
     isTestRecording: Boolean,
-    testRecordProgress: Float,
-    testRecordElapsedSec: Float,
+    testRecordProgressProvider: () -> Float,
+    testRecordElapsedSecProvider: () -> Float,
     isAnalyzingTest: Boolean,
     testReport: TestRecordingReport?,
     isPlayingBack: Boolean,
-    playbackProgress: Float,
+    playbackProgressProvider: () -> Float,
     onStartTestRecord: () -> Unit,
     onStopTestRecordEarly: () -> Unit,
     onTogglePlayback: () -> Unit
@@ -1469,12 +1898,8 @@ private fun TestRecordAndPlaybackCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = S.soundCheck.testRecordingProgress.withArgs(
-                                "sec" to String.format(Locale.US, "%.1f", testRecordElapsedSec)
-                            ),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                        TestRecordElapsedText(
+                            elapsedSecProvider = testRecordElapsedSecProvider,
                             color = colorScheme.error
                         )
                         Text(
@@ -1485,7 +1910,7 @@ private fun TestRecordAndPlaybackCard(
                     }
 
                     LinearProgressIndicator(
-                        progress = { testRecordProgress },
+                        progress = testRecordProgressProvider,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
@@ -1496,27 +1921,10 @@ private fun TestRecordAndPlaybackCard(
                         drawStopIndicator = {}
                     )
 
-                    Button(
-                        onClick = onStopTestRecordEarly,
-                        enabled = testRecordElapsedSec >= 1.2f,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colorScheme.error,
-                            contentColor = colorScheme.onError
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (testRecordElapsedSec < 1.2f) S.soundCheck.waitSentenceFinish else S.soundCheck.generateDiagnosisNow,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    TestRecordEarlyStopButton(
+                        elapsedSecProvider = testRecordElapsedSecProvider,
+                        onStopTestRecordEarly = onStopTestRecordEarly
+                    )
                 }
             } else {
                 Row(
@@ -1574,7 +1982,7 @@ private fun TestRecordAndPlaybackCard(
 
             if (isPlayingBack) {
                 LinearProgressIndicator(
-                    progress = { playbackProgress },
+                    progress = playbackProgressProvider,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)

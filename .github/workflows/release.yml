@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（如 2.0.4 或 v2.0.4）'
+        description: '发布版本号（如 2.0.5 或 v2.0.5）'
         required: true
-        default: '2.0.4'
+        default: '2.0.5'
         type: string
       release_notes:
         description: '本次版本更新说明（支持 Markdown；留空则自动生成变更记录）'
@@ -134,24 +134,13 @@ jobs:
         id: apk
         env:
           RAW_VERSION: ${{ needs.prepare.outputs.raw_version }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           [ -f .env ] || cp .env.example .env
-
-          # Ensure debug.keystore exists so Gradle signingConfigs evaluation succeeds cleanly
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
 
           mkdir -p dist
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -167,7 +156,11 @@ jobs:
             echo "apk_signed=true" >> "$GITHUB_OUTPUT"
             echo "apk_filename=${APK_NAME}" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::未检测到完整的 Android 签名密钥 (ANDROID_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD)，自动回退生成可直接安装的 Debug 签名安装包。"
+            if [ "$IS_PRERELEASE" != "true" ]; then
+              echo "::error::正式发布 (prerelease=false) 必须配置完整的 Android 签名密钥 (ANDROID_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD)，已禁止静默回退发布 debuggable=true Debug 安装包并同步至 main 分支。"
+              exit 1
+            fi
+            echo "::warning::预发布版本未检测到完整的 Android 签名密钥 (ANDROID_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD)，仅针对 prerelease=true 回退生成 Debug 签名测试安装包。"
             gradle :app:assembleDebug -PappVersion="${RAW_VERSION}" --no-daemon
             APK_SRC="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
             APK_NAME="PhonAcq-v${RAW_VERSION}-android-debug.apk"
@@ -557,7 +550,7 @@ jobs:
       - prepare
       - build-android
       - publish-release
-    if: ${{ !inputs.prerelease && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.prerelease && github.ref == 'refs/heads/main' && needs.build-android.outputs.apk_signed == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main branch

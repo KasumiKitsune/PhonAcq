@@ -6,9 +6,14 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import java.io.File
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.*
 
 data class CorpusAnalysisProgress(
@@ -29,20 +34,140 @@ object CorpusPhonologyAnalyzer {
         }
     }
 
+    private const val MAX_REPORT_CACHE_ENTRIES = 24
+
     private data class ReportCacheKey(
         val projectId: Long,
         val speakerId: Long,
         val recordedCount: Int,
-        val signatureHash: Int
+        val speakerGender: String,
+        val manualMinHz: Int,
+        val manualMaxHz: Int,
+        val engineMode: String,
+        val sigHash: Long
     )
 
-    private val reportCache = ConcurrentHashMap<ReportCacheKey, SpeakerCorpusPhonologyReport>()
-    private val latestReportByProjectSpeaker = ConcurrentHashMap<String, SpeakerCorpusPhonologyReport>()
+    private fun <K, V> createBoundedLruMap(maxEntries: Int): MutableMap<K, V> {
+        return Collections.synchronizedMap(
+            object : LinkedHashMap<K, V>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean {
+                    return size > maxEntries
+                }
+            }
+        )
+    }
+
+    private val reportCache = createBoundedLruMap<ReportCacheKey, SpeakerCorpusPhonologyReport>(MAX_REPORT_CACHE_ENTRIES)
+    private val latestReportByProjectSpeaker = createBoundedLruMap<String, SpeakerCorpusPhonologyReport>(MAX_REPORT_CACHE_ENTRIES)
+
+    private val singleFlightExecutor by lazy {
+        Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "PhonAcq-Corpus-Coordinator").apply { isDaemon = true }
+        }
+    }
+
+    private class InFlightReportTask(
+        val cacheKey: ReportCacheKey,
+        val projectSpeakerKey: String,
+        val requestSeq: Long
+    ) {
+        val latch = CountDownLatch(1)
+        private val progressListeners = ConcurrentHashMap<Long, (CorpusAnalysisProgress) -> Unit>()
+        @Volatile var result: SpeakerCorpusPhonologyReport? = null
+        @Volatile var aborted: Boolean = false
+        @Volatile var finished: Boolean = false
+        private var waiters: Int = 1
+
+        @Synchronized
+        fun tryJoin(listenerId: Long, onProgress: ((CorpusAnalysisProgress) -> Unit)?): Boolean {
+            if (finished || aborted || waiters <= 0) return false
+            waiters++
+            if (onProgress != null) {
+                progressListeners[listenerId] = onProgress
+            }
+            return true
+        }
+
+        @Synchronized
+        fun registerInitialListener(listenerId: Long, onProgress: ((CorpusAnalysisProgress) -> Unit)?) {
+            if (onProgress != null) {
+                progressListeners[listenerId] = onProgress
+            }
+        }
+
+        @Synchronized
+        fun releaseWaiter(listenerId: Long) {
+            progressListeners.remove(listenerId)
+            waiters--
+            if (waiters <= 0 && !finished) {
+                aborted = true
+            }
+        }
+
+        @Synchronized
+        fun markFinished(report: SpeakerCorpusPhonologyReport?) {
+            result = report
+            finished = true
+            progressListeners.clear()
+            latch.countDown()
+        }
+
+        fun isTaskCancelled(): Boolean = aborted || waiters <= 0
+
+        fun dispatchProgress(progress: CorpusAnalysisProgress) {
+            if (aborted || finished) return
+            for (listener in progressListeners.values) {
+                runCatching { listener.invoke(progress) }
+            }
+        }
+    }
+
+    private val inFlightReportTasks = ConcurrentHashMap<ReportCacheKey, InFlightReportTask>()
+    private val inFlightProjectSpeakerSeq = ConcurrentHashMap<String, AtomicLong>()
+    private val waiterIdGenerator = AtomicLong(0L)
+    private val cacheEpoch = AtomicLong(0L)
+
+    private fun mixHash64(acc: Long, value: Long): Long {
+        return (acc xor value) * 0x100000001b3L
+    }
+
+    private fun mixString64(acc: Long, value: String?): Long {
+        var h = mixHash64(acc, (value?.length ?: -1).toLong())
+        if (value != null) {
+            for (i in 0 until value.length) {
+                h = mixHash64(h, value[i].code.toLong())
+            }
+        }
+        return h
+    }
+
+    private fun emptyReportStub(
+        speakerId: Long,
+        speakerName: String,
+        medianVoicedDurationMs: Int = 280,
+        calibratedPitchRangeHz: Pair<Float, Float>? = null
+    ): SpeakerCorpusPhonologyReport {
+        return SpeakerCorpusPhonologyReport(
+            speakerId = speakerId,
+            speakerName = speakerName,
+            analyzedCount = 0,
+            medianVoicedDurationMs = medianVoicedDurationMs,
+            calibratedPitchRangeHz = calibratedPitchRangeHz,
+            hasCustomWordGroups = false,
+            mergedToneClusters = emptyList(),
+            pureAcousticToneClusters = emptyList(),
+            wordIdToCanonicalMember = emptyMap(),
+            vowelTokens = emptyList(),
+            vowelEllipses = emptyList(),
+            lobanovValid = false
+        )
+    }
 
     private val TONE_GROUP_KEYWORDS = listOf("平", "上", "去", "入", "调", "舒", "促", "阴", "阳", "tone", "Tone")
     private val VOWEL_GROUP_KEYWORDS = listOf("元音", "韵", "摄", "开", "齐", "合", "撮", "鼻", "vowel", "rime")
 
     fun clearCache() {
+        cacheEpoch.incrementAndGet()
         reportCache.clear()
         latestReportByProjectSpeaker.clear()
     }
@@ -82,29 +207,173 @@ object CorpusPhonologyAnalyzer {
         val speakerId = speaker?.id ?: -1L
         val speakerName = speaker?.name?.ifBlank { S.common.defaultSpeakerFallback } ?: S.common.defaultSpeakerFallback
         val speakerGender = speaker?.gender
+        val normGender = speakerGender?.trim() ?: ""
 
         val recordedWords = words
             .filter { it.isRecorded && !it.recordingFile.isNullOrEmpty() }
             .sortedBy { it.originalIndex }
-
-        val overrideRev = VowelGlideOverrideStore.overrideRevision.value
-        val sigHash = recordedWords.fold(37 + overrideRev * 97) { acc, w ->
-            31 * acc + w.id.hashCode() + (w.recordingFile?.hashCode() ?: 0) + w.groupName.hashCode()
-        }
-        val cacheKey = ReportCacheKey(projectId, speakerId, recordedWords.size, sigHash)
-        reportCache[cacheKey]?.let { cached ->
-            latestReportByProjectSpeaker["${projectId}_${speakerId}"] = cached
-            onProgress?.invoke(CorpusAnalysisProgress(recordedWords.size, recordedWords.size, recordedWords.size))
-            return cached
-        }
 
         val projDir = File(context.getExternalFilesDir(null), "project_$projectId")
         val sp = context.getSharedPreferences("speaker_prefs", Context.MODE_PRIVATE)
         val pMin = sp.getFloat("pitch_min_$speakerId", -1f)
         val pMax = sp.getFloat("pitch_max_$speakerId", -1f)
         val manualRange = if (pMin > 40f && pMax > pMin + 15f) Pair(pMin, pMax) else null
+        val manualMinHz = manualRange?.first?.toInt() ?: -1
+        val manualMaxHz = manualRange?.second?.toInt() ?: -1
+        val engineMode = AcousticAnalyzer.defaultEngineMode
+        val engineModeName = engineMode.name
 
-        onProgress?.invoke(CorpusAnalysisProgress(0, recordedWords.size, 0))
+        val startEpoch = cacheEpoch.get()
+        val overrideRev = VowelGlideOverrideStore.overrideRevision.value
+        var sigHash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        sigHash = mixHash64(sigHash, overrideRev.toLong())
+        for (w in recordedWords) {
+            val fn = w.recordingFile
+            val wavFile = if (!fn.isNullOrEmpty()) File(projDir, fn) else null
+            val fileLen = wavFile?.length() ?: 0L
+            val fileMod = wavFile?.lastModified() ?: 0L
+            sigHash = mixHash64(sigHash, w.id)
+            sigHash = mixString64(sigHash, w.text)
+            sigHash = mixString64(sigHash, fn)
+            sigHash = mixString64(sigHash, w.groupName)
+            sigHash = mixHash64(sigHash, fileLen)
+            sigHash = mixHash64(sigHash, fileMod)
+        }
+        val cacheKey = ReportCacheKey(
+            projectId = projectId,
+            speakerId = speakerId,
+            recordedCount = recordedWords.size,
+            speakerGender = normGender,
+            manualMinHz = manualMinHz,
+            manualMaxHz = manualMaxHz,
+            engineMode = engineModeName,
+            sigHash = sigHash
+        )
+        val psKey = "${projectId}_${speakerId}"
+        reportCache[cacheKey]?.let { cached ->
+            if (!isCancelled()) {
+                latestReportByProjectSpeaker[psKey] = cached
+                onProgress?.invoke(CorpusAnalysisProgress(recordedWords.size, recordedWords.size, recordedWords.size))
+            }
+            return cached
+        }
+        if (isCancelled()) {
+            return emptyReportStub(speakerId, speakerName, calibratedPitchRangeHz = manualRange)
+        }
+
+        val seqGen = inFlightProjectSpeakerSeq.computeIfAbsent(psKey) { AtomicLong(0L) }
+        val myListenerId = waiterIdGenerator.incrementAndGet()
+        var isOwner = false
+        val task = inFlightReportTasks.compute(cacheKey) { _, existing ->
+            if (existing != null && existing.tryJoin(myListenerId, onProgress)) {
+                existing
+            } else {
+                isOwner = true
+                val created = InFlightReportTask(cacheKey, psKey, seqGen.incrementAndGet())
+                created.registerInitialListener(myListenerId, onProgress)
+                created
+            }
+        }!!
+
+        if (isOwner) {
+            try {
+                singleFlightExecutor.execute {
+                    var computed: SpeakerCorpusPhonologyReport? = null
+                    try {
+                        computed = computeSpeakerPhonologyReportInternal(
+                            context = context,
+                            projectId = projectId,
+                            speakerId = speakerId,
+                            speakerName = speakerName,
+                            speakerGender = speakerGender,
+                            recordedWords = recordedWords,
+                            projDir = projDir,
+                            manualRange = manualRange,
+                            engineMode = engineMode,
+                            cacheKey = cacheKey,
+                            psKey = psKey,
+                            startEpoch = startEpoch,
+                            requestSeq = task.requestSeq,
+                            seqGen = seqGen,
+                            onProgress = { progress -> task.dispatchProgress(progress) },
+                            isCancelled = { task.isTaskCancelled() }
+                        )
+                    } catch (t: Throwable) {
+                        if (t is Error) throw t
+                    } finally {
+                        inFlightReportTasks.remove(cacheKey, task)
+                        task.markFinished(computed)
+                    }
+                }
+            } catch (t: Throwable) {
+                inFlightReportTasks.remove(cacheKey, task)
+                task.markFinished(null)
+                if (t is Error) throw t
+            }
+        }
+
+        var released = false
+        try {
+            while (!task.latch.await(25L, TimeUnit.MILLISECONDS)) {
+                if (isCancelled()) {
+                    task.releaseWaiter(myListenerId)
+                    released = true
+                    return emptyReportStub(speakerId, speakerName, calibratedPitchRangeHz = manualRange)
+                }
+            }
+            if (isCancelled()) {
+                task.releaseWaiter(myListenerId)
+                released = true
+                return emptyReportStub(speakerId, speakerName, calibratedPitchRangeHz = manualRange)
+            }
+            return task.result ?: emptyReportStub(speakerId, speakerName, calibratedPitchRangeHz = manualRange)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            if (!released) {
+                task.releaseWaiter(myListenerId)
+                released = true
+            }
+            return emptyReportStub(speakerId, speakerName, calibratedPitchRangeHz = manualRange)
+        } finally {
+            if (!released) {
+                task.releaseWaiter(myListenerId)
+            }
+        }
+    }
+
+    private fun computeSpeakerPhonologyReportInternal(
+        context: Context,
+        projectId: Long,
+        speakerId: Long,
+        speakerName: String,
+        speakerGender: String?,
+        recordedWords: List<Word>,
+        projDir: File,
+        manualRange: Pair<Float, Float>?,
+        engineMode: AcousticEngineMode,
+        cacheKey: ReportCacheKey,
+        psKey: String,
+        startEpoch: Long,
+        requestSeq: Long,
+        seqGen: AtomicLong,
+        onProgress: (CorpusAnalysisProgress) -> Unit,
+        isCancelled: () -> Boolean
+    ): SpeakerCorpusPhonologyReport {
+        val wasCancelled = AtomicBoolean(false)
+        fun checkCancelled(): Boolean {
+            if (wasCancelled.get()) return true
+            if (isCancelled()) {
+                wasCancelled.set(true)
+                return true
+            }
+            return false
+        }
+
+        if (checkCancelled()) {
+            return emptyReportStub(speakerId, speakerName, calibratedPitchRangeHz = manualRange)
+        }
+
+        onProgress.invoke(CorpusAnalysisProgress(0, recordedWords.size, 0))
 
         val corpusStats = AcousticAnalyzer.resolveSpeakerCorpusStats(
             projDir = projDir,
@@ -127,7 +396,7 @@ object CorpusPhonologyAnalyzer {
         val reportStride = (totalCount / 24).coerceIn(1, 16)
 
         fun analyzeSingleWord(w: Word): AnalyzedToken? {
-            if (isCancelled()) return null
+            if (checkCancelled()) return null
             val fn = w.recordingFile ?: return null
             val f = File(projDir, fn)
             if (!f.exists() || f.length() <= 44L) return null
@@ -139,7 +408,8 @@ object CorpusPhonologyAnalyzer {
                 segmentCount = segCount,
                 pitchRange = effectivePitchRange,
                 segmentLabels = parts,
-                speakerMedianVoicedMs = medianVoicedMs
+                speakerMedianVoicedMs = medianVoicedMs,
+                engineMode = engineMode
             )
             if (wasCached) {
                 cacheHitCounter.incrementAndGet()
@@ -150,8 +420,10 @@ object CorpusPhonologyAnalyzer {
                 segmentCount = segCount,
                 pitchRange = effectivePitchRange,
                 segmentLabels = parts,
-                speakerMedianVoicedMs = medianVoicedMs
+                speakerMedianVoicedMs = medianVoicedMs,
+                engineMode = engineMode
             )
+            if (checkCancelled()) return null
             val done = completedCounter.incrementAndGet()
             if (onProgress != null && (done == totalCount || done - lastReportedStep.get() >= reportStride)) {
                 lastReportedStep.set(done)
@@ -165,39 +437,41 @@ object CorpusPhonologyAnalyzer {
                 corpusExecutor.submit<AnalyzedToken?> { analyzeSingleWord(w) }
             }
             futures.mapNotNull { fut ->
-                if (isCancelled()) {
+                if (checkCancelled()) {
                     fut.cancel(false)
                     null
                 } else {
                     try {
                         fut.get()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        wasCancelled.set(true)
+                        null
                     } catch (_: Exception) {
                         null
                     }
                 }
             }
         } else {
-            recordedWords.mapNotNull { analyzeSingleWord(it) }
+            val tokens = ArrayList<AnalyzedToken>(totalCount)
+            for (w in recordedWords) {
+                val tok = analyzeSingleWord(w)
+                if (wasCancelled.get()) break
+                if (tok != null) tokens.add(tok)
+            }
+            tokens
         }
         AcousticFeatureDiskCache.flushProject(projDir)
+        if (checkCancelled()) {
+            return emptyReportStub(speakerId, speakerName, medianVoicedMs, effectivePitchRange)
+        }
         onProgress?.invoke(CorpusAnalysisProgress(totalCount, totalCount, cacheHitCounter.get()))
 
         if (analyzedTokens.isEmpty()) {
-            val emptyReport = SpeakerCorpusPhonologyReport(
-                speakerId = speakerId,
-                speakerName = speakerName,
-                analyzedCount = 0,
-                medianVoicedDurationMs = medianVoicedMs,
-                calibratedPitchRangeHz = effectivePitchRange,
-                hasCustomWordGroups = false,
-                mergedToneClusters = emptyList(),
-                pureAcousticToneClusters = emptyList(),
-                wordIdToCanonicalMember = emptyMap(),
-                vowelTokens = emptyList(),
-                vowelEllipses = emptyList(),
-                lobanovValid = false
-            )
-            reportCache[cacheKey] = emptyReport
+            val emptyReport = emptyReportStub(speakerId, speakerName, medianVoicedMs, effectivePitchRange)
+            if (!checkCancelled() && cacheEpoch.get() == startEpoch) {
+                reportCache[cacheKey] = emptyReport
+            }
             return emptyReport
         }
 
@@ -239,8 +513,12 @@ object CorpusPhonologyAnalyzer {
         val pureAcousticClusters = clusterToneContoursUnsupervised(
             tokens = tokenContourPairs,
             medianSmoothDurationMs = medianVoicedMs,
-            isCalibrated = effectivePitchRange != null
+            isCalibrated = effectivePitchRange != null,
+            isCancelled = ::checkCancelled
         )
+        if (checkCancelled()) {
+            return emptyReportStub(speakerId, speakerName, medianVoicedMs, effectivePitchRange)
+        }
 
         // 2. Group-Guided Tone Summaries (when custom groups exist)
         val nonBlankGroupCount = tokenContourPairs.count {
@@ -292,6 +570,10 @@ object CorpusPhonologyAnalyzer {
             .map { it.word to it.result }
         val polysyllabicPatterns = buildPolysyllabicTonePatterns(polysyllabicTokens)
 
+        if (checkCancelled()) {
+            return emptyReportStub(speakerId, speakerName, medianVoicedMs, effectivePitchRange)
+        }
+
         // 3. Vowel Space Tokens, Lobanov Z-score Normalization, and 1-Sigma Confidence Ellipses
         val (vowelTokens, vowelEllipses, lobanovValid) = buildNormalizedVowelSpaceAndEllipses(
             context = context,
@@ -301,6 +583,10 @@ object CorpusPhonologyAnalyzer {
             speakerName = speakerName,
             hasCustomGroups = hasCustomGroups
         )
+
+        if (checkCancelled()) {
+            return emptyReportStub(speakerId, speakerName, medianVoicedMs, effectivePitchRange)
+        }
 
         val report = SpeakerCorpusPhonologyReport(
             speakerId = speakerId,
@@ -318,9 +604,12 @@ object CorpusPhonologyAnalyzer {
             polysyllabicTonePatterns = polysyllabicPatterns
         )
 
-        if (reportCache.size > 24) reportCache.clear()
-        reportCache[cacheKey] = report
-        latestReportByProjectSpeaker["${projectId}_${speakerId}"] = report
+        if (!checkCancelled() && cacheEpoch.get() == startEpoch) {
+            reportCache[cacheKey] = report
+            if (seqGen.get() == requestSeq || !latestReportByProjectSpeaker.containsKey(psKey)) {
+                latestReportByProjectSpeaker[psKey] = report
+            }
+        }
         return report
     }
 
@@ -517,10 +806,17 @@ object CorpusPhonologyAnalyzer {
     private fun clusterToneContoursUnsupervised(
         tokens: List<Pair<Word, AcousticAnalyzer.AnalysisResult>>,
         medianSmoothDurationMs: Int,
-        isCalibrated: Boolean
+        isCalibrated: Boolean,
+        isCancelled: () -> Boolean = { false }
     ): List<CanonicalToneCluster> {
-        if (tokens.isEmpty()) return emptyList()
+        if (tokens.isEmpty() || isCancelled()) return emptyList()
         val features = tokens.map { (w, r) -> extractToneFeature(w, r) }
+        val featureByWordId = HashMap<Long, ToneFeatureVec>(features.size * 2)
+        for (f in features) {
+            if (!featureByWordId.containsKey(f.word.id)) {
+                featureByWordId[f.word.id] = f
+            }
+        }
 
         val smoothFeats = features.filter { !it.isChecked }
         val checkedFeats = features.filter { it.isChecked }
@@ -528,13 +824,17 @@ object CorpusPhonologyAnalyzer {
         val smoothPartition = runAgglomerativePartition(
             items = smoothFeats,
             baseMergeDist = 0.42f,
-            maxClusters = 6
+            maxClusters = 6,
+            isCancelled = isCancelled
         )
+        if (isCancelled()) return emptyList()
         val checkedPartition = runAgglomerativePartition(
             items = checkedFeats,
             baseMergeDist = 0.46f,
-            maxClusters = 3
+            maxClusters = 3,
+            isCancelled = isCancelled
         )
+        if (isCancelled()) return emptyList()
 
         val rawClusters = ArrayList<CanonicalToneCluster>()
         smoothPartition.forEachIndexed { idx, group ->
@@ -565,9 +865,7 @@ object CorpusPhonologyAnalyzer {
                 sameClusters.first()
             } else {
                 val combinedFeats = sameClusters.flatMap { cl ->
-                    cl.members.mapNotNull { m ->
-                        features.firstOrNull { it.word.id == m.word.id }
-                    }
+                    cl.members.mapNotNull { m -> featureByWordId[m.word.id] }
                 }
                 buildCanonicalClusterFromGroup(
                     clusterId = "auto_merged_$idx",
@@ -588,45 +886,47 @@ object CorpusPhonologyAnalyzer {
     }
 
     /**
-     * Ward's Minimum-Variance Agglomerative Clustering with Penalized Silhouette Auto-K selection.
+     * Ward's Minimum-Variance Agglomerative Clustering via exact Nearest-Neighbor Chain (O(N^2) time,
+     * O(N) memory) with Penalized Silhouette Auto-K selection.
      * Naturally discovers the true number of tone categories (e.g. 4 in Mandarin, 6 in Cantonese)
      * without fragmenting coarticulated allophones into noisy singleton clusters.
      */
     private fun runAgglomerativePartition(
         items: List<ToneFeatureVec>,
         baseMergeDist: Float,
-        maxClusters: Int
+        maxClusters: Int,
+        isCancelled: () -> Boolean = { false }
     ): List<List<ToneFeatureVec>> {
         val n = items.size
-        if (n == 0) return emptyList()
+        if (n == 0 || isCancelled()) return emptyList()
         if (n == 1) return listOf(items)
 
+        val dim = 7
         val vecs = Array(n) { toneFeatureArray(items[it]) }
-        val dim = vecs[0].size
-        val distMat = Array(n) { i ->
-            FloatArray(n) { j ->
-                if (i == j) 0f else {
-                    var sq = 0f
-                    for (d in 0 until dim) {
-                        val diff = vecs[i][d] - vecs[j][d]
-                        sq += diff * diff
-                    }
-                    sqrt(sq)
-                }
+
+        fun euclideanDist(aIdx: Int, bIdx: Int): Float {
+            val va = vecs[aIdx]
+            val vb = vecs[bIdx]
+            var sq = 0f
+            for (d in 0 until dim) {
+                val diff = va[d] - vb[d]
+                sq += diff * diff
             }
+            return sqrt(sq)
         }
 
         // For very small corpora (n < 6), use simple centroid-threshold merging
         if (n < 6) {
             val clusters = MutableList(n) { mutableListOf(it) }
             while (clusters.size > 1) {
+                if (isCancelled()) return emptyList()
                 var bestI = -1
                 var bestJ = -1
                 var minD = Float.MAX_VALUE
                 for (i in 0 until clusters.size) {
                     for (j in i + 1 until clusters.size) {
                         var sum = 0f
-                        for (a in clusters[i]) for (b in clusters[j]) sum += distMat[a][b]
+                        for (a in clusters[i]) for (b in clusters[j]) sum += euclideanDist(a, b)
                         val avg = sum / (clusters[i].size * clusters[j].size)
                         if (avg < minD) {
                             minD = avg; bestI = i; bestJ = j
@@ -643,75 +943,200 @@ object CorpusPhonologyAnalyzer {
             return clusters.map { idxs -> idxs.map { items[it] } }
         }
 
-        val upperK = minOf(maxClusters, maxOf(2, n / 2))
-        val active = MutableList(n) { mutableListOf(it) }
-        val candidatePartitions = LinkedHashMap<Int, List<List<Int>>>()
-
-        while (active.size > 1) {
-            if (active.size in 2..upperK) {
-                candidatePartitions[active.size] = active.map { it.toList() }
-            }
-            val centroids = Array(active.size) { ci ->
-                val members = active[ci]
-                FloatArray(dim) { d ->
-                    var s = 0f
-                    for (idx in members) s += vecs[idx][d]
-                    s / members.size
-                }
-            }
-            var bestI = -1
-            var bestJ = -1
-            var bestInc = Float.MAX_VALUE
-            for (i in 0 until active.size) {
-                val ni = active[i].size.toFloat()
-                for (j in i + 1 until active.size) {
-                    val nj = active[j].size.toFloat()
-                    var d2 = 0f
-                    for (d in 0 until dim) {
-                        val diff = centroids[i][d] - centroids[j][d]
-                        d2 += diff * diff
-                    }
-                    val inc = (ni * nj / (ni + nj)) * d2
-                    if (inc < bestInc) {
-                        bestInc = inc; bestI = i; bestJ = j
-                    }
-                }
-            }
-            if (bestI < 0 || bestJ < 0) break
-            active[bestI].addAll(active[bestJ])
-            active.removeAt(bestJ)
-        }
-
         // Check if all tokens form a single homogeneous tone class (e.g. a 1-tone practice list)
-        var maxPairwiseDist = 0f
+        val homoThresh = baseMergeDist * 1.15f
+        val homoThreshSq = homoThresh * homoThresh
+        val globalMean = DoubleArray(dim)
         for (i in 0 until n) {
-            for (j in i + 1 until n) {
-                if (distMat[i][j] > maxPairwiseDist) maxPairwiseDist = distMat[i][j]
+            val v = vecs[i]
+            for (d in 0 until dim) globalMean[d] += v[d].toDouble()
+        }
+        val invN = 1.0 / n.toDouble()
+        for (d in 0 until dim) globalMean[d] *= invN
+        var maxRadiusSq = 0.0
+        for (i in 0 until n) {
+            val v = vecs[i]
+            var sq = 0.0
+            for (d in 0 until dim) {
+                val diff = v[d].toDouble() - globalMean[d]
+                sq += diff * diff
+            }
+            if (sq > maxRadiusSq) maxRadiusSq = sq
+        }
+        val maxRadius = sqrt(maxRadiusSq)
+        var isHomogeneousSingleCluster = maxRadius * 2.0 <= homoThresh.toDouble()
+        if (!isHomogeneousSingleCluster && maxRadius <= homoThresh.toDouble()) {
+            isHomogeneousSingleCluster = true
+            outer@ for (i in 0 until n) {
+                if ((i and 63) == 0 && isCancelled()) return emptyList()
+                val vi = vecs[i]
+                for (j in i + 1 until n) {
+                    val vj = vecs[j]
+                    var sq = 0f
+                    for (d in 0 until dim) {
+                        val diff = vi[d] - vj[d]
+                        sq += diff * diff
+                    }
+                    if (sq > homoThreshSq) {
+                        isHomogeneousSingleCluster = false
+                        break@outer
+                    }
+                }
             }
         }
-        if (maxPairwiseDist <= baseMergeDist * 1.15f) {
+        if (isHomogeneousSingleCluster) {
             return listOf(items)
         }
 
+        val upperK = minOf(maxClusters, maxOf(2, n / 2))
+        val candidatePartitions = LinkedHashMap<Int, List<List<Int>>>()
+
+        // Exact Nearest-Neighbor Chain Ward Clustering: O(N^2) time, O(N) memory
+        val counts = IntArray(n) { 1 }
+        val means = DoubleArray(n * dim)
+        for (i in 0 until n) {
+            val v = vecs[i]
+            val base = i * dim
+            for (d in 0 until dim) means[base + d] = v[d].toDouble()
+        }
+
+        val headMember = IntArray(n) { it }
+        val tailMember = IntArray(n) { it }
+        val nextMember = IntArray(n) { -1 }
+
+        val activeIds = IntArray(n) { it }
+        val activePos = IntArray(n) { it }
+        var activeCount = n
+
+        val chain = IntArray(n)
+        var chainLen = 0
+
+        fun wardDistSq(a: Int, b: Int): Double {
+            val aBase = a * dim
+            val bBase = b * dim
+            val d0 = means[aBase] - means[bBase]
+            val d1 = means[aBase + 1] - means[bBase + 1]
+            val d2 = means[aBase + 2] - means[bBase + 2]
+            val d3 = means[aBase + 3] - means[bBase + 3]
+            val d4 = means[aBase + 4] - means[bBase + 4]
+            val d5 = means[aBase + 5] - means[bBase + 5]
+            val d6 = means[aBase + 6] - means[bBase + 6]
+            val dist2 = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5 + d6 * d6
+            val na = counts[a].toDouble()
+            val nb = counts[b].toDouble()
+            return (na * nb / (na + nb)) * dist2
+        }
+
+        fun snapshotActiveClusters(): List<List<Int>> {
+            val part = ArrayList<List<Int>>(activeCount)
+            for (k in 0 until activeCount) {
+                val cid = activeIds[k]
+                val list = ArrayList<Int>(counts[cid])
+                var cur = headMember[cid]
+                while (cur != -1) {
+                    list.add(cur)
+                    cur = nextMember[cur]
+                }
+                part.add(list)
+            }
+            return part
+        }
+
+        while (activeCount > 1) {
+            if ((activeCount and 31) == 0 && isCancelled()) return emptyList()
+            if (activeCount in 2..upperK) {
+                candidatePartitions[activeCount] = snapshotActiveClusters()
+            }
+            if (chainLen == 0) {
+                chain[0] = activeIds[0]
+                chainLen = 1
+            }
+            val u = chain[chainLen - 1]
+            val prev = if (chainLen >= 2) chain[chainLen - 2] else -1
+            var bestId = prev
+            var bestDist = if (prev >= 0) wardDistSq(u, prev) else Double.POSITIVE_INFINITY
+
+            for (k in 0 until activeCount) {
+                val cand = activeIds[k]
+                if (cand == u || cand == prev) continue
+                val d = wardDistSq(u, cand)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestId = cand
+                }
+            }
+
+            if (bestId < 0) break
+            if (chainLen >= 2 && bestId == prev) {
+                chainLen -= 2
+                val keep = minOf(u, prev)
+                val drop = maxOf(u, prev)
+
+                val nk = counts[keep].toDouble()
+                val nd = counts[drop].toDouble()
+                val newCount = counts[keep] + counts[drop]
+                val invNew = 1.0 / newCount.toDouble()
+                val kBase = keep * dim
+                val dBase = drop * dim
+                for (d in 0 until dim) {
+                    means[kBase + d] = (nk * means[kBase + d] + nd * means[dBase + d]) * invNew
+                }
+                counts[keep] = newCount
+
+                nextMember[tailMember[keep]] = headMember[drop]
+                tailMember[keep] = tailMember[drop]
+
+                val dropPos = activePos[drop]
+                val lastId = activeIds[activeCount - 1]
+                activeIds[dropPos] = lastId
+                activePos[lastId] = dropPos
+                activeCount--
+            } else {
+                chain[chainLen++] = bestId
+            }
+        }
+        if (isCancelled()) return emptyList()
+
+        val maxSilhouetteSamples = 400
         fun penalizedSilhouette(part: List<List<Int>>): Float {
             if (part.size < 2) return -1f
+            val sampledClusters: List<IntArray> = if (n <= maxSilhouetteSamples) {
+                part.map { it.toIntArray() }
+            } else {
+                part.map { c ->
+                    val target = maxOf(1, kotlin.math.ceil(c.size.toDouble() * maxSilhouetteSamples / n.toDouble()).toInt())
+                        .coerceAtMost(c.size)
+                    if (target >= c.size) {
+                        c.toIntArray()
+                    } else {
+                        IntArray(target) { sIdx ->
+                            val pos = ((sIdx.toLong() * c.size) / target).toInt().coerceIn(0, c.lastIndex)
+                            c[pos]
+                        }
+                    }
+                }
+            }
+            var totalSampled = 0
+            for (sc in sampledClusters) totalSampled += sc.size
+            if (totalSampled <= 0) return -1f
+
             var sSum = 0f
-            for (ci in part.indices) {
-                val c = part[ci]
+            for (ci in sampledClusters.indices) {
+                val c = sampledClusters[ci]
                 for (idx in c) {
                     val a = if (c.size > 1) {
                         var sumA = 0f
-                        for (other in c) if (other != idx) sumA += distMat[idx][other]
+                        for (other in c) if (other != idx) sumA += euclideanDist(idx, other)
                         sumA / (c.size - 1)
                     } else {
                         0f
                     }
                     var b = Float.MAX_VALUE
-                    for (cj in part.indices) {
+                    for (cj in sampledClusters.indices) {
                         if (cj == ci) continue
-                        val otherC = part[cj]
+                        val otherC = sampledClusters[cj]
                         var sumB = 0f
-                        for (other in otherC) sumB += distMat[idx][other]
+                        for (other in otherC) sumB += euclideanDist(idx, other)
                         val avgB = sumB / otherC.size
                         if (avgB < b) b = avgB
                     }
@@ -720,7 +1145,7 @@ object CorpusPhonologyAnalyzer {
                 }
             }
             val tinyCount = part.count { c -> (n >= 12 && c.size <= 2) || (n >= 8 && c.size == 1) }
-            return (sSum / n) - 0.06f * tinyCount
+            return (sSum / totalSampled) - 0.06f * tinyCount
         }
 
         val bestPart = candidatePartitions.values.maxByOrNull { penalizedSilhouette(it) }

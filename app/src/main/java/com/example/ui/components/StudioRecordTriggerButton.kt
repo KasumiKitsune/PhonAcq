@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -43,11 +44,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.example.i18n.S
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
@@ -99,6 +103,7 @@ fun StudioRecordTriggerButton(
     enabled: Boolean,
     strictPushToTalk: Boolean = false,
     dbfs: Float = -60f,
+    dbfsProvider: (() -> Float)? = null,
     outerSize: Dp = 90.dp,
     coreSize: Dp = 68.dp,
     testTag: String = "controller_record_button",
@@ -179,23 +184,27 @@ fun StudioRecordTriggerButton(
         label = "StudioRecCornerMorph"
     )
 
-    val voiceNormalized = ((dbfs + 56f) / 50f).coerceIn(0f, 1f)
-    val smoothedVoiceBoost by animateFloatAsState(
-        targetValue = if (isRecording) voiceNormalized else 0f,
-        animationSpec = tween(90),
-        label = "StudioRecVoiceBoost"
-    )
+    val currentDbfs by rememberUpdatedState(dbfs)
+    val resolveDbfs = dbfsProvider ?: { currentDbfs }
 
-    val pulseTransition = rememberInfiniteTransition(label = "StudioRecPulse")
-    val breathingPhase by pulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(920, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "StudioRecBreathingPhase"
-    )
+    val voiceBoostAnim = remember { Animatable(0f) }
+    val voiceBoostSpec = remember { tween<Float>(90) }
+    LaunchedEffect(isRecording) {
+        if (!isRecording) {
+            voiceBoostAnim.snapTo(0f)
+            return@LaunchedEffect
+        }
+        snapshotFlow { ((resolveDbfs() + 56f) / 50f).coerceIn(0f, 1f) }
+            .collectLatest { target ->
+                voiceBoostAnim.animateTo(target, animationSpec = voiceBoostSpec)
+            }
+    }
+
+    val breathingPhaseState: State<Float>? = if (isRecording) {
+        rememberStudioRecordBreathingPhaseState()
+    } else {
+        null
+    }
 
     val coreShape = RoundedCornerShape(percent = cornerPercent)
     val coreBrush = remember(baseCoreColor, enabled) {
@@ -226,6 +235,8 @@ fun StudioRecordTriggerButton(
             val socketR = maxR * 0.90f
 
             if (isRecording) {
+                val breathingPhase = breathingPhaseState?.value ?: 0f
+                val smoothedVoiceBoost = voiceBoostAnim.value
                 // Outer breathing aura
                 val outerR = socketR * (1.02f + 0.11f * breathingPhase)
                 drawCircle(
@@ -572,6 +583,20 @@ fun PromptRecordTriggerButton(
             )
         }
     }
+}
+
+@Composable
+private fun rememberStudioRecordBreathingPhaseState(): State<Float> {
+    val pulseTransition = rememberInfiniteTransition(label = "StudioRecPulse")
+    return pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(920, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "StudioRecBreathingPhase"
+    )
 }
 
 private fun onHoldStateSafe(cb: (Boolean) -> Unit, active: Boolean) {

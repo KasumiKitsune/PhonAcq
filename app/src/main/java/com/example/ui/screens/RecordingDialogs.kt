@@ -54,7 +54,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +90,8 @@ import com.example.ui.theme.formatQuickNoteSymbolForDisplay
 import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun insertSymbolAtFieldCursor(tfv: TextFieldValue, rawSymbol: String): TextFieldValue {
     val cleanSym = if (rawSymbol.startsWith("◌") && rawSymbol.length > 1) {
@@ -449,6 +453,12 @@ internal fun QuickRemarkEditorDialog(
     )
 }
 
+private data class TakeItemMeta(
+    val file: File,
+    val durationSec: Double,
+    val sizeKb: Long
+)
+
 @Composable
 internal fun MultiTakeSwitcherDialog(
     word: Word,
@@ -459,6 +469,18 @@ internal fun MultiTakeSwitcherDialog(
     onDeriveTakeAsVariant: ((File) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val takeMetas by produceState(
+        initialValue = takes.map { TakeItemMeta(file = it, durationSec = 0.0, sizeKb = 0L) },
+        takes
+    ) {
+        value = withContext(Dispatchers.IO) {
+            takes.map { file ->
+                val durSec = AcousticAnalyzer.getExactWavDurationSec(file)
+                val sizeKb = (file.length() / 1024L).coerceAtLeast(1L)
+                TakeItemMeta(file = file, durationSec = durSec, sizeKb = sizeKb)
+            }
+        }
+    }
     com.example.ui.components.StudioAlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
@@ -480,100 +502,104 @@ internal fun MultiTakeSwitcherDialog(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                takes.forEachIndexed { idx, file ->
-                    val isCurrentActive = file.name == word.recordingFile
-                    val virtualPlayId = -(word.id * 100 + idx + 1)
-                    val isPlayingThis = playingWordId == virtualPlayId
-                    val durSec = remember(file.name, file.length()) {
-                        AcousticAnalyzer.getExactWavDurationSec(file)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isCurrentActive) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        border = if (isCurrentActive) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                takeMetas.forEachIndexed { idx, meta ->
+                    val file = meta.file
+                    key(file.name) {
+                        val isCurrentActive = file.name == word.recordingFile
+                        val virtualPlayId = -(word.id * 100 + idx + 1)
+                        val isPlayingThis = playingWordId == virtualPlayId
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isCurrentActive) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = if (isCurrentActive) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (idx == 0) {
-                                            S.recording.latestTakeTitle.withArgs("count" to takes.size)
-                                        } else {
-                                            S.recording.historyTakeTitle.withArgs("num" to (takes.size - idx))
-                                        },
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                    if (isCurrentActive) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = S.recording.currentTakeBadge,
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (idx == 0) {
+                                                S.recording.latestTakeTitle.withArgs("count" to takes.size)
+                                            } else {
+                                                S.recording.historyTakeTitle.withArgs("num" to (takes.size - idx))
+                                            },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        if (isCurrentActive) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = S.recording.currentTakeBadge,
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                                Text(
-                                    text = S.recording.takeMetaLine.withArgs(
-                                        "sec" to String.format(Locale.US, "%.2f", durSec),
-                                        "kb" to (file.length() / 1024L).coerceAtLeast(1L)
-                                    ),
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilledTonalIconButton(
-                                    onClick = { onPlayTake(file, idx) },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isPlayingThis) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                        contentDescription = S.recording.listenTakeDesc,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = if (meta.sizeKb > 0L) {
+                                            S.recording.takeMetaLine.withArgs(
+                                                "sec" to String.format(Locale.US, "%.2f", meta.durationSec),
+                                                "kb" to meta.sizeKb
+                                            )
+                                        } else {
+                                            S.common.loading
+                                        },
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (onDeriveTakeAsVariant != null) {
-                                    OutlinedButton(
-                                        onClick = { onDeriveTakeAsVariant(file) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilledTonalIconButton(
+                                        onClick = { onPlayTake(file, idx) },
+                                        modifier = Modifier.size(36.dp)
                                     ) {
-                                        Text(S.recording.deriveVariantShortBtn, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                        Icon(
+                                            imageVector = if (isPlayingThis) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                            contentDescription = S.recording.listenTakeDesc,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                }
-                                if (!isCurrentActive) {
-                                    Button(
-                                        onClick = { onSelectTake(file) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                                    ) {
-                                        Text(S.recording.selectThisTakeButton, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                    if (onDeriveTakeAsVariant != null) {
+                                        OutlinedButton(
+                                            onClick = { onDeriveTakeAsVariant(file) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                        ) {
+                                            Text(S.recording.deriveVariantShortBtn, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    if (!isCurrentActive) {
+                                        Button(
+                                            onClick = { onSelectTake(file) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                        ) {
+                                            Text(S.recording.selectThisTakeButton, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                        }
                                     }
                                 }
                             }

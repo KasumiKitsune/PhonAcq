@@ -86,11 +86,6 @@ fn read_f32_le(bytes: &[u8], off: usize) -> f32 {
 }
 
 #[inline(always)]
-fn sigmoid_f64(x: f64) -> f64 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-#[inline(always)]
 fn sigmoid_f32(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
@@ -103,6 +98,99 @@ fn apply_act(v: f32, act_kind: u8) -> f32 {
         ACT_HARDSWISH => v * (v + 3.0).clamp(0.0, 6.0) * (1.0 / 6.0),
         _ => v,
     }
+}
+
+/// Pre-dequantize all INT8 weights into contiguous FP32 with per-channel / per-segment scales
+/// fused directly into each weight entry, matching the exact layout of every `.tgnn v2` op:
+/// - `OP_POINTWISE_1D` / `OP_CONCAT_SKIP_PW`: `[c_out, c_in]`, scale indexed by output row `o`
+/// - `OP_DEPTHWISE_1D`: `[kernel, c]`, scale indexed by channel `ch` across all kernel taps
+/// - `OP_CONV_1D`: `[c_out, kernel * c_in]`, scale indexed by output row `o`
+/// - `OP_LOCAL_SE`: FC1 `[c_mid, c_in]` (scales `[0..c_mid]`) + FC2 `[c_in, c_mid]` (scales `[c_mid..c_mid+c_in]`)
+/// - `OP_BIGRU`: 4 segments (`w_ih_f`, `w_hh_f`, `w_ih_b`, `w_hh_b`) with 4 independent `3*h` scale slices
+fn predequantize_weights_v2(
+    layers: &[LayerDescV2],
+    weights: &[i8],
+    scales: &[f32],
+) -> Vec<f32> {
+    let mut w_f32 = vec![0.0f32; weights.len()];
+    for desc in layers {
+        let ci = desc.c_in as usize;
+        let co = desc.c_out as usize;
+        let p_idx = desc.param_idx as usize;
+        let w_off = desc.weight_off as usize;
+        match desc.op_kind {
+            OP_POINTWISE_1D | OP_CONCAT_SKIP_PW => {
+                for o in 0..co {
+                    let sc = scales[p_idx + o];
+                    let base = w_off + o * ci;
+                    for i in 0..ci {
+                        w_f32[base + i] = (weights[base + i] as f32) * sc;
+                    }
+                }
+            }
+            OP_DEPTHWISE_1D => {
+                let k = desc.kernel as usize;
+                for tap in 0..k {
+                    let base = w_off + tap * ci;
+                    for ch in 0..ci {
+                        w_f32[base + ch] = (weights[base + ch] as f32) * scales[p_idx + ch];
+                    }
+                }
+            }
+            OP_CONV_1D => {
+                let kc = (desc.kernel as usize) * ci;
+                for o in 0..co {
+                    let sc = scales[p_idx + o];
+                    let base = w_off + o * kc;
+                    for j in 0..kc {
+                        w_f32[base + j] = (weights[base + j] as f32) * sc;
+                    }
+                }
+            }
+            OP_LOCAL_SE => {
+                let c_mid = co;
+                for m in 0..c_mid {
+                    let sc = scales[p_idx + m];
+                    let base = w_off + m * ci;
+                    for ch in 0..ci {
+                        w_f32[base + ch] = (weights[base + ch] as f32) * sc;
+                    }
+                }
+                let w2_off = w_off + c_mid * ci;
+                let p2_idx = p_idx + c_mid;
+                for ch in 0..ci {
+                    let sc = scales[p2_idx + ch];
+                    let base = w2_off + ch * c_mid;
+                    for m in 0..c_mid {
+                        w_f32[base + m] = (weights[base + m] as f32) * sc;
+                    }
+                }
+            }
+            OP_BIGRU => {
+                let h = co;
+                let g3 = 3 * h;
+                let w_ih_len = g3 * ci;
+                let w_hh_len = g3 * h;
+                let segments = [
+                    (w_off, p_idx, ci),
+                    (w_off + w_ih_len, p_idx + g3, h),
+                    (w_off + w_ih_len + w_hh_len, p_idx + 2 * g3, ci),
+                    (w_off + 2 * w_ih_len + w_hh_len, p_idx + 3 * g3, h),
+                ];
+                for &(seg_w_off, seg_p_idx, cols) in &segments {
+                    for o in 0..g3 {
+                        let sc = scales[seg_p_idx + o];
+                        let base = seg_w_off + o * cols;
+                        for j in 0..cols {
+                            w_f32[base + j] = (weights[base + j] as f32) * sc;
+                        }
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    w_f32
 }
 
 /// Dequantized FP32 weights and biases for a single Conv1d or Pointwise1d layer.
@@ -312,6 +400,7 @@ pub struct VadNetV2 {
     pub scales: Vec<f32>,
     pub biases: Vec<f32>,
     pub weights: Vec<i8>,
+    weights_f32: Vec<f32>,
     max_channels: usize,
 }
 
@@ -480,6 +569,7 @@ impl VadNetV2 {
             .iter()
             .map(|&b| b as i8)
             .collect();
+        let weights_f32 = predequantize_weights_v2(&layers, &weights, &scales);
 
         Ok(Self {
             header,
@@ -487,6 +577,7 @@ impl VadNetV2 {
             scales,
             biases,
             weights,
+            weights_f32,
             max_channels,
         })
     }
@@ -620,18 +711,16 @@ impl VadNetV2 {
             match desc.op_kind {
                 OP_POINTWISE_1D => {
                     let co = desc.c_out as usize;
-                    let w_slice = &self.weights[w_off..w_off + c_in * co];
-                    let sc = &self.scales[p_idx..p_idx + co];
+                    let w_slice = &self.weights_f32[w_off..w_off + c_in * co];
                     let bi = &self.biases[p_idx..p_idx + co];
-                    run_pointwise_1d_v2(inp, out, cur_t, c_in, co, w_slice, sc, bi, desc.act_kind);
+                    run_pointwise_1d_f32(inp, out, cur_t, c_in, co, w_slice, bi, desc.act_kind);
                 }
                 OP_DEPTHWISE_1D => {
                     let k = desc.kernel as usize;
                     let d = (desc.dilation as usize).max(1);
-                    let w_slice = &self.weights[w_off..w_off + k * c_in];
-                    let sc = &self.scales[p_idx..p_idx + c_in];
+                    let w_slice = &self.weights_f32[w_off..w_off + k * c_in];
                     let bi = &self.biases[p_idx..p_idx + c_in];
-                    run_depthwise_1d_v2(
+                    run_depthwise_1d_f32(
                         inp,
                         out,
                         cur_t,
@@ -641,7 +730,6 @@ impl VadNetV2 {
                         stride,
                         d,
                         w_slice,
-                        sc,
                         bi,
                         desc.act_kind,
                     );
@@ -650,10 +738,9 @@ impl VadNetV2 {
                     let co = desc.c_out as usize;
                     let k = desc.kernel as usize;
                     let d = (desc.dilation as usize).max(1);
-                    let w_slice = &self.weights[w_off..w_off + co * k * c_in];
-                    let sc = &self.scales[p_idx..p_idx + co];
+                    let w_slice = &self.weights_f32[w_off..w_off + co * k * c_in];
                     let bi = &self.biases[p_idx..p_idx + co];
-                    run_conv_1d_v2(
+                    run_conv_1d_f32(
                         inp,
                         out,
                         cur_t,
@@ -664,7 +751,6 @@ impl VadNetV2 {
                         stride,
                         d,
                         w_slice,
-                        sc,
                         bi,
                         desc.act_kind,
                     );
@@ -674,13 +760,11 @@ impl VadNetV2 {
                     let pool_k = desc.kernel as usize;
                     let w1_len = c_mid * c_in;
                     let w2_len = c_in * c_mid;
-                    let w1 = &self.weights[w_off..w_off + w1_len];
-                    let w2 = &self.weights[w_off + w1_len..w_off + w1_len + w2_len];
-                    let sc1 = &self.scales[p_idx..p_idx + c_mid];
+                    let w1 = &self.weights_f32[w_off..w_off + w1_len];
+                    let w2 = &self.weights_f32[w_off + w1_len..w_off + w1_len + w2_len];
                     let bi1 = &self.biases[p_idx..p_idx + c_mid];
-                    let sc2 = &self.scales[p_idx + c_mid..p_idx + c_mid + c_in];
                     let bi2 = &self.biases[p_idx + c_mid..p_idx + c_mid + c_in];
-                    run_local_se_1d(
+                    run_local_se_1d_f32(
                         inp,
                         out,
                         cur_t,
@@ -688,10 +772,8 @@ impl VadNetV2 {
                         c_mid,
                         pool_k,
                         w1,
-                        sc1,
                         bi1,
                         w2,
-                        sc2,
                         bi2,
                         desc.act_kind,
                     );
@@ -702,38 +784,30 @@ impl VadNetV2 {
                     let w_ih_len = g3 * c_in;
                     let w_hh_len = g3 * h;
 
-                    let w_ih_f = &self.weights[w_off..w_off + w_ih_len];
-                    let w_hh_f = &self.weights[w_off + w_ih_len..w_off + w_ih_len + w_hh_len];
+                    let w_ih_f = &self.weights_f32[w_off..w_off + w_ih_len];
+                    let w_hh_f = &self.weights_f32[w_off + w_ih_len..w_off + w_ih_len + w_hh_len];
                     let bwd_off = w_off + w_ih_len + w_hh_len;
-                    let w_ih_b = &self.weights[bwd_off..bwd_off + w_ih_len];
-                    let w_hh_b = &self.weights[bwd_off + w_ih_len..bwd_off + w_ih_len + w_hh_len];
+                    let w_ih_b = &self.weights_f32[bwd_off..bwd_off + w_ih_len];
+                    let w_hh_b = &self.weights_f32[bwd_off + w_ih_len..bwd_off + w_ih_len + w_hh_len];
 
-                    let sc_ih_f = &self.scales[p_idx..p_idx + g3];
                     let bi_ih_f = &self.biases[p_idx..p_idx + g3];
-                    let sc_hh_f = &self.scales[p_idx + g3..p_idx + 2 * g3];
                     let bi_hh_f = &self.biases[p_idx + g3..p_idx + 2 * g3];
-                    let sc_ih_b = &self.scales[p_idx + 2 * g3..p_idx + 3 * g3];
                     let bi_ih_b = &self.biases[p_idx + 2 * g3..p_idx + 3 * g3];
-                    let sc_hh_b = &self.scales[p_idx + 3 * g3..p_idx + 4 * g3];
                     let bi_hh_b = &self.biases[p_idx + 3 * g3..p_idx + 4 * g3];
 
-                    run_bigru_1d(
+                    run_bigru_1d_f32(
                         inp,
                         out,
                         cur_t,
                         c_in,
                         h,
                         w_ih_f,
-                        sc_ih_f,
                         bi_ih_f,
                         w_hh_f,
-                        sc_hh_f,
                         bi_hh_f,
                         w_ih_b,
-                        sc_ih_b,
                         bi_ih_b,
                         w_hh_b,
-                        sc_hh_b,
                         bi_hh_b,
                     );
                 }
@@ -826,35 +900,31 @@ pub fn decode_vad_v2_logits(logits: Vec<f32>, num_frames: usize) -> VadV2Posteri
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_pointwise_1d_v2(
-    inp: &[f32],
-    out: &mut [f32],
-    t_len: usize,
-    c_in: usize,
-    c_out: usize,
-    w_i8: &[i8],
-    scales: &[f32],
-    biases: &[f32],
-    act_kind: u8,
-) {
-    for t in 0..t_len {
-        let x = &inp[t * c_in..(t + 1) * c_in];
-        let y = &mut out[t * c_out..(t + 1) * c_out];
-        for o in 0..c_out {
-            let w_row = &w_i8[o * c_in..(o + 1) * c_in];
-            let mut acc = 0.0f32;
-            for i in 0..c_in {
-                acc += x[i] * (w_row[i] as f32);
+#[inline(always)]
+fn apply_act_slice(vals: &mut [f32], act_kind: u8) {
+    match act_kind {
+        ACT_RELU6 => {
+            for v in vals.iter_mut() {
+                *v = v.clamp(0.0, 6.0);
             }
-            let val = acc * scales[o] + biases[o];
-            y[o] = apply_act(val, act_kind);
         }
+        ACT_SILU => {
+            for v in vals.iter_mut() {
+                *v = *v * sigmoid_f32(*v);
+            }
+        }
+        ACT_HARDSWISH => {
+            for v in vals.iter_mut() {
+                *v = *v * (*v + 3.0).clamp(0.0, 6.0) * (1.0 / 6.0);
+            }
+        }
+        _ => {}
     }
 }
 
+/// Depthwise Conv1d over pre-dequantized scale-fused FP32 weights (`[kernel, c]` layout).
 #[allow(clippy::too_many_arguments)]
-fn run_depthwise_1d_v2(
+fn run_depthwise_1d_f32(
     inp: &[f32],
     out: &mut [f32],
     t_in: usize,
@@ -863,93 +933,43 @@ fn run_depthwise_1d_v2(
     kernel: usize,
     stride: usize,
     dilation: usize,
-    w_i8: &[i8],
-    scales: &[f32],
+    w_f32: &[f32],
     biases: &[f32],
     act_kind: u8,
 ) {
     let half = (kernel / 2) * dilation;
     let last_t = (t_in - 1) as isize;
-    let mut acc_row = vec![0.0f64; c];
     for m in 0..t_out {
-        acc_row.fill(0.0);
+        let y = &mut out[m * c..(m + 1) * c];
+        y.copy_from_slice(biases);
         let center = (m * stride) as isize;
         for k in 0..kernel {
             let src_t = (center + ((k * dilation) as isize) - (half as isize))
                 .clamp(0, last_t) as usize;
             let x = &inp[src_t * c..(src_t + 1) * c];
-            let w_tap = &w_i8[k * c..(k + 1) * c];
-            for ch in 0..c {
-                acc_row[ch] += (x[ch] as f64) * (w_tap[ch] as f64);
+            let w_tap = &w_f32[k * c..(k + 1) * c];
+            for ((yv, &xv), &wv) in y.iter_mut().zip(x.iter()).zip(w_tap.iter()) {
+                *yv += xv * wv;
             }
         }
-        let y = &mut out[m * c..(m + 1) * c];
-        for ch in 0..c {
-            let val = (acc_row[ch] * (scales[ch] as f64) + (biases[ch] as f64)) as f32;
-            y[ch] = apply_act(val, act_kind);
-        }
-    }
-}
-
-/// Full Conv1d with replicate boundary padding and arbitrary stride/dilation.
-/// Weights layout: `[c_out, kernel, c_in]` row-major.
-#[allow(clippy::too_many_arguments)]
-fn run_conv_1d_v2(
-    inp: &[f32],
-    out: &mut [f32],
-    t_in: usize,
-    t_out: usize,
-    c_in: usize,
-    c_out: usize,
-    kernel: usize,
-    stride: usize,
-    dilation: usize,
-    w_i8: &[i8],
-    scales: &[f32],
-    biases: &[f32],
-    act_kind: u8,
-) {
-    let half = (kernel / 2) * dilation;
-    let last_t = (t_in - 1) as isize;
-    let kc = kernel * c_in;
-    let mut patch = vec![0.0f32; kc];
-
-    for m in 0..t_out {
-        let center = (m * stride) as isize;
-        for k in 0..kernel {
-            let src_t = (center + ((k * dilation) as isize) - (half as isize))
-                .clamp(0, last_t) as usize;
-            let x = &inp[src_t * c_in..(src_t + 1) * c_in];
-            patch[k * c_in..(k + 1) * c_in].copy_from_slice(x);
-        }
-        let y = &mut out[m * c_out..(m + 1) * c_out];
-        for o in 0..c_out {
-            let w_row = &w_i8[o * kc..(o + 1) * kc];
-            let mut acc = 0.0f32;
-            for j in 0..kc {
-                acc += patch[j] * (w_row[j] as f32);
-            }
-            let val = acc * scales[o] + biases[o];
-            y[o] = apply_act(val, act_kind);
-        }
+        apply_act_slice(y, act_kind);
     }
 }
 
 /// Shift-invariant Local Squeeze-Excitation block using replicate-padded sliding average pool
-/// of width `pool_k` (O(T * C) via prefix sums) followed by FC1 (act) + FC2 (sigmoid) gating.
+/// of width `pool_k` (O(T * C) via f64 prefix sums to prevent drift on long audio) followed by
+/// FC1 (act) + FC2 (sigmoid) gating over pre-dequantized scale-fused FP32 weights.
 #[allow(clippy::too_many_arguments)]
-fn run_local_se_1d(
+fn run_local_se_1d_f32(
     inp: &[f32],
     out: &mut [f32],
     t_len: usize,
     c: usize,
     c_mid: usize,
     pool_k: usize,
-    w1_i8: &[i8],
-    sc1: &[f32],
+    w1_f32: &[f32],
     bi1: &[f32],
-    w2_i8: &[i8],
-    sc2: &[f32],
+    w2_f32: &[f32],
     bi2: &[f32],
     act_kind: u8,
 ) {
@@ -957,7 +977,7 @@ fn run_local_se_1d(
     let inv_k = 1.0 / (pool_k as f64);
     let last_t = (t_len - 1) as isize;
 
-    // Prefix sum per channel: prefix[(t+1)*c + ch] = sum_{u=0..=t} inp[u*c + ch]
+    // Prefix sum per channel in f64 to avoid cumulative drift on long recordings.
     let mut prefix = vec![0.0f64; (t_len + 1) * c];
     for t in 0..t_len {
         let prev_off = t * c;
@@ -993,12 +1013,8 @@ fn run_local_se_1d(
 
         // FC1: c -> c_mid with act_kind
         for m in 0..c_mid {
-            let w_row = &w1_i8[m * c..(m + 1) * c];
-            let mut acc = 0.0f64;
-            for ch in 0..c {
-                acc += (pooled[ch] as f64) * (w_row[ch] as f64);
-            }
-            let val = (acc * (sc1[m] as f64) + (bi1[m] as f64)) as f32;
+            let w_row = &w1_f32[m * c..(m + 1) * c];
+            let val = dot_f32_unrolled(&pooled, w_row) + bi1[m];
             mid[m] = apply_act(val, act_kind);
         }
 
@@ -1006,104 +1022,112 @@ fn run_local_se_1d(
         let x_t = &inp[t * c..(t + 1) * c];
         let y_t = &mut out[t * c..(t + 1) * c];
         for ch in 0..c {
-            let w_row = &w2_i8[ch * c_mid..(ch + 1) * c_mid];
-            let mut acc = 0.0f64;
-            for m in 0..c_mid {
-                acc += (mid[m] as f64) * (w_row[m] as f64);
-            }
-            let gate = sigmoid_f32((acc * (sc2[ch] as f64) + (bi2[ch] as f64)) as f32);
+            let w_row = &w2_f32[ch * c_mid..(ch + 1) * c_mid];
+            let gate = sigmoid_f32(dot_f32_unrolled(&mid, w_row) + bi2[ch]);
             y_t[ch] = x_t[ch] * gate;
         }
     }
 }
 
-/// Bidirectional GRU with per-channel INT8 weights and f64 dot-product/gate accumulation.
+/// Bidirectional GRU with pre-dequantized scale-fused FP32 weights, cache-tiled input projections,
+/// and SIMD-friendly `dot_f32_unrolled` matrix-vector products.
 /// Matches PyTorch `nn.GRU` gate ordering `[r, z, n]` with separate `b_ih` and `b_hh`.
 #[allow(clippy::too_many_arguments)]
-fn run_bigru_1d(
+fn run_bigru_1d_f32(
     inp: &[f32],
     out: &mut [f32],
     t_len: usize,
     c_in: usize,
     h_dim: usize,
-    w_ih_f: &[i8],
-    sc_ih_f: &[f32],
+    w_ih_f: &[f32],
     bi_ih_f: &[f32],
-    w_hh_f: &[i8],
-    sc_hh_f: &[f32],
+    w_hh_f: &[f32],
     bi_hh_f: &[f32],
-    w_ih_b: &[i8],
-    sc_ih_b: &[f32],
+    w_ih_b: &[f32],
     bi_ih_b: &[f32],
-    w_hh_b: &[i8],
-    sc_hh_b: &[f32],
+    w_hh_b: &[f32],
     bi_hh_b: &[f32],
 ) {
+    const TILE_T: usize = 64;
     let g3 = 3 * h_dim;
     let out_stride = 2 * h_dim;
+    let tile_cap = t_len.min(TILE_T);
     let mut h_state = vec![0.0f32; h_dim];
-    let mut gi = vec![0.0f64; g3];
-    let mut gh = vec![0.0f64; g3];
+    let mut gi_tile = vec![0.0f32; tile_cap * g3];
+    let mut gh = vec![0.0f32; g3];
 
-    // Forward pass (t = 0 .. t_len)
-    for t in 0..t_len {
-        let x = &inp[t * c_in..(t + 1) * c_in];
+    // Forward pass (t = 0 .. t_len) in L1/L2-friendly tiles so `w_ih_f` and `w_hh_f`
+    // do not thrash each other in cache on every timestep.
+    let mut t0 = 0usize;
+    while t0 < t_len {
+        let t1 = (t0 + TILE_T).min(t_len);
+        let tile_len = t1 - t0;
+
         for o in 0..g3 {
             let w_row = &w_ih_f[o * c_in..(o + 1) * c_in];
-            let mut acc = 0.0f64;
-            for i in 0..c_in {
-                acc += (x[i] as f64) * (w_row[i] as f64);
+            let b_o = bi_ih_f[o];
+            for dt in 0..tile_len {
+                let x = &inp[(t0 + dt) * c_in..(t0 + dt + 1) * c_in];
+                gi_tile[dt * g3 + o] = dot_f32_unrolled(x, w_row) + b_o;
             }
-            gi[o] = acc * (sc_ih_f[o] as f64) + (bi_ih_f[o] as f64);
         }
-        for o in 0..g3 {
-            let w_row = &w_hh_f[o * h_dim..(o + 1) * h_dim];
-            let mut acc = 0.0f64;
+
+        for dt in 0..tile_len {
+            let t = t0 + dt;
+            for o in 0..g3 {
+                let w_row = &w_hh_f[o * h_dim..(o + 1) * h_dim];
+                gh[o] = dot_f32_unrolled(&h_state, w_row) + bi_hh_f[o];
+            }
+            let gi_t = &gi_tile[dt * g3..(dt + 1) * g3];
+            let y_f = &mut out[t * out_stride..t * out_stride + h_dim];
             for j in 0..h_dim {
-                acc += (h_state[j] as f64) * (w_row[j] as f64);
+                let r = sigmoid_f32(gi_t[j] + gh[j]);
+                let z = sigmoid_f32(gi_t[h_dim + j] + gh[h_dim + j]);
+                let n = (gi_t[2 * h_dim + j] + r * gh[2 * h_dim + j]).tanh();
+                let h_new = (1.0f32 - z) * n + z * h_state[j];
+                h_state[j] = h_new;
+                y_f[j] = h_new;
             }
-            gh[o] = acc * (sc_hh_f[o] as f64) + (bi_hh_f[o] as f64);
         }
-        let y_f = &mut out[t * out_stride..t * out_stride + h_dim];
-        for j in 0..h_dim {
-            let r = sigmoid_f64(gi[j] + gh[j]);
-            let z = sigmoid_f64(gi[h_dim + j] + gh[h_dim + j]);
-            let n = (gi[2 * h_dim + j] + r * gh[2 * h_dim + j]).tanh();
-            let h_new = ((1.0 - z) * n + z * (h_state[j] as f64)) as f32;
-            h_state[j] = h_new;
-            y_f[j] = h_new;
-        }
+
+        t0 = t1;
     }
 
-    // Backward pass (t = t_len-1 ..= 0)
+    // Backward pass (t = t_len-1 ..= 0) in reverse tiles.
     h_state.fill(0.0);
-    for t in (0..t_len).rev() {
-        let x = &inp[t * c_in..(t + 1) * c_in];
+    let mut t1 = t_len;
+    while t1 > 0 {
+        let t0 = t1.saturating_sub(TILE_T);
+        let tile_len = t1 - t0;
+
         for o in 0..g3 {
             let w_row = &w_ih_b[o * c_in..(o + 1) * c_in];
-            let mut acc = 0.0f64;
-            for i in 0..c_in {
-                acc += (x[i] as f64) * (w_row[i] as f64);
+            let b_o = bi_ih_b[o];
+            for dt in 0..tile_len {
+                let x = &inp[(t0 + dt) * c_in..(t0 + dt + 1) * c_in];
+                gi_tile[dt * g3 + o] = dot_f32_unrolled(x, w_row) + b_o;
             }
-            gi[o] = acc * (sc_ih_b[o] as f64) + (bi_ih_b[o] as f64);
         }
-        for o in 0..g3 {
-            let w_row = &w_hh_b[o * h_dim..(o + 1) * h_dim];
-            let mut acc = 0.0f64;
+
+        for dt in (0..tile_len).rev() {
+            let t = t0 + dt;
+            for o in 0..g3 {
+                let w_row = &w_hh_b[o * h_dim..(o + 1) * h_dim];
+                gh[o] = dot_f32_unrolled(&h_state, w_row) + bi_hh_b[o];
+            }
+            let gi_t = &gi_tile[dt * g3..(dt + 1) * g3];
+            let y_b = &mut out[t * out_stride + h_dim..(t + 1) * out_stride];
             for j in 0..h_dim {
-                acc += (h_state[j] as f64) * (w_row[j] as f64);
+                let r = sigmoid_f32(gi_t[j] + gh[j]);
+                let z = sigmoid_f32(gi_t[h_dim + j] + gh[h_dim + j]);
+                let n = (gi_t[2 * h_dim + j] + r * gh[2 * h_dim + j]).tanh();
+                let h_new = (1.0f32 - z) * n + z * h_state[j];
+                h_state[j] = h_new;
+                y_b[j] = h_new;
             }
-            gh[o] = acc * (sc_hh_b[o] as f64) + (bi_hh_b[o] as f64);
         }
-        let y_b = &mut out[t * out_stride + h_dim..(t + 1) * out_stride];
-        for j in 0..h_dim {
-            let r = sigmoid_f64(gi[j] + gh[j]);
-            let z = sigmoid_f64(gi[h_dim + j] + gh[h_dim + j]);
-            let n = (gi[2 * h_dim + j] + r * gh[2 * h_dim + j]).tanh();
-            let h_new = ((1.0 - z) * n + z * (h_state[j] as f64)) as f32;
-            h_state[j] = h_new;
-            y_b[j] = h_new;
-        }
+
+        t1 = t0;
     }
 }
 
@@ -1307,7 +1331,7 @@ impl SegNetV2 {
             .iter()
             .map(|&b| b as i8)
             .collect();
-        let weights_f32: Vec<f32> = weights.iter().map(|&w| w as f32).collect();
+        let weights_f32 = predequantize_weights_v2(&layers, &weights, &scales);
 
         Ok(Self {
             header,
@@ -1465,7 +1489,6 @@ impl SegNetV2 {
                 OP_POINTWISE_1D => {
                     let co = desc.c_out as usize;
                     let w_slice = &self.weights_f32[w_off..w_off + c_in * co];
-                    let sc = &self.scales[p_idx..p_idx + co];
                     let bi = &self.biases[p_idx..p_idx + co];
                     run_pointwise_1d_f32(
                         inp_slice,
@@ -1474,7 +1497,6 @@ impl SegNetV2 {
                         c_in,
                         co,
                         w_slice,
-                        sc,
                         bi,
                         desc.act_kind,
                     );
@@ -1483,7 +1505,6 @@ impl SegNetV2 {
                     let co = desc.c_out as usize;
                     debug_assert_eq!(cur_c + skip_c, c_in);
                     let w_slice = &self.weights_f32[w_off..w_off + c_in * co];
-                    let sc = &self.scales[p_idx..p_idx + co];
                     let bi = &self.biases[p_idx..p_idx + co];
                     run_concat_skip_pointwise_1d_f32(
                         inp_slice,
@@ -1494,7 +1515,6 @@ impl SegNetV2 {
                         skip_c,
                         co,
                         w_slice,
-                        sc,
                         bi,
                         desc.act_kind,
                     );
@@ -1502,10 +1522,9 @@ impl SegNetV2 {
                 OP_DEPTHWISE_1D => {
                     let k = desc.kernel as usize;
                     let d = (desc.dilation as usize).max(1);
-                    let w_slice = &self.weights[w_off..w_off + k * c_in];
-                    let sc = &self.scales[p_idx..p_idx + c_in];
+                    let w_slice = &self.weights_f32[w_off..w_off + k * c_in];
                     let bi = &self.biases[p_idx..p_idx + c_in];
-                    run_depthwise_1d_v2(
+                    run_depthwise_1d_f32(
                         inp_slice,
                         out,
                         t_len,
@@ -1515,7 +1534,6 @@ impl SegNetV2 {
                         1,
                         d,
                         w_slice,
-                        sc,
                         bi,
                         desc.act_kind,
                     );
@@ -1525,7 +1543,6 @@ impl SegNetV2 {
                     let k = desc.kernel as usize;
                     let d = (desc.dilation as usize).max(1);
                     let w_slice = &self.weights_f32[w_off..w_off + co * k * c_in];
-                    let sc = &self.scales[p_idx..p_idx + co];
                     let bi = &self.biases[p_idx..p_idx + co];
                     run_conv_1d_f32(
                         inp_slice,
@@ -1538,7 +1555,6 @@ impl SegNetV2 {
                         1,
                         d,
                         w_slice,
-                        sc,
                         bi,
                         desc.act_kind,
                     );
@@ -1548,13 +1564,11 @@ impl SegNetV2 {
                     let pool_k = desc.kernel as usize;
                     let w1_len = c_mid * c_in;
                     let w2_len = c_in * c_mid;
-                    let w1 = &self.weights[w_off..w_off + w1_len];
-                    let w2 = &self.weights[w_off + w1_len..w_off + w1_len + w2_len];
-                    let sc1 = &self.scales[p_idx..p_idx + c_mid];
+                    let w1 = &self.weights_f32[w_off..w_off + w1_len];
+                    let w2 = &self.weights_f32[w_off + w1_len..w_off + w1_len + w2_len];
                     let bi1 = &self.biases[p_idx..p_idx + c_mid];
-                    let sc2 = &self.scales[p_idx + c_mid..p_idx + c_mid + c_in];
                     let bi2 = &self.biases[p_idx + c_mid..p_idx + c_mid + c_in];
-                    run_local_se_1d(
+                    run_local_se_1d_f32(
                         inp_slice,
                         out,
                         t_len,
@@ -1562,10 +1576,8 @@ impl SegNetV2 {
                         c_mid,
                         pool_k,
                         w1,
-                        sc1,
                         bi1,
                         w2,
-                        sc2,
                         bi2,
                         desc.act_kind,
                     );
@@ -1687,23 +1699,31 @@ pub fn decode_seg_v2_logits(logits: Vec<f32>, num_frames: usize) -> SegV2Posteri
 #[inline(always)]
 fn dot_f32_unrolled(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
+    let a = &a[..n];
+    let b = &b[..n];
     let mut s0 = 0.0f32;
     let mut s1 = 0.0f32;
     let mut s2 = 0.0f32;
     let mut s3 = 0.0f32;
-    let mut i = 0usize;
-    let n4 = n & !3;
-    while i < n4 {
-        s0 += a[i] * b[i];
-        s1 += a[i + 1] * b[i + 1];
-        s2 += a[i + 2] * b[i + 2];
-        s3 += a[i + 3] * b[i + 3];
-        i += 4;
+    let mut s4 = 0.0f32;
+    let mut s5 = 0.0f32;
+    let mut s6 = 0.0f32;
+    let mut s7 = 0.0f32;
+    let mut a_chunks = a.chunks_exact(8);
+    let mut b_chunks = b.chunks_exact(8);
+    for (ac, bc) in a_chunks.by_ref().zip(b_chunks.by_ref()) {
+        s0 += ac[0] * bc[0];
+        s1 += ac[1] * bc[1];
+        s2 += ac[2] * bc[2];
+        s3 += ac[3] * bc[3];
+        s4 += ac[4] * bc[4];
+        s5 += ac[5] * bc[5];
+        s6 += ac[6] * bc[6];
+        s7 += ac[7] * bc[7];
     }
-    let mut acc = (s0 + s1) + (s2 + s3);
-    while i < n {
-        acc += a[i] * b[i];
-        i += 1;
+    let mut acc = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7));
+    for (&av, &bv) in a_chunks.remainder().iter().zip(b_chunks.remainder()) {
+        acc += av * bv;
     }
     acc
 }
@@ -1716,7 +1736,6 @@ fn run_pointwise_1d_f32(
     c_in: usize,
     c_out: usize,
     w_f32: &[f32],
-    scales: &[f32],
     biases: &[f32],
     act_kind: u8,
 ) {
@@ -1725,8 +1744,7 @@ fn run_pointwise_1d_f32(
         let y = &mut out[t * c_out..(t + 1) * c_out];
         for o in 0..c_out {
             let w_row = &w_f32[o * c_in..(o + 1) * c_in];
-            let acc = dot_f32_unrolled(x, w_row);
-            y[o] = apply_act(acc * scales[o] + biases[o], act_kind);
+            y[o] = apply_act(dot_f32_unrolled(x, w_row) + biases[o], act_kind);
         }
     }
 }
@@ -1743,7 +1761,6 @@ fn run_conv_1d_f32(
     stride: usize,
     dilation: usize,
     w_f32: &[f32],
-    scales: &[f32],
     biases: &[f32],
     act_kind: u8,
 ) {
@@ -1761,8 +1778,7 @@ fn run_conv_1d_f32(
         let y = &mut out[m * c_out..(m + 1) * c_out];
         for o in 0..c_out {
             let w_row = &w_f32[o * kc..(o + 1) * kc];
-            let acc = dot_f32_unrolled(&patch, w_row);
-            y[o] = apply_act(acc * scales[o] + biases[o], act_kind);
+            y[o] = apply_act(dot_f32_unrolled(&patch, w_row) + biases[o], act_kind);
         }
     }
 }
@@ -1778,7 +1794,6 @@ fn run_concat_skip_pointwise_1d_f32(
     c_b: usize,
     c_out: usize,
     w_f32: &[f32],
-    scales: &[f32],
     biases: &[f32],
     act_kind: u8,
 ) {
@@ -1790,7 +1805,547 @@ fn run_concat_skip_pointwise_1d_f32(
         for o in 0..c_out {
             let w_row = &w_f32[o * c_in..(o + 1) * c_in];
             let acc = dot_f32_unrolled(xa, &w_row[..c_a]) + dot_f32_unrolled(xb, &w_row[c_a..]);
-            y[o] = apply_act(acc * scales[o] + biases[o], act_kind);
+            y[o] = apply_act(acc + biases[o], act_kind);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nn::{builtin_seg2_net, builtin_vad2_net};
+    use std::f64::consts::TAU;
+
+    fn sigmoid_f64_ref(x: f64) -> f64 {
+        1.0 / (1.0 + (-x).exp())
+    }
+
+    /// Reference scalar i8/f64 forward pass for `VadNetV2` to verify exact numerical equivalence
+    /// of scale-fused pre-dequantization and SIMD f32 kernels (including multi-tile BiGRU).
+    fn vad_v2_reference_forward(net: &VadNetV2, feat: &[f32], t_len: usize) -> Vec<f32> {
+        let arena_len = t_len * net.max_channels;
+        let mut buf_a = vec![0.0f32; arena_len];
+        let mut buf_b = vec![0.0f32; arena_len];
+        let mut res_buf = vec![0.0f32; arena_len];
+        buf_a[..feat.len()].copy_from_slice(feat);
+        let mut a_is_input = true;
+        let mut cur_t = t_len;
+        let mut res_len = 0usize;
+
+        for desc in &net.layers {
+            let c_in = desc.c_in as usize;
+            let c_out_eff = desc.out_channels();
+            let p_idx = desc.param_idx as usize;
+            let w_off = desc.weight_off as usize;
+            let stride = (desc.stride as usize).max(1);
+            let next_t = match desc.op_kind {
+                OP_CONV_1D | OP_DEPTHWISE_1D if stride > 1 => (cur_t + stride - 1) / stride,
+                _ => cur_t,
+            };
+            let (inp, out) = if a_is_input {
+                (&buf_a[..cur_t * c_in], &mut buf_b[..next_t * c_out_eff])
+            } else {
+                (&buf_b[..cur_t * c_in], &mut buf_a[..next_t * c_out_eff])
+            };
+            if desc.res_mode == RES_PUSH_AND_KEEP {
+                res_len = cur_t * c_in;
+                res_buf[..res_len].copy_from_slice(inp);
+            }
+            match desc.op_kind {
+                OP_POINTWISE_1D => {
+                    let co = desc.c_out as usize;
+                    let w = &net.weights[w_off..w_off + c_in * co];
+                    let sc = &net.scales[p_idx..p_idx + co];
+                    let bi = &net.biases[p_idx..p_idx + co];
+                    for t in 0..cur_t {
+                        let x = &inp[t * c_in..(t + 1) * c_in];
+                        let y = &mut out[t * co..(t + 1) * co];
+                        for o in 0..co {
+                            let mut acc = 0.0f64;
+                            for i in 0..c_in {
+                                acc += (x[i] as f64) * (w[o * c_in + i] as f64);
+                            }
+                            y[o] = apply_act((acc * (sc[o] as f64) + (bi[o] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_DEPTHWISE_1D => {
+                    let k = desc.kernel as usize;
+                    let d = (desc.dilation as usize).max(1);
+                    let w = &net.weights[w_off..w_off + k * c_in];
+                    let sc = &net.scales[p_idx..p_idx + c_in];
+                    let bi = &net.biases[p_idx..p_idx + c_in];
+                    let half = (k / 2) * d;
+                    let last_t = (cur_t - 1) as isize;
+                    for m in 0..next_t {
+                        let center = (m * stride) as isize;
+                        let y = &mut out[m * c_in..(m + 1) * c_in];
+                        for ch in 0..c_in {
+                            let mut acc = 0.0f64;
+                            for tap in 0..k {
+                                let src_t = (center + ((tap * d) as isize) - (half as isize))
+                                    .clamp(0, last_t) as usize;
+                                acc += (inp[src_t * c_in + ch] as f64) * (w[tap * c_in + ch] as f64);
+                            }
+                            y[ch] = apply_act((acc * (sc[ch] as f64) + (bi[ch] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_CONV_1D => {
+                    let co = desc.c_out as usize;
+                    let k = desc.kernel as usize;
+                    let d = (desc.dilation as usize).max(1);
+                    let kc = k * c_in;
+                    let w = &net.weights[w_off..w_off + co * kc];
+                    let sc = &net.scales[p_idx..p_idx + co];
+                    let bi = &net.biases[p_idx..p_idx + co];
+                    let half = (k / 2) * d;
+                    let last_t = (cur_t - 1) as isize;
+                    for m in 0..next_t {
+                        let center = (m * stride) as isize;
+                        let y = &mut out[m * co..(m + 1) * co];
+                        for o in 0..co {
+                            let mut acc = 0.0f64;
+                            for tap in 0..k {
+                                let src_t = (center + ((tap * d) as isize) - (half as isize))
+                                    .clamp(0, last_t) as usize;
+                                for i in 0..c_in {
+                                    acc += (inp[src_t * c_in + i] as f64)
+                                        * (w[o * kc + tap * c_in + i] as f64);
+                                }
+                            }
+                            y[o] = apply_act((acc * (sc[o] as f64) + (bi[o] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_LOCAL_SE => {
+                    let c_mid = desc.c_out as usize;
+                    let pool_k = desc.kernel as usize;
+                    let w1 = &net.weights[w_off..w_off + c_mid * c_in];
+                    let w2 = &net.weights[w_off + c_mid * c_in..w_off + 2 * c_mid * c_in];
+                    let sc1 = &net.scales[p_idx..p_idx + c_mid];
+                    let bi1 = &net.biases[p_idx..p_idx + c_mid];
+                    let sc2 = &net.scales[p_idx + c_mid..p_idx + c_mid + c_in];
+                    let bi2 = &net.biases[p_idx + c_mid..p_idx + c_mid + c_in];
+                    let half = (pool_k / 2) as isize;
+                    let last_t = (cur_t - 1) as isize;
+                    let inv_k = 1.0 / (pool_k as f64);
+                    let mut pooled = vec![0.0f64; c_in];
+                    let mut mid = vec![0.0f32; c_mid];
+                    for t in 0..cur_t {
+                        for ch in 0..c_in {
+                            let mut s = 0.0f64;
+                            for off in -half..=half {
+                                let src_t = (t as isize + off).clamp(0, last_t) as usize;
+                                s += inp[src_t * c_in + ch] as f64;
+                            }
+                            pooled[ch] = (s * inv_k) as f32 as f64;
+                        }
+                        for m in 0..c_mid {
+                            let mut acc = 0.0f64;
+                            for ch in 0..c_in {
+                                acc += pooled[ch] * (w1[m * c_in + ch] as f64);
+                            }
+                            mid[m] = apply_act((acc * (sc1[m] as f64) + (bi1[m] as f64)) as f32, desc.act_kind);
+                        }
+                        for ch in 0..c_in {
+                            let mut acc = 0.0f64;
+                            for m in 0..c_mid {
+                                acc += (mid[m] as f64) * (w2[ch * c_mid + m] as f64);
+                            }
+                            let gate = sigmoid_f32((acc * (sc2[ch] as f64) + (bi2[ch] as f64)) as f32);
+                            out[t * c_in + ch] = inp[t * c_in + ch] * gate;
+                        }
+                    }
+                }
+                OP_BIGRU => {
+                    let h = desc.c_out as usize;
+                    let g3 = 3 * h;
+                    let w_ih_len = g3 * c_in;
+                    let w_hh_len = g3 * h;
+                    let w_ih_f = &net.weights[w_off..w_off + w_ih_len];
+                    let w_hh_f = &net.weights[w_off + w_ih_len..w_off + w_ih_len + w_hh_len];
+                    let bwd_off = w_off + w_ih_len + w_hh_len;
+                    let w_ih_b = &net.weights[bwd_off..bwd_off + w_ih_len];
+                    let w_hh_b = &net.weights[bwd_off + w_ih_len..bwd_off + w_ih_len + w_hh_len];
+                    let sc_ih_f = &net.scales[p_idx..p_idx + g3];
+                    let bi_ih_f = &net.biases[p_idx..p_idx + g3];
+                    let sc_hh_f = &net.scales[p_idx + g3..p_idx + 2 * g3];
+                    let bi_hh_f = &net.biases[p_idx + g3..p_idx + 2 * g3];
+                    let sc_ih_b = &net.scales[p_idx + 2 * g3..p_idx + 3 * g3];
+                    let bi_ih_b = &net.biases[p_idx + 2 * g3..p_idx + 3 * g3];
+                    let sc_hh_b = &net.scales[p_idx + 3 * g3..p_idx + 4 * g3];
+                    let bi_hh_b = &net.biases[p_idx + 3 * g3..p_idx + 4 * g3];
+
+                    let mut h_state = vec![0.0f32; h];
+                    let mut gi = vec![0.0f64; g3];
+                    let mut gh = vec![0.0f64; g3];
+                    for t in 0..cur_t {
+                        let x = &inp[t * c_in..(t + 1) * c_in];
+                        for o in 0..g3 {
+                            let mut acc = 0.0f64;
+                            for i in 0..c_in {
+                                acc += (x[i] as f64) * (w_ih_f[o * c_in + i] as f64);
+                            }
+                            gi[o] = acc * (sc_ih_f[o] as f64) + (bi_ih_f[o] as f64);
+                            let mut acc_h = 0.0f64;
+                            for j in 0..h {
+                                acc_h += (h_state[j] as f64) * (w_hh_f[o * h + j] as f64);
+                            }
+                            gh[o] = acc_h * (sc_hh_f[o] as f64) + (bi_hh_f[o] as f64);
+                        }
+                        for j in 0..h {
+                            let r = sigmoid_f64_ref(gi[j] + gh[j]);
+                            let z = sigmoid_f64_ref(gi[h + j] + gh[h + j]);
+                            let n = (gi[2 * h + j] + r * gh[2 * h + j]).tanh();
+                            let h_new = ((1.0 - z) * n + z * (h_state[j] as f64)) as f32;
+                            h_state[j] = h_new;
+                            out[t * 2 * h + j] = h_new;
+                        }
+                    }
+                    h_state.fill(0.0);
+                    for t in (0..cur_t).rev() {
+                        let x = &inp[t * c_in..(t + 1) * c_in];
+                        for o in 0..g3 {
+                            let mut acc = 0.0f64;
+                            for i in 0..c_in {
+                                acc += (x[i] as f64) * (w_ih_b[o * c_in + i] as f64);
+                            }
+                            gi[o] = acc * (sc_ih_b[o] as f64) + (bi_ih_b[o] as f64);
+                            let mut acc_h = 0.0f64;
+                            for j in 0..h {
+                                acc_h += (h_state[j] as f64) * (w_hh_b[o * h + j] as f64);
+                            }
+                            gh[o] = acc_h * (sc_hh_b[o] as f64) + (bi_hh_b[o] as f64);
+                        }
+                        for j in 0..h {
+                            let r = sigmoid_f64_ref(gi[j] + gh[j]);
+                            let z = sigmoid_f64_ref(gi[h + j] + gh[h + j]);
+                            let n = (gi[2 * h + j] + r * gh[2 * h + j]).tanh();
+                            let h_new = ((1.0 - z) * n + z * (h_state[j] as f64)) as f32;
+                            h_state[j] = h_new;
+                            out[t * 2 * h + h + j] = h_new;
+                        }
+                    }
+                }
+                _ => unreachable!(),
+            }
+            if desc.res_mode == RES_POP_AND_ADD {
+                for i in 0..res_len {
+                    out[i] += res_buf[i];
+                }
+            } else if desc.res_mode == RES_WRAP_RESIDUAL {
+                for i in 0..(next_t * c_out_eff) {
+                    out[i] += inp[i];
+                }
+            }
+            cur_t = next_t;
+            a_is_input = !a_is_input;
+        }
+        let final_buf = if a_is_input { &buf_a } else { &buf_b };
+        let mut logits_100hz = vec![0.0f32; t_len * VAD_V2_OUT_FRAME_DIM];
+        for m in 0..cur_t {
+            let src = &final_buf[m * VAD_V2_OUT_SUBFRAME_DIM..(m + 1) * VAD_V2_OUT_SUBFRAME_DIM];
+            let f0 = m * 2;
+            if f0 < t_len {
+                logits_100hz[f0 * 3..f0 * 3 + 3].copy_from_slice(&src[0..3]);
+            }
+            let f1 = f0 + 1;
+            if f1 < t_len {
+                logits_100hz[f1 * 3..f1 * 3 + 3].copy_from_slice(&src[3..6]);
+            }
+        }
+        logits_100hz
+    }
+
+    /// Reference scalar i8/f64 forward pass for `SegNetV2` to verify exact numerical equivalence
+    /// of scale-fused pre-dequantization across Depthwise, LocalSE, Conv1d, PW, and ConcatSkipPW.
+    fn seg_v2_reference_forward(net: &SegNetV2, feat: &[f32], t_len: usize) -> Vec<f32> {
+        let h_dim = net.header.hidden_dim as usize;
+        let arena_len = t_len * net.max_channels;
+        let mut buf_a = vec![0.0f32; arena_len];
+        let mut buf_b = vec![0.0f32; arena_len];
+        let mut res_buf = vec![0.0f32; t_len * h_dim];
+        let mut skip_buf = vec![0.0f32; t_len * h_dim];
+        let mut trunk_buf = vec![0.0f32; t_len * h_dim];
+        let mut out_logits = vec![0.0f32; t_len * SEG_V2_OUT_DIM];
+        buf_a[..feat.len()].copy_from_slice(feat);
+        let mut a_is_input = true;
+        let mut cur_c = FEATURE_DIM_V2;
+        let mut skip_c = 0usize;
+        let mut res_len = 0usize;
+        let mut emit_col = 0usize;
+
+        for desc in &net.layers {
+            let c_in = desc.c_in as usize;
+            let c_out_eff = desc.out_channels();
+            let p_idx = desc.param_idx as usize;
+            let w_off = desc.weight_off as usize;
+            let (inp, out): (&[f32], &mut [f32]) = if desc.res_mode == RES_HEAD_START {
+                let dst = if a_is_input {
+                    &mut buf_b[..t_len * c_out_eff]
+                } else {
+                    &mut buf_a[..t_len * c_out_eff]
+                };
+                (&trunk_buf[..t_len * c_in], dst)
+            } else if desc.op_kind == OP_CONCAT_SKIP_PW {
+                if a_is_input {
+                    (&buf_a[..t_len * cur_c], &mut buf_b[..t_len * c_out_eff])
+                } else {
+                    (&buf_b[..t_len * cur_c], &mut buf_a[..t_len * c_out_eff])
+                }
+            } else if a_is_input {
+                (&buf_a[..t_len * c_in], &mut buf_b[..t_len * c_out_eff])
+            } else {
+                (&buf_b[..t_len * c_in], &mut buf_a[..t_len * c_out_eff])
+            };
+            if desc.res_mode == RES_PUSH_AND_KEEP {
+                res_len = t_len * c_in;
+                res_buf[..res_len].copy_from_slice(inp);
+            }
+            match desc.op_kind {
+                OP_POINTWISE_1D => {
+                    let co = desc.c_out as usize;
+                    let w = &net.weights[w_off..w_off + c_in * co];
+                    let sc = &net.scales[p_idx..p_idx + co];
+                    let bi = &net.biases[p_idx..p_idx + co];
+                    for t in 0..t_len {
+                        for o in 0..co {
+                            let mut acc = 0.0f64;
+                            for i in 0..c_in {
+                                acc += (inp[t * c_in + i] as f64) * (w[o * c_in + i] as f64);
+                            }
+                            out[t * co + o] = apply_act((acc * (sc[o] as f64) + (bi[o] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_CONCAT_SKIP_PW => {
+                    let co = desc.c_out as usize;
+                    let w = &net.weights[w_off..w_off + c_in * co];
+                    let sc = &net.scales[p_idx..p_idx + co];
+                    let bi = &net.biases[p_idx..p_idx + co];
+                    for t in 0..t_len {
+                        for o in 0..co {
+                            let mut acc = 0.0f64;
+                            for i in 0..cur_c {
+                                acc += (inp[t * cur_c + i] as f64) * (w[o * c_in + i] as f64);
+                            }
+                            for i in 0..skip_c {
+                                acc += (skip_buf[t * skip_c + i] as f64) * (w[o * c_in + cur_c + i] as f64);
+                            }
+                            out[t * co + o] = apply_act((acc * (sc[o] as f64) + (bi[o] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_DEPTHWISE_1D => {
+                    let k = desc.kernel as usize;
+                    let d = (desc.dilation as usize).max(1);
+                    let w = &net.weights[w_off..w_off + k * c_in];
+                    let sc = &net.scales[p_idx..p_idx + c_in];
+                    let bi = &net.biases[p_idx..p_idx + c_in];
+                    let half = (k / 2) * d;
+                    let last_t = (t_len - 1) as isize;
+                    for m in 0..t_len {
+                        let center = m as isize;
+                        for ch in 0..c_in {
+                            let mut acc = 0.0f64;
+                            for tap in 0..k {
+                                let src_t = (center + ((tap * d) as isize) - (half as isize))
+                                    .clamp(0, last_t) as usize;
+                                acc += (inp[src_t * c_in + ch] as f64) * (w[tap * c_in + ch] as f64);
+                            }
+                            out[m * c_in + ch] = apply_act((acc * (sc[ch] as f64) + (bi[ch] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_CONV_1D => {
+                    let co = desc.c_out as usize;
+                    let k = desc.kernel as usize;
+                    let d = (desc.dilation as usize).max(1);
+                    let kc = k * c_in;
+                    let w = &net.weights[w_off..w_off + co * kc];
+                    let sc = &net.scales[p_idx..p_idx + co];
+                    let bi = &net.biases[p_idx..p_idx + co];
+                    let half = (k / 2) * d;
+                    let last_t = (t_len - 1) as isize;
+                    for m in 0..t_len {
+                        let center = m as isize;
+                        for o in 0..co {
+                            let mut acc = 0.0f64;
+                            for tap in 0..k {
+                                let src_t = (center + ((tap * d) as isize) - (half as isize))
+                                    .clamp(0, last_t) as usize;
+                                for i in 0..c_in {
+                                    acc += (inp[src_t * c_in + i] as f64)
+                                        * (w[o * kc + tap * c_in + i] as f64);
+                                }
+                            }
+                            out[m * co + o] = apply_act((acc * (sc[o] as f64) + (bi[o] as f64)) as f32, desc.act_kind);
+                        }
+                    }
+                }
+                OP_LOCAL_SE => {
+                    let c_mid = desc.c_out as usize;
+                    let pool_k = desc.kernel as usize;
+                    let w1 = &net.weights[w_off..w_off + c_mid * c_in];
+                    let w2 = &net.weights[w_off + c_mid * c_in..w_off + 2 * c_mid * c_in];
+                    let sc1 = &net.scales[p_idx..p_idx + c_mid];
+                    let bi1 = &net.biases[p_idx..p_idx + c_mid];
+                    let sc2 = &net.scales[p_idx + c_mid..p_idx + c_mid + c_in];
+                    let bi2 = &net.biases[p_idx + c_mid..p_idx + c_mid + c_in];
+                    let half = (pool_k / 2) as isize;
+                    let last_t = (t_len - 1) as isize;
+                    let inv_k = 1.0 / (pool_k as f64);
+                    let mut pooled = vec![0.0f64; c_in];
+                    let mut mid = vec![0.0f32; c_mid];
+                    for t in 0..t_len {
+                        for ch in 0..c_in {
+                            let mut s = 0.0f64;
+                            for off in -half..=half {
+                                let src_t = (t as isize + off).clamp(0, last_t) as usize;
+                                s += inp[src_t * c_in + ch] as f64;
+                            }
+                            pooled[ch] = (s * inv_k) as f32 as f64;
+                        }
+                        for m in 0..c_mid {
+                            let mut acc = 0.0f64;
+                            for ch in 0..c_in {
+                                acc += pooled[ch] * (w1[m * c_in + ch] as f64);
+                            }
+                            mid[m] = apply_act((acc * (sc1[m] as f64) + (bi1[m] as f64)) as f32, desc.act_kind);
+                        }
+                        for ch in 0..c_in {
+                            let mut acc = 0.0f64;
+                            for m in 0..c_mid {
+                                acc += (mid[m] as f64) * (w2[ch * c_mid + m] as f64);
+                            }
+                            let gate = sigmoid_f32((acc * (sc2[ch] as f64) + (bi2[ch] as f64)) as f32);
+                            out[t * c_in + ch] = inp[t * c_in + ch] * gate;
+                        }
+                    }
+                }
+                _ => unreachable!(),
+            }
+            match desc.res_mode {
+                RES_POP_AND_ADD => {
+                    for i in 0..res_len {
+                        out[i] += res_buf[i];
+                    }
+                }
+                RES_POP_ADD_AND_SAVE_SKIP => {
+                    for i in 0..res_len {
+                        out[i] += res_buf[i];
+                    }
+                    skip_c = c_out_eff;
+                    skip_buf[..res_len].copy_from_slice(&out[..res_len]);
+                }
+                RES_WRAP_RESIDUAL => {
+                    for i in 0..(t_len * c_out_eff) {
+                        out[i] += inp[i];
+                    }
+                }
+                RES_SAVE_TRUNK => {
+                    trunk_buf[..t_len * c_out_eff].copy_from_slice(&out[..t_len * c_out_eff]);
+                }
+                RES_HEAD_EMIT => {
+                    for t in 0..t_len {
+                        let src = &out[t * c_out_eff..(t + 1) * c_out_eff];
+                        let dst = &mut out_logits[t * SEG_V2_OUT_DIM + emit_col
+                            ..t * SEG_V2_OUT_DIM + emit_col + c_out_eff];
+                        dst.copy_from_slice(src);
+                    }
+                    emit_col += c_out_eff;
+                }
+                _ => {}
+            }
+            cur_c = c_out_eff;
+            a_is_input = !a_is_input;
+        }
+        out_logits
+    }
+
+    fn synth_speech_like_pcm(secs: f64) -> Vec<f32> {
+        let sr = 16_000usize;
+        let n = (secs * sr as f64) as usize;
+        let mut state: u32 = 0x5EED_CAFE;
+        let mut pcm = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f64 / sr as f64;
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = ((state as f64 / 4294967296.0) * 2.0 - 1.0) * 0.08;
+            let s = if t < 0.3 || (t > 1.6 && t < 1.9) {
+                noise * 0.05
+            } else if t < 0.55 {
+                // Fricative-like noise burst
+                noise * 1.5
+            } else {
+                // Voiced harmonic syllable
+                let f0 = 140.0 + 40.0 * (TAU * 1.5 * t).sin();
+                0.35 * (TAU * f0 * t).sin()
+                    + 0.20 * (TAU * 2.0 * f0 * t).sin()
+                    + 0.12 * (TAU * 3.0 * f0 * t).sin()
+                    + noise * 0.2
+            };
+            pcm.push(s as f32);
+        }
+        pcm
+    }
+
+    #[test]
+    fn vad_v2_predequant_simd_matches_scalar_i8_f64_reference() {
+        let net = builtin_vad2_net();
+        // 2.6 s -> ~260 frames (130 frames at 50 Hz -> exercises >2 BiGRU tiles of 64!)
+        let pcm = synth_speech_like_pcm(2.6);
+        let feats = extract_features_v2(&pcm, 16_000, None);
+        assert!(feats.num_frames > 200);
+
+        let fast_logits = net.forward_features(&feats.data, feats.num_frames);
+        let ref_logits = vad_v2_reference_forward(net, &feats.data, feats.num_frames);
+        assert_eq!(fast_logits.len(), ref_logits.len());
+
+        let mut max_logit_diff = 0.0f32;
+        let mut max_prob_diff = 0.0f32;
+        for (&a, &b) in fast_logits.iter().zip(ref_logits.iter()) {
+            let dl = (a - b).abs();
+            if dl > max_logit_diff {
+                max_logit_diff = dl;
+            }
+            let dp = (sigmoid_f32(a) - sigmoid_f32(b)).abs();
+            if dp > max_prob_diff {
+                max_prob_diff = dp;
+            }
+        }
+        assert!(
+            max_logit_diff < 1e-4,
+            "VadNetV2 max_logit_diff={max_logit_diff:.6e} (must be < 1e-4)"
+        );
+        assert!(
+            max_prob_diff < 1e-4,
+            "VadNetV2 max_prob_diff={max_prob_diff:.6e} (must be < 1e-4)"
+        );
+    }
+
+    #[test]
+    fn seg_v2_predequant_simd_matches_scalar_i8_f64_reference() {
+        let net = builtin_seg2_net();
+        let pcm = synth_speech_like_pcm(1.2);
+        let feats = extract_features_v2(&pcm, 16_000, None);
+        assert!(feats.num_frames > 100);
+
+        let fast_logits = net.forward_features(&feats.data, feats.num_frames);
+        let ref_logits = seg_v2_reference_forward(net, &feats.data, feats.num_frames);
+        assert_eq!(fast_logits.len(), ref_logits.len());
+
+        let mut max_logit_diff = 0.0f32;
+        for (&a, &b) in fast_logits.iter().zip(ref_logits.iter()) {
+            let dl = (a - b).abs();
+            if dl > max_logit_diff {
+                max_logit_diff = dl;
+            }
+        }
+        assert!(
+            max_logit_diff < 1e-4,
+            "SegNetV2 max_logit_diff={max_logit_diff:.6e} (must be < 1e-4)"
+        );
     }
 }

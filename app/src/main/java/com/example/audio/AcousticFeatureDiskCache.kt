@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.os.Build
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -7,8 +8,81 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+private object Api26AtomicMove {
+    fun move(tmp: File, target: File) {
+        val src = tmp.toPath()
+        val dst = target.toPath()
+        try {
+            java.nio.file.Files.move(
+                src,
+                dst,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (_: Exception) {
+            java.nio.file.Files.move(
+                src,
+                dst,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+    }
+}
+
+private fun tryReflectiveNioMove(tmp: File, target: File): Boolean {
+    return try {
+        val fileToPath = File::class.java.getMethod("toPath")
+        val srcPath = fileToPath.invoke(tmp)
+        val dstPath = fileToPath.invoke(target)
+        val pathClass = Class.forName("java.nio.file.Path")
+        val copyOptionClass = Class.forName("java.nio.file.CopyOption")
+        val stdCopyOptionClass = Class.forName("java.nio.file.StandardCopyOption")
+        val replaceExisting = java.lang.Enum.valueOf(stdCopyOptionClass.asSubclass(Enum::class.java), "REPLACE_EXISTING")
+        val atomicMove = java.lang.Enum.valueOf(stdCopyOptionClass.asSubclass(Enum::class.java), "ATOMIC_MOVE")
+        val filesClass = Class.forName("java.nio.file.Files")
+        val copyOptionArrayClass = java.lang.reflect.Array.newInstance(copyOptionClass, 0).javaClass
+        val moveMethod = filesClass.getMethod("move", pathClass, pathClass, copyOptionArrayClass)
+        val atomicOpts = java.lang.reflect.Array.newInstance(copyOptionClass, 2)
+        java.lang.reflect.Array.set(atomicOpts, 0, replaceExisting)
+        java.lang.reflect.Array.set(atomicOpts, 1, atomicMove)
+        try {
+            moveMethod.invoke(null, srcPath, dstPath, atomicOpts)
+        } catch (_: Exception) {
+            val replaceOpts = java.lang.reflect.Array.newInstance(copyOptionClass, 1)
+            java.lang.reflect.Array.set(replaceOpts, 0, replaceExisting)
+            moveMethod.invoke(null, srcPath, dstPath, replaceOpts)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
+ * Replaces [target] with [tmp] atomically while remaining safe on Android minSdk 24-25
+ * (where `java.nio.file.Files` does not exist) as well as API 26+ and Desktop JVM.
+ */
+internal fun atomicWriteFile(target: File, tmp: File) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Api26AtomicMove.move(tmp, target)
+        return
+    }
+    // POSIX rename(2) on Android 7.x atomically replaces target without deleting target first.
+    if (tmp.renameTo(target)) {
+        return
+    }
+    // Host JVM unit tests run with mock android.jar (SDK_INT == 0), where Windows File.renameTo fails if target exists.
+    if (Build.VERSION.SDK_INT == 0 && tryReflectiveNioMove(tmp, target)) {
+        return
+    }
+    tmp.copyTo(target, overwrite = true)
+    tmp.delete()
+}
 
 /**
  * Cross-platform (Android + Windows/macOS Desktop) project-scoped binary disk cache for
@@ -25,21 +99,38 @@ import java.util.concurrent.atomic.AtomicBoolean
 object AcousticFeatureDiskCache {
 
     private const val MAGIC = 0x50414348 // "PACH"
-    private const val SCHEMA_VERSION = 5
+    private const val SCHEMA_VERSION = 6
     private const val CACHE_FILE_NAME = ".phonacq_acoustic_cache_v1.bin"
     private const val MAX_ANALYSIS_ENTRIES_PER_PROJECT = 5000
     private const val MAX_QUICK_PITCH_ENTRIES_PER_PROJECT = 5000
-    private const val AUTO_FLUSH_DIRTY_THRESHOLD = 24
+    private const val MAX_CACHED_PROJECT_STORES = 8
+    private const val AUTO_FLUSH_DIRTY_THRESHOLD = 24L
+
+    // Symmetric serialization/deserialization bounds (prevents stream misalignment & OOM on corrupt files)
+    private const val MAX_FLOAT_LIST_SIZE = 1_000_000
+    private const val MAX_INT_LIST_SIZE = 262_144
+    private const val MAX_BOOL_LIST_SIZE = 65_536
+    private const val MAX_STRING_LIST_SIZE = 65_536
+    private const val MAX_SEGMENTS_SIZE = 65_536
+    private const val MAX_TRAJECTORIES_SIZE = 65_536
+    private const val MAX_ANCHORS_SIZE = 4_096
+    private const val MAX_STRING_BYTES = 16 * 1024 * 1024
 
     private class ProjectCacheStore(val projDir: File) {
         val analysisMap = ConcurrentHashMap<String, AcousticAnalyzer.AnalysisResult>()
         val quickPitchMap = ConcurrentHashMap<String, AcousticAnalyzer.QuickPitchSummary>()
         val loaded = AtomicBoolean(false)
-        val dirtyCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val writeVersion = AtomicLong(0L)
+        @Volatile
+        var flushedVersion: Long = 0L
+        @Volatile
+        var deleted: Boolean = false
+        val mapLock = Any()
         val ioLock = Any()
     }
 
-    private val storesByDir = ConcurrentHashMap<String, ProjectCacheStore>()
+    private val storesLock = Any()
+    private val storesByDir = LinkedHashMap<String, ProjectCacheStore>(16, 0.75f, true)
 
     fun buildAnalysisKey(
         file: File,
@@ -66,14 +157,16 @@ object AcousticFeatureDiskCache {
     fun putAnalysis(file: File, key: String, result: AcousticAnalyzer.AnalysisResult, deferFlush: Boolean = false) {
         val dir = file.parentFile ?: return
         val store = getLoadedStore(dir) ?: return
-        if (store.analysisMap.size >= MAX_ANALYSIS_ENTRIES_PER_PROJECT && !store.analysisMap.containsKey(key)) {
-            val evictKey = store.analysisMap.keys().takeIf { it.hasMoreElements() }?.nextElement()
-            if (evictKey != null) store.analysisMap.remove(evictKey)
+        synchronized(store.mapLock) {
+            if (store.analysisMap.size >= MAX_ANALYSIS_ENTRIES_PER_PROJECT && !store.analysisMap.containsKey(key)) {
+                val evictKey = store.analysisMap.keys.firstOrNull()
+                if (evictKey != null) store.analysisMap.remove(evictKey)
+            }
+            store.analysisMap[key] = result
         }
-        store.analysisMap[key] = result
-        val dirty = store.dirtyCount.incrementAndGet()
-        if (!deferFlush && dirty >= AUTO_FLUSH_DIRTY_THRESHOLD) {
-            flushProject(dir)
+        val newVer = store.writeVersion.incrementAndGet()
+        if (!deferFlush && (newVer - store.flushedVersion) >= AUTO_FLUSH_DIRTY_THRESHOLD) {
+            flushStore(store)
         }
     }
 
@@ -91,27 +184,53 @@ object AcousticFeatureDiskCache {
     ) {
         val dir = file.parentFile ?: return
         val store = getLoadedStore(dir) ?: return
-        if (store.quickPitchMap.size >= MAX_QUICK_PITCH_ENTRIES_PER_PROJECT && !store.quickPitchMap.containsKey(key)) {
-            val evictKey = store.quickPitchMap.keys().takeIf { it.hasMoreElements() }?.nextElement()
-            if (evictKey != null) store.quickPitchMap.remove(evictKey)
+        synchronized(store.mapLock) {
+            if (store.quickPitchMap.size >= MAX_QUICK_PITCH_ENTRIES_PER_PROJECT && !store.quickPitchMap.containsKey(key)) {
+                val evictKey = store.quickPitchMap.keys.firstOrNull()
+                if (evictKey != null) store.quickPitchMap.remove(evictKey)
+            }
+            store.quickPitchMap[key] = summary
         }
-        store.quickPitchMap[key] = summary
-        val dirty = store.dirtyCount.incrementAndGet()
-        if (!deferFlush && dirty >= AUTO_FLUSH_DIRTY_THRESHOLD) {
-            flushProject(dir)
+        val newVer = store.writeVersion.incrementAndGet()
+        if (!deferFlush && (newVer - store.flushedVersion) >= AUTO_FLUSH_DIRTY_THRESHOLD) {
+            flushStore(store)
         }
     }
 
     /**
-     * Atomically flushes any pending entries for [projDir] to disk (write temp -> rename).
+     * Atomically flushes any pending entries for [projDir] to disk (write temp -> atomic replace).
      */
     fun flushProject(projDir: File?) {
         if (projDir == null || !projDir.exists() || !projDir.isDirectory) return
-        val store = storesByDir[projDir.absolutePath] ?: return
-        if (store.dirtyCount.get() <= 0) return
+        val store = synchronized(storesLock) { storesByDir[projDir.absolutePath] } ?: return
+        flushStore(store)
+    }
+
+    private fun flushStore(store: ProjectCacheStore) {
+        val projDir = store.projDir
+        if (!projDir.exists() || !projDir.isDirectory) return
+        if (store.deleted || store.writeVersion.get() <= store.flushedVersion) return
 
         synchronized(store.ioLock) {
-            if (store.dirtyCount.get() <= 0) return
+            if (store.deleted) return
+            val snapVersion = store.writeVersion.get()
+            if (snapVersion <= store.flushedVersion) return
+
+            val analysisSnapshot: List<Pair<String, AcousticAnalyzer.AnalysisResult>>
+            val qpSnapshot: List<Pair<String, AcousticAnalyzer.QuickPitchSummary>>
+            synchronized(store.mapLock) {
+                analysisSnapshot = store.analysisMap.entries
+                    .asSequence()
+                    .take(MAX_ANALYSIS_ENTRIES_PER_PROJECT)
+                    .map { it.key to it.value }
+                    .toList()
+                qpSnapshot = store.quickPitchMap.entries
+                    .asSequence()
+                    .take(MAX_QUICK_PITCH_ENTRIES_PER_PROJECT)
+                    .map { it.key to it.value }
+                    .toList()
+            }
+
             val targetFile = File(projDir, CACHE_FILE_NAME)
             val tmpFile = File(projDir, "$CACHE_FILE_NAME.tmp")
             try {
@@ -119,29 +238,20 @@ object AcousticFeatureDiskCache {
                     out.writeInt(MAGIC)
                     out.writeInt(SCHEMA_VERSION)
 
-                    val analysisSnapshot = store.analysisMap.entries.toList()
                     out.writeInt(analysisSnapshot.size)
                     for ((k, v) in analysisSnapshot) {
-                        out.writeUTF(k)
+                        writeString(out, k)
                         writeAnalysisResult(out, v)
                     }
 
-                    val qpSnapshot = store.quickPitchMap.entries.toList()
                     out.writeInt(qpSnapshot.size)
                     for ((k, v) in qpSnapshot) {
-                        out.writeUTF(k)
+                        writeString(out, k)
                         writeQuickPitchSummary(out, v)
                     }
                 }
-                if (targetFile.exists() && !targetFile.delete()) {
-                    // Fallback overwrite if Windows holds a brief handle
-                    tmpFile.copyTo(targetFile, overwrite = true)
-                    tmpFile.delete()
-                } else if (!tmpFile.renameTo(targetFile)) {
-                    tmpFile.copyTo(targetFile, overwrite = true)
-                    tmpFile.delete()
-                }
-                store.dirtyCount.set(0)
+                atomicWriteFile(targetFile, tmpFile)
+                store.flushedVersion = snapVersion
             } catch (_: Exception) {
                 try {
                     tmpFile.delete()
@@ -152,22 +262,59 @@ object AcousticFeatureDiskCache {
     }
 
     fun clearMemoryIndex() {
-        storesByDir.clear()
+        synchronized(storesLock) {
+            storesByDir.clear()
+        }
     }
 
     fun deleteProjectCache(projDir: File?) {
         if (projDir == null) return
-        storesByDir.remove(projDir.absolutePath)
-        try {
-            File(projDir, CACHE_FILE_NAME).delete()
-            File(projDir, "$CACHE_FILE_NAME.tmp").delete()
-        } catch (_: Exception) {
+        val store = synchronized(storesLock) {
+            storesByDir.remove(projDir.absolutePath)
+        }
+        val lock = store?.ioLock ?: Any()
+        synchronized(lock) {
+            if (store != null) {
+                store.deleted = true
+                synchronized(store.mapLock) {
+                    store.analysisMap.clear()
+                    store.quickPitchMap.clear()
+                }
+                store.flushedVersion = store.writeVersion.get()
+            }
+            try {
+                File(projDir, CACHE_FILE_NAME).delete()
+                File(projDir, "$CACHE_FILE_NAME.tmp").delete()
+            } catch (_: Exception) {
+            }
         }
     }
 
     private fun getLoadedStore(projDir: File): ProjectCacheStore? {
         if (!projDir.exists() || !projDir.isDirectory) return null
-        val store = storesByDir.computeIfAbsent(projDir.absolutePath) { ProjectCacheStore(projDir) }
+        var evicted: ProjectCacheStore? = null
+        val store = synchronized(storesLock) {
+            val key = projDir.absolutePath
+            val existing = storesByDir[key]
+            if (existing != null) {
+                existing
+            } else {
+                val created = ProjectCacheStore(projDir)
+                storesByDir[key] = created
+                if (storesByDir.size > MAX_CACHED_PROJECT_STORES) {
+                    val it = storesByDir.entries.iterator()
+                    if (it.hasNext()) {
+                        evicted = it.next().value
+                        it.remove()
+                    }
+                }
+                created
+            }
+        }
+        val evictedStore = evicted
+        if (evictedStore != null && !evictedStore.deleted && evictedStore.writeVersion.get() > evictedStore.flushedVersion) {
+            flushStore(evictedStore)
+        }
         if (store.loaded.get()) return store
         synchronized(store.ioLock) {
             if (store.loaded.get()) return store
@@ -188,23 +335,25 @@ object AcousticFeatureDiskCache {
                     file.delete()
                     return
                 }
-                val analysisCount = inp.readInt().coerceIn(0, MAX_ANALYSIS_ENTRIES_PER_PROJECT)
+                val analysisCount = readBoundedCount(inp, MAX_ANALYSIS_ENTRIES_PER_PROJECT, "analysisCount")
                 for (i in 0 until analysisCount) {
-                    val key = inp.readUTF()
+                    val key = readString(inp)
                     val res = readAnalysisResult(inp)
                     store.analysisMap[key] = res
                 }
-                val qpCount = inp.readInt().coerceIn(0, MAX_QUICK_PITCH_ENTRIES_PER_PROJECT)
+                val qpCount = readBoundedCount(inp, MAX_QUICK_PITCH_ENTRIES_PER_PROJECT, "qpCount")
                 for (i in 0 until qpCount) {
-                    val key = inp.readUTF()
+                    val key = readString(inp)
                     val qp = readQuickPitchSummary(inp)
                     store.quickPitchMap[key] = qp
                 }
             }
         } catch (_: Exception) {
             // Corrupt or truncated cache: silently drop and recompute on demand
-            store.analysisMap.clear()
-            store.quickPitchMap.clear()
+            synchronized(store.mapLock) {
+                store.analysisMap.clear()
+                store.quickPitchMap.clear()
+            }
             try {
                 file.delete()
             } catch (_: Exception) {
@@ -212,59 +361,89 @@ object AcousticFeatureDiskCache {
         }
     }
 
+    private fun readBoundedCount(inp: DataInputStream, maxCount: Int, fieldName: String): Int {
+        val count = inp.readInt()
+        if (count < 0 || count > maxCount) {
+            throw IOException("Corrupt cached count for $fieldName: $count (max=$maxCount)")
+        }
+        return count
+    }
+
+    private fun writeString(out: DataOutputStream, value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val writeLen = minOf(bytes.size, MAX_STRING_BYTES)
+        out.writeInt(writeLen)
+        if (writeLen > 0) {
+            out.write(bytes, 0, writeLen)
+        }
+    }
+
+    private fun readString(inp: DataInputStream): String {
+        val len = readBoundedCount(inp, MAX_STRING_BYTES, "stringBytes")
+        if (len == 0) return ""
+        val bytes = ByteArray(len)
+        inp.readFully(bytes)
+        return String(bytes, Charsets.UTF_8)
+    }
+
     private fun writeFloatList(out: DataOutputStream, list: List<Float>) {
-        out.writeInt(list.size)
-        for (v in list) out.writeFloat(v)
+        val count = minOf(list.size, MAX_FLOAT_LIST_SIZE)
+        out.writeInt(count)
+        for (i in 0 until count) out.writeFloat(list[i])
     }
 
     private fun readFloatList(inp: DataInputStream): List<Float> {
-        val n = inp.readInt().coerceIn(0, 65536)
+        val n = readBoundedCount(inp, MAX_FLOAT_LIST_SIZE, "floatList")
         return List(n) { inp.readFloat() }
     }
 
     private fun writeIntList(out: DataOutputStream, list: List<Int>) {
-        out.writeInt(list.size)
-        for (v in list) out.writeInt(v)
+        val count = minOf(list.size, MAX_INT_LIST_SIZE)
+        out.writeInt(count)
+        for (i in 0 until count) out.writeInt(list[i])
     }
 
     private fun readIntList(inp: DataInputStream): List<Int> {
-        val n = inp.readInt().coerceIn(0, 16384)
+        val n = readBoundedCount(inp, MAX_INT_LIST_SIZE, "intList")
         return List(n) { inp.readInt() }
     }
 
     private fun writeBoolList(out: DataOutputStream, list: List<Boolean>) {
-        out.writeInt(list.size)
-        for (v in list) out.writeBoolean(v)
+        val count = minOf(list.size, MAX_BOOL_LIST_SIZE)
+        out.writeInt(count)
+        for (i in 0 until count) out.writeBoolean(list[i])
     }
 
     private fun readBoolList(inp: DataInputStream): List<Boolean> {
-        val n = inp.readInt().coerceIn(0, 4096)
+        val n = readBoundedCount(inp, MAX_BOOL_LIST_SIZE, "boolList")
         return List(n) { inp.readBoolean() }
     }
 
     private fun writeStringList(out: DataOutputStream, list: List<String>) {
-        out.writeInt(list.size)
-        for (v in list) out.writeUTF(v)
+        val count = minOf(list.size, MAX_STRING_LIST_SIZE)
+        out.writeInt(count)
+        for (i in 0 until count) writeString(out, list[i])
     }
 
     private fun readStringList(inp: DataInputStream): List<String> {
-        val n = inp.readInt().coerceIn(0, 4096)
-        return List(n) { inp.readUTF() }
+        val n = readBoundedCount(inp, MAX_STRING_LIST_SIZE, "stringList")
+        return List(n) { readString(inp) }
     }
 
     private fun writeQuickPitchSummary(out: DataOutputStream, summary: AcousticAnalyzer.QuickPitchSummary) {
         out.writeBoolean(summary.isValidVoiced)
         out.writeInt(summary.perSyllableVoicedMs)
-        out.writeInt(summary.interiorCorePitches.size)
-        for (hz in summary.interiorCorePitches) {
-            out.writeFloat(hz)
+        val count = minOf(summary.interiorCorePitches.size, MAX_FLOAT_LIST_SIZE)
+        out.writeInt(count)
+        for (i in 0 until count) {
+            out.writeFloat(summary.interiorCorePitches[i])
         }
     }
 
     private fun readQuickPitchSummary(inp: DataInputStream): AcousticAnalyzer.QuickPitchSummary {
         val isValid = inp.readBoolean()
         val durMs = inp.readInt()
-        val n = inp.readInt().coerceIn(0, 65536)
+        val n = readBoundedCount(inp, MAX_FLOAT_LIST_SIZE, "interiorCorePitches")
         val arr = FloatArray(n) { inp.readFloat() }
         return AcousticAnalyzer.QuickPitchSummary(isValid, durMs, arr)
     }
@@ -279,35 +458,41 @@ object AcousticFeatureDiskCache {
         out.writeFloat(r.pitchMean)
         out.writeFloat(r.pitchMin)
         out.writeFloat(r.pitchMax)
-        out.writeUTF(r.pitchRange)
+        writeString(out, r.pitchRange)
         out.writeBoolean(r.isPitchCalibrated)
-        out.writeUTF(r.chaoToneNumbers)
-        out.writeUTF(r.toneCode)
-        out.writeUTF(r.toneDesc)
-        out.writeUTF(r.toneTrajectory)
+        writeString(out, r.chaoToneNumbers)
+        writeString(out, r.toneCode)
+        writeString(out, r.toneDesc)
+        writeString(out, r.toneTrajectory)
         writeFloatList(out, r.contourPoints)
         writeFloatList(out, r.rawVoicedPitches)
         writeIntList(out, r.speakerF1)
         writeIntList(out, r.speakerF2)
         out.writeInt(r.segmentCount)
-        out.writeInt(r.segments.size)
-        for (seg in r.segments) {
+        val segWriteCount = minOf(r.segments.size, MAX_SEGMENTS_SIZE)
+        out.writeInt(segWriteCount)
+        for (i in 0 until segWriteCount) {
+            val seg = r.segments[i]
             out.writeDouble(seg.startSec)
             out.writeDouble(seg.endSec)
-            out.writeUTF(seg.label)
+            writeString(out, seg.label)
         }
         out.writeInt(r.creakyBreaks)
         out.writeInt(r.voicedDurationMs)
         out.writeInt(r.totalDurationMs)
         writeStringList(out, r.syllableToneNumbers)
         writeIntList(out, r.speakerF3)
-        out.writeInt(r.formantTrajectories.size)
-        for (traj in r.formantTrajectories) {
+        val trajWriteCount = minOf(r.formantTrajectories.size, MAX_TRAJECTORIES_SIZE)
+        out.writeInt(trajWriteCount)
+        for (ti in 0 until trajWriteCount) {
+            val traj = r.formantTrajectories[ti]
             out.writeInt(traj.syllableIndex)
-            out.writeUTF(traj.syllableLabel)
+            writeString(out, traj.syllableLabel)
             out.writeInt(traj.vowelType.ordinal)
-            out.writeInt(traj.anchors.size)
-            for (a in traj.anchors) {
+            val anchorWriteCount = minOf(traj.anchors.size, MAX_ANCHORS_SIZE)
+            out.writeInt(anchorWriteCount)
+            for (ai in 0 until anchorWriteCount) {
+                val a = traj.anchors[ai]
                 out.writeFloat(a.normPos)
                 out.writeFloat(a.timeSec)
                 out.writeInt(a.f1Hz)
@@ -324,7 +509,7 @@ object AcousticFeatureDiskCache {
             out.writeInt(traj.targetF2)
             out.writeFloat(traj.barkGlideSpan)
             out.writeFloat(traj.trajectoryAngleDeg)
-            out.writeUTF(traj.trajectorySummary)
+            writeString(out, traj.trajectorySummary)
         }
         out.writeBoolean(r.isCheckedTone)
         out.writeFloat(r.checkedToneRatio)
@@ -344,23 +529,23 @@ object AcousticFeatureDiskCache {
         val pitchMean = inp.readFloat()
         val pitchMin = inp.readFloat()
         val pitchMax = inp.readFloat()
-        val pitchRange = inp.readUTF()
+        val pitchRange = readString(inp)
         val isPitchCalibrated = inp.readBoolean()
-        val chaoToneNumbers = inp.readUTF()
-        val toneCode = inp.readUTF()
-        val toneDesc = inp.readUTF()
-        val toneTrajectory = inp.readUTF()
+        val chaoToneNumbers = readString(inp)
+        val toneCode = readString(inp)
+        val toneDesc = readString(inp)
+        val toneTrajectory = readString(inp)
         val contourPoints = readFloatList(inp)
         val rawVoicedPitches = readFloatList(inp)
         val speakerF1 = readIntList(inp)
         val speakerF2 = readIntList(inp)
         val segmentCount = inp.readInt()
-        val segCount = inp.readInt().coerceIn(0, 1024)
+        val segCount = readBoundedCount(inp, MAX_SEGMENTS_SIZE, "segments")
         val segments = List(segCount) {
             AcousticAnalyzer.SegmentInterval(
                 startSec = inp.readDouble(),
                 endSec = inp.readDouble(),
-                label = inp.readUTF()
+                label = readString(inp)
             )
         }
         val creakyBreaks = inp.readInt()
@@ -368,13 +553,16 @@ object AcousticFeatureDiskCache {
         val totalDurationMs = inp.readInt()
         val syllableToneNumbers = readStringList(inp)
         val speakerF3 = readIntList(inp)
-        val trajCount = inp.readInt().coerceIn(0, 512)
+        val trajCount = readBoundedCount(inp, MAX_TRAJECTORIES_SIZE, "formantTrajectories")
         val vowelTypes = VowelGlideType.entries
         val formantTrajectories = List(trajCount) {
             val syllableIndex = inp.readInt()
-            val syllableLabel = inp.readUTF()
-            val vowelTypeOrd = inp.readInt().coerceIn(0, vowelTypes.lastIndex)
-            val anchorCount = inp.readInt().coerceIn(0, 1024)
+            val syllableLabel = readString(inp)
+            val vowelTypeOrd = inp.readInt()
+            if (vowelTypeOrd !in vowelTypes.indices) {
+                throw IOException("Corrupt cached vowelTypeOrd: $vowelTypeOrd")
+            }
+            val anchorCount = readBoundedCount(inp, MAX_ANCHORS_SIZE, "anchors")
             val anchors = List(anchorCount) {
                 FormantAnchorFrame(
                     normPos = inp.readFloat(),
@@ -399,7 +587,7 @@ object AcousticFeatureDiskCache {
                 targetF2 = inp.readInt(),
                 barkGlideSpan = inp.readFloat(),
                 trajectoryAngleDeg = inp.readFloat(),
-                trajectorySummary = inp.readUTF()
+                trajectorySummary = readString(inp)
             )
         }
         val isCheckedTone = inp.readBoolean()

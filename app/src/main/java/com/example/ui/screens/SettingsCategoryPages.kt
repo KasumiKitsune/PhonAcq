@@ -74,6 +74,9 @@ import com.example.utils.TextGridPreset
 import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class SettingsMenuGroup {
     CORE_WORKFLOW,
@@ -1263,6 +1266,7 @@ internal fun ExportStorageCategoryContent(
     onOpenRecordingsCleanup: () -> Unit
 ) {
     val exportAppendNoteToFileName by viewModel.exportAppendNoteToFileName.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     var isImportingBackupZip by remember { mutableStateOf(false) }
     val importBackupZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -1382,9 +1386,13 @@ internal fun ExportStorageCategoryContent(
                 }
                 OutlinedButton(
                     onClick = {
-                        val cacheExports = File(context.cacheDir, "exports")
-                        cacheExports.deleteRecursively()
-                        Toast.makeText(context, S.settings.cleanedCacheToast, Toast.LENGTH_SHORT).show()
+                        coroutineScope.launch {
+                            withContext(Dispatchers.IO) {
+                                val cacheExports = File(context.cacheDir, "exports")
+                                cacheExports.deleteRecursively()
+                            }
+                            Toast.makeText(context, S.settings.cleanedCacheToast, Toast.LENGTH_SHORT).show()
+                        }
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("simple_clear_cache_button")

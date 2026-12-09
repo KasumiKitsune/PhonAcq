@@ -108,6 +108,7 @@ fun ProjectListScreen(
     var initialSpeakerGroupFilter by remember { mutableStateOf<String?>(null) }
     var selectedProjectForDetails by remember { mutableStateOf<Project?>(null) }
     var projectForSpeakerRoster by remember { mutableStateOf<Project?>(null) }
+    var projectPendingDelete by remember { mutableStateOf<Project?>(null) }
     var showSmartImportHub by remember { mutableStateOf(false) }
     var pendingSmartImportUris by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     var pendingMergeTargetProject by remember { mutableStateOf<Project?>(null) }
@@ -130,6 +131,7 @@ fun ProjectListScreen(
         showSpeakerManagerScreen ||
             selectedProjectForDetails != null ||
             projectForSpeakerRoster != null ||
+            projectPendingDelete != null ||
             showSmartImportHub
     )
 
@@ -139,6 +141,7 @@ fun ProjectListScreen(
         !showSpeakerManagerScreen &&
         selectedProjectForDetails == null &&
         projectForSpeakerRoster == null &&
+        projectPendingDelete == null &&
         com.example.ui.components.DesktopModalManager.entries.isEmpty()
 
     com.example.utils.SmartImportDesktopDropEffect(
@@ -692,13 +695,13 @@ fun ProjectListScreen(
                                             totalWords = summary?.totalWords ?: counts.first,
                                             summary = summary,
                                             isSimpleMode = isSimpleMode,
-                                            onClick = remember(project.id) {
+                                            onClick = remember(project) {
                                                 {
                                                     viewModel.selectProject(project)
                                                     onProjectOpened()
                                                 }
                                             },
-                                            onSpeakerChipClick = remember(project.id) {
+                                            onSpeakerChipClick = remember(project) {
                                                 { clickedSpeaker ->
                                                     viewModel.selectProjectAndSpeaker(project, clickedSpeaker)
                                                     onProjectOpened()
@@ -709,12 +712,12 @@ fun ProjectListScreen(
                                                     projectForSpeakerRoster = project
                                                 }
                                             },
-                                            onLongClick = remember(project.id) {
+                                            onLongClick = remember(project) {
                                                 {
                                                     selectedProjectForDetails = project
                                                 }
                                             },
-                                            onEditDetails = remember(project.id) {
+                                            onEditDetails = remember(project) {
                                                 {
                                                     if (onOpenWordListEditor != null) {
                                                         onOpenWordListEditor(project)
@@ -723,9 +726,9 @@ fun ProjectListScreen(
                                                     }
                                                 }
                                             },
-                                            onDelete = remember(project.id) {
+                                            onDelete = remember(project) {
                                                 {
-                                                    viewModel.deleteProject(project)
+                                                    projectPendingDelete = project
                                                 }
                                             },
                                             modifier = studioAnimateItem()
@@ -838,6 +841,31 @@ fun ProjectListScreen(
                 onBack = {
                     showSpeakerManagerScreen = false
                     initialSpeakerGroupFilter = null
+                }
+            )
+        }
+
+        com.example.ui.components.AnimatedNullableDialogVisibility(value = projectPendingDelete) { targetProj ->
+            val liveDeleteProj = projects.firstOrNull { it.id == targetProj.id } ?: targetProj
+            com.example.ui.components.StudioAlertDialog(
+                onDismissRequest = { projectPendingDelete = null },
+                title = { Text(S.project.deleteProjectDialogTitle, fontWeight = FontWeight.Bold) },
+                text = { Text(S.project.deleteProjectDialogBody.withArgs("name" to liveDeleteProj.name)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteProject(liveDeleteProj)
+                            projectPendingDelete = null
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text(S.project.confirmDelete, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { projectPendingDelete = null }) {
+                        Text(S.common.cancel)
+                    }
                 }
             )
         }
@@ -970,7 +998,6 @@ fun ProjectItemCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showDeleteConfirm by remember { mutableStateOf(false) }
     val dateStr = remember(project.createdAt) {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(project.createdAt))
     }
@@ -1197,7 +1224,7 @@ fun ProjectItemCard(
                         label = "ProjDelIconTint"
                     )
                     IconButton(
-                        onClick = { showDeleteConfirm = true },
+                        onClick = onDelete,
                         interactionSource = delSrc,
                         modifier = Modifier
                             .size(34.dp)
@@ -1698,30 +1725,12 @@ fun ProjectItemCard(
             }
         }
     }
+}
 
-    com.example.ui.components.AnimatedDialogVisibility(visible = showDeleteConfirm) {
-        com.example.ui.components.StudioAlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(S.project.deleteProjectDialogTitle, fontWeight = FontWeight.Bold) },
-            text = { Text(S.project.deleteProjectDialogBody.withArgs("name" to project.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDelete()
-                        showDeleteConfirm = false
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(S.project.confirmDelete, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(S.common.cancel)
-                }
-            }
-        )
-    }
+private sealed interface SpeakerFormMode {
+    data object Closed : SpeakerFormMode
+    data object Create : SpeakerFormMode
+    data class Edit(val speaker: Speaker) : SpeakerFormMode
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1741,6 +1750,12 @@ fun SpeakerManagerPage(
 
     var showCreateSpeakerForm by remember { mutableStateOf(false) }
     var speakerToEdit by remember { mutableStateOf<Speaker?>(null) }
+    var isSavingSpeaker by remember { mutableStateOf(false) }
+    var manualPitchTargetSpeaker by remember { mutableStateOf<Speaker?>(null) }
+    var speakerPendingDelete by remember { mutableStateOf<Speaker?>(null) }
+    var estimatingSpeakerIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pitchRevision by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
 
     val presetGenders = remember { listOf("男", "女", "多元/不限") }
     var nameField by remember { mutableStateOf("") }
@@ -1768,7 +1783,12 @@ fun SpeakerManagerPage(
         }
     }
 
-    val isFormOpen = showCreateSpeakerForm || speakerToEdit != null
+    val formMode: SpeakerFormMode = when {
+        speakerToEdit != null -> SpeakerFormMode.Edit(speakerToEdit!!)
+        showCreateSpeakerForm -> SpeakerFormMode.Create
+        else -> SpeakerFormMode.Closed
+    }
+    val isFormOpen = formMode != SpeakerFormMode.Closed
     val pageBackState = rememberPredictiveBackVisualState()
     val formBackState = rememberPredictiveBackVisualState()
 
@@ -1826,12 +1846,13 @@ fun SpeakerManagerPage(
         },
         floatingActionButton = {
             AnimatedVisibility(
-                visible = !showCreateSpeakerForm && speakerToEdit == null,
+                visible = !isFormOpen,
                 enter = fadeIn(StudioMotion.shortInTween()) + scaleIn(StudioMotion.tactileSpring(), initialScale = 0.88f),
                 exit = fadeOut(StudioMotion.shortOutTween()) + scaleOut(StudioMotion.shortOutTween(), targetScale = 0.88f)
             ) {
                 ExtendedFloatingActionButton(
                     onClick = {
+                        speakerToEdit = null
                         resetForm()
                         showCreateSpeakerForm = true
                     },
@@ -1862,11 +1883,12 @@ fun SpeakerManagerPage(
                 .padding(horizontal = 16.dp)
         ) {
             AnimatedContent(
-                targetState = isFormOpen,
+                targetState = formMode,
                 transitionSpec = { StudioMotion.subtleFadeScale() },
                 label = "SpeakerFormTransition"
-            ) { showForm ->
-                if (showForm) {
+            ) { targetFormMode ->
+                if (targetFormMode != SpeakerFormMode.Closed) {
+                    val editingTarget = (targetFormMode as? SpeakerFormMode.Edit)?.speaker
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1885,8 +1907,8 @@ fun SpeakerManagerPage(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = if (speakerToEdit != null) {
-                                    S.speaker.editSpeakerTitle.withArgs("name" to speakerToEdit!!.name)
+                                text = if (editingTarget != null) {
+                                    S.speaker.editSpeakerTitle.withArgs("name" to editingTarget.name)
                                 } else {
                                     S.speaker.addNewSpeakerTitle
                                 },
@@ -1957,7 +1979,7 @@ fun SpeakerManagerPage(
                                 )
                                 OutlinedTextField(
                                     value = ageFieldText,
-                                    onValueChange = { if (it.isEmpty() || it.toIntOrNull() != null) ageFieldText = it },
+                                    onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) ageFieldText = it },
                                     label = { Text(S.speaker.ageLabel, maxLines = 1, softWrap = false) },
                                     placeholder = { Text("25") },
                                     modifier = Modifier.width(104.dp),
@@ -2008,10 +2030,12 @@ fun SpeakerManagerPage(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
                                     onClick = {
-                                        val ageVal = ageFieldText.toIntOrNull() ?: 25
+                                        if (isSavingSpeaker || formMode == SpeakerFormMode.Closed) return@Button
+                                        isSavingSpeaker = true
+                                        val ageVal = (ageFieldText.toIntOrNull() ?: 25).coerceIn(1, 120)
                                         val resolvedDialect = dialectField.trim().ifBlank { S.speaker.defaultDialectMandarin }
-                                        if (speakerToEdit != null) {
-                                            val updated = speakerToEdit!!.copy(
+                                        if (editingTarget != null) {
+                                            val updated = editingTarget.copy(
                                                 name = nameField.trim(),
                                                 gender = genderField,
                                                 age = ageVal,
@@ -2020,6 +2044,7 @@ fun SpeakerManagerPage(
                                                 groupName = groupField.trim()
                                             )
                                             viewModel.updateSpeaker(updated) {
+                                                isSavingSpeaker = false
                                                 speakerToEdit = null
                                             }
                                         } else {
@@ -2031,11 +2056,12 @@ fun SpeakerManagerPage(
                                                 notes = notesField.trim(),
                                                 groupName = groupField.trim()
                                             ) {
+                                                isSavingSpeaker = false
                                                 showCreateSpeakerForm = false
                                             }
                                         }
                                     },
-                                    enabled = nameField.isNotBlank(),
+                                    enabled = nameField.isNotBlank() && !isSavingSpeaker && formMode != SpeakerFormMode.Closed,
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Text(S.speaker.saveSpeakerButton, maxLines = 1, softWrap = false)
@@ -2112,11 +2138,10 @@ fun SpeakerManagerPage(
                                 )
                             ) {
                                 items(filteredSpeakers, key = { it.id }) { speaker ->
-                                    var pitchRange by remember(speaker.id) { mutableStateOf(viewModel.getSpeakerPitchRange(speaker.id)) }
-                                    var isEstimating by remember(speaker.id) { mutableStateOf(false) }
-                                    var showManualPitchDialog by remember(speaker.id) { mutableStateOf(false) }
-                                    var showDeleteConfirm by remember(speaker.id) { mutableStateOf(false) }
-                                    val context = LocalContext.current
+                                    val pitchRange = remember(speaker.id, pitchRevision) {
+                                        viewModel.getSpeakerPitchRange(speaker.id)
+                                    }
+                                    val isEstimating = speaker.id in estimatingSpeakerIds
 
                                     SpeakerProfileCard(
                                         speaker = speaker,
@@ -2125,16 +2150,17 @@ fun SpeakerManagerPage(
                                         isEstimatingPitch = isEstimating,
                                         canDelete = speakers.size > 1,
                                         onEstimatePitch = {
-                                            isEstimating = true
+                                            if (speaker.id in estimatingSpeakerIds) return@SpeakerProfileCard
+                                            estimatingSpeakerIds = estimatingSpeakerIds + speaker.id
                                             viewModel.estimatePitchRangeForSpeaker(speaker) { res ->
-                                                isEstimating = false
-                                                pitchRange = res
+                                                estimatingSpeakerIds = estimatingSpeakerIds - speaker.id
+                                                pitchRevision++
                                                 if (res == null) {
                                                     Toast.makeText(context, S.speaker.tooFewSamplesForEstimateToast, Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         },
-                                        onOpenManualPitch = { showManualPitchDialog = true },
+                                        onOpenManualPitch = { manualPitchTargetSpeaker = speaker },
                                         onEdit = {
                                             nameField = speaker.name
                                             genderField = if (speaker.gender in presetGenders) speaker.gender else "多元/不限"
@@ -2142,70 +2168,12 @@ fun SpeakerManagerPage(
                                             dialectField = speaker.dialect
                                             groupField = speaker.groupName
                                             notesField = speaker.notes
+                                            showCreateSpeakerForm = false
                                             speakerToEdit = speaker
                                         },
-                                        onDeleteRequest = { showDeleteConfirm = true },
+                                        onDeleteRequest = { speakerPendingDelete = speaker },
                                         modifier = studioAnimateItem()
                                     )
-
-                                    if (!isSimpleMode) {
-                                        com.example.ui.components.AnimatedDialogVisibility(visible = showManualPitchDialog) {
-                                            ManualSpeakerPitchDialog(
-                                                speaker = speaker,
-                                                currentRange = pitchRange,
-                                                onSave = { minHz, maxHz ->
-                                                    viewModel.saveSpeakerPitchRange(speaker.id, minHz, maxHz)
-                                                    pitchRange = minHz to maxHz
-                                                    showManualPitchDialog = false
-                                                    Toast.makeText(
-                                                        context,
-                                                        S.recording.manualPitchSavedToast.withArgs(
-                                                            "min" to minHz.toInt(),
-                                                            "max" to maxHz.toInt()
-                                                        ),
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                },
-                                                onResetAuto = {
-                                                    viewModel.clearSpeakerPitchRange(speaker.id)
-                                                    pitchRange = null
-                                                    showManualPitchDialog = false
-                                                    Toast.makeText(
-                                                        context,
-                                                        S.recording.manualPitchResetToast,
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
-                                                },
-                                                onDismiss = { showManualPitchDialog = false }
-                                            )
-                                        }
-                                    }
-
-                                    if (speakers.size > 1) {
-                                        com.example.ui.components.AnimatedDialogVisibility(visible = showDeleteConfirm) {
-                                            com.example.ui.components.StudioAlertDialog(
-                                                onDismissRequest = { showDeleteConfirm = false },
-                                                title = { Text(S.speaker.deleteSpeakerTitle, fontWeight = FontWeight.Bold) },
-                                                text = { Text(S.speaker.deleteSpeakerBody.withArgs("name" to speaker.name)) },
-                                                confirmButton = {
-                                                    TextButton(
-                                                        onClick = {
-                                                            viewModel.deleteSpeaker(speaker)
-                                                            showDeleteConfirm = false
-                                                        },
-                                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                                    ) {
-                                                        Text(S.project.confirmDelete)
-                                                    }
-                                                },
-                                                dismissButton = {
-                                                    TextButton(onClick = { showDeleteConfirm = false }) {
-                                                        Text(S.common.cancel)
-                                                    }
-                                                }
-                                            )
-                                        }
-                                    }
                                 }
                             }
                             PlatformVerticalScrollbar(
@@ -2217,6 +2185,68 @@ fun SpeakerManagerPage(
                 }
             }
         }
+    }
+
+    if (!isSimpleMode) {
+        com.example.ui.components.AnimatedNullableDialogVisibility(value = manualPitchTargetSpeaker) { targetSpeaker ->
+            val currentTargetRange = remember(targetSpeaker.id, pitchRevision) {
+                viewModel.getSpeakerPitchRange(targetSpeaker.id)
+            }
+            ManualSpeakerPitchDialog(
+                speaker = targetSpeaker,
+                currentRange = currentTargetRange,
+                onSave = { minHz, maxHz ->
+                    viewModel.saveSpeakerPitchRange(targetSpeaker.id, minHz, maxHz)
+                    pitchRevision++
+                    manualPitchTargetSpeaker = null
+                    Toast.makeText(
+                        context,
+                        S.recording.manualPitchSavedToast.withArgs(
+                            "min" to minHz.toInt(),
+                            "max" to maxHz.toInt()
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onResetAuto = {
+                    viewModel.clearSpeakerPitchRange(targetSpeaker.id)
+                    pitchRevision++
+                    manualPitchTargetSpeaker = null
+                    Toast.makeText(
+                        context,
+                        S.recording.manualPitchResetToast,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onDismiss = { manualPitchTargetSpeaker = null }
+            )
+        }
+    }
+
+    com.example.ui.components.AnimatedNullableDialogVisibility(value = speakerPendingDelete) { targetSpeaker ->
+        com.example.ui.components.StudioAlertDialog(
+            onDismissRequest = { speakerPendingDelete = null },
+            title = { Text(S.speaker.deleteSpeakerTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(S.speaker.deleteSpeakerBody.withArgs("name" to targetSpeaker.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (speakers.size > 1) {
+                            viewModel.deleteSpeaker(targetSpeaker)
+                        }
+                        speakerPendingDelete = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(S.project.confirmDelete)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { speakerPendingDelete = null }) {
+                    Text(S.common.cancel)
+                }
+            }
+        )
     }
 }
 
@@ -2490,6 +2520,7 @@ internal fun SpeakerProfileCard(
                                 SpeakerPitchMiniPill(
                                     icon = Icons.Default.Refresh,
                                     label = estimateLabel,
+                                    enabled = !isEstimatingPitch,
                                     onClick = onEstimatePitch
                                 )
                                 SpeakerPitchMiniPill(
@@ -2614,23 +2645,32 @@ private fun SpeakerCardIconAction(
 private fun SpeakerPitchMiniPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val (src, hoveredState) = rememberStudioInteraction()
     val hovered by hoveredState
     val bg by animateColorAsState(
-        targetValue = if (hovered) cs.primaryContainer else cs.surface,
+        targetValue = if (enabled && hovered) cs.primaryContainer else cs.surface,
         animationSpec = StudioMotion.microTween(),
         label = "SpkPitchPillBg"
     )
     val border by animateColorAsState(
-        targetValue = if (hovered) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.65f),
+        targetValue = when {
+            !enabled -> cs.outlineVariant.copy(alpha = 0.4f)
+            hovered -> cs.primary.copy(alpha = 0.45f)
+            else -> cs.outlineVariant.copy(alpha = 0.65f)
+        },
         animationSpec = StudioMotion.microTween(),
         label = "SpkPitchPillBorder"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (hovered) cs.primary else cs.onSurfaceVariant,
+        targetValue = when {
+            !enabled -> cs.onSurfaceVariant.copy(alpha = 0.45f)
+            hovered -> cs.primary
+            else -> cs.onSurfaceVariant
+        },
         animationSpec = StudioMotion.microTween(),
         label = "SpkPitchPillFg"
     )
@@ -2641,10 +2681,9 @@ private fun SpeakerPitchMiniPill(
         border = BorderStroke(1.dp, border),
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .hoverable(src)
-            .studioTactile(src, pressScale = 0.96f)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .hoverable(src, enabled = enabled)
+            .studioTactile(src, enabled = enabled, pressScale = 0.96f)
+            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
