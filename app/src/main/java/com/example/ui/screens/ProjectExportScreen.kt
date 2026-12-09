@@ -13,8 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -45,7 +43,9 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +72,7 @@ import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
 import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
+import com.example.ui.components.rememberStudioInteraction
 import com.example.utils.TextGridFormatConfig
 import com.example.utils.TextGridPreset
 import com.example.viewmodel.RecordingViewModel
@@ -81,6 +82,8 @@ import com.example.viewmodel.RecordingViewModel
  * Renders all export formats as icon-equipped Material You cards in a single horizontal row,
  * with responsive two-column layout adaptation for Desktop & Tablet views.
  */
+private val EXPORT_WHITESPACE_REGEX = Regex("\\s+")
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProjectExportScreen(
@@ -127,6 +130,7 @@ fun ProjectExportScreen(
     textGridConfig: TextGridFormatConfig = TextGridFormatConfig(),
     textGridVisualConfig: TextGridVisualConfig = TextGridVisualConfig(),
     onOpenTextGridSettings: (() -> Unit)? = null,
+    isExporting: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val openTextGridSettingsAction: () -> Unit = {
@@ -145,11 +149,28 @@ fun ProjectExportScreen(
     val usePraatCol = if (isSimpleMode) simpleExportPraatCollection else selectedExportFormat == 1
     val useTeproj = !isSimpleMode && selectedExportFormat == 2
 
-    val safeProjName = projectName.ifBlank { S.export.defaultExportProjectTag }.replace("\\s+".toRegex(), "_")
-    val scopeLabel = if (optExportAllSpeakers) {
-        S.export.defaultExportAllSpeakersTag
-    } else {
-        currentSpeakerName.ifBlank { S.export.defaultExportSpeakerTag }.replace("\\s+".toRegex(), "_")
+    val requiresAudioForExport = usePraatCol || useTeproj || isSimpleMode ||
+        (!optWords && !optSpeaker && !optExpr && !(hasWordImages && optWordImages))
+    val hasZeroRequiredRecordings = targetRecordingsCount <= 0 && requiresAudioForExport
+    val canExportNow = !isExporting && !hasZeroRequiredRecordings
+    var lastExportTriggerMs by remember { mutableLongStateOf(0L) }
+    fun triggerExportGuarded(action: () -> Unit) {
+        if (!canExportNow) return
+        val now = System.currentTimeMillis()
+        if (now - lastExportTriggerMs < 800L) return
+        lastExportTriggerMs = now
+        action()
+    }
+
+    val safeProjName = remember(projectName) {
+        projectName.ifBlank { S.export.defaultExportProjectTag }.replace(EXPORT_WHITESPACE_REGEX, "_")
+    }
+    val scopeLabel = remember(optExportAllSpeakers, currentSpeakerName) {
+        if (optExportAllSpeakers) {
+            S.export.defaultExportAllSpeakersTag
+        } else {
+            currentSpeakerName.ifBlank { S.export.defaultExportSpeakerTag }.replace(EXPORT_WHITESPACE_REGEX, "_")
+        }
     }
     val ext = when {
         usePraatCol -> "Collection"
@@ -214,6 +235,31 @@ fun ProjectExportScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    if (hasZeroRequiredRecordings) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colorScheme.errorContainer.copy(alpha = 0.35f))
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = S.export.noAudioInScopeTitle,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colorScheme.onErrorContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -283,7 +329,8 @@ fun ProjectExportScreen(
                                         )
                                     }
                                     Button(
-                                        onClick = onSaveLocal,
+                                        onClick = { triggerExportGuarded(onSaveLocal) },
+                                        enabled = canExportNow,
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = if (showDesktopFileNamePill) 18.dp else 12.dp, vertical = 8.dp),
                                         modifier = Modifier
@@ -292,7 +339,11 @@ fun ProjectExportScreen(
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .testTag("confirm_share_export_button")
                                     ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        if (isExporting) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = if (isSimpleMode) {
@@ -316,7 +367,8 @@ fun ProjectExportScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
-                                    onClick = onSaveLocal,
+                                    onClick = { triggerExportGuarded(onSaveLocal) },
+                                    enabled = canExportNow,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -328,14 +380,19 @@ fun ProjectExportScreen(
                                     Text(S.export.saveAsLocal, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                                 Button(
-                                    onClick = onShareExport,
+                                    onClick = { triggerExportGuarded(onShareExport) },
+                                    enabled = canExportNow,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1.25f)
                                         .height(48.dp)
                                         .testTag("confirm_share_export_button")
                                 ) {
-                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    if (isExporting) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = when {
@@ -813,8 +870,8 @@ private fun ExportFormatCard(
     isStacked: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    val (interactionSource, isHoveredState) = rememberStudioInteraction()
+    val isHovered by isHoveredState
     val isPressed by interactionSource.collectIsPressedAsState()
     val colorScheme = MaterialTheme.colorScheme
 
@@ -935,7 +992,7 @@ private fun ExportFormatCard(
                     color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface
                 )
 
-                if (!isWideLayout) {
+                if (!isWideLayout && !isStacked) {
                     ExtensionPill(extensionBadge = extensionBadge, selected = selected)
                 }
             }
@@ -1071,8 +1128,8 @@ private fun ScopeChoiceTile(
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    val (interactionSource, isHoveredState) = rememberStudioInteraction()
+    val isHovered by isHoveredState
     val colorScheme = MaterialTheme.colorScheme
 
     val bg by animateColorAsState(
@@ -1788,8 +1845,8 @@ private fun ExportOptionItemCard(
     spec: ExportOptionSpec,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    val (interactionSource, isHoveredState) = rememberStudioInteraction()
+    val isHovered by isHoveredState
     val isPressed by interactionSource.collectIsPressedAsState()
     val colorScheme = MaterialTheme.colorScheme
 

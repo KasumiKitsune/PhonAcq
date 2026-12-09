@@ -714,6 +714,9 @@ fun WordListEditorScreen(
     val distinctWordGroups by remember {
         derivedStateOf { groupSummary.keys.toList() }
     }
+    val picturedDraftCount by remember {
+        derivedStateOf { draftItems.count { it.imagePath.isNotBlank() } }
+    }
 
     val filteredIndexedItems by remember {
         derivedStateOf {
@@ -740,20 +743,16 @@ fun WordListEditorScreen(
     }
 
     val liveParsedPreview by produceState<List<ParsedWord>>(
-        initialValue = if (editTab == 1 && rawTxtContent.length <= 1200) {
-            viewModel.parseImportTextToParsedWords(rawTxtContent)
-        } else {
-            emptyList()
-        },
+        initialValue = emptyList(),
         key1 = rawTxtContent,
         key2 = editTab
     ) {
         if (editTab != 1 || rawTxtContent.isBlank()) {
             value = emptyList()
-        } else if (rawTxtContent.length <= 1200) {
-            value = viewModel.parseImportTextToParsedWords(rawTxtContent)
         } else {
-            delay(180)
+            if (rawTxtContent.length > 1200) {
+                delay(180)
+            }
             value = withContext(Dispatchers.Default) {
                 viewModel.parseImportTextToParsedWords(rawTxtContent)
             }
@@ -976,7 +975,7 @@ fun WordListEditorScreen(
                                 val assignedSummaryText = remember(effectiveAssignedSpeakers, allSpeakers.size) {
                                     formatProjectRosterSummary(effectiveAssignedSpeakers, allSpeakers.size)
                                 }
-                                val picturedCount = draftItems.count { it.imagePath.isNotBlank() }
+                                val picturedCount = picturedDraftCount
                                 val picBadgeText = if (enablePicturePrompts) {
                                     S.wordEditor.imageCardEnabledBadge.withArgs("pictured" to picturedCount, "total" to draftItems.size)
                                 } else {
@@ -2112,7 +2111,7 @@ fun WordListEditorScreen(
                         enter = StudioMotion.verticalPanelEnter,
                         exit = StudioMotion.verticalPanelExit
                     ) {
-                        val picturedCnt = draftItems.count { it.imagePath.isNotBlank() }
+                        val picturedCnt = picturedDraftCount
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2592,7 +2591,7 @@ fun WordListEditorScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                items(distinctWordGroups) { grp ->
+                                items(distinctWordGroups, key = { it }) { grp ->
                                     StudioFilterChip(
                                         selected = wordGroup == grp,
                                         onClick = { wordGroup = grp },

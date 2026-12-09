@@ -218,7 +218,7 @@ object DesktopFilePickerController {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var nextReqId = 1L
 
-    var mainWindow: ComposeWindow? = null
+    var mainWindow by mutableStateOf<ComposeWindow?>(null)
         private set
 
     var activeRequest by mutableStateOf<DesktopFilePickerRequest?>(null)
@@ -1041,7 +1041,13 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     selectedFiles.clear()
                                     selectedFiles.add(item)
                                 }
-                                scope.launch { listState.animateScrollToItem(nextIdx) }
+                                scope.launch {
+                                    if (isGridView) {
+                                        gridState.animateScrollToItem(nextIdx)
+                                    } else {
+                                        listState.animateScrollToItem(nextIdx)
+                                    }
+                                }
                             }
                             true
                         }
@@ -1055,7 +1061,13 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     selectedFiles.clear()
                                     selectedFiles.add(item)
                                 }
-                                scope.launch { listState.animateScrollToItem(prevIdx) }
+                                scope.launch {
+                                    if (isGridView) {
+                                        gridState.animateScrollToItem(prevIdx)
+                                    } else {
+                                        listState.animateScrollToItem(prevIdx)
+                                    }
+                                }
                             }
                             true
                         }
@@ -3522,6 +3534,25 @@ private fun expandUserPath(raw: String): File {
 }
 
 private fun buildPathSegments(dir: File): List<Pair<String, File>> {
+    val rawPath = dir.path
+    if (rawPath.startsWith("\\\\") || rawPath.startsWith("//")) {
+        val normalized = rawPath.replace('/', '\\').trimEnd('\\')
+        val parts = normalized.removePrefix("\\\\").split('\\').filter { it.isNotEmpty() }
+        if (parts.size >= 2) {
+            val shareRootPath = "\\\\${parts[0]}\\${parts[1]}"
+            val segments = ArrayList<Pair<String, File>>(parts.size - 1)
+            var curFile = File(shareRootPath)
+            segments.add(shareRootPath to curFile)
+            for (i in 2 until parts.size) {
+                curFile = File(curFile, parts[i])
+                segments.add(parts[i] to curFile)
+            }
+            return segments
+        } else if (parts.size == 1) {
+            val serverPath = "\\\\${parts[0]}"
+            return listOf(serverPath to File(serverPath))
+        }
+    }
     val chain = ArrayList<File>()
     var cur: File? = dir
     while (cur != null) {

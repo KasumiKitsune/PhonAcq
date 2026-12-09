@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -152,14 +155,13 @@ internal fun EncyclopediaDynamicDiagramCard(
     val measurer = rememberTextMeasurer()
     var showZoomLightbox by remember { mutableStateOf(false) }
     val (hoverSrc, isHoveredState) = rememberStudioInteraction()
-    val isHovered by isHoveredState
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = cs.surfaceContainerLow,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isHovered) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.55f)
+            color = cs.outlineVariant.copy(alpha = 0.55f)
         ),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -178,47 +180,24 @@ internal fun EncyclopediaDynamicDiagramCard(
                     .aspectRatio(400f / 190f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(cs.surfaceContainerLowest)
-                    .border(0.8.dp, cs.outlineVariant.copy(alpha = 0.38f), RoundedCornerShape(12.dp))
                     .hoverable(hoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = hoverSrc, indication = null) {
                         showZoomLightbox = true
                     }
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val helper = EncyclopediaCanvasHelper(this, palette, measurer)
-                    helper.renderDiagram(diagramId)
-                }
+                EncyclopediaDiagramCanvas(
+                    diagramId = diagramId,
+                    palette = palette,
+                    measurer = measurer,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = cs.surfaceContainerHigh.copy(alpha = if (isHovered) 0.94f else 0.72f),
-                    border = BorderStroke(0.8.dp, cs.outlineVariant.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ZoomIn,
-                            contentDescription = "放大查看图解",
-                            tint = if (isHovered) cs.primary else cs.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        if (isHovered) {
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "放大",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.primary
-                            )
-                        }
-                    }
-                }
+                EncyclopediaDiagramHoverOverlay(
+                    isHoveredState = isHoveredState,
+                    colorScheme = cs,
+                    modifier = Modifier.matchParentSize()
+                )
             }
 
             if (!caption.isNullOrBlank()) {
@@ -294,15 +273,152 @@ internal fun EncyclopediaDynamicDiagramCard(
                                 .background(cs.surfaceContainerLowest)
                                 .border(1.dp, cs.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val zoomMeasurer = measurer
-                                val helper = EncyclopediaCanvasHelper(this, palette, zoomMeasurer)
-                                helper.renderDiagram(diagramId)
-                            }
+                            EncyclopediaDiagramCanvas(
+                                diagramId = diagramId,
+                                palette = palette,
+                                measurer = measurer,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EncyclopediaDiagramHoverOverlay(
+    isHoveredState: State<Boolean>,
+    colorScheme: ColorScheme,
+    modifier: Modifier = Modifier
+) {
+    val isHovered by isHoveredState
+    Box(
+        modifier = modifier.border(
+            width = if (isHovered) 1.1.dp else 0.8.dp,
+            color = if (isHovered) colorScheme.primary.copy(alpha = 0.48f) else colorScheme.outlineVariant.copy(alpha = 0.38f),
+            shape = RoundedCornerShape(12.dp)
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = colorScheme.surfaceContainerHigh.copy(alpha = if (isHovered) 0.94f else 0.72f),
+            border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ZoomIn,
+                    contentDescription = "放大查看图解",
+                    tint = if (isHovered) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+                if (isHovered) {
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "放大",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EncyclopediaDiagramCanvas(
+    diagramId: EncyclopediaDiagramId,
+    palette: EncyclopediaDynamicPalette,
+    measurer: TextMeasurer,
+    modifier: Modifier = Modifier
+) {
+    Spacer(
+        modifier = modifier.drawWithCache {
+            if (size.width <= 2f || size.height <= 2f || !size.width.isFinite() || !size.height.isFinite()) {
+                return@drawWithCache onDrawBehind {}
+            }
+            val cache = EncyclopediaDiagramDrawCache(size = size, measurer = measurer)
+            onDrawBehind {
+                if (size.width <= 2f || size.height <= 2f || !size.width.isFinite() || !size.height.isFinite()) {
+                    return@onDrawBehind
+                }
+                cache.beginDraw()
+                val helper = EncyclopediaCanvasHelper(this, palette, measurer, cache)
+                helper.renderDiagram(diagramId)
+            }
+        }
+    )
+}
+
+internal class EncyclopediaDiagramDrawCache(
+    size: Size,
+    private val measurer: TextMeasurer
+) {
+    private data class TextCacheKey(
+        val text: String,
+        val colorValue: ULong,
+        val fontSizeBits: Int,
+        val fontWeight: Int,
+        val monospace: Boolean
+    )
+
+    private val s: Float = min(size.width / 400f, size.height / 190f).coerceAtLeast(1e-3f)
+    val dashFine: PathEffect = PathEffect.dashPathEffect(floatArrayOf((4.5f * s).coerceAtLeast(1f), (3.5f * s).coerceAtLeast(1f)), 0f)
+    val dashWide: PathEffect = PathEffect.dashPathEffect(floatArrayOf((7f * s).coerceAtLeast(1f), (4.5f * s).coerceAtLeast(1f)), 0f)
+
+    private val textCache = HashMap<TextCacheKey, TextLayoutResult>(32)
+    private val pathCache = ArrayList<Path>(16)
+    private var pathCursor = 0
+
+    fun beginDraw() {
+        pathCursor = 0
+    }
+
+    fun cachedPath(builder: Path.() -> Unit): Path {
+        val idx = pathCursor++
+        return if (idx < pathCache.size) {
+            pathCache[idx]
+        } else {
+            val built = Path().apply(builder)
+            pathCache.add(built)
+            built
+        }
+    }
+
+    fun measureText(
+        text: String,
+        color: Color,
+        spSize: androidx.compose.ui.unit.TextUnit,
+        weight: FontWeight,
+        monospace: Boolean
+    ): TextLayoutResult {
+        val key = TextCacheKey(
+            text = text,
+            colorValue = color.value,
+            fontSizeBits = spSize.value.toRawBits(),
+            fontWeight = weight.weight,
+            monospace = monospace
+        )
+        return textCache.getOrPut(key) {
+            measurer.measure(
+                text = text,
+                style = TextStyle(
+                    color = color,
+                    fontSize = spSize,
+                    fontWeight = weight,
+                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -313,7 +429,8 @@ internal fun EncyclopediaDynamicDiagramCard(
 internal class EncyclopediaCanvasHelper(
     val scope: DrawScope,
     val p: EncyclopediaDynamicPalette,
-    val measurer: TextMeasurer
+    val measurer: TextMeasurer,
+    private val cache: EncyclopediaDiagramDrawCache
 ) {
     val sx: Float = scope.size.width / 400f
     val sy: Float = scope.size.height / 190f
@@ -326,8 +443,10 @@ internal class EncyclopediaCanvasHelper(
     fun sz(vw: Float, vh: Float): Size = Size(x(vw), y(vh))
     fun cr(r: Float): CornerRadius = CornerRadius(u(r), u(r))
 
-    val dashFine: PathEffect = PathEffect.dashPathEffect(floatArrayOf(u(4.5f), u(3.5f)), 0f)
-    val dashWide: PathEffect = PathEffect.dashPathEffect(floatArrayOf(u(7f), u(4.5f)), 0f)
+    val dashFine: PathEffect get() = cache.dashFine
+    val dashWide: PathEffect get() = cache.dashWide
+
+    fun cachedPath(builder: Path.() -> Unit): Path = cache.cachedPath(builder)
 
     fun drawPanel(
         left: Float,
@@ -386,16 +505,12 @@ internal class EncyclopediaCanvasHelper(
         monospace: Boolean = false
     ) {
         val spSize = with(scope) { (fontPx * s).toSp() }
-        val res = measurer.measure(
+        val res = cache.measureText(
             text = text,
-            style = TextStyle(
-                color = color,
-                fontSize = spSize,
-                fontWeight = weight,
-                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default
-            ),
-            maxLines = 1,
-            softWrap = false
+            color = color,
+            spSize = spSize,
+            weight = weight,
+            monospace = monospace
         )
         scope.drawText(
             textLayoutResult = res,
@@ -417,16 +532,12 @@ internal class EncyclopediaCanvasHelper(
         monospace: Boolean = false
     ) {
         val spSize = with(scope) { (fontPx * s).toSp() }
-        val res = measurer.measure(
+        val res = cache.measureText(
             text = text,
-            style = TextStyle(
-                color = fg,
-                fontSize = spSize,
-                fontWeight = FontWeight.Bold,
-                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default
-            ),
-            maxLines = 1,
-            softWrap = false
+            color = fg,
+            spSize = spSize,
+            weight = FontWeight.Bold,
+            monospace = monospace
         )
         val wPx = res.size.width + u(padH * 2f)
         val hPx = res.size.height + u(padV * 2f)
@@ -454,7 +565,7 @@ internal class EncyclopediaCanvasHelper(
         val lenPx = u(headLen)
         val tx = x(tipX)
         val ty = y(tipY)
-        val path = Path().apply {
+        val path = cachedPath {
             moveTo(tx, ty)
             lineTo(tx - lenPx * cos(angle - spread), ty - lenPx * sin(angle - spread))
             lineTo(tx - lenPx * 0.74f * cos(angle), ty - lenPx * 0.74f * sin(angle))
@@ -528,7 +639,7 @@ internal class EncyclopediaCanvasHelper(
         val endY = if (tDist > 1f) ty - (tdy / tDist) * pullBack else ty
 
         scope.drawCircle(color, radius = u(strokeW) / 2f, center = Offset(sx1, sy1))
-        val path = Path().apply {
+        val path = cachedPath {
             moveTo(sx1, sy1)
             quadraticTo(cxPx, cyPx, endX, endY)
         }
@@ -542,7 +653,7 @@ internal class EncyclopediaCanvasHelper(
         // Head
         scope.drawCircle(fg, radius = u(r * 0.34f), center = pt(cx, cy - r * 0.2f))
         // Shoulders arc
-        val shoulders = Path().apply {
+        val shoulders = cachedPath {
             moveTo(x(cx - r * 0.56f), y(cy + r * 0.56f))
             quadraticTo(x(cx), y(cy + r * 0.08f), x(cx + r * 0.56f), y(cy + r * 0.56f))
         }
@@ -610,7 +721,7 @@ internal class EncyclopediaCanvasHelper(
         // Mini Bluetooth rune on right
         val bx = cx + 9f * scale
         val by = cy
-        val bt = Path().apply {
+        val bt = cachedPath {
             moveTo(x(bx), y(by - 7f * scale))
             lineTo(x(bx), y(by + 7f * scale))
             lineTo(x(bx + 4.5f * scale), y(by + 3.5f * scale))
@@ -632,7 +743,7 @@ internal class EncyclopediaCanvasHelper(
         extLabel: String
     ) {
         val fold = min(w, h) * 0.24f
-        val sheet = Path().apply {
+        val sheet = cachedPath {
             moveTo(x(left), y(top))
             lineTo(x(left + w - fold), y(top))
             lineTo(x(left + w), y(top + fold))
@@ -642,7 +753,7 @@ internal class EncyclopediaCanvasHelper(
         }
         scope.drawPath(sheet, fill)
         scope.drawPath(sheet, accent.copy(alpha = 0.75f), style = Stroke(width = u(1.3f), join = StrokeJoin.Round))
-        val dogEar = Path().apply {
+        val dogEar = cachedPath {
             moveTo(x(left + w - fold), y(top))
             lineTo(x(left + w - fold), y(top + fold))
             lineTo(x(left + w), y(top + fold))
@@ -750,7 +861,7 @@ internal class EncyclopediaCanvasHelper(
         // Pitch box left
         drawPanel(22f, 58f, 150f, 82f, p.surfaceLowest, p.outlineVariant.copy(alpha = 0.45f), radius = 9f)
         drawSubtleGrid(22f, 58f, 150f, 82f, rows = 4, cols = 4)
-        val chantWave = Path().apply {
+        val chantWave = cachedPath {
             moveTo(x(28f), y(98f))
             for (i in 0..3) {
                 val bx = 28f + i * 35f
@@ -763,11 +874,11 @@ internal class EncyclopediaCanvasHelper(
         // Center shuffle badge with crisp S-curve crossing shuffle arrows
         scope.drawCircle(p.secondaryContainer, radius = u(15.5f), center = pt(200f, 95f))
         scope.drawCircle(p.primary.copy(alpha = 0.35f), radius = u(15.5f), center = pt(200f, 95f), style = Stroke(width = u(1f)))
-        val shuf1 = Path().apply {
+        val shuf1 = cachedPath {
             moveTo(x(191f), y(90f))
             cubicTo(x(198f), y(90f), x(201f), y(100f), x(206f), y(100f))
         }
-        val shuf2 = Path().apply {
+        val shuf2 = cachedPath {
             moveTo(x(191f), y(100f))
             cubicTo(x(198f), y(100f), x(201f), y(90f), x(206f), y(90f))
         }
@@ -793,7 +904,7 @@ internal class EncyclopediaCanvasHelper(
         // 35 rising
         scope.drawLine(p.tertiary, pt(271f, 98f), pt(295f, 70f), strokeWidth = u(2.8f), cap = StrokeCap.Round)
         // 214 dipping
-        val dip = Path().apply {
+        val dip = cachedPath {
             moveTo(x(308f), y(108f))
             quadraticTo(x(318f), y(132f), x(333f), y(80f))
         }
@@ -817,7 +928,7 @@ internal class EncyclopediaCanvasHelper(
         // Target 55 reference dashed line
         scope.drawLine(p.outline, pt(32f, 76f), pt(166f, 76f), strokeWidth = u(1.1f), pathEffect = dashFine)
         // Declination sagging contour
-        val sagCurve = Path().apply {
+        val sagCurve = cachedPath {
             moveTo(x(42f), y(64f))
             cubicTo(x(76f), y(72f), x(116f), y(90f), x(154f), y(124f))
         }
@@ -837,7 +948,7 @@ internal class EncyclopediaCanvasHelper(
         scope.drawLine(p.outlineVariant, pt(222f, 82f), pt(368f, 82f), strokeWidth = u(1.1f), pathEffect = dashFine)
 
         // Preceding carrier F0
-        val preF0 = Path().apply {
+        val preF0 = cachedPath {
             moveTo(x(224f), y(104f))
             quadraticTo(x(240f), y(114f), x(258f), y(90f))
         }
@@ -848,7 +959,7 @@ internal class EncyclopediaCanvasHelper(
         drawLabel("55 稳态", 287f, 70f, p.primary, 8.2f)
 
         // Following carrier F0 absorbs the final declination!
-        val postF0 = Path().apply {
+        val postF0 = cachedPath {
             moveTo(x(316f), y(90f))
             cubicTo(x(334f), y(98f), x(350f), y(112f), x(366f), y(126f))
         }
@@ -903,11 +1014,11 @@ internal class EncyclopediaCanvasHelper(
         drawPill("单字本调：你 [214]", 102f, 26f, p.surface, p.onSurface, fontPx = 8.6f)
         drawPill("单字本调：好 [214]", 298f, 26f, p.surface, p.onSurface, fontPx = 8.6f)
 
-        val dipLeft = Path().apply {
+        val dipLeft = cachedPath {
             moveTo(x(54f), y(48f))
             quadraticTo(x(92f), y(74f), x(148f), y(40f))
         }
-        val dipRight = Path().apply {
+        val dipRight = cachedPath {
             moveTo(x(250f), y(48f))
             quadraticTo(x(288f), y(74f), x(344f), y(40f))
         }
@@ -924,7 +1035,7 @@ internal class EncyclopediaCanvasHelper(
         scope.drawLine(p.outlineVariant, pt(200f, 112f), pt(200f, 158f), strokeWidth = u(1.2f), pathEffect = dashFine)
 
         // Sandhi rising 35 on first syllable (Tertiary highlight)
-        val sandhiRise = Path().apply {
+        val sandhiRise = cachedPath {
             moveTo(x(62f), y(146f))
             quadraticTo(x(118f), y(136f), x(176f), y(116f))
         }
@@ -933,7 +1044,7 @@ internal class EncyclopediaCanvasHelper(
         scope.drawCircle(p.tertiary, radius = u(3.5f), center = pt(176f, 116f))
 
         // Base 214 on second syllable
-        val secondDip = Path().apply {
+        val secondDip = cachedPath {
             moveTo(x(222f), y(130f))
             quadraticTo(x(268f), y(154f), x(334f), y(118f))
         }
@@ -1063,7 +1174,7 @@ internal class EncyclopediaCanvasHelper(
         val vBotR = pt(196f, 162f)
         val vBotL = pt(104f, 162f)
 
-        val trap = Path().apply {
+        val trap = cachedPath {
             moveTo(vTopL.x, vTopL.y)
             lineTo(vTopR.x, vTopR.y)
             lineTo(vBotR.x, vBotR.y)
@@ -1139,12 +1250,13 @@ internal class EncyclopediaCanvasHelper(
         drawPill("除阻零点 0 ms", releaseX, 12f, p.errorContainer, p.error, fontPx = 7.6f, padH = 5.5f, padV = 1.4f)
 
         fun drawVoicingSine(startX: Float, endX: Float, cy: Float, color: Color) {
-            val path = Path()
-            val steps = ((endX - startX) * 1.5f).toInt().coerceAtLeast(8)
-            for (sIdx in 0..steps) {
-                val vx = startX + (endX - startX) * sIdx / steps
-                val vy = cy - sin(sIdx * 0.65f) * 9.5f
-                if (sIdx == 0) path.moveTo(x(vx), y(vy)) else path.lineTo(x(vx), y(vy))
+            val path = cachedPath {
+                val steps = ((endX - startX) * 1.5f).toInt().coerceAtLeast(8)
+                for (sIdx in 0..steps) {
+                    val vx = startX + (endX - startX) * sIdx / steps
+                    val vy = cy - sin(sIdx * 0.65f) * 9.5f
+                    if (sIdx == 0) moveTo(x(vx), y(vy)) else lineTo(x(vx), y(vy))
+                }
             }
             scope.drawPath(path, color, style = Stroke(width = u(2.2f), cap = StrokeCap.Round))
         }

@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import com.example.i18n.S
 import com.example.ui.filepicker.DesktopFilePickerController
@@ -169,11 +170,10 @@ fun PredictiveBackHandler(
     onBack: suspend (Flow<BackEventCompat>) -> Unit
 ) {
     val currentOnBack = rememberUpdatedState(onBack)
-    DisposableEffect(enabled) {
+    val scope = rememberCoroutineScope()
+    DisposableEffect(enabled, scope) {
         val callback: () -> Unit = {
-            kotlinx.coroutines.MainScope().let { scope ->
-                scope.launchWithEmptyFlow(currentOnBack.value)
-            }
+            scope.launchWithEmptyFlow(currentOnBack.value)
         }
         if (enabled) {
             DesktopBackDispatcher.register(callback)

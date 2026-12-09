@@ -161,12 +161,15 @@ fun MyApplicationTheme(
         DesktopTypographyChain.prewarmExtensions(fontFamilyResolver)
     }
     val palette = PhonAcqThemePalette.fromId(themePaletteId)
-    val rawColorScheme = buildPhonAcqColorScheme(palette = palette, darkTheme = darkTheme)
-    val colorScheme = rawColorScheme.animated()
-    val extendedColors = buildPhonAcqExtendedColors(darkTheme = darkTheme)
+    val colorScheme = remember(palette, darkTheme) {
+        buildPhonAcqColorScheme(palette = palette, darkTheme = darkTheme)
+    }
+    val extendedColors = remember(darkTheme) {
+        buildPhonAcqExtendedColors(darkTheme = darkTheme)
+    }
 
-    val studioIndication = remember(rawColorScheme.primary) {
-        StudioDesktopIndication(rawColorScheme.primary)
+    val studioIndication = remember(colorScheme.primary) {
+        StudioDesktopIndication(colorScheme.primary)
     }
 
     MaterialTheme(

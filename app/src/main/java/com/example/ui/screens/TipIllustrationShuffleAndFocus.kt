@@ -81,7 +81,7 @@ private object ShuffleAndFocusPaths {
 internal fun TipIllustrationShuffleAndFocus(
     colorScheme: ColorScheme,
     isDark: Boolean,
-    t: Float,
+    tProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val p = remember(colorScheme, isDark) { TipDynamicPalette(colorScheme, isDark) }
@@ -91,11 +91,13 @@ internal fun TipIllustrationShuffleAndFocus(
         Path().apply { addRoundRect(RoundRect(Rect(148f, 78f, 252f, 198f), CornerRadius(20f, 20f))) }
     }
 
-    val cArc1 = TipBezierCurve(0.35f, 0f, 0.65f, 0.45f)
-    val cArc2 = TipBezierCurve(0.28f, 0.44f, 0.22f, 1f)
     val dashEraser = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f) }
 
     Canvas(modifier = modifier) {
+        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val t = tProvider()
         val contentW = 388f
         val contentH = 214f
         val scale = min(size.width / contentW, size.height / contentH)
@@ -125,25 +127,25 @@ internal fun TipIllustrationShuffleAndFocus(
                 drawRoundRect(color = p.cardWhite, topLeft = Offset(36f, 16f), size = Size(132f, 40f), cornerRadius = CornerRadius(20f, 20f))
 
                 // Shuffle Ripples
-                val sr1Alpha = evalTipKf(t, TipKf(0f, 0f), TipKf(6f, 0f, TipEaseOutExpo), TipKf(9f, 0.75f, TipEaseOutExpo), TipKf(26f, 0f), TipKf(100f, 0f))
+                val sr1Alpha = evalTipKf(t, KF_SHUFFLE_01)
                 if (sr1Alpha > 0.01f) {
-                    val sr1Scale = evalTipKf(t, TipKf(0f, 0.8f), TipKf(6f, 0.8f, TipEaseOutExpo), TipKf(9f, 1f, TipEaseOutExpo), TipKf(26f, 2.35f), TipKf(100f, 0.8f))
+                    val sr1Scale = evalTipKf(t, KF_SHUFFLE_02)
                     withTipPivot(58f, 36f, sx = sr1Scale) {
                         drawCircle(color = p.skyBlue.copy(alpha = sr1Alpha), radius = 16f, center = Offset(58f, 36f), style = Stroke(width = 2.5f))
                     }
                 }
-                val sr2Alpha = evalTipKf(t, TipKf(0f, 0f), TipKf(10f, 0f, TipEaseOutExpo), TipKf(13f, 0.55f, TipEaseOutExpo), TipKf(31f, 0f), TipKf(100f, 0f))
+                val sr2Alpha = evalTipKf(t, KF_SHUFFLE_03)
                 if (sr2Alpha > 0.01f) {
-                    val sr2Scale = evalTipKf(t, TipKf(0f, 0.8f), TipKf(10f, 0.8f, TipEaseOutExpo), TipKf(13f, 1f, TipEaseOutExpo), TipKf(31f, 2.7f), TipKf(100f, 0.8f))
+                    val sr2Scale = evalTipKf(t, KF_SHUFFLE_04)
                     withTipPivot(58f, 36f, sx = sr2Scale) {
                         drawCircle(color = p.blueContainer.copy(alpha = sr2Alpha), radius = 16f, center = Offset(58f, 36f), style = Stroke(width = 2f))
                     }
                 }
 
                 // Shuffle Button Spin (58, 36)
-                val shScale = evalTipKf(t, TipKf(0f, 1f), TipKf(3f, 1f, TipEaseOutBack), TipKf(6f, 0.84f, TipEaseOutBack), TipKf(14f, 1.16f, TipEaseOutBack), TipKf(20f, 1f), TipKf(82f, 1f, TipEaseOutQuart), TipKf(92f, 1f), TipKf(100f, 1f))
-                val shRot = evalTipKf(t, TipKf(0f, 0f), TipKf(3f, 0f, TipEaseOutBack), TipKf(6f, -18f, TipEaseOutBack), TipKf(14f, 192f, TipEaseOutBack), TipKf(20f, 180f), TipKf(82f, 180f, TipEaseOutQuart), TipKf(92f, 0f), TipKf(100f, 0f))
-                val shColorMix = evalTipKf(t, TipKf(0f, 0f), TipKf(5f, 0f), TipKf(10f, 1f), TipKf(42f, 1f), TipKf(48f, 0f), TipKf(100f, 0f))
+                val shScale = evalTipKf(t, KF_SHUFFLE_05)
+                val shRot = evalTipKf(t, KF_SHUFFLE_06)
+                val shColorMix = evalTipKf(t, KF_SHUFFLE_07)
                 withTipPivot(58f, 36f, sx = shScale, rotDeg = shRot) {
                     drawCircle(color = lerp(p.deepNavy, p.brightBlue, shColorMix), radius = 15.5f, center = Offset(58f, 36f))
                     drawPath(paths.shuffleIcon, color = Color.White, style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -152,23 +154,23 @@ internal fun TipIllustrationShuffleAndFocus(
                 drawRoundRect(color = p.deepNavy, topLeft = Offset(82f, 26f), size = Size(52f, 5.5f), cornerRadius = CornerRadius(2.75f, 2.75f))
                 drawRoundRect(color = p.blueContainer, topLeft = Offset(138f, 26f), size = Size(16f, 5.5f), cornerRadius = CornerRadius(2.75f, 2.75f))
 
-                val dotLTx = evalTipKf(t, TipKf(0f, 0f), TipKf(12f, 0f, TipEaseOutBack), TipKf(28f, 24f), TipKf(83f, 24f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
-                val dotRTx = evalTipKf(t, TipKf(0f, 0f), TipKf(12f, 0f, TipEaseOutBack), TipKf(28f, -24f), TipKf(83f, -24f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
+                val dotLTx = evalTipKf(t, KF_SHUFFLE_08)
+                val dotRTx = evalTipKf(t, KF_SHUFFLE_09)
                 drawCircle(color = p.goldStrong, radius = 4f, center = Offset(86f + dotLTx, 42f))
                 drawCircle(color = p.deepNavy, radius = 4f, center = Offset(98f, 42f))
                 drawCircle(color = p.greenMid, radius = 4f, center = Offset(110f + dotRTx, 42f))
                 drawRoundRect(color = p.decoLight, topLeft = Offset(122f, 39.5f), size = Size(28f, 5f), cornerRadius = CornerRadius(2.5f, 2.5f))
 
                 // 2.2 Right Hide Note Toggle Pill (298, 36)
-                val hnRipAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(46f, 0f, TipEaseOutExpo), TipKf(49f, 0.65f, TipEaseOutExpo), TipKf(63f, 0f), TipKf(100f, 0f))
+                val hnRipAlpha = evalTipKf(t, KF_SHUFFLE_10)
                 if (hnRipAlpha > 0.01f) {
-                    val hnRipScale = evalTipKf(t, TipKf(0f, 0.85f), TipKf(46f, 0.85f, TipEaseOutExpo), TipKf(49f, 1f, TipEaseOutExpo), TipKf(63f, 1.45f), TipKf(100f, 0.85f))
+                    val hnRipScale = evalTipKf(t, KF_SHUFFLE_11)
                     withTipPivot(298f, 36f, sx = hnRipScale) {
                         drawRoundRect(color = p.skyBlue.copy(alpha = hnRipAlpha), topLeft = Offset(232f, 16f), size = Size(132f, 40f), cornerRadius = CornerRadius(20f, 20f), style = Stroke(width = 2.5f))
                     }
                 }
 
-                val hnScale = evalTipKf(t, TipKf(0f, 1f), TipKf(44f, 1f, TipEaseOutBack), TipKf(47f, 0.92f, TipEaseOutBack), TipKf(52f, 1.06f, TipEaseOutBack), TipKf(57f, 1f), TipKf(81f, 1f, TipEaseOutBack), TipKf(85f, 0.96f, TipEaseOutBack), TipKf(90f, 1f), TipKf(100f, 1f))
+                val hnScale = evalTipKf(t, KF_SHUFFLE_12)
                 withTipPivot(298f, 36f, sx = hnScale) {
                     drawRoundRect(color = p.shadowColor.copy(alpha = 0.42f), topLeft = Offset(232f, 18.5f), size = Size(132f, 40f), cornerRadius = CornerRadius(20f, 20f))
                     drawRoundRect(color = p.cardWhite, topLeft = Offset(232f, 16f), size = Size(132f, 40f), cornerRadius = CornerRadius(20f, 20f))
@@ -177,9 +179,9 @@ internal fun TipIllustrationShuffleAndFocus(
                     drawPath(paths.eyeShape, color = p.deepNavy, style = Stroke(width = 1.8f, join = StrokeJoin.Round))
                     drawCircle(color = p.deepNavy, radius = 2.5f, center = Offset(254f, 36f))
 
-                    val slashAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(45f, 0f, TipEaseOutQuart), TipKf(51f, 1f), TipKf(81f, 1f, TipEaseOutQuart), TipKf(87f, 0f), TipKf(100f, 0f))
+                    val slashAlpha = evalTipKf(t, KF_SHUFFLE_13)
                     if (slashAlpha > 0.01f) {
-                        val slashOffset = evalTipKf(t, TipKf(0f, 22f), TipKf(45f, 22f, TipEaseOutQuart), TipKf(51f, 0f), TipKf(81f, 0f, TipEaseOutQuart), TipKf(87f, 22f), TipKf(100f, 22f))
+                        val slashOffset = evalTipKf(t, KF_SHUFFLE_14)
                         val slashEffect = PathEffect.dashPathEffect(floatArrayOf(22f, 22f), slashOffset)
                         drawPath(paths.eyeSlash, color = p.cardWhite.copy(alpha = slashAlpha), style = Stroke(width = 4f, cap = StrokeCap.Round, pathEffect = slashEffect))
                         drawPath(paths.eyeSlash, color = p.redAlert.copy(alpha = slashAlpha), style = Stroke(width = 2.2f, cap = StrokeCap.Round, pathEffect = slashEffect))
@@ -188,11 +190,11 @@ internal fun TipIllustrationShuffleAndFocus(
                     drawRoundRect(color = p.slateNavy, topLeft = Offset(273f, 27f), size = Size(34f, 5.5f), cornerRadius = CornerRadius(2.75f, 2.75f))
                     drawRoundRect(color = p.shadowColor, topLeft = Offset(273f, 37f), size = Size(24f, 4.5f), cornerRadius = CornerRadius(2.25f, 2.25f))
 
-                    val trackMix = evalTipKf(t, TipKf(0f, 0f), TipKf(45f, 0f), TipKf(50f, 1f), TipKf(82f, 1f), TipKf(88f, 0f), TipKf(100f, 0f))
+                    val trackMix = evalTipKf(t, KF_SHUFFLE_15)
                     drawRoundRect(color = lerp(p.decoStroke, p.brightBlue, trackMix), topLeft = Offset(317f, 26f), size = Size(34f, 20f), cornerRadius = CornerRadius(10f, 10f))
 
-                    val thumbTx = evalTipKf(t, TipKf(0f, 0f), TipKf(45f, 0f, TipEaseOutBack), TipKf(52f, 15.5f, TipEaseOutBack), TipKf(56f, 14f), TipKf(81f, 14f, TipEaseOutQuart), TipKf(88f, 0f), TipKf(100f, 0f))
-                    val thumbS = evalTipKf(t, TipKf(0f, 1f), TipKf(45f, 1f, TipEaseOutBack), TipKf(52f, 1.1f, TipEaseOutBack), TipKf(56f, 1f), TipKf(100f, 1f))
+                    val thumbTx = evalTipKf(t, KF_SHUFFLE_16)
+                    val thumbS = evalTipKf(t, KF_SHUFFLE_17)
                     withTipPivot(327f, 36f, tx = thumbTx, sx = thumbS) {
                         drawCircle(color = Color.White, radius = 7f, center = Offset(327f, 36f))
                     }
@@ -200,62 +202,12 @@ internal fun TipIllustrationShuffleAndFocus(
 
                 // 3. Center Stage: 3 Word Cards
                 // 3.1 Left Card (Card 1 · 山 · 84, 140)
-                val clTx = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym),
-                    TipKf(11f, 0f, cArc1),
-                    TipKf(22f, 116f, cArc2),
-                    TipKf(34f, 232f, TipEaseOutBack),
-                    TipKf(41f, 232f), TipKf(47f, 232f, TipEaseOutBack),
-                    TipKf(54f, 240f), TipKf(79f, 240f, cArc1),
-                    TipKf(88f, 116f, cArc2),
-                    TipKf(96f, 0f), TipKf(100f, 0f)
-                )
-                val clTy = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym),
-                    TipKf(11f, 4f, cArc1),
-                    TipKf(22f, -18f, cArc2),
-                    TipKf(34f, 3f, TipEaseOutBack),
-                    TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack),
-                    TipKf(54f, 2f), TipKf(79f, 2f, cArc1),
-                    TipKf(88f, -12f, cArc2),
-                    TipKf(96f, 0f), TipKf(100f, 0f)
-                )
-                val clSx = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym),
-                    TipKf(11f, 1.04f, cArc1),
-                    TipKf(22f, 1.02f, cArc2),
-                    TipKf(34f, 1.04f, TipEaseOutBack),
-                    TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack),
-                    TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1),
-                    TipKf(88f, 0.98f, cArc2),
-                    TipKf(96f, 1f), TipKf(100f, 1f)
-                )
-                val clSy = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym),
-                    TipKf(11f, 0.95f, cArc1),
-                    TipKf(22f, 1.02f, cArc2),
-                    TipKf(34f, 0.96f, TipEaseOutBack),
-                    TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack),
-                    TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1),
-                    TipKf(88f, 1.02f, cArc2),
-                    TipKf(96f, 1f), TipKf(100f, 1f)
-                )
-                val clRot = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym),
-                    TipKf(11f, -2f, cArc1),
-                    TipKf(22f, 3f, cArc2),
-                    TipKf(34f, 1f, TipEaseOutBack),
-                    TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack),
-                    TipKf(54f, 2f), TipKf(79f, 2f, cArc1),
-                    TipKf(88f, -2f, cArc2),
-                    TipKf(96f, 0f), TipKf(100f, 0f)
-                )
-                val sideAlpha = evalTipKf(t, TipKf(0f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(54f, 0.65f), TipKf(79f, 0.65f, cArc1), TipKf(88f, 1f), TipKf(100f, 1f))
+                val clTx = evalTipKf(t, KF_SHUFFLE_18)
+                val clTy = evalTipKf(t, KF_SHUFFLE_19)
+                val clSx = evalTipKf(t, KF_SHUFFLE_20)
+                val clSy = evalTipKf(t, KF_SHUFFLE_21)
+                val clRot = evalTipKf(t, KF_SHUFFLE_22)
+                val sideAlpha = evalTipKf(t, KF_SHUFFLE_23)
 
                 withTipPivot(84f, 140f, tx = clTx, ty = clTy, sx = clSx, sy = clSy, rotDeg = clRot) {
                     drawRoundRect(color = p.shadowColor.copy(alpha = 0.45f * sideAlpha), topLeft = Offset(40f, 91f), size = Size(88f, 108f), cornerRadius = CornerRadius(18f, 18f))
@@ -275,61 +227,11 @@ internal fun TipIllustrationShuffleAndFocus(
                 }
 
                 // 3.2 Right Card (Card 3 · 云 · 316, 140)
-                val crTx = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym),
-                    TipKf(11f, 0f, cArc1),
-                    TipKf(22f, -116f, cArc2),
-                    TipKf(34f, -232f, TipEaseOutBack),
-                    TipKf(41f, -232f), TipKf(47f, -232f, TipEaseOutBack),
-                    TipKf(54f, -240f), TipKf(79f, -240f, cArc1),
-                    TipKf(88f, -116f, cArc2),
-                    TipKf(96f, 0f), TipKf(100f, 0f)
-                )
-                val crTy = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym),
-                    TipKf(11f, 4f, cArc1),
-                    TipKf(22f, 15f, cArc2),
-                    TipKf(34f, 3f, TipEaseOutBack),
-                    TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack),
-                    TipKf(54f, 2f), TipKf(79f, 2f, cArc1),
-                    TipKf(88f, 11f, cArc2),
-                    TipKf(96f, 0f), TipKf(100f, 0f)
-                )
-                val crSx = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym),
-                    TipKf(11f, 1.04f, cArc1),
-                    TipKf(22f, 0.95f, cArc2),
-                    TipKf(34f, 1.04f, TipEaseOutBack),
-                    TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack),
-                    TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1),
-                    TipKf(88f, 0.97f, cArc2),
-                    TipKf(96f, 1f), TipKf(100f, 1f)
-                )
-                val crSy = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym),
-                    TipKf(11f, 0.95f, cArc1),
-                    TipKf(22f, 0.95f, cArc2),
-                    TipKf(34f, 0.96f, TipEaseOutBack),
-                    TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack),
-                    TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1),
-                    TipKf(88f, 1.01f, cArc2),
-                    TipKf(96f, 1f), TipKf(100f, 1f)
-                )
-                val crRot = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym),
-                    TipKf(11f, 2f, cArc1),
-                    TipKf(22f, -3f, cArc2),
-                    TipKf(34f, -1f, TipEaseOutBack),
-                    TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack),
-                    TipKf(54f, -2f), TipKf(79f, -2f, cArc1),
-                    TipKf(88f, 2f, cArc2),
-                    TipKf(96f, 0f), TipKf(100f, 0f)
-                )
+                val crTx = evalTipKf(t, KF_SHUFFLE_24)
+                val crTy = evalTipKf(t, KF_SHUFFLE_25)
+                val crSx = evalTipKf(t, KF_SHUFFLE_26)
+                val crSy = evalTipKf(t, KF_SHUFFLE_27)
+                val crRot = evalTipKf(t, KF_SHUFFLE_28)
 
                 withTipPivot(316f, 140f, tx = crTx, ty = crTy, sx = crSx, sy = crSy, rotDeg = crRot) {
                     drawRoundRect(color = p.shadowColor.copy(alpha = 0.45f * sideAlpha), topLeft = Offset(272f, 91f), size = Size(88f, 108f), cornerRadius = CornerRadius(18f, 18f))
@@ -349,47 +251,14 @@ internal fun TipIllustrationShuffleAndFocus(
                 }
 
                 // 3.3 Center Hero Card (Card 2 · 方 · 200, 138)
-                val ccTy = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(8f, 0f, TipEaseOutBack),
-                    TipKf(11f, 4f, TipEaseOutQuart),
-                    TipKf(22f, -10f, TipEaseOutBack),
-                    TipKf(34f, 3f, TipEaseOutBack),
-                    TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack),
-                    TipKf(55f, -3f, TipEaseOutBack),
-                    TipKf(59f, -2f), TipKf(79f, -2f, TipEaseOutQuart),
-                    TipKf(89f, 2f, TipEaseOutBack),
-                    TipKf(95f, 0f), TipKf(100f, 0f)
-                )
-                val ccSx = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(8f, 1f, TipEaseOutBack),
-                    TipKf(11f, 1.04f, TipEaseOutQuart),
-                    TipKf(22f, 1.05f, TipEaseOutBack),
-                    TipKf(34f, 1.03f, TipEaseOutBack),
-                    TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack),
-                    TipKf(55f, 1.13f, TipEaseOutBack),
-                    TipKf(59f, 1.10f), TipKf(79f, 1.10f, TipEaseOutQuart),
-                    TipKf(89f, 0.99f, TipEaseOutBack),
-                    TipKf(95f, 1f), TipKf(100f, 1f)
-                )
-                val ccSy = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(8f, 1f, TipEaseOutBack),
-                    TipKf(11f, 0.95f, TipEaseOutQuart),
-                    TipKf(22f, 1.05f, TipEaseOutBack),
-                    TipKf(34f, 0.97f, TipEaseOutBack),
-                    TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack),
-                    TipKf(55f, 1.13f, TipEaseOutBack),
-                    TipKf(59f, 1.10f), TipKf(79f, 1.10f, TipEaseOutQuart),
-                    TipKf(89f, 0.99f, TipEaseOutBack),
-                    TipKf(95f, 1f), TipKf(100f, 1f)
-                )
+                val ccTy = evalTipKf(t, KF_SHUFFLE_29)
+                val ccSx = evalTipKf(t, KF_SHUFFLE_30)
+                val ccSy = evalTipKf(t, KF_SHUFFLE_31)
 
                 withTipPivot(200f, 138f, ty = ccTy, sx = ccSx, sy = ccSy) {
                     // Focus Halo Ring (Act 2)
-                    val haloAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(56f, 0f, TipEaseOutBack), TipKf(62f, 1f, TipEaseOutBack), TipKf(67f, 0.95f), TipKf(79f, 0.95f, TipEaseOutBack), TipKf(86f, 0f), TipKf(100f, 0f))
-                    val haloScale = evalTipKf(t, TipKf(0f, 0.92f), TipKf(56f, 0.92f, TipEaseOutBack), TipKf(62f, 1.02f, TipEaseOutBack), TipKf(67f, 1f), TipKf(79f, 1f, TipEaseOutBack), TipKf(86f, 0.92f), TipKf(100f, 0.92f))
+                    val haloAlpha = evalTipKf(t, KF_SHUFFLE_32)
+                    val haloScale = evalTipKf(t, KF_SHUFFLE_33)
                     if (haloAlpha > 0.01f) {
                         withTipPivot(200f, 136f, sx = haloScale) {
                             drawRoundRect(color = p.blueContainer.copy(alpha = 0.36f * haloAlpha), topLeft = Offset(139f, 69f), size = Size(122f, 138f), cornerRadius = CornerRadius(27f, 27f))
@@ -410,7 +279,7 @@ internal fun TipIllustrationShuffleAndFocus(
                         drawPath(paths.num2, color = p.brightBlue, style = Stroke(width = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
                         // Top-Right aA Badge
-                        val aaMix = evalTipKf(t, TipKf(0f, 0f), TipKf(50f, 0f), TipKf(56f, 1f), TipKf(80f, 1f), TipKf(88f, 0f), TipKf(100f, 0f))
+                        val aaMix = evalTipKf(t, KF_SHUFFLE_34)
                         drawRoundRect(color = lerp(p.decoLight, p.greenContainer, aaMix), topLeft = Offset(216f, 87f), size = Size(26f, 17f), cornerRadius = CornerRadius(8.5f, 8.5f))
                         drawPath(paths.aaGlyph, color = lerp(p.slateNavy, p.greenStrong, aaMix), style = Stroke(width = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
@@ -422,19 +291,19 @@ internal fun TipIllustrationShuffleAndFocus(
                         }
 
                         // Main Hanzi 「方」 (200, 131)
-                        val hzTy = evalTipKf(t, TipKf(0f, 0f), TipKf(53f, 0f, TipEaseOutBack), TipKf(61f, 5.5f, TipEaseOutBack), TipKf(66f, 5f), TipKf(80f, 5f, TipEaseOutQuart), TipKf(89f, -1f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
-                        val hzScale = evalTipKf(t, TipKf(0f, 1f), TipKf(53f, 1f, TipEaseOutBack), TipKf(61f, 1.25f, TipEaseOutBack), TipKf(66f, 1.22f), TipKf(80f, 1.22f, TipEaseOutQuart), TipKf(89f, 0.98f, TipEaseOutBack), TipKf(94f, 1f), TipKf(100f, 1f))
-                        val hzColorMix = evalTipKf(t, TipKf(0f, 0f), TipKf(51f, 0f), TipKf(58f, 1f), TipKf(80f, 1f), TipKf(88f, 0f), TipKf(100f, 0f))
+                        val hzTy = evalTipKf(t, KF_SHUFFLE_35)
+                        val hzScale = evalTipKf(t, KF_SHUFFLE_36)
+                        val hzColorMix = evalTipKf(t, KF_SHUFFLE_37)
                         withTipPivot(200f, 131f, ty = hzTy, sx = hzScale) {
                             drawPath(paths.hanziFang, color = lerp(p.deepNavy, p.brightBlue, hzColorMix), style = Stroke(width = 5.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
 
                         // Bottom Note Bar (200, 173)
-                        val nbAlpha = evalTipKf(t, TipKf(0f, 1f), TipKf(48f, 1f, TipEaseOutBack), TipKf(56f, 0f), TipKf(81f, 0f, TipEaseOutBack), TipKf(89f, 1f), TipKf(100f, 1f))
+                        val nbAlpha = evalTipKf(t, KF_SHUFFLE_38)
                         if (nbAlpha > 0.01f) {
-                            val nbTy = evalTipKf(t, TipKf(0f, 0f), TipKf(48f, 0f, TipEaseOutBack), TipKf(56f, 12f), TipKf(81f, 12f, TipEaseOutBack), TipKf(89f, -1f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
-                            val nbSx = evalTipKf(t, TipKf(0f, 1f), TipKf(48f, 1f, TipEaseOutBack), TipKf(56f, 0.82f), TipKf(81f, 0.82f, TipEaseOutBack), TipKf(89f, 1.02f, TipEaseOutBack), TipKf(94f, 1f), TipKf(100f, 1f))
-                            val nbSy = evalTipKf(t, TipKf(0f, 1f), TipKf(48f, 1f, TipEaseOutBack), TipKf(56f, 0.45f), TipKf(81f, 0.45f, TipEaseOutBack), TipKf(89f, 1.02f, TipEaseOutBack), TipKf(94f, 1f), TipKf(100f, 1f))
+                            val nbTy = evalTipKf(t, KF_SHUFFLE_39)
+                            val nbSx = evalTipKf(t, KF_SHUFFLE_40)
+                            val nbSy = evalTipKf(t, KF_SHUFFLE_41)
                             withTipPivot(200f, 173f, ty = nbTy, sx = nbSx, sy = nbSy) {
                                 drawRoundRect(color = p.canvasBg.copy(alpha = nbAlpha), topLeft = Offset(162f, 163f), size = Size(76f, 19f), cornerRadius = CornerRadius(9.5f, 9.5f))
                                 drawRoundRect(color = p.shadowColor.copy(alpha = nbAlpha), topLeft = Offset(169f, 169.5f), size = Size(38f, 6f), cornerRadius = CornerRadius(3f, 3f))
@@ -443,19 +312,19 @@ internal fun TipIllustrationShuffleAndFocus(
                         }
 
                         // Eraser Dash Box & Scan Beam
-                        val edAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(46f, 0f, TipEaseOutQuart), TipKf(49f, 0.95f), TipKf(54f, 0.95f, TipEaseOutQuart), TipKf(57f, 0f), TipKf(100f, 0f))
+                        val edAlpha = evalTipKf(t, KF_SHUFFLE_42)
                         if (edAlpha > 0.01f) {
-                            val edScale = evalTipKf(t, TipKf(0f, 0.94f), TipKf(46f, 0.94f, TipEaseOutQuart), TipKf(49f, 1f), TipKf(54f, 1f, TipEaseOutQuart), TipKf(57f, 0.92f), TipKf(100f, 0.94f))
+                            val edScale = evalTipKf(t, KF_SHUFFLE_43)
                             withTipPivot(200f, 173f, sx = edScale) {
                                 drawRoundRect(color = p.blueContainer.copy(alpha = 0.28f * edAlpha), topLeft = Offset(160f, 161f), size = Size(80f, 23f), cornerRadius = CornerRadius(9f, 9f))
                                 drawRoundRect(color = p.brightBlue.copy(alpha = edAlpha), topLeft = Offset(160f, 161f), size = Size(80f, 23f), cornerRadius = CornerRadius(9f, 9f), style = Stroke(width = 1.5f, pathEffect = dashEraser))
                             }
                         }
 
-                        val ebAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(47f, 0f, TipEaseOutQuart), TipKf(49f, 1f), TipKf(55f, 1f, TipEaseOutQuart), TipKf(57f, 0f), TipKf(100f, 0f))
+                        val ebAlpha = evalTipKf(t, KF_SHUFFLE_44)
                         if (ebAlpha > 0.01f) {
-                            val ebTy = evalTipKf(t, TipKf(0f, 0f), TipKf(47f, 0f, TipEaseOutQuart), TipKf(49f, 2f, TipEaseOutQuart), TipKf(55f, 20f, TipEaseOutQuart), TipKf(57f, 22f), TipKf(100f, 0f))
-                            val ebSx = evalTipKf(t, TipKf(0f, 0.75f), TipKf(47f, 0.75f, TipEaseOutQuart), TipKf(49f, 1f), TipKf(55f, 1f, TipEaseOutQuart), TipKf(57f, 0.75f), TipKf(100f, 0.75f))
+                            val ebTy = evalTipKf(t, KF_SHUFFLE_45)
+                            val ebSx = evalTipKf(t, KF_SHUFFLE_46)
                             withTipPivot(200f, 162f, ty = ebTy, sx = ebSx, sy = 1f) {
                                 drawRoundRect(color = p.skyBlue.copy(alpha = 0.35f * ebAlpha), topLeft = Offset(158f, 159f), size = Size(84f, 6f), cornerRadius = CornerRadius(3f, 3f))
                                 drawLine(color = p.brightBlue.copy(alpha = ebAlpha), start = Offset(158f, 162f), end = Offset(242f, 162f), strokeWidth = 2.2f, cap = StrokeCap.Round)
@@ -464,9 +333,9 @@ internal fun TipIllustrationShuffleAndFocus(
                     }
 
                     // Bottom-Right Focus Check Badge (246, 188)
-                    val fcAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(55f, 0f, TipEaseOutBack), TipKf(62f, 1f), TipKf(79f, 1f, TipEaseOutBack), TipKf(85f, 0f), TipKf(100f, 0f))
+                    val fcAlpha = evalTipKf(t, KF_SHUFFLE_47)
                     if (fcAlpha > 0.01f) {
-                        val fcScale = evalTipKf(t, TipKf(0f, 0f), TipKf(55f, 0f, TipEaseOutBack), TipKf(62f, 1.15f, TipEaseOutBack), TipKf(67f, 1f), TipKf(79f, 1f, TipEaseOutBack), TipKf(85f, 0f), TipKf(100f, 0f))
+                        val fcScale = evalTipKf(t, KF_SHUFFLE_48)
                         withTipPivot(246f, 188f, sx = fcScale) {
                             drawCircle(color = p.greenStrong.copy(alpha = fcAlpha), radius = 11f, center = Offset(246f, 188f))
                             drawCircle(color = p.cardWhite.copy(alpha = fcAlpha), radius = 11f, center = Offset(246f, 188f), style = Stroke(width = 2f))
@@ -477,3 +346,55 @@ internal fun TipIllustrationShuffleAndFocus(
         }
     }
 }
+
+// Pre-allocated static animation curves & keyframe tables (zero per-frame GC churn)
+private val cArc1 = TipBezierCurve(0.35f, 0f, 0.65f, 0.45f)
+private val cArc2 = TipBezierCurve(0.28f, 0.44f, 0.22f, 1f)
+private val KF_SHUFFLE_01 = arrayOf(TipKf(0f, 0f), TipKf(6f, 0f, TipEaseOutExpo), TipKf(9f, 0.75f, TipEaseOutExpo), TipKf(26f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_02 = arrayOf(TipKf(0f, 0.8f), TipKf(6f, 0.8f, TipEaseOutExpo), TipKf(9f, 1f, TipEaseOutExpo), TipKf(26f, 2.35f), TipKf(100f, 0.8f))
+private val KF_SHUFFLE_03 = arrayOf(TipKf(0f, 0f), TipKf(10f, 0f, TipEaseOutExpo), TipKf(13f, 0.55f, TipEaseOutExpo), TipKf(31f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_04 = arrayOf(TipKf(0f, 0.8f), TipKf(10f, 0.8f, TipEaseOutExpo), TipKf(13f, 1f, TipEaseOutExpo), TipKf(31f, 2.7f), TipKf(100f, 0.8f))
+private val KF_SHUFFLE_05 = arrayOf(TipKf(0f, 1f), TipKf(3f, 1f, TipEaseOutBack), TipKf(6f, 0.84f, TipEaseOutBack), TipKf(14f, 1.16f, TipEaseOutBack), TipKf(20f, 1f), TipKf(82f, 1f, TipEaseOutQuart), TipKf(92f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_06 = arrayOf(TipKf(0f, 0f), TipKf(3f, 0f, TipEaseOutBack), TipKf(6f, -18f, TipEaseOutBack), TipKf(14f, 192f, TipEaseOutBack), TipKf(20f, 180f), TipKf(82f, 180f, TipEaseOutQuart), TipKf(92f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_07 = arrayOf(TipKf(0f, 0f), TipKf(5f, 0f), TipKf(10f, 1f), TipKf(42f, 1f), TipKf(48f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_08 = arrayOf(TipKf(0f, 0f), TipKf(12f, 0f, TipEaseOutBack), TipKf(28f, 24f), TipKf(83f, 24f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_09 = arrayOf(TipKf(0f, 0f), TipKf(12f, 0f, TipEaseOutBack), TipKf(28f, -24f), TipKf(83f, -24f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_10 = arrayOf(TipKf(0f, 0f), TipKf(46f, 0f, TipEaseOutExpo), TipKf(49f, 0.65f, TipEaseOutExpo), TipKf(63f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_11 = arrayOf(TipKf(0f, 0.85f), TipKf(46f, 0.85f, TipEaseOutExpo), TipKf(49f, 1f, TipEaseOutExpo), TipKf(63f, 1.45f), TipKf(100f, 0.85f))
+private val KF_SHUFFLE_12 = arrayOf(TipKf(0f, 1f), TipKf(44f, 1f, TipEaseOutBack), TipKf(47f, 0.92f, TipEaseOutBack), TipKf(52f, 1.06f, TipEaseOutBack), TipKf(57f, 1f), TipKf(81f, 1f, TipEaseOutBack), TipKf(85f, 0.96f, TipEaseOutBack), TipKf(90f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_13 = arrayOf(TipKf(0f, 0f), TipKf(45f, 0f, TipEaseOutQuart), TipKf(51f, 1f), TipKf(81f, 1f, TipEaseOutQuart), TipKf(87f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_14 = arrayOf(TipKf(0f, 22f), TipKf(45f, 22f, TipEaseOutQuart), TipKf(51f, 0f), TipKf(81f, 0f, TipEaseOutQuart), TipKf(87f, 22f), TipKf(100f, 22f))
+private val KF_SHUFFLE_15 = arrayOf(TipKf(0f, 0f), TipKf(45f, 0f), TipKf(50f, 1f), TipKf(82f, 1f), TipKf(88f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_16 = arrayOf(TipKf(0f, 0f), TipKf(45f, 0f, TipEaseOutBack), TipKf(52f, 15.5f, TipEaseOutBack), TipKf(56f, 14f), TipKf(81f, 14f, TipEaseOutQuart), TipKf(88f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_17 = arrayOf(TipKf(0f, 1f), TipKf(45f, 1f, TipEaseOutBack), TipKf(52f, 1.1f, TipEaseOutBack), TipKf(56f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_18 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym), TipKf(11f, 0f, cArc1), TipKf(22f, 116f, cArc2), TipKf(34f, 232f, TipEaseOutBack), TipKf(41f, 232f), TipKf(47f, 232f, TipEaseOutBack), TipKf(54f, 240f), TipKf(79f, 240f, cArc1), TipKf(88f, 116f, cArc2), TipKf(96f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_19 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym), TipKf(11f, 4f, cArc1), TipKf(22f, -18f, cArc2), TipKf(34f, 3f, TipEaseOutBack), TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack), TipKf(54f, 2f), TipKf(79f, 2f, cArc1), TipKf(88f, -12f, cArc2), TipKf(96f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_20 = arrayOf(TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym), TipKf(11f, 1.04f, cArc1), TipKf(22f, 1.02f, cArc2), TipKf(34f, 1.04f, TipEaseOutBack), TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1), TipKf(88f, 0.98f, cArc2), TipKf(96f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_21 = arrayOf(TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym), TipKf(11f, 0.95f, cArc1), TipKf(22f, 1.02f, cArc2), TipKf(34f, 0.96f, TipEaseOutBack), TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1), TipKf(88f, 1.02f, cArc2), TipKf(96f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_22 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym), TipKf(11f, -2f, cArc1), TipKf(22f, 3f, cArc2), TipKf(34f, 1f, TipEaseOutBack), TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack), TipKf(54f, 2f), TipKf(79f, 2f, cArc1), TipKf(88f, -2f, cArc2), TipKf(96f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_23 = arrayOf(TipKf(0f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(54f, 0.65f), TipKf(79f, 0.65f, cArc1), TipKf(88f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_24 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym), TipKf(11f, 0f, cArc1), TipKf(22f, -116f, cArc2), TipKf(34f, -232f, TipEaseOutBack), TipKf(41f, -232f), TipKf(47f, -232f, TipEaseOutBack), TipKf(54f, -240f), TipKf(79f, -240f, cArc1), TipKf(88f, -116f, cArc2), TipKf(96f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_25 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym), TipKf(11f, 4f, cArc1), TipKf(22f, 15f, cArc2), TipKf(34f, 3f, TipEaseOutBack), TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack), TipKf(54f, 2f), TipKf(79f, 2f, cArc1), TipKf(88f, 11f, cArc2), TipKf(96f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_26 = arrayOf(TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym), TipKf(11f, 1.04f, cArc1), TipKf(22f, 0.95f, cArc2), TipKf(34f, 1.04f, TipEaseOutBack), TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1), TipKf(88f, 0.97f, cArc2), TipKf(96f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_27 = arrayOf(TipKf(0f, 1f), TipKf(8f, 1f, TipEaseSym), TipKf(11f, 0.95f, cArc1), TipKf(22f, 0.95f, cArc2), TipKf(34f, 0.96f, TipEaseOutBack), TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(54f, 0.92f), TipKf(79f, 0.92f, cArc1), TipKf(88f, 1.01f, cArc2), TipKf(96f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_28 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseSym), TipKf(11f, 2f, cArc1), TipKf(22f, -3f, cArc2), TipKf(34f, -1f, TipEaseOutBack), TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack), TipKf(54f, -2f), TipKf(79f, -2f, cArc1), TipKf(88f, 2f, cArc2), TipKf(96f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_29 = arrayOf(TipKf(0f, 0f), TipKf(8f, 0f, TipEaseOutBack), TipKf(11f, 4f, TipEaseOutQuart), TipKf(22f, -10f, TipEaseOutBack), TipKf(34f, 3f, TipEaseOutBack), TipKf(41f, 0f), TipKf(47f, 0f, TipEaseOutBack), TipKf(55f, -3f, TipEaseOutBack), TipKf(59f, -2f), TipKf(79f, -2f, TipEaseOutQuart), TipKf(89f, 2f, TipEaseOutBack), TipKf(95f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_30 = arrayOf(TipKf(0f, 1f), TipKf(8f, 1f, TipEaseOutBack), TipKf(11f, 1.04f, TipEaseOutQuart), TipKf(22f, 1.05f, TipEaseOutBack), TipKf(34f, 1.03f, TipEaseOutBack), TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(55f, 1.13f, TipEaseOutBack), TipKf(59f, 1.10f), TipKf(79f, 1.10f, TipEaseOutQuart), TipKf(89f, 0.99f, TipEaseOutBack), TipKf(95f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_31 = arrayOf(TipKf(0f, 1f), TipKf(8f, 1f, TipEaseOutBack), TipKf(11f, 0.95f, TipEaseOutQuart), TipKf(22f, 1.05f, TipEaseOutBack), TipKf(34f, 0.97f, TipEaseOutBack), TipKf(41f, 1f), TipKf(47f, 1f, TipEaseOutBack), TipKf(55f, 1.13f, TipEaseOutBack), TipKf(59f, 1.10f), TipKf(79f, 1.10f, TipEaseOutQuart), TipKf(89f, 0.99f, TipEaseOutBack), TipKf(95f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_32 = arrayOf(TipKf(0f, 0f), TipKf(56f, 0f, TipEaseOutBack), TipKf(62f, 1f, TipEaseOutBack), TipKf(67f, 0.95f), TipKf(79f, 0.95f, TipEaseOutBack), TipKf(86f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_33 = arrayOf(TipKf(0f, 0.92f), TipKf(56f, 0.92f, TipEaseOutBack), TipKf(62f, 1.02f, TipEaseOutBack), TipKf(67f, 1f), TipKf(79f, 1f, TipEaseOutBack), TipKf(86f, 0.92f), TipKf(100f, 0.92f))
+private val KF_SHUFFLE_34 = arrayOf(TipKf(0f, 0f), TipKf(50f, 0f), TipKf(56f, 1f), TipKf(80f, 1f), TipKf(88f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_35 = arrayOf(TipKf(0f, 0f), TipKf(53f, 0f, TipEaseOutBack), TipKf(61f, 5.5f, TipEaseOutBack), TipKf(66f, 5f), TipKf(80f, 5f, TipEaseOutQuart), TipKf(89f, -1f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_36 = arrayOf(TipKf(0f, 1f), TipKf(53f, 1f, TipEaseOutBack), TipKf(61f, 1.25f, TipEaseOutBack), TipKf(66f, 1.22f), TipKf(80f, 1.22f, TipEaseOutQuart), TipKf(89f, 0.98f, TipEaseOutBack), TipKf(94f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_37 = arrayOf(TipKf(0f, 0f), TipKf(51f, 0f), TipKf(58f, 1f), TipKf(80f, 1f), TipKf(88f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_38 = arrayOf(TipKf(0f, 1f), TipKf(48f, 1f, TipEaseOutBack), TipKf(56f, 0f), TipKf(81f, 0f, TipEaseOutBack), TipKf(89f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_39 = arrayOf(TipKf(0f, 0f), TipKf(48f, 0f, TipEaseOutBack), TipKf(56f, 12f), TipKf(81f, 12f, TipEaseOutBack), TipKf(89f, -1f, TipEaseOutBack), TipKf(94f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_40 = arrayOf(TipKf(0f, 1f), TipKf(48f, 1f, TipEaseOutBack), TipKf(56f, 0.82f), TipKf(81f, 0.82f, TipEaseOutBack), TipKf(89f, 1.02f, TipEaseOutBack), TipKf(94f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_41 = arrayOf(TipKf(0f, 1f), TipKf(48f, 1f, TipEaseOutBack), TipKf(56f, 0.45f), TipKf(81f, 0.45f, TipEaseOutBack), TipKf(89f, 1.02f, TipEaseOutBack), TipKf(94f, 1f), TipKf(100f, 1f))
+private val KF_SHUFFLE_42 = arrayOf(TipKf(0f, 0f), TipKf(46f, 0f, TipEaseOutQuart), TipKf(49f, 0.95f), TipKf(54f, 0.95f, TipEaseOutQuart), TipKf(57f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_43 = arrayOf(TipKf(0f, 0.94f), TipKf(46f, 0.94f, TipEaseOutQuart), TipKf(49f, 1f), TipKf(54f, 1f, TipEaseOutQuart), TipKf(57f, 0.92f), TipKf(100f, 0.94f))
+private val KF_SHUFFLE_44 = arrayOf(TipKf(0f, 0f), TipKf(47f, 0f, TipEaseOutQuart), TipKf(49f, 1f), TipKf(55f, 1f, TipEaseOutQuart), TipKf(57f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_45 = arrayOf(TipKf(0f, 0f), TipKf(47f, 0f, TipEaseOutQuart), TipKf(49f, 2f, TipEaseOutQuart), TipKf(55f, 20f, TipEaseOutQuart), TipKf(57f, 22f), TipKf(100f, 0f))
+private val KF_SHUFFLE_46 = arrayOf(TipKf(0f, 0.75f), TipKf(47f, 0.75f, TipEaseOutQuart), TipKf(49f, 1f), TipKf(55f, 1f, TipEaseOutQuart), TipKf(57f, 0.75f), TipKf(100f, 0.75f))
+private val KF_SHUFFLE_47 = arrayOf(TipKf(0f, 0f), TipKf(55f, 0f, TipEaseOutBack), TipKf(62f, 1f), TipKf(79f, 1f, TipEaseOutBack), TipKf(85f, 0f), TipKf(100f, 0f))
+private val KF_SHUFFLE_48 = arrayOf(TipKf(0f, 0f), TipKf(55f, 0f, TipEaseOutBack), TipKf(62f, 1.15f, TipEaseOutBack), TipKf(67f, 1f), TipKf(79f, 1f, TipEaseOutBack), TipKf(85f, 0f), TipKf(100f, 0f))

@@ -12,6 +12,11 @@ import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Properties
@@ -245,8 +250,55 @@ interface SharedPreferences {
     fun edit(): Editor
 }
 
+private val desktopPrefsIoExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "PhonAcq-DesktopPrefs-IO").apply { isDaemon = true }
+}
+
 private class DesktopSharedPreferences(private val file: File) : SharedPreferences {
     private val props = Properties()
+
+    private fun snapshotAfterApplyLocked(clearRequested: Boolean, staged: Map<String, String?>): Properties {
+        if (clearRequested) {
+            props.clear()
+        }
+        for ((k, v) in staged) {
+            if (v == null) props.remove(k) else props.setProperty(k, v)
+        }
+        return Properties().apply { putAll(props) }
+    }
+
+    private fun persistSnapshotAtomic(snapshot: Properties): Boolean {
+        var tmpFile: File? = null
+        return try {
+            val parent = file.parentFile
+            parent?.mkdirs()
+            val tmp = File(parent ?: File("."), "${file.name}.${System.nanoTime()}.tmp")
+            tmpFile = tmp
+            FileOutputStream(tmp).use { fos ->
+                snapshot.store(fos, "PhonAcq Desktop Preferences")
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+            true
+        } catch (_: Exception) {
+            tmpFile?.let { runCatching { it.delete() } }
+            false
+        }
+    }
 
     init {
         synchronized(this) {
@@ -324,22 +376,22 @@ private class DesktopSharedPreferences(private val file: File) : SharedPreferenc
         }
 
         override fun apply() {
-            commit()
+            val snapshot = synchronized(this@DesktopSharedPreferences) {
+                snapshotAfterApplyLocked(clearRequested, HashMap(staged))
+            }
+            desktopPrefsIoExecutor.execute {
+                persistSnapshotAtomic(snapshot)
+            }
         }
 
-        override fun commit(): Boolean = synchronized(this@DesktopSharedPreferences) {
-            try {
-                if (clearRequested) {
-                    props.clear()
-                }
-                for ((k, v) in staged) {
-                    if (v == null) props.remove(k) else props.setProperty(k, v)
-                }
-                file.parentFile?.mkdirs()
-                FileOutputStream(file).use { props.store(it, "PhonAcq Desktop Preferences") }
-                true
+        override fun commit(): Boolean {
+            val snapshot = synchronized(this@DesktopSharedPreferences) {
+                snapshotAfterApplyLocked(clearRequested, HashMap(staged))
+            }
+            return try {
+                desktopPrefsIoExecutor.submit(Callable { persistSnapshotAtomic(snapshot) }).get()
             } catch (_: Exception) {
-                false
+                persistSnapshotAtomic(snapshot)
             }
         }
     }

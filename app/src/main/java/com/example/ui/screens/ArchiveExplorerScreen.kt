@@ -438,6 +438,7 @@ fun ArchiveExplorerScreen(
                     cacheDir.mkdirs()
                 }
                 val outFile = File(cacheDir, "${safeProjName}_${scopeLabel}.${ext}")
+                pruneExportCacheDir(cacheDir, excludeFileName = outFile.name)
                 outFile to FileOutputStream(outFile)
             }
             val (outFile, fos) = openResult.getOrElse { e ->
@@ -2146,6 +2147,28 @@ private fun ActiveWordCircularProgressRing(
                 size = arcSize,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
+        }
+    }
+}
+
+internal fun pruneExportCacheDir(
+    cacheDir: File,
+    excludeFileName: String? = null,
+    maxAgeMs: Long = 24L * 60L * 60L * 1000L,
+    maxKeepRecent: Int = 3
+) {
+    runCatching {
+        val now = System.currentTimeMillis()
+        val files = cacheDir.listFiles()
+            ?.filter { it.isFile && it.name != excludeFileName }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return
+        val keepExisting = (maxKeepRecent - 1).coerceAtLeast(0)
+        files.forEachIndexed { index, file ->
+            val expired = (now - file.lastModified()) > maxAgeMs
+            if (expired || index >= keepExisting) {
+                runCatching { file.delete() }
+            }
         }
     }
 }

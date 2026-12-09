@@ -17,6 +17,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,7 +158,7 @@ internal fun RecordingStagePane(
     unrecordedCount: Int,
     flaggedCount: Int,
     onTriggerSpeakerDialog: () -> Unit,
-    onRequestDeleteCurrent: () -> Unit,
+    onRequestDeleteWord: (Word) -> Unit,
     onRequestClearAll: () -> Unit,
     onRequestOverwriteConfirm: () -> Unit,
     onOpenArchive: () -> Unit = {}
@@ -187,33 +189,72 @@ internal fun RecordingStagePane(
         (words.size.toLong() shl 32) or (h.toLong() and 0xFFFFFFFFL)
     }
 
+    val currentSafeIndex by rememberUpdatedState(safeCurrentIndex)
+    var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
+
+    // If the user physically drags the pager mid-programmatic scroll, release the programmatic lock
+    // so the subsequent settledPage updates ViewModel normally.
+    LaunchedEffect(pagerState.interactionSource) {
+        pagerState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                programmaticTargetPage = null
+            }
+        }
+    }
+
     // When the word sequence order itself changes (e.g., shuffle toggled or project switched),
-    // snap Pager and LazyRow cleanly to safeCurrentIndex (0) without animation fighting.
+    // snap Pager and LazyRow cleanly to safeCurrentIndex without animation fighting.
     LaunchedEffect(sequenceOrderSignature) {
         if (words.isNotEmpty()) {
+            programmaticTargetPage = safeCurrentIndex
             if (pagerState.currentPage != safeCurrentIndex || pagerState.currentPageOffsetFraction != 0f) {
                 pagerState.scrollToPage(safeCurrentIndex)
+            }
+            if (programmaticTargetPage == safeCurrentIndex) {
+                programmaticTargetPage = null
             }
             if (!isTablet && !participantCleanMode) {
                 rowListState.scrollToItem(max(0, safeCurrentIndex - 1))
             }
+        } else {
+            programmaticTargetPage = null
         }
     }
 
-    // Synchronize ViewModel index -> Pager (when user clicks Prev/Next buttons or chips)
+    // Synchronize ViewModel index -> Pager (when user clicks Prev/Next buttons or chips).
+    // Do not skip when pagerState.isScrollInProgress is true: animateScrollToPage cancels any
+    // in-flight scroll and smoothly retargets the newest index without bounce-back.
     LaunchedEffect(safeCurrentIndex, words.size) {
-        if (words.isNotEmpty() && pagerState.currentPage != safeCurrentIndex && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(safeCurrentIndex)
-        }
-        if (words.isNotEmpty() && !isTablet && !participantCleanMode) {
-            rowListState.animateScrollToItem(max(0, safeCurrentIndex - 1))
+        if (words.isNotEmpty()) {
+            if (pagerState.currentPage != safeCurrentIndex) {
+                programmaticTargetPage = safeCurrentIndex
+                pagerState.animateScrollToPage(safeCurrentIndex)
+                if (programmaticTargetPage == safeCurrentIndex) {
+                    programmaticTargetPage = null
+                }
+            } else if (programmaticTargetPage == safeCurrentIndex) {
+                programmaticTargetPage = null
+            }
+            if (!isTablet && !participantCleanMode) {
+                rowListState.animateScrollToItem(max(0, safeCurrentIndex - 1))
+            }
+        } else {
+            programmaticTargetPage = null
         }
     }
 
-    // Synchronize user swipe on Pager -> ViewModel using settledPage to eliminate scroll fighting
+    // Synchronize user swipe on Pager -> ViewModel using settledPage, ignoring intermediate
+    // settledPage emissions from programmatic scrolls so rapid Next/Prev taps never bounce back.
     LaunchedEffect(pagerState.settledPage) {
         val settled = pagerState.settledPage
-        if (settled in words.indices && settled != safeCurrentIndex) {
+        val target = programmaticTargetPage
+        if (target != null) {
+            if (settled == target) {
+                programmaticTargetPage = null
+            }
+            return@LaunchedEffect
+        }
+        if (!pagerState.isScrollInProgress && settled in words.indices && settled != currentSafeIndex) {
             viewModel.selectWordBySequencePosition(settled)
         }
     }
@@ -358,7 +399,7 @@ internal fun RecordingStagePane(
                 onInspectAcoustics = {
                     viewModel.showPhoneticWordDetail(pageWord)
                 },
-                onDeleteClick = onRequestDeleteCurrent
+                onDeleteClick = { onRequestDeleteWord(pageWord) }
             )
         }
     }

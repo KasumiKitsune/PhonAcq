@@ -186,16 +186,17 @@ internal fun StagedImportFileRow(
         label = "StagedFileRowBg"
     )
 
-    val subtitleText = remember(item) {
+    val smartImportStrings = SSmartImport
+    val subtitleText = remember(item, smartImportStrings) {
         buildList {
             if (item.relativeFolder.isNotBlank()) add(item.relativeFolder)
             when (item.kind) {
-                ImportItemKind.WORDLIST_DOC -> add("${item.parsedWords.size} 词")
+                ImportItemKind.WORDLIST_DOC -> add(smartImportStrings.wordCountMeta.withArgs("count" to item.parsedWords.size))
                 ImportItemKind.PROJECT_ARCHIVE -> {
                     val ins = item.archiveInspect
                     if (ins != null) {
                         if (ins.estimatedSpeakerCount > 1) {
-                            add("${ins.estimatedSpeakerCount} 位发音人")
+                            add(smartImportStrings.speakerCountMeta.withArgs("count" to ins.estimatedSpeakerCount))
                         }
                         if (ins.estimatedWordCount > 0 || ins.estimatedAudioCount > 0) {
                             add(
@@ -224,13 +225,13 @@ internal fun StagedImportFileRow(
                 ImportItemKind.TEXTGRID, ImportItemKind.PRAAT_COLLECTION -> {
                     val tg = item.textGridInspect
                     if (tg != null) {
-                        add("${tg.tierCount} 层")
-                        if (tg.totalIntervals > 0) add("${tg.totalIntervals} 区间")
-                        if (tg.totalPoints > 0) add("${tg.totalPoints} 点")
+                        add(smartImportStrings.tgTierCountMeta.withArgs("count" to tg.tierCount))
+                        if (tg.totalIntervals > 0) add(smartImportStrings.tgIntervalCountMeta.withArgs("count" to tg.totalIntervals))
+                        if (tg.totalPoints > 0) add(smartImportStrings.tgPointCountMeta.withArgs("count" to tg.totalPoints))
                         if (tg.durationSec > 0.0) add(String.format(Locale.US, "%.2fs", tg.durationSec))
                     }
                     if (item.pairedAudioFile != null) {
-                        add("已配对音频")
+                        add(smartImportStrings.tgPairedAudioBadge)
                     }
                 }
                 ImportItemKind.UNSUPPORTED -> {
@@ -403,7 +404,7 @@ internal fun TextGridQueuePreviewCard(
                                 color = cs.secondaryContainer
                             ) {
                                 Text(
-                                    text = "配对音频：${pairedAudio.name}",
+                                    text = SSmartImport.tgPairedAudioPrefix.withArgs("name" to pairedAudio.name),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cs.onSecondaryContainer,
@@ -436,7 +437,7 @@ internal fun TextGridQueuePreviewCard(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "全屏查看",
+                                    text = SSmartImport.tgOpenFullViewerBtn,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -456,14 +457,15 @@ internal fun TextGridQueuePreviewCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         val metaLine = buildString {
-                            append("${inspect.tierCount} 层")
-                            if (inspect.intervalTierCount > 0) append("（区间层 ${inspect.intervalTierCount}）")
-                            if (inspect.textTierCount > 0) append("（点层 ${inspect.textTierCount}）")
-                            append(" · ${inspect.totalIntervals} 区间")
-                            if (inspect.totalPoints > 0) append(" / ${inspect.totalPoints} 标点")
+                            append(SSmartImport.tgTierCountMeta.withArgs("count" to inspect.tierCount))
+                            if (inspect.intervalTierCount > 0) append(SSmartImport.tgIntervalTierCountSuffix.withArgs("count" to inspect.intervalTierCount))
+                            if (inspect.textTierCount > 0) append(SSmartImport.tgPointTierCountSuffix.withArgs("count" to inspect.textTierCount))
+                            append(" · ")
+                            append(SSmartImport.tgIntervalCountMeta.withArgs("count" to inspect.totalIntervals))
+                            if (inspect.totalPoints > 0) append(SSmartImport.tgPointSuffix.withArgs("count" to inspect.totalPoints))
                             append(String.format(Locale.US, " · %.2fs", inspect.durationSec))
                             if (pair.targetWord != null) {
-                                append(" · 已匹配词条「${pair.targetWord.text}」")
+                                append(SSmartImport.tgMatchedWordSuffix.withArgs("word" to pair.targetWord.text))
                             }
                         }
                         Text(
@@ -493,7 +495,7 @@ internal fun TextGridQueuePreviewCard(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "检测到 ${inspect.anomalyCount} 处间隙/重叠提示（谱面已如实标注）。",
+                                    text = SSmartImport.tgAnomalyNotice.withArgs("count" to inspect.anomalyCount),
                                     fontSize = 11.sp,
                                     color = cs.onErrorContainer
                                 )
@@ -634,7 +636,7 @@ private fun SingleArchivePreviewCard(
                             color = cs.secondaryContainer
                         ) {
                             Text(
-                                text = "长音频自动切片",
+                                text = SSmartImport.archiveLongAudioSlicingBadge,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSecondaryContainer,
@@ -646,7 +648,7 @@ private fun SingleArchivePreviewCard(
                     Spacer(modifier = Modifier.weight(1f))
 
                     Text(
-                        text = "独立还原为新项目",
+                        text = SSmartImport.archiveStandaloneRestoreHint,
                         fontSize = 11.5.sp,
                         color = cs.onSurfaceVariant
                     )
@@ -686,24 +688,24 @@ private fun SingleArchivePreviewCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             ArchiveMetricPill(
-                                label = "词条",
+                                label = SSmartImport.archiveMetricWords,
                                 value = "${inspect.estimatedWordCount}",
                                 accent = true
                             )
                             if (inspect.groupCount > 0) {
                                 ArchiveMetricPill(
-                                    label = "分组",
+                                    label = SSmartImport.archiveMetricGroups,
                                     value = "${inspect.groupCount}"
                                 )
                             }
                             if (inspect.estimatedSpeakerCount > 0) {
                                 ArchiveMetricPill(
-                                    label = "发音人",
+                                    label = SSmartImport.archiveMetricSpeakers,
                                     value = "${inspect.estimatedSpeakerCount}"
                                 )
                             }
                             ArchiveMetricPill(
-                                label = "录音",
+                                label = SSmartImport.archiveMetricRecordings,
                                 value = "${inspect.estimatedAudioCount}"
                             )
                         }
@@ -767,13 +769,13 @@ private fun SingleArchivePreviewCard(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "已解析字表预览",
+                                text = SSmartImport.archivePreviewTitle,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = cs.onSurface
                             )
                             Text(
-                                text = "点击词条可展开完整备注与元数据",
+                                text = SSmartImport.archivePreviewSubtitle,
                                 fontSize = 11.sp,
                                 color = cs.onSurfaceVariant
                             )
@@ -795,7 +797,7 @@ private fun SingleArchivePreviewCard(
                                 ) {
                                     Icon(
                                         imageVector = if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
-                                        contentDescription = "搜索词条",
+                                        contentDescription = SSmartImport.archiveSearchWordsDesc,
                                         tint = if (showSearchBar) cs.primary else cs.onSurfaceVariant,
                                         modifier = Modifier.size(17.dp)
                                     )
@@ -804,6 +806,12 @@ private fun SingleArchivePreviewCard(
 
                             if (indexedFilteredWords.size > initialLimit) {
                                 val isShowingAll = visibleLimit >= indexedFilteredWords.size
+                                val remainingCount = (indexedFilteredWords.size - visibleLimit).coerceAtLeast(0)
+                                val topExpandLabel = when {
+                                    isShowingAll -> SSmartImport.archivePreviewCollapse
+                                    remainingCount > 100 -> SSmartImport.archivePreviewExpandMore
+                                    else -> SSmartImport.archivePreviewExpandAll
+                                }
                                 TextButton(
                                     onClick = {
                                         visibleLimit = if (isShowingAll) {
@@ -816,7 +824,7 @@ private fun SingleArchivePreviewCard(
                                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
                                 ) {
                                     Text(
-                                        text = if (isShowingAll) "收起" else "展开全部",
+                                        text = topExpandLabel,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -837,7 +845,7 @@ private fun SingleArchivePreviewCard(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             singleLine = true,
-                            placeholder = { Text("搜索词条、分组或备注...", fontSize = 12.5.sp) },
+                            placeholder = { Text(SSmartImport.archiveSearchWordsPlaceholder, fontSize = 12.5.sp) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Search,
@@ -875,7 +883,7 @@ private fun SingleArchivePreviewCard(
                                 StudioFilterChip(
                                     selected = selectedGroup == null,
                                     onClick = { selectedGroup = null },
-                                    labelText = "全部 (${allWords.size})"
+                                    labelText = SSmartImport.archiveFilterAll.withArgs("count" to allWords.size)
                                 )
                                 groupStats.forEach { (grpName, count) ->
                                     StudioFilterChip(
@@ -898,7 +906,7 @@ private fun SingleArchivePreviewCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "未找到匹配的词条",
+                                text = SSmartImport.archiveNoMatchingWords,
                                 fontSize = 12.5.sp,
                                 color = cs.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
@@ -960,9 +968,16 @@ private fun SingleArchivePreviewCard(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = if (remaining <= 100) {
-                                                "展开查看全部 ${indexedFilteredWords.size} 个词条（剩余 $remaining 条）"
+                                                SSmartImport.archiveExpandAllRemainingBtn.withArgs(
+                                                    "total" to indexedFilteredWords.size,
+                                                    "remaining" to remaining
+                                                )
                                             } else {
-                                                "继续展开 $nextStep 条（已显示 ${shownRows.size} / ${indexedFilteredWords.size}）"
+                                                SSmartImport.archiveExpandNextStepBtn.withArgs(
+                                                    "step" to nextStep,
+                                                    "shown" to shownRows.size,
+                                                    "total" to indexedFilteredWords.size
+                                                )
                                             },
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -986,7 +1001,7 @@ private fun SingleArchivePreviewCard(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "收起",
+                                            text = SSmartImport.archivePreviewCollapse,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
@@ -1004,7 +1019,7 @@ private fun SingleArchivePreviewCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "预检提示：${inspect?.parseErrorHint}",
+                            text = SSmartImport.archivePreflightHintPrefix.withArgs("hint" to (inspect?.parseErrorHint ?: "")),
                             fontSize = 12.sp,
                             color = cs.error,
                             modifier = Modifier.padding(12.dp)
@@ -1012,7 +1027,7 @@ private fun SingleArchivePreviewCard(
                     }
                 } else {
                     Text(
-                        text = "未在压缩包内检测到可预览的字表词条，导入时将尝试从音频或汇总表恢复。",
+                        text = SSmartImport.archiveNoPreviewWordsFallback,
                         fontSize = 12.sp,
                         color = cs.onSurfaceVariant
                     )
@@ -1223,7 +1238,7 @@ internal fun WordlistOnlyPreviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isMergeMode) "待追加词条预览（新增 ${newWords.size} 词）" else "待建词表预览（共 ${newWords.size} 词）",
+                    text = (if (isMergeMode) SSmartImport.pendingAppendWordsTitle else SSmartImport.pendingBuildWordsTitle).withArgs("count" to newWords.size),
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = cs.onSurface
@@ -1237,7 +1252,7 @@ internal fun WordlistOnlyPreviewCard(
                         color = cs.primaryContainer
                     ) {
                         Text(
-                            text = "$groupCount 个分组",
+                            text = SSmartImport.pendingGroupCountBadge.withArgs("count" to groupCount),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = cs.onPrimaryContainer,
@@ -1295,9 +1310,16 @@ internal fun WordlistOnlyPreviewCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (remaining <= 100) {
-                                    "展开查看全部 ${newWords.size} 个词条（剩余 $remaining 条）"
+                                    SSmartImport.archiveExpandAllRemainingBtn.withArgs(
+                                        "total" to newWords.size,
+                                        "remaining" to remaining
+                                    )
                                 } else {
-                                    "继续展开 $nextStep 条（已显示 ${shown.size} / ${newWords.size}）"
+                                    SSmartImport.archiveExpandNextStepBtn.withArgs(
+                                        "step" to nextStep,
+                                        "shown" to shown.size,
+                                        "total" to newWords.size
+                                    )
                                 },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1321,7 +1343,7 @@ internal fun WordlistOnlyPreviewCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "收起",
+                                text = SSmartImport.archivePreviewCollapse,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1789,7 +1811,7 @@ internal fun WordRebindPickerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { onSelectOverride(null) }) {
-                        Text("恢复自动识别", fontSize = 12.5.sp)
+                        Text(SSmartImport.rebindRestoreAutoAction, fontSize = 12.5.sp)
                     }
                     TextButton(onClick = onDismiss) {
                         Text(S.common.cancel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)

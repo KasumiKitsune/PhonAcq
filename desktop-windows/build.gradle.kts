@@ -10,7 +10,11 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.ByteOrder
 import java.util.Locale
 import java.util.Properties
@@ -31,6 +35,11 @@ buildscript {
     }
 }
 
+// Toolchain compatibility note:
+// - Android root project uses Gradle 9.3.1 + Kotlin 2.2.10 (see ../gradle/libs.versions.toml).
+// - Desktop module is pinned to Gradle 8.10.2 + Kotlin 2.1.10 + Compose Multiplatform 1.7.3
+//   for offline cache & Compose Desktop compatibility. Keep shared sources under ../app/src/main/java
+//   compatible with Kotlin 2.1.10, and invoke desktop builds with Gradle 8.7-8.10.2 (`gradle -p desktop-windows ...`).
 plugins {
     kotlin("jvm") version "2.1.10"
     id("org.jetbrains.compose") version "1.7.3"
@@ -123,52 +132,94 @@ fun optimizeDistributableJarInPlace(jarFile: File, keepSqliteNativePrefix: Strin
     if (!jarFile.isFile) return 0 to 0L
     val beforeLen = jarFile.length()
     var removedSqliteEntries = 0
-    val out = ByteArrayOutputStream((beforeLen * 2).coerceIn(65536L, 96L * 1024 * 1024).toInt())
     val seen = HashSet<String>()
+    val tmpFile = File(jarFile.parentFile ?: File("."), "${jarFile.name}.${System.nanoTime()}.tmp")
+    val copyBuf = ByteArray(65536)
 
-    ZipFile(jarFile).use { zf ->
-        ZipOutputStream(out).use { zos ->
-            zos.setMethod(ZipOutputStream.STORED)
-            val entries = zf.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                val name = entry.name
-                if (!seen.add(name)) continue
+    try {
+        ZipFile(jarFile).use { zf ->
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(tmpFile), 65536)).use { zos ->
+                zos.setMethod(ZipOutputStream.STORED)
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    if (!seen.add(name)) continue
 
-                if (name.startsWith("org/sqlite/native/") && !name.endsWith("/")) {
-                    if (!name.startsWith(keepSqliteNativePrefix)) {
-                        removedSqliteEntries++
-                        continue
+                    if (name.startsWith("org/sqlite/native/") && !name.endsWith("/")) {
+                        if (!name.startsWith(keepSqliteNativePrefix)) {
+                            removedSqliteEntries++
+                            continue
+                        }
                     }
-                }
 
-                val newEntry = ZipEntry(name)
-                newEntry.time = entry.time
-                if (entry.isDirectory) {
-                    newEntry.method = ZipEntry.STORED
-                    newEntry.size = 0L
-                    newEntry.compressedSize = 0L
-                    newEntry.crc = 0L
-                    zos.putNextEntry(newEntry)
-                    zos.closeEntry()
-                } else {
-                    val raw = zf.getInputStream(entry).use { it.readBytes() }
-                    val crc = CRC32().apply { update(raw) }.value
-                    newEntry.method = ZipEntry.STORED
-                    newEntry.size = raw.size.toLong()
-                    newEntry.compressedSize = raw.size.toLong()
-                    newEntry.crc = crc
-                    zos.putNextEntry(newEntry)
-                    zos.write(raw)
-                    zos.closeEntry()
+                    val newEntry = ZipEntry(name)
+                    newEntry.time = entry.time
+                    if (entry.isDirectory) {
+                        newEntry.method = ZipEntry.STORED
+                        newEntry.size = 0L
+                        newEntry.compressedSize = 0L
+                        newEntry.crc = 0L
+                        zos.putNextEntry(newEntry)
+                        zos.closeEntry()
+                    } else {
+                        val entrySize: Long
+                        val entryCrc: Long
+                        if (entry.size >= 0L && entry.crc >= 0L) {
+                            entrySize = entry.size
+                            entryCrc = entry.crc
+                        } else {
+                            val crc = CRC32()
+                            var total = 0L
+                            zf.getInputStream(entry).use { ins ->
+                                while (true) {
+                                    val n = ins.read(copyBuf)
+                                    if (n <= 0) break
+                                    crc.update(copyBuf, 0, n)
+                                    total += n
+                                }
+                            }
+                            entrySize = total
+                            entryCrc = crc.value
+                        }
+                        newEntry.method = ZipEntry.STORED
+                        newEntry.size = entrySize
+                        newEntry.compressedSize = entrySize
+                        newEntry.crc = entryCrc
+                        zos.putNextEntry(newEntry)
+                        zf.getInputStream(entry).use { ins ->
+                            while (true) {
+                                val n = ins.read(copyBuf)
+                                if (n <= 0) break
+                                zos.write(copyBuf, 0, n)
+                            }
+                        }
+                        zos.closeEntry()
+                    }
                 }
             }
         }
-    }
 
-    val finalBytes = out.toByteArray()
-    jarFile.writeBytes(finalBytes)
-    return removedSqliteEntries to (finalBytes.size.toLong() - beforeLen)
+        val afterLen = tmpFile.length()
+        try {
+            Files.move(
+                tmpFile.toPath(),
+                jarFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                tmpFile.toPath(),
+                jarFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+        return removedSqliteEntries to (afterLen - beforeLen)
+    } catch (e: Throwable) {
+        runCatching { tmpFile.delete() }
+        throw e
+    }
 }
 
 /**
@@ -329,11 +380,12 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
     data class CarvedJarRange(val start: Int, val end: Int, val chunkIndex: Int, val entryName: String)
     data class RawSliceSpec(
         val fileId: Int,
+        val file: File,
         val relPath: String,
         val sortGroup: Int,
         val sortKey: String,
         val fileOffset: Long,
-        val bytes: ByteArray,
+        val length: Long,
         val crc32: Int
     )
     data class ManifestRecord(
@@ -397,6 +449,8 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
 
         val cdCount = readU16Le(jarBytes, eocdPos + 10)
         val cdOffset = readU32Le(jarBytes, eocdPos + 16)
+        // Guard against ZIP64 sentinels (0xFFFF / 0xFFFFFFFF): fall back to whole-JAR slice safely
+        if (cdCount == 0xFFFF || cdOffset == 0xFFFFFFFFL) return emptyList()
         if (cdCount <= 0 || cdOffset < 0L || cdOffset >= jarBytes.size.toLong()) return emptyList()
 
         val carved = mutableListOf<CarvedJarRange>()
@@ -449,47 +503,59 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
         .sortedBy { basePath.relativize(it.toPath()).toString().replace('\\', '/') }
         .toList()
 
+    fun computeFileCrc32Streaming(file: File, buf: ByteArray): Int {
+        val c = CRC32()
+        FileInputStream(file).use { ins ->
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                c.update(buf, 0, n)
+            }
+        }
+        return c.value.toInt()
+    }
+
     val manifest = ArrayList<ManifestRecord>(allFiles.size)
     val chunkSlices = Array(4) { mutableListOf<RawSliceSpec>() }
     var totalContentBytes = 0L
+    val crcBuf = ByteArray(65536)
 
     for ((fileId, f) in allFiles.withIndex()) {
         val relPath = basePath.relativize(f.toPath()).toString().replace('\\', '/')
         val relLower = relPath.lowercase(Locale.ROOT)
         val baseLower = f.name.lowercase(Locale.ROOT)
         val extLower = f.extension.lowercase(Locale.ROOT)
-        val rawBytes = f.readBytes()
-        val fileLen = rawBytes.size.toLong()
-        val wholeCrc = computeCrc32(rawBytes)
+        val fileLen = f.length()
         totalContentBytes += fileLen
 
-        if (rawBytes.isEmpty()) {
-            manifest.add(ManifestRecord(relPath, 0L, f.lastModified(), wholeCrc, 0))
+        if (fileLen == 0L) {
+            manifest.add(ManifestRecord(relPath, 0L, f.lastModified(), 0, 0))
             continue
         }
 
         if (extLower == "jar") {
+            // Read only the single JAR currently being carved; do not retain rawBytes past this iteration
+            val rawBytes = f.readBytes()
+            val wholeCrc = computeCrc32(rawBytes)
             val carved = carveStoredJarRanges(rawBytes, relPath)
             if (carved.isEmpty()) {
                 manifest.add(ManifestRecord(relPath, fileLen, f.lastModified(), wholeCrc, 1))
                 chunkSlices[1].add(
-                    RawSliceSpec(fileId, relPath, 1, relLower, 0L, rawBytes, wholeCrc)
+                    RawSliceSpec(fileId, f, relPath, 1, relLower, 0L, fileLen, wholeCrc)
                 )
             } else {
                 var sliceCount = 0
                 var cursor = 0
-                val verifyAssemble = ByteArray(rawBytes.size)
                 var verifyBytesCount = 0
 
                 fun emitJarSlice(start: Int, end: Int, chunkIdx: Int, group: Int, key: String) {
                     if (end <= start) return
-                    val sliceBytes = rawBytes.copyOfRange(start, end)
-                    val sliceCrc = computeCrc32(sliceBytes)
-                    System.arraycopy(sliceBytes, 0, verifyAssemble, start, sliceBytes.size)
-                    verifyBytesCount += sliceBytes.size
+                    val len = end - start
+                    val sliceCrc = computeCrc32(rawBytes, start, len)
+                    verifyBytesCount += len
                     sliceCount++
                     chunkSlices[chunkIdx].add(
-                        RawSliceSpec(fileId, relPath, group, key, start.toLong(), sliceBytes, sliceCrc)
+                        RawSliceSpec(fileId, f, relPath, group, key, start.toLong(), len.toLong(), sliceCrc)
                     )
                 }
 
@@ -514,12 +580,13 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
                     emitJarSlice(cursor, rawBytes.size, 1, 1, "$relLower#${String.format(Locale.US, "%010d", cursor)}")
                 }
 
-                if (verifyBytesCount != rawBytes.size || computeCrc32(verifyAssemble) != wholeCrc) {
-                    throw GradleException("JAR slice reconstruction verification failed for $relPath")
+                if (verifyBytesCount != rawBytes.size) {
+                    throw GradleException("JAR slice coverage verification failed for $relPath ($verifyBytesCount != ${rawBytes.size})")
                 }
                 manifest.add(ManifestRecord(relPath, fileLen, f.lastModified(), wholeCrc, sliceCount))
             }
         } else {
+            val wholeCrc = computeFileCrc32Streaming(f, crcBuf)
             val targetChunk = classifySpecialEntryChunk(relLower).let { if (it >= 0) it else 1 }
             val sortGrp = when (targetChunk) {
                 0 -> if (extLower == "exe") 0 else 1
@@ -539,7 +606,7 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
             }
             manifest.add(ManifestRecord(relPath, fileLen, f.lastModified(), wholeCrc, 1))
             chunkSlices[targetChunk].add(
-                RawSliceSpec(fileId, relPath, sortGrp, relLower, 0L, rawBytes, wholeCrc)
+                RawSliceSpec(fileId, f, relPath, sortGrp, relLower, 0L, fileLen, wholeCrc)
             )
         }
     }
@@ -551,9 +618,19 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
         "Chunk 4 [Plangothic P1/P2 + IPA Fonts]"
     )
 
-    // Build deterministic uncompressed PAQBLK1! byte buffers for all non-empty chunks
-    data class BuiltRawChunk(val label: String, val sliceCount: Int, val payloadBytes: Long, val rawBlockBytes: ByteArray)
-    val builtRawChunks = mutableListOf<BuiltRawChunk>()
+    data class ChunkPlan(
+        val label: String,
+        val slices: List<RawSliceSpec>,
+        val payloadBytes: Long,
+        val rawBlockLength: Long
+    )
+    data class CompressedChunkFile(
+        val plan: ChunkPlan,
+        val file: File,
+        val compressedLength: Long
+    )
+
+    val chunkPlans = mutableListOf<ChunkPlan>()
     var accountedPayloadBytes = 0L
 
     for (cIdx in 0 until 4) {
@@ -561,85 +638,138 @@ fun writeParallelMultiSolidPayload(appImageDir: File, destPayloadFile: File): Mu
             compareBy<RawSliceSpec>({ it.sortGroup }, { it.sortKey }, { it.fileOffset })
         )
         if (sortedSlices.isEmpty()) continue
-        val sliceSum = sortedSlices.sumOf { it.bytes.size.toLong() }
+        val sliceSum = sortedSlices.sumOf { it.length }
         accountedPayloadBytes += sliceSum
-        val cap = (12L + sortedSlices.size * 24L + sliceSum).coerceAtMost(512L * 1024 * 1024).toInt()
-        val blkOut = ByteArrayOutputStream(cap)
-        blkOut.write("PAQBLK1!".toByteArray(Charsets.US_ASCII))
-        writeLeInt(blkOut, sortedSlices.size)
-        for (s in sortedSlices) {
-            writeLeInt(blkOut, s.fileId)
-            writeLeLong(blkOut, s.fileOffset)
-            writeLeLong(blkOut, s.bytes.size.toLong())
-            writeLeInt(blkOut, s.crc32)
-            blkOut.write(s.bytes)
-        }
-        builtRawChunks.add(BuiltRawChunk(chunkLabels[cIdx], sortedSlices.size, sliceSum, blkOut.toByteArray()))
+        val rawBlockLen = 12L + sortedSlices.size.toLong() * 24L + sliceSum
+        chunkPlans.add(ChunkPlan(chunkLabels[cIdx], sortedSlices, sliceSum, rawBlockLen))
     }
 
     if (accountedPayloadBytes != totalContentBytes) {
         throw GradleException("Chunk byte coverage mismatch: $accountedPayloadBytes != $totalContentBytes")
     }
 
-    // Compress all solid chunks concurrently across 4 worker threads using classic 13-byte header .lzma
-    val pool = Executors.newFixedThreadPool(builtRawChunks.size.coerceAtLeast(1))
-    val compressedBlocks: List<ByteArray> = try {
-        val futures = builtRawChunks.map { chunk ->
-            pool.submit(Callable {
-                val rawLen = chunk.rawBlockBytes.size
-                val alignedDict = (((rawLen + 1048575) / 1048576) * 1048576)
-                    .coerceIn(1048576, 32 * 1024 * 1024)
-                val opts = LZMA2Options(9).apply {
-                    dictSize = alignedDict
-                }
-                val compOut = ByteArrayOutputStream((rawLen / 2).coerceAtLeast(65536))
-                LZMAOutputStream(compOut, opts, rawLen.toLong()).use { lzOut ->
-                    lzOut.write(chunk.rawBlockBytes)
-                }
-                compOut.toByteArray()
-            })
+    val tempDir = destPayloadFile.parentFile ?: File(".")
+    tempDir.mkdirs()
+    val tempChunkFiles = mutableListOf<File>()
+    val tmpPayloadFile = File(tempDir, "${destPayloadFile.name}.${System.nanoTime()}.tmp")
+
+    // Stream each solid PAQBLK1! chunk directly from disk slices into LZMAOutputStream -> temp file,
+    // avoiding multi-hundred-MB uncompressed & compressed heap buffers.
+    val compressedChunks: List<CompressedChunkFile> = try {
+        val pool = Executors.newFixedThreadPool(chunkPlans.size.coerceAtLeast(1))
+        try {
+            val futures = chunkPlans.mapIndexed { idx, plan ->
+                val chunkTmp = File(tempDir, ".paq_chunk_${idx}_${System.nanoTime()}.lzma.tmp")
+                synchronized(tempChunkFiles) { tempChunkFiles.add(chunkTmp) }
+                pool.submit(Callable {
+                    val alignedDict = (((plan.rawBlockLength + 1048575L) / 1048576L) * 1048576L)
+                        .coerceIn(1048576L, 32L * 1024L * 1024L).toInt()
+                    val opts = LZMA2Options(9).apply {
+                        dictSize = alignedDict
+                    }
+                    val streamBuf = ByteArray(65536)
+                    BufferedOutputStream(FileOutputStream(chunkTmp), 65536).use { fileOut ->
+                        LZMAOutputStream(fileOut, opts, plan.rawBlockLength).use { lzOut ->
+                            lzOut.write("PAQBLK1!".toByteArray(Charsets.US_ASCII))
+                            writeLeInt(lzOut, plan.slices.size)
+                            for (s in plan.slices) {
+                                writeLeInt(lzOut, s.fileId)
+                                writeLeLong(lzOut, s.fileOffset)
+                                writeLeLong(lzOut, s.length)
+                                writeLeInt(lzOut, s.crc32)
+                                RandomAccessFile(s.file, "r").use { raf ->
+                                    if (s.fileOffset > 0L) {
+                                        raf.seek(s.fileOffset)
+                                    }
+                                    var rem = s.length
+                                    while (rem > 0L) {
+                                        val toRead = minOf(rem, streamBuf.size.toLong()).toInt()
+                                        val n = raf.read(streamBuf, 0, toRead)
+                                        if (n <= 0) {
+                                            throw GradleException("Unexpected EOF while streaming slice ${s.relPath} @ ${s.fileOffset}")
+                                        }
+                                        lzOut.write(streamBuf, 0, n)
+                                        rem -= n.toLong()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    CompressedChunkFile(plan, chunkTmp, chunkTmp.length())
+                })
+            }
+            futures.map { it.get() }
+        } finally {
+            pool.shutdown()
         }
-        futures.map { it.get() }
+    } catch (e: Throwable) {
+        tempChunkFiles.forEach { runCatching { it.delete() } }
+        throw e
+    }
+
+    try {
+        // Write master PAQMPK1! header + File Manifest + Block Directory + streamed .lzma chunks atomically
+        val copyBuf = ByteArray(65536)
+        BufferedOutputStream(FileOutputStream(tmpPayloadFile), 65536).use { out ->
+            out.write("PAQMPK1!".toByteArray(Charsets.US_ASCII))
+            writeLeInt(out, manifest.size)
+            writeLeLong(out, totalContentBytes)
+            writeLeInt(out, compressedChunks.size)
+
+            for (m in manifest) {
+                val pathUtf8 = m.relPath.toByteArray(Charsets.UTF_8)
+                writeLeInt(out, pathUtf8.size)
+                out.write(pathUtf8)
+                writeLeLong(out, m.totalLength)
+                writeLeLong(out, m.lastModifiedMs)
+                writeLeInt(out, m.wholeCrc32)
+                writeLeInt(out, m.sliceCount)
+            }
+
+            var compRelOffset = 0L
+            for (c in compressedChunks) {
+                writeLeLong(out, compRelOffset)
+                writeLeLong(out, c.compressedLength)
+                writeLeLong(out, c.plan.rawBlockLength)
+                compRelOffset += c.compressedLength
+            }
+
+            for (c in compressedChunks) {
+                FileInputStream(c.file).use { ins ->
+                    while (true) {
+                        val n = ins.read(copyBuf)
+                        if (n <= 0) break
+                        out.write(copyBuf, 0, n)
+                    }
+                }
+            }
+        }
+
+        try {
+            Files.move(
+                tmpPayloadFile.toPath(),
+                destPayloadFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                tmpPayloadFile.toPath(),
+                destPayloadFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+    } catch (e: Throwable) {
+        runCatching { tmpPayloadFile.delete() }
+        throw e
     } finally {
-        pool.shutdown()
+        tempChunkFiles.forEach { runCatching { it.delete() } }
     }
 
-    // Write master PAQMPK1! header + File Manifest + Block Directory + Concatenated .lzma chunks
-    BufferedOutputStream(FileOutputStream(destPayloadFile), 65536).use { out ->
-        out.write("PAQMPK1!".toByteArray(Charsets.US_ASCII))
-        writeLeInt(out, manifest.size)
-        writeLeLong(out, totalContentBytes)
-        writeLeInt(out, builtRawChunks.size)
-
-        for (m in manifest) {
-            val pathUtf8 = m.relPath.toByteArray(Charsets.UTF_8)
-            writeLeInt(out, pathUtf8.size)
-            out.write(pathUtf8)
-            writeLeLong(out, m.totalLength)
-            writeLeLong(out, m.lastModifiedMs)
-            writeLeInt(out, m.wholeCrc32)
-            writeLeInt(out, m.sliceCount)
-        }
-
-        var compRelOffset = 0L
-        for (b in builtRawChunks.indices) {
-            val compLen = compressedBlocks[b].size.toLong()
-            val rawBlkLen = builtRawChunks[b].rawBlockBytes.size.toLong()
-            writeLeLong(out, compRelOffset)
-            writeLeLong(out, compLen)
-            writeLeLong(out, rawBlkLen)
-            compRelOffset += compLen
-        }
-
-        for (b in compressedBlocks.indices) {
-            out.write(compressedBlocks[b])
-        }
-    }
-
-    val summaries = builtRawChunks.indices.map { idx ->
-        val rawMb = String.format(Locale.US, "%.2f", builtRawChunks[idx].payloadBytes / (1024.0 * 1024.0))
-        val compMb = String.format(Locale.US, "%.2f", compressedBlocks[idx].size / (1024.0 * 1024.0))
-        "${builtRawChunks[idx].label}: slices=${builtRawChunks[idx].sliceCount}, raw=${rawMb} MB -> lzma=${compMb} MB"
+    val summaries = compressedChunks.map { c ->
+        val rawMb = String.format(Locale.US, "%.2f", c.plan.payloadBytes / (1024.0 * 1024.0))
+        val compMb = String.format(Locale.US, "%.2f", c.compressedLength / (1024.0 * 1024.0))
+        "${c.plan.label}: slices=${c.plan.slices.size}, raw=${rawMb} MB -> lzma=${compMb} MB"
     }
 
     return MultiSolidPackStats(

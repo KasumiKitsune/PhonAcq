@@ -341,7 +341,7 @@ object EncyclopediaRepository {
             volume = EncyclopediaVolume.PHONETICS,
             title = "国际音标（IPA）与宽式、严式记音",
             keywords = listOf("国际音标", "IPA", "拼音", "方括号", "斜杠", "宽式", "严式", "音位"),
-            oneLineSummary = "国际音标遵循“一音一符”，记音时用方括号 `[ ]` 如实描写具体读音（严式），用斜杠 `/ /` 归纳音系音位（宽式）。",
+            oneLineSummary = "国际音标遵循“一音一符”，记音时用方括号 [ ] 如实描写具体读音（严式），用斜杠 / / 归纳音系音位（宽式）。",
             paragraphs = listOf(
                 "为什么调查方言不能直接用汉语拼音记音？因为汉语拼音是为普通话量身定制的拼写工具，为了省字母合并了许多不同的音——比如拼音字母 `i` 在 `yi（衣）`、`zi（资）`、`zhi（知）` 里其实代表三个完全不同的元音，而且方言里大量的浊辅音、鼻化韵、入声塞尾在拼音里根本没有对应符号。**国际音标（IPA）** 则严格遵循 **“一音一符、一符一音”**（汉语方言学还常沿用赵元任补充的舌尖元音 `ɿ、ʅ` 等符号），全世界学者看到同一个音标就能准确还原读音。",
                 "实际记音分两个步骤与层次，并用不同的括号严格区分：\n• **严式记音（放在方括号 `[ ]` 内）**：“听到什么细微差别就如实记什么”，包括轻微鼻化、喉塞尾、声调具体度数等。田野调查第一现场应当先用严式记音忠实留存细节。\n• **宽式记音（放在斜杠 `/ /` 内）**：等全部字表录完、摸清哪些差别能区分词义（音位对立）、哪些只是受前后音影响自动产生的变体后，把非辨义细节精简掉，归纳出整洁的音系表。"
@@ -359,7 +359,7 @@ object EncyclopediaRepository {
             volume = EncyclopediaVolume.VISUAL_CHARTS,
             title = "时域波形与削波失真（Clipping）",
             keywords = listOf("波形", "爆音", "削波", "破音", "过响", "信噪比", "电平", "红条"),
-            oneLineSummary = "录音音量超过数字上限 `0 dBFS` 会把波峰硬生生削平，产生无法修复的破音与虚假高频。",
+            oneLineSummary = "录音音量超过数字上限 0 dBFS 会把波峰硬生生削平，产生无法修复的破音与虚假高频。",
             paragraphs = listOf(
                 "录音台上的波形图记录的是空气声压随时间的起伏。数字录音有一个绝对的天花板，叫做 **`0 dBFS`（满刻度分贝）**：声音越轻，分贝负数越小（如安静房间约 `-50 dB`）；声音越响，越逼近 `0 dB`。",
                 "如果合作人靠麦克风太近或突然大声念开口字，声波冲过了 `0 dBFS` 天花板，超出部分的圆润波峰和波谷就会像撞上平顶一样被硬生生削成直线——这就是 **削波失真（Clipping，俗称爆音/破音）**。一旦发生削波，不仅听起来刺耳失真，还会在频谱上凭空制造出大量假的高频条纹，严重干扰共振峰和擦音测量，而且后期任何软件都无法真正修好。",
@@ -484,7 +484,7 @@ object EncyclopediaRepository {
             volume = EncyclopediaVolume.AUDIO_GEAR,
             title = "为什么不能使用蓝牙耳机麦克风采录语料？",
             keywords = listOf("蓝牙", "蓝牙耳机", "无线耳机", "AirPods", "HFP", "SCO", "窄带", "发闷", "高频截断"),
-            oneLineSummary = "蓝牙耳机一旦开启麦克风收音就会强制退回窄带通话模式，`4 kHz` 或 `8 kHz` 以上高频会被整片切空。",
+            oneLineSummary = "蓝牙耳机一旦开启麦克风收音就会强制退回窄带通话模式，4 kHz 或 8 kHz 以上高频会被整片切空。",
             paragraphs = listOf(
                 "很多人觉得昂贵的无线蓝牙耳机听歌音质很好，拿来录方言应该也不错——这是一个极易踩坑的误区。蓝牙耳机平时听歌走的是单向高音质通道（`A2DP`）；可一旦任何录音软件调用蓝牙耳机上的麦克风，系统底层就会瞬间强制切换到双向打电话的 **通话协议（HFP / SCO）**。",
                 "受蓝牙双向通话带宽所限，这个模式下的实际采样率会暴跌到 **`8 kHz`（最高只能录到 `4 kHz` 频率）** 或 **`16 kHz`（最高只能录到 `8 kHz`）**，还会叠加耳机内置的强力通话降噪。",
@@ -520,7 +520,7 @@ object EncyclopediaRepository {
             volume = EncyclopediaVolume.AUDIO_GEAR,
             title = "采样率（44.1kHz / 48kHz）与无损 WAV 归档标准",
             keywords = listOf("采样率", "44.1kHz", "48kHz", "16-bit", "PCM", "无损", "wav", "mp3", "微信语音"),
-            oneLineSummary = "44.1kHz / 16-bit 无损 `.wav` 完整记录人声全部频段细节，而 MP3 或微信语音等有损格式会删改频谱。",
+            oneLineSummary = "44.1kHz / 16-bit 无损 .wav 完整记录人声全部频段细节，而 MP3 或微信语音等有损格式会删改频谱。",
             paragraphs = listOf(
                 "数字录音就像用高速相机给连续声波拍快照，每秒钟拍多少次就叫 **采样率**。根据 **奈奎斯特采样定理**，录音能还原的最高声音频率正好是采样率的一半。因此，采用国际通用的 **`44.1 kHz`（每秒采样 44100 次）** 就能完整记录 `0～22.05 kHz` 的全部声音，足以覆盖人耳听觉上限和所有辅音高频细节；搭配 **`16-bit` 位深** 可提供约 `96 dB` 的宽广动态范围，是语言学归档与声学实验的黄金标准。",
                 "为什么不能直接用 `.mp3`、`.m4a` 或社交软件转发的语音条做声学研究？因为这些格式为了把文件体积缩小十倍，采用了 **心理声学有损压缩**：算法利用人耳“强音会盖住附近弱音”的错觉，把大量弱能量频段和高频细节悄悄删掉了。平时戴耳机听或许觉得差不多，但一放进 Praat 测共振峰或频谱重心，被删空的地方就会变成断层空洞，导致测量数据失真。"
@@ -536,9 +536,9 @@ object EncyclopediaRepository {
             id = "what_is_zip",
             number = 25,
             volume = EncyclopediaVolume.COMPUTER_FILES,
-            title = "`.zip` 归档压缩包与先解压后分析流程",
+            title = ".zip 归档压缩包与先解压后分析流程",
             keywords = listOf("zip", "压缩包", "解压", "解压缩", "打包", "打不开", "拖不进", "文件夹"),
-            oneLineSummary = "`.zip` 把成百上千个音频与标注无损打包成一个文件，传到电脑后务必先右键“全部解压缩”再导入软件。",
+            oneLineSummary = ".zip 把成百上千个音频与标注无损打包成一个文件，传到电脑后务必先右键“全部解压缩”再导入软件。",
             paragraphs = listOf(
                 "录完一份调查字表，往往会产生几百个独立的 `.wav` 音频、几百个 `.TextGrid` 标注文件和一张汇总表格。如果一个一个零散发送，很容易漏传或弄乱目录。把它们打包成一个 **`.zip` 压缩包** 就像装进一只密封文件箱——需要注意的是，`.zip` 是纯数据无损打包，解压出来的 `.wav` 与原文件分毫不差，绝不会像转 MP3 那样损失半点音质。",
                 "在电脑上使用 `.zip` 时有一个新手最常遇到的卡壳点：在 Windows 电脑上直接双击 `.zip` 文件，虽然也能看到里面的文件列表，但那只是系统提供的 **“箱内只读预览”**，文件其实还没有真正拿出来放到硬盘上。此时如果直接从预览窗口把音频往 Praat 里拖，或者直接双击里面的表格修改保存，常常会报错失败或找不到刚才改过的内容。",
@@ -554,9 +554,9 @@ object EncyclopediaRepository {
             id = "file_types_guide",
             number = 26,
             volume = EncyclopediaVolume.COMPUTER_FILES,
-            title = "`.wav`、`.csv`、`.TextGrid` 与 `.Collection` 格式说明",
+            title = ".wav、.csv、.TextGrid 与 .Collection 格式说明",
             keywords = listOf("wav", "csv", "TextGrid", "Collection", "文件后缀", "扩展名", "Praat"),
-            oneLineSummary = "四种文件各司其职：`.wav` 存原声波形，`.csv` 存统计表格，`.TextGrid` 存时间标注，`.Collection` 打包整套 Praat 工程。",
+            oneLineSummary = "四种文件各司其职：.wav 存原声波形，.csv 存统计表格，.TextGrid 存时间标注，.Collection 打包整套 Praat 工程。",
             paragraphs = listOf(
                 "导出语料包时看到的四种常见后缀文件，在语音学研究流程中各自承担明确角色：",
                 "• **`.wav`（无损音频文件）**：真正记录声音波形的文件，可以用任何播放器试听，也是声学测量的原始依据。\n• **`.csv`（通用电子表格）**：用逗号分隔数据的纯文本统计表，汇总了每个词条的序号、分组、国际音标备注、时长以及自动测算的五度调值与共振峰数据，双击即可用 Excel、WPS 打开，也能直接读入 R 或 Python 绘图。\n• **`.TextGrid`（Praat 时间对齐标注文件）**：极轻量的纯文本文件，**它自己里面没有声音**，只精确到毫秒地记录“第几秒到第几秒是哪个字、哪段韵母、什么音标”。在 Praat 里把它和同名的 `.wav` 一起选中点 `View & Edit`，就能看到上层波形语图谱、下层对齐文字框的经典标注界面。\n• **`.Collection`（Praat 合一工程文件）**：把整个字表的所有 `Sound` 音频和配套 `TextGrid` 标注提前装进同一个工程文件里，在 Praat 中点 `Read from file...` 一次就能全部载入列表。"
@@ -571,7 +571,7 @@ object EncyclopediaRepository {
             id = "csv_excel_encoding",
             number = 27,
             volume = EncyclopediaVolume.COMPUTER_FILES,
-            title = "`.csv` 字符编码（UTF-8 BOM 与 GBK）与音标乱码成因",
+            title = ".csv 字符编码（UTF-8 BOM 与 GBK）与音标乱码成因",
             keywords = listOf("乱码", "csv", "Excel", "WPS", "编码", "UTF-8", "BOM", "GBK", "音标显示"),
             oneLineSummary = "国际音标依赖 UTF-8 编码保存；文件开头写入 UTF-8 BOM 标识头，就能让桌面版 Excel 双击直接正常显示。",
             paragraphs = listOf(
@@ -589,9 +589,9 @@ object EncyclopediaRepository {
             id = "same_name_pairing",
             number = 28,
             volume = EncyclopediaVolume.COMPUTER_FILES,
-            title = "音频 `.wav` 与标注 `.TextGrid` 的同名配对规范",
+            title = "音频 .wav 与标注 .TextGrid 的同名配对规范",
             keywords = listOf("同名", "配对", "重命名", "改名", "文件夹", "脚本", "批处理", "Praat脚本"),
-            oneLineSummary = "Praat 批量提取脚本依靠完全相同的主文件名（如 `001_巴.wav` 配 `001_巴.TextGrid`）自动配对音频与标注。",
+            oneLineSummary = "Praat 批量提取脚本依靠完全相同的主文件名（如 001_巴.wav 配 001_巴.TextGrid）自动配对音频与标注。",
             paragraphs = listOf(
                 "后期用 Praat 脚本一次性批量提取几百个字的声调十点值或共振峰数据时，计算机怎么知道哪份 `.TextGrid` 标注对应哪段 `.wav` 录音呢？答案是：**它只认同一个文件夹下完全相同的主文件名（Filename Stem）**。",
                 "举例来说，`.TextGrid` 文件内部其实并没有写死自己属于哪条音频；只要文件夹里同时躺着 `SPK01_001_巴.wav` 和 `SPK01_001_巴.TextGrid`，脚本读到音频时就会自动把后缀换成 `.TextGrid` 去找它的搭档。",

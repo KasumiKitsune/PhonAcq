@@ -23,13 +23,18 @@ object AppStrings {
 val S: AppStringPack
     get() = AppStrings.current
 
-/** 命名占位符替换工具，如 `"共 {count} 词".withArgs("count" to n)`，避免不同语序翻译时发生格式化异常。 */
+private val PLACEHOLDER_REGEX = Regex("""\{([A-Za-z0-9_]+)\}""")
+
+/** 命名占位符替换工具，如 `"共 {count} 词".withArgs("count" to n)`，单趟正则查表替换以防占位符注入及多语序格式化异常。 */
 fun String.withArgs(vararg args: Pair<String, Any?>): String {
-    var result = this
+    if (args.isEmpty() || !contains('{')) return this
+    val map = HashMap<String, String>(args.size)
     for ((key, value) in args) {
-        result = result.replace("{$key}", value?.toString().orEmpty())
+        map[key] = value?.toString().orEmpty()
     }
-    return result
+    return PLACEHOLDER_REGEX.replace(this) { match ->
+        map[match.groupValues[1]] ?: match.value
+    }
 }
 
 @Immutable
@@ -55,7 +60,8 @@ data class AppStringPack(
     val management: ManagementStrings,
     val about: AboutStrings,
     val zip: ZipUtilityStrings,
-    val desktop: DesktopStrings
+    val desktop: DesktopStrings,
+    val smartImport: SmartImportStringPack = ZhCnSmartImportStrings
 )
 
 @Immutable
@@ -4974,5 +4980,6 @@ val ZhCnStrings: AppStringPack = AppStringPack(
     management = buildZhCnManagement(),
     about = buildZhCnAbout(),
     zip = buildZhCnZip(),
-    desktop = buildZhCnDesktop()
+    desktop = buildZhCnDesktop(),
+    smartImport = ZhCnSmartImportStrings
 )

@@ -207,6 +207,9 @@ internal fun EnhancedMacroToneSystemCard(
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                            return@Canvas
+                        }
                         val w = size.width
                         val h = size.height
                         val padY = (h * 0.07f).coerceAtMost(h * 0.2f)
@@ -236,7 +239,8 @@ internal fun EnhancedMacroToneSystemCard(
                             val pts = cat.meanContour
                             if (pts.size >= 2) {
                                 // Checked / Entering tones occupy proportional short horizontal span (e.g. 45% width)
-                                val spanW = w * cat.relativeDurationRatio.coerceIn(0.36f, 1.0f)
+                                val safeDur = if (cat.relativeDurationRatio.isFinite()) cat.relativeDurationRatio.coerceIn(0.36f, 1.0f) else 1.0f
+                                val spanW = w * safeDur
 
                                 if (showStdRibbon && cat.upperBand1Sigma.size == pts.size && cat.lowerBand1Sigma.size == pts.size && cat.sampleCount >= 2) {
                                     val ribPath = Path()
@@ -577,6 +581,9 @@ internal fun EnhancedMacroToneSystemCard(
                                             val dividerCol = MaterialTheme.colorScheme.outlineVariant
                                             val miniBg = MaterialTheme.colorScheme.surfaceContainerLow
                                             Canvas(modifier = Modifier.fillMaxSize()) {
+                                                if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                                                    return@Canvas
+                                                }
                                                 val sylCnt = pat.meanSyllableContours.size.coerceAtLeast(1)
                                                 val colW = size.width / sylCnt.toFloat()
                                                 pat.meanSyllableContours.forEachIndexed { sIdx, pts ->
@@ -600,7 +607,8 @@ internal fun EnhancedMacroToneSystemCard(
                                                     }
                                                     if (pts.size >= 2) {
                                                         if (isNeut) {
-                                                            val midP = pts[pts.size / 2]
+                                                            val rawMidP = pts[pts.size / 2]
+                                                            val midP = if (rawMidP.isFinite()) rawMidP.coerceIn(0f, 1f) else 0.5f
                                                             val cx = sx + padX + spanW * 0.5f
                                                             val cy = ((1f - midP) * size.height * 0.82f + size.height * 0.09f)
                                                             drawCircle(color = miniBg, radius = 3.dp.toPx(), center = Offset(cx, cy))
@@ -615,7 +623,8 @@ internal fun EnhancedMacroToneSystemCard(
                                                             var lastPt = Offset(sx + padX, size.height * 0.5f)
                                                             pts.forEachIndexed { i, v ->
                                                                 val px = sx + padX + (i.toFloat() / (pts.size - 1)) * spanW
-                                                                val py = ((1f - v) * size.height * 0.82f + size.height * 0.09f)
+                                                                val safeV = if (v.isFinite()) v.coerceIn(0f, 1f) else 0.5f
+                                                                val py = ((1f - safeV) * size.height * 0.82f + size.height * 0.09f)
                                                                 if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                                                                 lastPt = Offset(px, py)
                                                             }

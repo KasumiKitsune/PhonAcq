@@ -17,6 +17,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
@@ -49,10 +50,20 @@ object DesktopAudioDeviceSelector {
         JavaAudioFormat(22050f, 16, 1, true, false)
     )
 
+    private const val DEVICE_CACHE_TTL_MS = 2_000L
+
     private val deviceCallbacks = CopyOnWriteArraySet<AudioDeviceCallback>()
+    private val scanLock = Any()
+    private val asyncScanInFlight = AtomicBoolean(false)
+    @Volatile
+    private var lastInputScanAtMs: Long = 0L
+
+    internal val deviceScanExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PhonAcq-AudioDeviceScan-IO").apply { isDaemon = true }
+    }
 
     init {
-        refreshDevices()
+        refreshDevicesAsync(force = true)
     }
 
     private fun isMixerSupportingAnyInput(mixer: Mixer): Boolean {
@@ -67,34 +78,75 @@ object DesktopAudioDeviceSelector {
         return false
     }
 
-    fun refreshDevices(): List<String> {
-        val names = try {
-            AudioSystem.getMixerInfo()
-                .filter { info ->
-                    try {
-                        isMixerSupportingAnyInput(AudioSystem.getMixer(info))
-                    } catch (_: Exception) {
-                        false
-                    }
-                }
-                .map { it.name }
-                .distinct()
-        } catch (_: Exception) {
-            emptyList()
+    fun refreshDevices(force: Boolean = false): List<String> {
+        val now = System.currentTimeMillis()
+        if (!force && lastInputScanAtMs > 0L && (now - lastInputScanAtMs) < DEVICE_CACHE_TTL_MS) {
+            return _availableInputDevices.value
         }
-        val fallbackSupported = names.isNotEmpty() || probeFormats.any { fmt ->
-            try {
-                AudioSystem.isLineSupported(DataLine.Info(TargetDataLine::class.java, fmt))
+        synchronized(scanLock) {
+            val lockedNow = System.currentTimeMillis()
+            if (!force && lastInputScanAtMs > 0L && (lockedNow - lastInputScanAtMs) < DEVICE_CACHE_TTL_MS) {
+                return _availableInputDevices.value
+            }
+            val names = try {
+                AudioSystem.getMixerInfo()
+                    .filter { info ->
+                        try {
+                            isMixerSupportingAnyInput(AudioSystem.getMixer(info))
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    .map { it.name }
+                    .distinct()
             } catch (_: Exception) {
-                false
+                emptyList()
+            }
+            val fallbackSupported = names.isNotEmpty() || probeFormats.any { fmt ->
+                try {
+                    AudioSystem.isLineSupported(DataLine.Info(TargetDataLine::class.java, fmt))
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            _availableInputDevices.value = names
+            _isMicAvailable.value = fallbackSupported
+            if (_selectedInputDevice.value != null && _selectedInputDevice.value !in names) {
+                _selectedInputDevice.value = names.firstOrNull()
+            }
+            lastInputScanAtMs = System.currentTimeMillis()
+            return names
+        }
+    }
+
+    fun refreshDevicesAsync(force: Boolean = false, onComplete: ((List<String>) -> Unit)? = null) {
+        val now = System.currentTimeMillis()
+        if (!force && lastInputScanAtMs > 0L && (now - lastInputScanAtMs) < DEVICE_CACHE_TTL_MS) {
+            onComplete?.invoke(_availableInputDevices.value)
+            return
+        }
+        if (onComplete == null && !asyncScanInFlight.compareAndSet(false, true)) {
+            return
+        }
+        deviceScanExecutor.execute {
+            try {
+                val list = refreshDevices(force = force)
+                onComplete?.invoke(list)
+            } catch (_: Exception) {
+            } finally {
+                if (onComplete == null) {
+                    asyncScanInFlight.set(false)
+                }
             }
         }
-        _availableInputDevices.value = names
-        _isMicAvailable.value = fallbackSupported
-        if (_selectedInputDevice.value != null && _selectedInputDevice.value !in names) {
-            _selectedInputDevice.value = names.firstOrNull()
+    }
+
+    internal fun getCachedInputDevicesAndRefreshIfStale(): List<String> {
+        val now = System.currentTimeMillis()
+        if (lastInputScanAtMs == 0L || (now - lastInputScanAtMs) >= DEVICE_CACHE_TTL_MS) {
+            refreshDevicesAsync(force = false)
         }
-        return names
+        return _availableInputDevices.value
     }
 
     internal fun addDeviceCallback(cb: AudioDeviceCallback) {
@@ -106,11 +158,13 @@ object DesktopAudioDeviceSelector {
     }
 
     private fun notifyDeviceCallbacks() {
-        val current = AudioManager.instance.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        deviceCallbacks.forEach { cb ->
-            try {
-                cb.onAudioDevicesAdded(current)
-            } catch (_: Exception) {}
+        deviceScanExecutor.execute {
+            val current = AudioManager.instance.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            deviceCallbacks.forEach { cb ->
+                try {
+                    cb.onAudioDevicesAdded(current)
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -467,12 +521,20 @@ class AudioRecord(
         }
     }
 
+    private val lineLock = Any()
+    private val readLock = Any()
+
+    @Volatile
     private var targetLine: TargetDataLine? = null
     private var rawByteBuffer = ByteArray(bufferSizeInBytes.coerceAtLeast(4096))
+    private var leftChannelBuf = ShortArray(0)
+    private var rightChannelBuf = ShortArray(0)
 
+    @Volatile
     var state: Int = STATE_UNINITIALIZED
         private set
 
+    @Volatile
     var recordingState: Int = RECORDSTATE_STOPPED
         private set
 
@@ -492,13 +554,15 @@ class AudioRecord(
     }
 
     fun startRecording() {
-        val line = targetLine ?: return
-        try {
-            line.flush()
-            line.start()
-            recordingState = RECORDSTATE_RECORDING
-        } catch (_: Exception) {
-            recordingState = RECORDSTATE_STOPPED
+        synchronized(lineLock) {
+            val line = targetLine ?: return
+            try {
+                line.flush()
+                line.start()
+                recordingState = RECORDSTATE_RECORDING
+            } catch (_: Exception) {
+                recordingState = RECORDSTATE_STOPPED
+            }
         }
     }
 
@@ -510,95 +574,120 @@ class AudioRecord(
     private var smoothedRightEnergy = 0.0
 
     fun read(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int, readMode: Int): Int {
-        val line = targetLine ?: return -1
         if (recordingState != RECORDSTATE_RECORDING) return -1
         if (sizeInShorts <= 0) return 0
 
-        val hwChannels = line.format?.channels?.coerceAtLeast(1) ?: 1
-        val frameBytes = 2 * hwChannels
-        val requestedBytes = sizeInShorts * frameBytes
-        val bytesToRead = if (readMode == READ_NON_BLOCKING) {
-            val avail = (line.available() / frameBytes) * frameBytes
-            if (avail <= 0) return 0
-            minOf(requestedBytes, avail)
-        } else {
-            requestedBytes
-        }
+        synchronized(readLock) {
+            val line = targetLine ?: return -1
+            if (recordingState != RECORDSTATE_RECORDING) return -1
 
-        if (rawByteBuffer.size < bytesToRead) {
-            rawByteBuffer = ByteArray(bytesToRead)
-        }
-        return try {
-            val bytesRead = line.read(rawByteBuffer, 0, bytesToRead)
-            if (bytesRead <= 0) return bytesRead
-            val framesRead = bytesRead / frameBytes
-            val bb = ByteBuffer.wrap(rawByteBuffer, 0, framesRead * frameBytes).order(ByteOrder.LITTLE_ENDIAN)
-            if (hwChannels == 1) {
-                for (i in 0 until framesRead) {
-                    audioData[offsetInShorts + i] = bb.short
-                }
+            val hwChannels = line.format?.channels?.coerceAtLeast(1) ?: 1
+            val frameBytes = 2 * hwChannels
+            val requestedBytes = sizeInShorts * frameBytes
+            val bytesToRead = if (readMode == READ_NON_BLOCKING) {
+                val avail = (line.available() / frameBytes) * frameBytes
+                if (avail <= 0) return 0
+                minOf(requestedBytes, avail)
             } else {
-                // Transparently convert stereo-only USB interfaces (e.g. 2-channel XLR soundcards
-                // where Ch1 has the mic and Ch2 is silent) into full-level mono without -6 dB loss.
-                var sumL = 0L
-                var sumR = 0L
-                val leftBuf = ShortArray(framesRead)
-                val rightBuf = ShortArray(framesRead)
-                for (i in 0 until framesRead) {
-                    val l = bb.short
-                    val r = bb.short
-                    for (extra in 2 until hwChannels) {
-                        bb.short
-                    }
-                    leftBuf[i] = l
-                    rightBuf[i] = r
-                    sumL += kotlin.math.abs(l.toInt())
-                    sumR += kotlin.math.abs(r.toInt())
+                requestedBytes
+            }
+
+            if (rawByteBuffer.size < bytesToRead) {
+                rawByteBuffer = ByteArray(bytesToRead)
+            }
+            return try {
+                val bytesRead = line.read(rawByteBuffer, 0, bytesToRead)
+                if (recordingState != RECORDSTATE_RECORDING || bytesRead <= 0) {
+                    return if (recordingState != RECORDSTATE_RECORDING) -1 else bytesRead
                 }
-                val avgL = sumL.toDouble() / framesRead.coerceAtLeast(1)
-                val avgR = sumR.toDouble() / framesRead.coerceAtLeast(1)
-                smoothedLeftEnergy = smoothedLeftEnergy * 0.85 + avgL * 0.15
-                smoothedRightEnergy = smoothedRightEnergy * 0.85 + avgR * 0.15
-
-                val useLeftOnly = smoothedLeftEnergy > 120.0 && smoothedRightEnergy < smoothedLeftEnergy * 0.15
-                val useRightOnly = smoothedRightEnergy > 120.0 && smoothedLeftEnergy < smoothedRightEnergy * 0.15
-
-                when {
-                    useLeftOnly -> {
-                        for (i in 0 until framesRead) audioData[offsetInShorts + i] = leftBuf[i]
+                val framesRead = bytesRead / frameBytes
+                val bb = ByteBuffer.wrap(rawByteBuffer, 0, framesRead * frameBytes).order(ByteOrder.LITTLE_ENDIAN)
+                if (hwChannels == 1) {
+                    for (i in 0 until framesRead) {
+                        audioData[offsetInShorts + i] = bb.short
                     }
-                    useRightOnly -> {
-                        for (i in 0 until framesRead) audioData[offsetInShorts + i] = rightBuf[i]
+                } else {
+                    // Transparently convert stereo-only USB interfaces (e.g. 2-channel XLR soundcards
+                    // where Ch1 has the mic and Ch2 is silent) into full-level mono without -6 dB loss.
+                    var sumL = 0L
+                    var sumR = 0L
+                    if (leftChannelBuf.size < framesRead) {
+                        leftChannelBuf = ShortArray(framesRead)
                     }
-                    else -> {
-                        for (i in 0 until framesRead) {
-                            val mixed = (leftBuf[i].toInt() + rightBuf[i].toInt()) / 2
-                            audioData[offsetInShorts + i] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    if (rightChannelBuf.size < framesRead) {
+                        rightChannelBuf = ShortArray(framesRead)
+                    }
+                    val leftBuf = leftChannelBuf
+                    val rightBuf = rightChannelBuf
+                    for (i in 0 until framesRead) {
+                        val l = bb.short
+                        val r = bb.short
+                        for (extra in 2 until hwChannels) {
+                            bb.short
+                        }
+                        leftBuf[i] = l
+                        rightBuf[i] = r
+                        sumL += kotlin.math.abs(l.toInt())
+                        sumR += kotlin.math.abs(r.toInt())
+                    }
+                    val avgL = sumL.toDouble() / framesRead.coerceAtLeast(1)
+                    val avgR = sumR.toDouble() / framesRead.coerceAtLeast(1)
+                    smoothedLeftEnergy = smoothedLeftEnergy * 0.85 + avgL * 0.15
+                    smoothedRightEnergy = smoothedRightEnergy * 0.85 + avgR * 0.15
+
+                    val useLeftOnly = smoothedLeftEnergy > 120.0 && smoothedRightEnergy < smoothedLeftEnergy * 0.15
+                    val useRightOnly = smoothedRightEnergy > 120.0 && smoothedLeftEnergy < smoothedRightEnergy * 0.15
+
+                    when {
+                        useLeftOnly -> {
+                            for (i in 0 until framesRead) audioData[offsetInShorts + i] = leftBuf[i]
+                        }
+                        useRightOnly -> {
+                            for (i in 0 until framesRead) audioData[offsetInShorts + i] = rightBuf[i]
+                        }
+                        else -> {
+                            for (i in 0 until framesRead) {
+                                val mixed = (leftBuf[i].toInt() + rightBuf[i].toInt()) / 2
+                                audioData[offsetInShorts + i] = mixed.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                            }
                         }
                     }
                 }
+                framesRead
+            } catch (_: Exception) {
+                -1
             }
-            framesRead
-        } catch (_: Exception) {
-            -1
         }
     }
 
     fun stop() {
-        recordingState = RECORDSTATE_STOPPED
+        val lineToStop: TargetDataLine?
+        synchronized(lineLock) {
+            recordingState = RECORDSTATE_STOPPED
+            lineToStop = targetLine
+        }
         try {
-            targetLine?.stop()
-            targetLine?.flush()
+            // Stop/flush outside readLock so any blocking line.read() unblocks promptly
+            lineToStop?.stop()
+            lineToStop?.flush()
         } catch (_: Exception) {}
     }
 
     fun release() {
         stop()
-        try {
-            targetLine?.close()
-        } catch (_: Exception) {}
-        targetLine = null
-        state = STATE_UNINITIALIZED
+        // Wait for any in-flight read() to exit before closing and clearing targetLine
+        synchronized(readLock) {
+            val lineToClose: TargetDataLine?
+            synchronized(lineLock) {
+                lineToClose = targetLine
+                targetLine = null
+                state = STATE_UNINITIALIZED
+                recordingState = RECORDSTATE_STOPPED
+            }
+            try {
+                lineToClose?.close()
+            } catch (_: Exception) {}
+        }
     }
 }
 
@@ -1693,48 +1782,82 @@ class AudioManager {
         }
     }
 
+    @Volatile
+    private var cachedOutputDevices: Array<AudioDeviceInfo>? = null
+    @Volatile
+    private var lastOutputScanAtMs: Long = 0L
+    private val outputScanInFlight = AtomicBoolean(false)
+
+    private fun scanOutputDevicesBlocking(): Array<AudioDeviceInfo> {
+        val outFormats = listOf(
+            JavaAudioFormat(48000f, 16, 2, true, false),
+            JavaAudioFormat(44100f, 16, 2, true, false),
+            JavaAudioFormat(16000f, 16, 1, true, false)
+        )
+        val outputs = try {
+            AudioSystem.getMixerInfo().filter { info ->
+                val lower = info.name.lowercase()
+                // Exclude pure capture-only microphones so a USB mic never triggers false headphone detection
+                val looksLikeCaptureOnly = (lower.contains("microphone") || lower.contains("麦克风") || lower.contains("line in")) &&
+                    !lower.contains("headset") && !lower.contains("headphone") && !lower.contains("耳机") && !lower.contains("playback")
+                if (looksLikeCaptureOnly) return@filter false
+                try {
+                    val mixer = AudioSystem.getMixer(info)
+                    outFormats.any { fmt -> mixer.isLineSupported(DataLine.Info(SourceDataLine::class.java, fmt)) }
+                } catch (_: Exception) {
+                    false
+                }
+            }.map { info ->
+                val lower = info.name.lowercase()
+                val t = when {
+                    lower.contains("headphone") || lower.contains("headset") || lower.contains("耳机") || lower.contains("earphone") ->
+                        AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                    lower.contains("scarlett") || lower.contains("dac") || lower.contains("usb audio") || lower.contains("usb headphone") ->
+                        AudioDeviceInfo.TYPE_USB_HEADSET
+                    lower.contains("bluetooth") || lower.contains("airpods") ->
+                        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    else -> AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                AudioDeviceInfo(info.name, t)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val resolved = if (outputs.isNotEmpty()) outputs.toTypedArray() else arrayOf(
+            AudioDeviceInfo(S.desktop.bridgeDefaultSpeakerOut, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        )
+        cachedOutputDevices = resolved
+        lastOutputScanAtMs = System.currentTimeMillis()
+        return resolved
+    }
+
+    private fun triggerOutputScanAsyncIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (lastOutputScanAtMs > 0L && (now - lastOutputScanAtMs) < 2_000L) return
+        if (!outputScanInFlight.compareAndSet(false, true)) return
+        DesktopAudioDeviceSelector.deviceScanExecutor.execute {
+            try {
+                scanOutputDevicesBlocking()
+            } catch (_: Exception) {
+            } finally {
+                outputScanInFlight.set(false)
+            }
+        }
+    }
+
     fun getDevices(flags: Int): Array<AudioDeviceInfo> {
         if (flags == GET_DEVICES_OUTPUTS) {
-            val outFormats = listOf(
-                JavaAudioFormat(48000f, 16, 2, true, false),
-                JavaAudioFormat(44100f, 16, 2, true, false),
-                JavaAudioFormat(16000f, 16, 1, true, false)
-            )
-            val outputs = try {
-                AudioSystem.getMixerInfo().filter { info ->
-                    val lower = info.name.lowercase()
-                    // Exclude pure capture-only microphones so a USB mic never triggers false headphone detection
-                    val looksLikeCaptureOnly = (lower.contains("microphone") || lower.contains("麦克风") || lower.contains("line in")) &&
-                        !lower.contains("headset") && !lower.contains("headphone") && !lower.contains("耳机") && !lower.contains("playback")
-                    if (looksLikeCaptureOnly) return@filter false
-                    try {
-                        val mixer = AudioSystem.getMixer(info)
-                        outFormats.any { fmt -> mixer.isLineSupported(DataLine.Info(SourceDataLine::class.java, fmt)) }
-                    } catch (_: Exception) {
-                        false
-                    }
-                }.map { info ->
-                    val lower = info.name.lowercase()
-                    val t = when {
-                        lower.contains("headphone") || lower.contains("headset") || lower.contains("耳机") || lower.contains("earphone") ->
-                            AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-                        lower.contains("scarlett") || lower.contains("dac") || lower.contains("usb audio") || lower.contains("usb headphone") ->
-                            AudioDeviceInfo.TYPE_USB_HEADSET
-                        lower.contains("bluetooth") || lower.contains("airpods") ->
-                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                        else -> AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    }
-                    AudioDeviceInfo(info.name, t)
-                }
-            } catch (_: Exception) {
-                emptyList()
+            val cached = cachedOutputDevices
+            triggerOutputScanAsyncIfNeeded()
+            if (cached != null) {
+                return cached
             }
-            return if (outputs.isNotEmpty()) outputs.toTypedArray() else arrayOf(
+            return arrayOf(
                 AudioDeviceInfo(S.desktop.bridgeDefaultSpeakerOut, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
             )
         }
 
-        val names = DesktopAudioDeviceSelector.refreshDevices()
+        val names = DesktopAudioDeviceSelector.getCachedInputDevicesAndRefreshIfStale()
         val chosen = DesktopAudioDeviceSelector.selectedInputDevice.value ?: names.firstOrNull()
         if (chosen == null) {
             return arrayOf(AudioDeviceInfo(S.desktop.bridgeDefaultMicIn, AudioDeviceInfo.TYPE_BUILTIN_MIC))
@@ -1756,22 +1879,174 @@ class AudioManager {
 }
 
 /**
- * Minimal Desktop bridge for `android.media.ExifInterface` so camera/photo EXIF orientation
- * inspection compiles identically across Android and Windows Desktop.
+ * Zero-dependency Desktop bridge for `android.media.ExifInterface` parsing JPEG APP1 (`Exif\0\0`)
+ * TIFF IFD0 Tag `0x0112` (Orientation) for both file-path and `InputStream` constructors.
  */
 class ExifInterface {
-    constructor(filename: String)
-    constructor(inputStream: java.io.InputStream)
+    private var parsedOrientation: Int = ORIENTATION_UNDEFINED
 
-    fun getAttributeInt(tag: String, defaultValue: Int): Int = defaultValue
+    constructor(filename: String) {
+        parsedOrientation = runCatching {
+            FileInputStream(filename).use { parseJpegExifOrientation(BufferedInputStream(it, 8192)) }
+        }.getOrDefault(ORIENTATION_UNDEFINED)
+    }
+
+    constructor(inputStream: java.io.InputStream) {
+        parsedOrientation = runCatching {
+            parseJpegExifOrientation(inputStream)
+        }.getOrDefault(ORIENTATION_UNDEFINED)
+    }
+
+    fun getAttributeInt(tag: String, defaultValue: Int): Int {
+        if (tag == TAG_ORIENTATION && parsedOrientation != ORIENTATION_UNDEFINED) {
+            return parsedOrientation
+        }
+        return defaultValue
+    }
 
     companion object {
         const val TAG_ORIENTATION = "Orientation"
         const val ORIENTATION_UNDEFINED = 0
         const val ORIENTATION_NORMAL = 1
-        const val ORIENTATION_ROTATE_90 = 6
+        const val ORIENTATION_FLIP_HORIZONTAL = 2
         const val ORIENTATION_ROTATE_180 = 3
+        const val ORIENTATION_FLIP_VERTICAL = 4
+        const val ORIENTATION_TRANSPOSE = 5
+        const val ORIENTATION_ROTATE_90 = 6
+        const val ORIENTATION_TRANSVERSE = 7
         const val ORIENTATION_ROTATE_270 = 8
+
+        private fun readFully(input: java.io.InputStream, buf: ByteArray): Boolean {
+            var offset = 0
+            while (offset < buf.size) {
+                val n = input.read(buf, offset, buf.size - offset)
+                if (n <= 0) return false
+                offset += n
+            }
+            return true
+        }
+
+        private fun skipFully(input: java.io.InputStream, count: Long): Boolean {
+            var remaining = count
+            val scratch = ByteArray(1024)
+            while (remaining > 0L) {
+                val skipped = input.skip(remaining)
+                if (skipped > 0L) {
+                    remaining -= skipped
+                } else {
+                    val toRead = minOf(remaining, scratch.size.toLong()).toInt()
+                    val n = input.read(scratch, 0, toRead)
+                    if (n <= 0) return false
+                    remaining -= n.toLong()
+                }
+            }
+            return true
+        }
+
+        private fun parseJpegExifOrientation(input: java.io.InputStream): Int {
+            val b0 = input.read()
+            val b1 = input.read()
+            if (b0 != 0xFF || b1 != 0xD8) return ORIENTATION_UNDEFINED
+
+            while (true) {
+                var prefix = input.read()
+                if (prefix < 0) return ORIENTATION_UNDEFINED
+                while (prefix != 0xFF) {
+                    prefix = input.read()
+                    if (prefix < 0) return ORIENTATION_UNDEFINED
+                }
+                var marker = input.read()
+                while (marker == 0xFF) {
+                    marker = input.read()
+                }
+                if (marker < 0 || marker == 0xD9 || marker == 0xDA) {
+                    return ORIENTATION_UNDEFINED
+                }
+                // Standalone markers without length
+                if (marker == 0x01 || (marker in 0xD0..0xD8)) {
+                    continue
+                }
+                val lenHi = input.read()
+                val lenLo = input.read()
+                if (lenHi < 0 || lenLo < 0) return ORIENTATION_UNDEFINED
+                val segLen = (lenHi shl 8) or lenLo
+                if (segLen < 2) return ORIENTATION_UNDEFINED
+                val payloadLen = segLen - 2
+
+                if (marker == 0xE1 && payloadLen >= 14) {
+                    val payload = ByteArray(payloadLen)
+                    if (!readFully(input, payload)) return ORIENTATION_UNDEFINED
+                    val orient = parseApp1ExifPayload(payload)
+                    if (orient != ORIENTATION_UNDEFINED) return orient
+                } else {
+                    if (!skipFully(input, payloadLen.toLong())) return ORIENTATION_UNDEFINED
+                }
+            }
+        }
+
+        private fun parseApp1ExifPayload(buf: ByteArray): Int {
+            if (buf.size < 14) return ORIENTATION_UNDEFINED
+            // Match "Exif  "
+            if (buf[0].toInt() != 0x45 || buf[1].toInt() != 0x78 ||
+                buf[2].toInt() != 0x69 || buf[3].toInt() != 0x66 ||
+                buf[4].toInt() != 0x00 || buf[5].toInt() != 0x00
+            ) {
+                return ORIENTATION_UNDEFINED
+            }
+
+            val tiffStart = 6
+            val littleEndian = when {
+                buf[tiffStart].toInt() == 0x49 && buf[tiffStart + 1].toInt() == 0x49 -> true
+                buf[tiffStart].toInt() == 0x4D && buf[tiffStart + 1].toInt() == 0x4D -> false
+                else -> return ORIENTATION_UNDEFINED
+            }
+
+            fun u16(pos: Int): Int {
+                if (pos < 0 || pos + 2 > buf.size) return -1
+                val a = buf[pos].toInt() and 0xFF
+                val b = buf[pos + 1].toInt() and 0xFF
+                return if (littleEndian) (b shl 8) or a else (a shl 8) or b
+            }
+
+            fun u32(pos: Int): Long {
+                if (pos < 0 || pos + 4 > buf.size) return -1L
+                val a = (buf[pos].toInt() and 0xFF).toLong()
+                val b = (buf[pos + 1].toInt() and 0xFF).toLong()
+                val c = (buf[pos + 2].toInt() and 0xFF).toLong()
+                val d = (buf[pos + 3].toInt() and 0xFF).toLong()
+                return if (littleEndian) {
+                    (d shl 24) or (c shl 16) or (b shl 8) or a
+                } else {
+                    (a shl 24) or (b shl 16) or (c shl 8) or d
+                }
+            }
+
+            if (u16(tiffStart + 2) != 0x002A) return ORIENTATION_UNDEFINED
+            val ifd0Rel = u32(tiffStart + 4)
+            if (ifd0Rel < 8L || tiffStart + ifd0Rel + 2L > buf.size.toLong()) return ORIENTATION_UNDEFINED
+            val ifd0Pos = tiffStart + ifd0Rel.toInt()
+            val entryCount = u16(ifd0Pos)
+            if (entryCount <= 0) return ORIENTATION_UNDEFINED
+
+            for (i in 0 until entryCount) {
+                val entryPos = ifd0Pos + 2 + i * 12
+                if (entryPos + 12 > buf.size) break
+                val tag = u16(entryPos)
+                if (tag == 0x0112) {
+                    val format = u16(entryPos + 2)
+                    val count = u32(entryPos + 4)
+                    if (count < 1L) return ORIENTATION_UNDEFINED
+                    val value = when (format) {
+                        1 -> buf[entryPos + 8].toInt() and 0xFF
+                        3 -> u16(entryPos + 8)
+                        4 -> u32(entryPos + 8).toInt()
+                        else -> u16(entryPos + 8)
+                    }
+                    return if (value in 1..8) value else ORIENTATION_UNDEFINED
+                }
+            }
+            return ORIENTATION_UNDEFINED
+        }
     }
 }
 

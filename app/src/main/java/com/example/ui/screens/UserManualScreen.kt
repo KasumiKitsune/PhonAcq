@@ -1344,6 +1344,15 @@ internal fun UiButtonPill(
     }
 }
 
+private val MANUAL_TOKEN_REGEX = Regex("""\[\[([a-z_]+)\|([^\]]+)]]|\*\*([^*]+)\*\*|`([^`]+)`""")
+
+private val MANUAL_CHIP_TEXT_STYLE = TextStyle(
+    fontSize = 11.5.sp,
+    lineHeight = 11.5.sp,
+    fontWeight = FontWeight.Medium,
+    lineHeightStyle = CenteredBadgeLineHeightStyle
+)
+
 @Composable
 internal fun RichManualText(
     text: String,
@@ -1353,25 +1362,13 @@ internal fun RichManualText(
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
 
-    val tokenRegex = remember {
-        Regex("""\[\[([a-z_]+)\|([^\]]+)]]|\*\*([^*]+)\*\*|`([^`]+)`""")
-    }
+    val (annotatedString, inlineContentMap) = remember(text, colorScheme, density, textMeasurer) {
+        val inlineContentMap = mutableMapOf<String, InlineTextContent>()
+        val annotatedString = buildAnnotatedString {
+            var lastIndex = 0
+            var inlineIndex = 0
 
-    val chipTextStyle = remember {
-        TextStyle(
-            fontSize = 11.5.sp,
-            lineHeight = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            lineHeightStyle = CenteredBadgeLineHeightStyle
-        )
-    }
-
-    val inlineContentMap = mutableMapOf<String, InlineTextContent>()
-    val annotatedString = buildAnnotatedString {
-        var lastIndex = 0
-        var inlineIndex = 0
-
-        for (match in tokenRegex.findAll(text)) {
+            for (match in MANUAL_TOKEN_REGEX.findAll(text)) {
             if (match.range.first > lastIndex) {
                 append(text.substring(lastIndex, match.range.first))
             }
@@ -1388,7 +1385,7 @@ internal fun RichManualText(
 
                     val measuredLabel = textMeasurer.measure(
                         text = AnnotatedString(btnLabel),
-                        style = chipTextStyle,
+                        style = MANUAL_CHIP_TEXT_STYLE,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1441,7 +1438,7 @@ internal fun RichManualText(
                                     color = colorScheme.onSurface.copy(alpha = 0.92f),
                                     maxLines = 1,
                                     softWrap = false,
-                                    style = chipTextStyle
+                                    style = MANUAL_CHIP_TEXT_STYLE
                                 )
                             }
                         }
@@ -1477,6 +1474,8 @@ internal fun RichManualText(
         if (lastIndex < text.length) {
             append(text.substring(lastIndex))
         }
+        }
+        annotatedString to inlineContentMap
     }
 
     Text(

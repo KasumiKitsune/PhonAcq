@@ -77,6 +77,8 @@ object SmartImportPlatformBridge {
 
         val rootName = rootDir.name.ifBlank { rootDir.absolutePath }
         val results = ArrayList<PlatformScannedDocument>()
+        val visitedRealDirs = HashSet<java.nio.file.Path>()
+        runCatching { rootDir.toPath().toRealPath() }.getOrNull()?.let { visitedRealDirs.add(it) }
 
         fun walk(dir: File, relPrefix: String, depth: Int) {
             if (depth > 8 || results.size >= maxFiles) return
@@ -95,6 +97,14 @@ object SmartImportPlatformBridge {
                     continue
                 }
                 if (child.isDirectory) {
+                    val childPath = child.toPath()
+                    val realChildPath = runCatching { childPath.toRealPath() }.getOrNull()
+                    if (java.nio.file.Files.isSymbolicLink(childPath) && realChildPath == null) {
+                        continue
+                    }
+                    if (realChildPath != null && !visitedRealDirs.add(realChildPath)) {
+                        continue
+                    }
                     val nextRel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
                     walk(child, nextRel, depth + 1)
                 } else if (child.isFile && child.length() > 0L) {
@@ -543,11 +553,11 @@ fun SmartImportDesktopDropEffect(
     val currentOnHover by rememberUpdatedState(onHoverChanged)
     val currentOnDropped by rememberUpdatedState(onDroppedUris)
 
-    DisposableEffect(enabled) {
+    val win = DesktopFilePickerController.mainWindow
+    DisposableEffect(enabled, win) {
         if (!enabled) {
             return@DisposableEffect onDispose { }
         }
-        val win = DesktopFilePickerController.mainWindow
         var previousDropTarget: DropTarget? = null
         var installedDropTarget: DropTarget? = null
         if (win != null) {

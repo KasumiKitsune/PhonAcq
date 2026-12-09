@@ -157,14 +157,14 @@ fun RecordingScreen(
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showSpeakerDialog by remember { mutableStateOf(false) }
-    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var wordPendingDelete by remember { mutableStateOf<com.example.data.Word?>(null) }
     var showClearAllConfirmDialog by remember { mutableStateOf(false) }
     var showOnboardingTip by remember { mutableStateOf(false) }
     var showOverwriteConfirmDialog by remember { mutableStateOf(false) }
 
     val hasBlockingOverlay = showSettingsSheet ||
         showSpeakerDialog ||
-        showDeleteConfirmDialog ||
+        wordPendingDelete != null ||
         showClearAllConfirmDialog ||
         showOnboardingTip ||
         showOverwriteConfirmDialog
@@ -836,10 +836,15 @@ fun RecordingScreen(
                         !isShortScreenHeader &&
                         hasBluetoothInputMic &&
                         !dismissBluetoothBanner
+                    val currentActiveSpeaker = activeSpeaker
+                    val isSeedSpeaker = currentActiveSpeaker != null && (
+                        currentActiveSpeaker.name == S.project.seedSpeakerName ||
+                        (currentActiveSpeaker.notes.isNotBlank() && currentActiveSpeaker.notes == S.project.seedSpeakerNotes)
+                    )
                     val showSampleSpeakerBanner = !participantCleanMode &&
                         !isShortScreenHeader &&
                         !showBluetoothWarnBanner &&
-                        activeSpeaker?.name == "示例发音人" &&
+                        isSeedSpeaker &&
                         recordedCount == 0 &&
                         !dismissSampleSpeakerTip
 
@@ -1018,7 +1023,7 @@ fun RecordingScreen(
                                             unrecordedCount = unrecordedCount,
                                             flaggedCount = flaggedCount,
                                             onTriggerSpeakerDialog = { showSpeakerDialog = true },
-                                            onRequestDeleteCurrent = { showDeleteConfirmDialog = true },
+                                            onRequestDeleteWord = { wordPendingDelete = it },
                                             onRequestClearAll = { showClearAllConfirmDialog = true },
                                             onRequestOverwriteConfirm = { showOverwriteConfirmDialog = true },
                                             onOpenArchive = onViewArchive
@@ -1053,7 +1058,7 @@ fun RecordingScreen(
                                         unrecordedCount = unrecordedCount,
                                         flaggedCount = flaggedCount,
                                         onTriggerSpeakerDialog = { showSpeakerDialog = true },
-                                        onRequestDeleteCurrent = { showDeleteConfirmDialog = true },
+                                        onRequestDeleteWord = { wordPendingDelete = it },
                                         onRequestClearAll = { showClearAllConfirmDialog = true },
                                         onRequestOverwriteConfirm = { showOverwriteConfirmDialog = true },
                                         onOpenArchive = onViewArchive
@@ -1090,24 +1095,24 @@ fun RecordingScreen(
                 }
 
                 // Confirm Delete Single Recording Dialog
-                com.example.ui.components.AnimatedDialogVisibility(visible = showDeleteConfirmDialog) {
+                com.example.ui.components.AnimatedNullableDialogVisibility(value = wordPendingDelete) { targetWord ->
                     com.example.ui.components.StudioAlertDialog(
-                        onDismissRequest = { showDeleteConfirmDialog = false },
+                        onDismissRequest = { wordPendingDelete = null },
                         icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                         title = { Text(S.recording.deleteCurrentTakeTitle) },
                         text = {
                             Text(
                                 S.recording.deleteCurrentTakeBody.withArgs(
                                     "speaker" to (activeSpeaker?.name ?: S.common.defaultLabel),
-                                    "word" to currentWord.text
+                                    "word" to targetWord.text
                                 )
                             )
                         },
                         confirmButton = {
                             Button(
                                 onClick = {
-                                    viewModel.removeRecordingOfWord(currentWord)
-                                    showDeleteConfirmDialog = false
+                                    viewModel.removeRecordingOfWord(targetWord)
+                                    wordPendingDelete = null
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                             ) {
@@ -1115,7 +1120,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                            TextButton(onClick = { wordPendingDelete = null }) {
                                 Text(S.common.cancel)
                             }
                         }

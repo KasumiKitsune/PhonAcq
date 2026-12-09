@@ -24,6 +24,13 @@ object AppUpdatePlatformBridge {
 
     private val SHA256_HEX_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
 
+    @Volatile
+    private var preExitCleanupHook: (() -> Unit)? = null
+
+    fun registerPreExitCleanup(cleanup: (() -> Unit)?) {
+        preExitCleanupHook = cleanup
+    }
+
     fun currentPlatform(): UpdatePlatform {
         val osName = System.getProperty("os.name", "").lowercase(Locale.ROOT)
         val osArch = System.getProperty("os.arch", "").lowercase(Locale.ROOT)
@@ -100,8 +107,9 @@ object AppUpdatePlatformBridge {
                     } else {
                         ProcessBuilder(canonicalFile.absolutePath).start()
                     }
-                    // Release file locks so the Windows setup wizard can overwrite PhonAcq cleanly
+                    // Orderly stop recording, clear ViewModel, flush prefs, and close SQLite before exitProcess(0)
                     thread(isDaemon = true, name = "phonacq-update-exit") {
+                        runCatching { preExitCleanupHook?.invoke() }
                         runCatching { Thread.sleep(900L) }
                         exitProcess(0)
                     }

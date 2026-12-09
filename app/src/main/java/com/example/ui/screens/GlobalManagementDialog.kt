@@ -389,8 +389,30 @@ private fun RecordingStatsAndCleanupBody(
         value = viewModel.computeCorpusStorageReport()
     }
 
+    val pendingDeletedProjectIds = remember { mutableStateListOf<Long>() }
+    LaunchedEffect(projects) {
+        val validIds = projects.mapTo(HashSet()) { it.id }
+        selectedProjectIds.retainAll { it in validIds }
+        if (isSelectionMode && projects.isEmpty()) {
+            onSelectionModeChange(false)
+        }
+    }
+    LaunchedEffect(projects, pendingDeletedProjectIds.size) {
+        if (pendingDeletedProjectIds.isNotEmpty()) {
+            val currentIds = projects.mapTo(HashSet()) { it.id }
+            val completedIds = pendingDeletedProjectIds.filter { it !in currentIds }
+            if (completedIds.isNotEmpty()) {
+                pendingDeletedProjectIds.removeAll(completedIds.toSet())
+                kotlinx.coroutines.delay(150L)
+                manualRefreshTick++
+            }
+        }
+    }
+
     var projectToDeleteSingle by remember { mutableStateOf<Project?>(null) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingBatchDeleteCount by remember { mutableIntStateOf(0) }
+    var pendingBatchDeleteBytes by remember { mutableLongStateOf(0L) }
     var showGlobalCleanBackupsConfirm by remember { mutableStateOf(false) }
     var projectForBackupClean by remember { mutableStateOf<RecordingViewModel.ProjectStorageStat?>(null) }
     var speakerRecordingsToDelete by remember {
@@ -407,8 +429,10 @@ private fun RecordingStatsAndCleanupBody(
         }
     }
 
-    val selectedTotalBytes = remember(selectedProjectIds.toList(), storageReport) {
-        selectedProjectIds.sumOf { pid -> storageReport.projectStats[pid]?.totalBytes ?: 0L }
+    val selectedTotalBytes by remember(storageReport) {
+        derivedStateOf {
+            selectedProjectIds.sumOf { pid -> storageReport.projectStats[pid]?.totalBytes ?: 0L }
+        }
     }
 
     val listState = rememberLazyListState()
@@ -694,6 +718,8 @@ private fun RecordingStatsAndCleanupBody(
                         Button(
                             onClick = {
                                 if (selectedProjectIds.isNotEmpty()) {
+                                    pendingBatchDeleteCount = selectedProjectIds.size
+                                    pendingBatchDeleteBytes = selectedTotalBytes
                                     showBatchDeleteConfirm = true
                                 }
                             },
@@ -921,9 +947,11 @@ private fun RecordingStatsAndCleanupBody(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (project.id !in pendingDeletedProjectIds) {
+                            pendingDeletedProjectIds.add(project.id)
+                        }
                         viewModel.deleteProject(project)
                         projectToDeleteSingle = null
-                        manualRefreshTick++
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     shape = RoundedCornerShape(12.dp)
@@ -952,15 +980,15 @@ private fun RecordingStatsAndCleanupBody(
             },
             title = {
                 Text(
-                    S.management.batchDeleteProjectsTitle.withArgs("count" to selectedProjectIds.size),
+                    S.management.batchDeleteProjectsTitle.withArgs("count" to pendingBatchDeleteCount),
                     fontWeight = FontWeight.ExtraBold
                 )
             },
             text = {
                 Text(
                     S.management.batchDeleteProjectsBody.withArgs(
-                        "count" to selectedProjectIds.size,
-                        "size" to formatStorageSize(selectedTotalBytes)
+                        "count" to pendingBatchDeleteCount,
+                        "size" to formatStorageSize(pendingBatchDeleteBytes)
                     )
                 )
             },
@@ -969,12 +997,14 @@ private fun RecordingStatsAndCleanupBody(
                     onClick = {
                         val toDelete = projects.filter { it.id in selectedProjectIds }
                         toDelete.forEach { proj ->
+                            if (proj.id !in pendingDeletedProjectIds) {
+                                pendingDeletedProjectIds.add(proj.id)
+                            }
                             viewModel.deleteProject(proj)
                         }
                         selectedProjectIds.clear()
                         onSelectionModeChange(false)
                         showBatchDeleteConfirm = false
-                        manualRefreshTick++
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     shape = RoundedCornerShape(12.dp)

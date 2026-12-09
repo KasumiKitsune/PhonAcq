@@ -518,41 +518,49 @@ fun SingleWordWidebandSpectrogramCard(
             }
             val cursorColor = colorScheme.tertiary
 
-            val specBitmap by produceState<ImageBitmap?>(
+            val specBitmapEntry by produceState<Pair<android.graphics.Bitmap, ImageBitmap>?>(
                 initialValue = null,
                 keys = arrayOf(data, specBg, specPalette)
             ) {
-                value = if (data == null) {
-                    null
-                } else {
-                    withContext(Dispatchers.Default) {
-                        val cols = data.timeCols.coerceAtLeast(1)
-                        val bins = data.freqBins.coerceAtLeast(1)
-                        val bgArgb = specBg.toArgb()
-                        val paletteArgb = IntArray(specPalette.size) { specPalette[it].toArgb() }
-                        val pixels = IntArray(cols * bins) { bgArgb }
-                        val grid = data.normalizedDbGrid
-                        for (c in 0 until cols) {
-                            val colBase = c * bins
-                            for (b in 0 until bins) {
-                                val idx = colBase + b
-                                if (idx < grid.size) {
-                                    val v = grid[idx]
-                                    if (v > 0.05f) {
-                                        val norm = ((v - 0.05f) / 0.95f).coerceIn(0f, 1f).pow(1.12f)
-                                        val lutIdx = (norm * 63f).toInt().coerceIn(0, 63)
-                                        val row = bins - 1 - b
-                                        pixels[row * cols + c] = paletteArgb[lutIdx]
-                                    }
+                if (data == null) {
+                    value = null
+                    return@produceState
+                }
+                val built = withContext(Dispatchers.Default) {
+                    val cols = data.timeCols.coerceIn(1, 1024)
+                    val bins = data.freqBins.coerceIn(1, 512)
+                    val bgArgb = specBg.toArgb()
+                    val paletteArgb = IntArray(specPalette.size) { specPalette[it].toArgb() }
+                    val pixels = IntArray(cols * bins) { bgArgb }
+                    val grid = data.normalizedDbGrid
+                    for (c in 0 until cols) {
+                        val colBase = c * bins
+                        for (b in 0 until bins) {
+                            val idx = colBase + b
+                            if (idx < grid.size) {
+                                val v = grid[idx]
+                                if (v.isFinite() && v > 0.05f) {
+                                    val norm = ((v - 0.05f) / 0.95f).coerceIn(0f, 1f).pow(1.12f)
+                                    val lutIdx = (norm * 63f).toInt().coerceIn(0, 63)
+                                    val row = bins - 1 - b
+                                    pixels[row * cols + c] = paletteArgb[lutIdx]
                                 }
                             }
                         }
-                        android.graphics.Bitmap.createBitmap(
-                            pixels,
-                            cols,
-                            bins,
-                            android.graphics.Bitmap.Config.ARGB_8888
-                        ).asImageBitmap()
+                    }
+                    val rawBmp = android.graphics.Bitmap.createBitmap(
+                        pixels,
+                        cols,
+                        bins,
+                        android.graphics.Bitmap.Config.ARGB_8888
+                    )
+                    rawBmp to rawBmp.asImageBitmap()
+                }
+                value = built
+                awaitDispose {
+                    value = null
+                    if (!built.first.isRecycled) {
+                        runCatching { built.first.recycle() }
                     }
                 }
             }
@@ -623,7 +631,7 @@ fun SingleWordWidebandSpectrogramCard(
                         layout(constraints.maxWidth, constraints.maxHeight) {
                             placeables.forEachIndexed { idx, placeable ->
                                 val hz = tickFreqsHz[idx].toFloat()
-                                val yCenter = (h - (hz / maxFreqF) * h).coerceIn(2f, h - 2f)
+                                val yCenter = (h - (hz / maxFreqF.coerceAtLeast(1f)) * h).coerceIn(2f, (h - 2f).coerceAtLeast(2f))
                                 val topY = (yCenter - placeable.height * 0.5f)
                                     .roundToInt()
                                     .coerceIn(0, (constraints.maxHeight - placeable.height).coerceAtLeast(0))
@@ -644,14 +652,17 @@ fun SingleWordWidebandSpectrogramCard(
                             .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
+                            if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                                return@Canvas
+                            }
                             val w = size.width
                             val h = size.height
 
                             // 1. Blit cached Material You wideband spectrogram bitmap in 1 GPU draw call
-                            val cachedBitmap = specBitmap
-                            if (cachedBitmap != null && w.isFinite() && h.isFinite() && w > 0f && h > 0f) {
+                            val cachedEntry = specBitmapEntry
+                            if (cachedEntry != null && !cachedEntry.first.isRecycled) {
                                 drawImage(
-                                    image = cachedBitmap,
+                                    image = cachedEntry.second,
                                     dstSize = IntSize(
                                         w.roundToInt().coerceAtLeast(1),
                                         h.roundToInt().coerceAtLeast(1)
@@ -660,11 +671,21 @@ fun SingleWordWidebandSpectrogramCard(
                                 )
                             }
 
-                            val winSpan = (data.windowEndSec - data.windowStartSec).coerceAtLeast(0.02f)
-                            fun timeToX(sec: Float): Float =
-                                (((sec - data.windowStartSec) / winSpan) * w).coerceIn(0f, w)
-                            fun freqToY(hz: Float): Float =
-                                (h - (hz / maxFreqHz.toFloat()) * h).coerceIn(2f, h - 2f)
+                            val winSpan = (data.windowEndSec - data.windowStartSec).let {
+                                if (it.isFinite()) it.coerceAtLeast(0.02f) else 0.02f
+                            }
+                            val safeMaxFreq = maxFreqHz.coerceAtLeast(1).toFloat()
+                            val maxYBound = (h - 2f).coerceAtLeast(2f)
+                            fun timeToX(sec: Float): Float {
+                                if (!sec.isFinite()) return 0f
+                                val raw = ((sec - data.windowStartSec) / winSpan) * w
+                                return if (raw.isFinite()) raw.coerceIn(0f, w) else 0f
+                            }
+                            fun freqToY(hz: Float): Float {
+                                if (!hz.isFinite()) return maxYBound
+                                val raw = h - (hz / safeMaxFreq) * h
+                                return if (raw.isFinite()) raw.coerceIn(2f, maxYBound) else maxYBound
+                            }
 
                             // Subtle horizontal kHz guide lines aligned with left axis ticks
                             var gridHz = gridStepHz
@@ -797,18 +818,21 @@ fun SingleWordWidebandSpectrogramCard(
 
                             // 4. Overlay F0 Pitch Track (mapped to right-side scale with protective halo)
                             if (showPitchTrack && data.pitchTrackHz.isNotEmpty()) {
-                                val validPitches = data.pitchTrackHz.filter { it > 0f }
+                                val validPitches = data.pitchTrackHz.filter { it.isFinite() && it > 0f }
                                 if (validPitches.isNotEmpty()) {
                                     val f0Floor = (validPitches.minOrNull()!! * 0.82f).coerceIn(55f, 130f)
                                     val f0Ceil = (validPitches.maxOrNull()!! * 1.18f).coerceIn(f0Floor + 80f, 500f)
+                                    val f0Span = (f0Ceil - f0Floor).coerceAtLeast(1f)
+                                    val pitchCount = minOf(data.pitchTrackHz.size, data.pitchTrackTimeSec.size)
 
                                     val pPath = Path()
                                     var penDown = false
-                                    for (i in data.pitchTrackHz.indices) {
+                                    for (i in 0 until pitchCount) {
                                         val hz = data.pitchTrackHz[i]
-                                        if (hz > 0f) {
-                                            val px = timeToX(data.pitchTrackTimeSec[i])
-                                            val norm = ((hz - f0Floor) / (f0Ceil - f0Floor)).coerceIn(0.05f, 0.95f)
+                                        val tSec = data.pitchTrackTimeSec[i]
+                                        if (hz.isFinite() && hz > 0f && tSec.isFinite()) {
+                                            val px = timeToX(tSec)
+                                            val norm = ((hz - f0Floor) / f0Span).coerceIn(0.05f, 0.95f)
                                             val py = h - norm * h
                                             if (!penDown) {
                                                 pPath.moveTo(px, py)
@@ -837,10 +861,16 @@ fun SingleWordWidebandSpectrogramCard(
 
                         // 5. Isolated 60fps Live Playback Cursor Overlay (only redraws 2 lines, never invalidates spectrogram)
                         Canvas(modifier = Modifier.fillMaxSize()) {
+                            if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                                return@Canvas
+                            }
                             val curSec = playProgressSec
-                            if (curSec >= 0f) {
-                                val winSpan = (data.windowEndSec - data.windowStartSec).coerceAtLeast(0.02f)
-                                val cursorX = (((curSec - data.windowStartSec) / winSpan) * size.width).coerceIn(0f, size.width)
+                            if (curSec.isFinite() && curSec >= 0f) {
+                                val winSpan = (data.windowEndSec - data.windowStartSec).let {
+                                    if (it.isFinite()) it.coerceAtLeast(0.02f) else 0.02f
+                                }
+                                val rawCursorX = ((curSec - data.windowStartSec) / winSpan) * size.width
+                                val cursorX = if (rawCursorX.isFinite()) rawCursorX.coerceIn(0f, size.width) else 0f
                                 drawLine(
                                     color = specBg.copy(alpha = 0.75f),
                                     start = Offset(cursorX, 0f),
@@ -1363,6 +1393,9 @@ fun SingleWordDynamicVowelCard(
                 Text(S.acoustics.cornerCentralLowA, fontSize = 10.sp, color = textHintColor, modifier = Modifier.align(Alignment.BottomCenter))
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                        return@Canvas
+                    }
                     val padH = 18.dp.toPx()
                     val padV = 18.dp.toPx()
                     val plotW = (size.width - padH * 2).coerceAtLeast(10f)
@@ -1372,10 +1405,14 @@ fun SingleWordDynamicVowelCard(
                     val b2Max = PhoneticScaleUtils.hzToBark(2680f)
                     val b1Min = PhoneticScaleUtils.hzToBark(220f)
                     val b1Max = PhoneticScaleUtils.hzToBark(960f)
+                    val b2Span = (b2Max - b2Min).coerceAtLeast(1e-3f)
+                    val b1Span = (b1Max - b1Min).coerceAtLeast(1e-3f)
 
                     fun mapToCanvas(f1: Int, f2: Int): Offset {
-                        val xNorm = ((b2Max - PhoneticScaleUtils.hzToBark(f2.toFloat())) / (b2Max - b2Min)).coerceIn(0f, 1f)
-                        val yNorm = ((PhoneticScaleUtils.hzToBark(f1.toFloat()) - b1Min) / (b1Max - b1Min)).coerceIn(0f, 1f)
+                        val rawX = (b2Max - PhoneticScaleUtils.hzToBark(f2.toFloat())) / b2Span
+                        val rawY = (PhoneticScaleUtils.hzToBark(f1.toFloat()) - b1Min) / b1Span
+                        val xNorm = if (rawX.isFinite()) rawX.coerceIn(0f, 1f) else 0.5f
+                        val yNorm = if (rawY.isFinite()) rawY.coerceIn(0f, 1f) else 0.5f
                         return Offset(padH + xNorm * plotW, padV + yNorm * plotH)
                     }
 
@@ -1748,7 +1785,7 @@ fun DrawScope.drawSyllableVowelElement(
     val pMid = mapFn(traj.nucleusF1, traj.nucleusF2)
     val pEnd = mapFn(traj.targetF1, traj.targetF2)
 
-    val rawPts = if (traj.anchors.size >= 4) {
+    val rawPts = if (traj.anchors.size >= 5) {
         listOf(
             mapFn(traj.anchors[0].f1Hz, traj.anchors[0].f2Hz),
             mapFn(traj.anchors[2].f1Hz, traj.anchors[2].f2Hz),

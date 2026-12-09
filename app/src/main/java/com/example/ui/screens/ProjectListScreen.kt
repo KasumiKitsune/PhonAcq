@@ -406,7 +406,7 @@ fun ProjectListScreen(
                                 }
                             }
                         } else {
-                            val totalAllRecordings = summariesMap.values.sumOf { it.totalRecordingsCount }
+                            val totalAllRecordings = remember(summariesMap) { summariesMap.values.sumOf { it.totalRecordingsCount } }
                             val distinctGroupsCount = speakerGroups.size
                             val projectListState = rememberLazyListState()
 
@@ -1324,6 +1324,7 @@ fun ProjectItemCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         visibleSpeakers.forEach { spkInfo ->
+                            key(spkInfo.speaker.id) {
                             val isDone = spkInfo.isCompleted
                             val isStarted = spkInfo.hasStarted
                             val (chipSrc, chipHoveredState) = rememberStudioInteraction()
@@ -1403,6 +1404,7 @@ fun ProjectItemCard(
                                         softWrap = false
                                     )
                                 }
+                            }
                             }
                         }
 
@@ -1523,6 +1525,7 @@ fun ProjectItemCard(
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         prioritizedSpeakers.forEach { spkInfo ->
+                                            key(spkInfo.speaker.id) {
                                             val isDone = spkInfo.isCompleted
                                             val isStarted = spkInfo.hasStarted
                                             val (rowSrc, rowHoveredState) = rememberStudioInteraction()
@@ -1614,6 +1617,7 @@ fun ProjectItemCard(
                                                         )
                                                     }
                                                 }
+                                            }
                                             }
                                         }
                                     }
@@ -2077,6 +2081,12 @@ fun SpeakerManagerPage(
                         if (!isSimpleMode) {
                             // Group Filter Bar
                             val speakerGroupFilterState = rememberLazyListState()
+                            val groupSpeakerCounts = remember(speakers, speakerGroups) {
+                                speakerGroups.associateWith { grp -> speakers.count { it.belongsToGroup(grp) } }
+                            }
+                            val ungroupedCount = remember(speakers) {
+                                speakers.count { it.groupList.isEmpty() }
+                            }
                             StudioHorizontalLazyStrip(
                                 state = speakerGroupFilterState,
                                 modifier = Modifier.fillMaxWidth()
@@ -2087,7 +2097,7 @@ fun SpeakerManagerPage(
                                     contentPadding = PaddingValues(vertical = 4.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    item {
+                                    item(key = "all_speakers") {
                                         StudioFilterChip(
                                             selected = selectedGroupFilter == "ALL",
                                             onClick = { selectedGroupFilter = "ALL" },
@@ -2097,8 +2107,8 @@ fun SpeakerManagerPage(
                                             } else null
                                         )
                                     }
-                                    items(speakerGroups) { grp ->
-                                        val countInGrp = speakers.count { it.belongsToGroup(grp) }
+                                    items(items = speakerGroups, key = { it }) { grp ->
+                                        val countInGrp = groupSpeakerCounts[grp] ?: 0
                                         StudioFilterChip(
                                             selected = selectedGroupFilter == grp,
                                             onClick = { selectedGroupFilter = grp },
@@ -2112,9 +2122,8 @@ fun SpeakerManagerPage(
                                             }
                                         )
                                     }
-                                    val ungroupedCount = speakers.count { it.groupList.isEmpty() }
                                     if (ungroupedCount > 0 && speakerGroups.isNotEmpty()) {
-                                        item {
+                                        item(key = "ungrouped_speakers") {
                                             StudioFilterChip(
                                                 selected = selectedGroupFilter == "UNGROUPED",
                                                 onClick = { selectedGroupFilter = "UNGROUPED" },

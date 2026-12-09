@@ -76,6 +76,7 @@ import com.example.ui.filepicker.DesktopStudioFilePickerHost
 import com.example.ui.screens.MainScreen
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import com.example.ui.theme.MyApplicationTheme
+import com.example.utils.AppUpdatePlatformBridge
 import com.example.viewmodel.RecordingViewModel
 import java.awt.Desktop
 import java.awt.Dimension
@@ -88,6 +89,8 @@ import java.awt.event.WindowStateListener
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.prefs.Preferences
@@ -171,24 +174,73 @@ private object DesktopWindowBoundsStore {
         }.getOrDefault(false)
     }
 
-    fun saveFromWindow(window: java.awt.Window) {
+    private data class WindowBoundsSnapshot(
+        val maximized: Boolean,
+        val x: Int?,
+        val y: Int?,
+        val w: Int?,
+        val h: Int?
+    )
+
+    private const val SAVE_DEBOUNCE_MS = 400L
+    private val debounceLock = Any()
+    private var pendingSaveTask: ScheduledFuture<*>? = null
+    private val saveExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "PhonAcq-WindowBounds-IO").apply { isDaemon = true }
+    }
+
+    private fun captureSnapshot(window: java.awt.Window): WindowBoundsSnapshot {
+        val isMaximized = (window as? Frame)?.let {
+            (it.extendedState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH
+        } ?: false
+        return if (!isMaximized) {
+            val b = window.bounds
+            if (b.width >= MIN_WINDOW_WIDTH && b.height >= MIN_WINDOW_HEIGHT) {
+                WindowBoundsSnapshot(false, b.x, b.y, b.width, b.height)
+            } else {
+                WindowBoundsSnapshot(false, null, null, null, null)
+            }
+        } else {
+            WindowBoundsSnapshot(true, null, null, null, null)
+        }
+    }
+
+    private fun writeSnapshotBlocking(snapshot: WindowBoundsSnapshot) {
         val p = prefs ?: return
         runCatching {
-            val isMaximized = (window as? Frame)?.let {
-                (it.extendedState and Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH
-            } ?: false
-            p.putBoolean("win_maximized", isMaximized)
-            if (!isMaximized) {
-                val b = window.bounds
-                if (b.width >= MIN_WINDOW_WIDTH && b.height >= MIN_WINDOW_HEIGHT) {
-                    p.putInt("win_x", b.x)
-                    p.putInt("win_y", b.y)
-                    p.putInt("win_w", b.width)
-                    p.putInt("win_h", b.height)
-                }
+            p.putBoolean("win_maximized", snapshot.maximized)
+            if (!snapshot.maximized &&
+                snapshot.x != null && snapshot.y != null &&
+                snapshot.w != null && snapshot.h != null
+            ) {
+                p.putInt("win_x", snapshot.x)
+                p.putInt("win_y", snapshot.y)
+                p.putInt("win_w", snapshot.w)
+                p.putInt("win_h", snapshot.h)
             }
             p.flush()
         }
+    }
+
+    fun scheduleSaveFromWindow(window: java.awt.Window, delayMs: Long = SAVE_DEBOUNCE_MS) {
+        val snapshot = runCatching { captureSnapshot(window) }.getOrNull() ?: return
+        synchronized(debounceLock) {
+            pendingSaveTask?.cancel(false)
+            pendingSaveTask = saveExecutor.schedule(
+                { writeSnapshotBlocking(snapshot) },
+                delayMs,
+                TimeUnit.MILLISECONDS
+            )
+        }
+    }
+
+    fun saveFromWindow(window: java.awt.Window) {
+        val snapshot = runCatching { captureSnapshot(window) }.getOrNull() ?: return
+        synchronized(debounceLock) {
+            pendingSaveTask?.cancel(false)
+            pendingSaveTask = null
+        }
+        writeSnapshotBlocking(snapshot)
     }
 }
 
@@ -375,9 +427,17 @@ fun main(args: Array<String>) = application {
     val repository = remember { ProjectRepository(database) }
     val viewModel = remember { RecordingViewModel(appContext, repository) }
     val resourcesClosed = remember { AtomicBoolean(false) }
+    var activeAwtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+
     val shutdownDesktopResources: () -> Unit = remember(viewModel, database) {
         {
             if (resourcesClosed.compareAndSet(false, true)) {
+                runCatching { activeAwtWindow?.let { DesktopWindowBoundsStore.saveFromWindow(it) } }
+                runCatching {
+                    if (viewModel.isRecording.value) {
+                        viewModel.triggerStopRecording()
+                    }
+                }
                 runCatching { viewModel.clear() }
                 runCatching { database.close() }
             }
@@ -386,9 +446,11 @@ fun main(args: Array<String>) = application {
 
     // Ensure graceful teardown on both normal window exit and installer update exitProcess(0)
     DisposableEffect(viewModel, database) {
+        AppUpdatePlatformBridge.registerPreExitCleanup(shutdownDesktopResources)
         val hook = Thread({ shutdownDesktopResources() }, "PhonAcq-Desktop-Shutdown")
         runCatching { Runtime.getRuntime().addShutdownHook(hook) }
         onDispose {
+            AppUpdatePlatformBridge.registerPreExitCleanup(null)
             runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
             shutdownDesktopResources()
         }
@@ -447,8 +509,6 @@ fun main(args: Array<String>) = application {
         }
     }
 
-    var activeAwtWindow by remember { mutableStateOf<java.awt.Window?>(null) }
-
     Window(
         onCloseRequest = {
             activeAwtWindow?.let { DesktopWindowBoundsStore.saveFromWindow(it) }
@@ -500,8 +560,9 @@ fun main(args: Array<String>) = application {
                     }
 
                     Key.F5 -> {
-                        val list = DesktopAudioDeviceSelector.refreshDevices()
-                        Toast.makeText(appContext, S.desktop.refreshedInputDevicesToast.withArgs("count" to list.size), Toast.LENGTH_SHORT).show()
+                        DesktopAudioDeviceSelector.refreshDevicesAsync(force = true) { list ->
+                            Toast.makeText(appContext, S.desktop.refreshedInputDevicesToast.withArgs("count" to list.size), Toast.LENGTH_SHORT).show()
+                        }
                         return@Window true
                     }
 
@@ -616,15 +677,15 @@ fun main(args: Array<String>) = application {
             }
             val boundsListener = object : ComponentAdapter() {
                 override fun componentResized(e: ComponentEvent?) {
-                    DesktopWindowBoundsStore.saveFromWindow(window)
+                    DesktopWindowBoundsStore.scheduleSaveFromWindow(window)
                 }
 
                 override fun componentMoved(e: ComponentEvent?) {
-                    DesktopWindowBoundsStore.saveFromWindow(window)
+                    DesktopWindowBoundsStore.scheduleSaveFromWindow(window)
                 }
             }
             val stateListener = WindowStateListener {
-                DesktopWindowBoundsStore.saveFromWindow(window)
+                DesktopWindowBoundsStore.scheduleSaveFromWindow(window)
             }
             window.addWindowFocusListener(focusListener)
             window.addComponentListener(boundsListener)
@@ -979,8 +1040,8 @@ private fun DesktopTopStudioBar(
                                         interactionSource = micInteraction,
                                         indication = null
                                     ) {
-                                        DesktopAudioDeviceSelector.refreshDevices()
                                         showDeviceMenu = true
+                                        DesktopAudioDeviceSelector.refreshDevicesAsync(force = false)
                                     }
                             ) {
                                 val isMicAvailable by DesktopAudioDeviceSelector.isMicAvailable.collectAsState()
@@ -1094,8 +1155,9 @@ private fun DesktopTopStudioBar(
                         val refreshInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = {
-                                val list = DesktopAudioDeviceSelector.refreshDevices()
-                                Toast.makeText(appContext, S.desktop.refreshedSoundcardCountToast.withArgs("count" to list.size), Toast.LENGTH_SHORT).show()
+                                DesktopAudioDeviceSelector.refreshDevicesAsync(force = true) { list ->
+                                    Toast.makeText(appContext, S.desktop.refreshedSoundcardCountToast.withArgs("count" to list.size), Toast.LENGTH_SHORT).show()
+                                }
                             },
                             interactionSource = refreshInteraction,
                             modifier = Modifier

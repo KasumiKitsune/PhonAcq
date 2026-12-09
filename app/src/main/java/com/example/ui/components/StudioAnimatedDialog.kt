@@ -406,11 +406,13 @@ fun StudioModalDialog(
                 content = content
             )
         }
-        entry.onDismissRequest = onDismissRequest
-        entry.dismissOnBackPress = properties.dismissOnBackPress
-        entry.dismissOnClickOutside = properties.dismissOnClickOutside
-        entry.usePlatformDefaultWidth = properties.usePlatformDefaultWidth
-        entry.content = content
+        SideEffect {
+            entry.onDismissRequest = onDismissRequest
+            entry.dismissOnBackPress = properties.dismissOnBackPress
+            entry.dismissOnClickOutside = properties.dismissOnClickOutside
+            entry.usePlatformDefaultWidth = properties.usePlatformDefaultWidth
+            entry.content = content
+        }
 
         DisposableEffect(entry) {
             DesktopModalManager.mount(entry)

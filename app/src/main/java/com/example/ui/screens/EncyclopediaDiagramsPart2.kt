@@ -61,7 +61,7 @@ private fun EncyclopediaCanvasHelper.draw12WaveformClipping() {
     scope.drawLine(p.outline, pt(26f, 134f), pt(178f, 134f), strokeWidth = u(1.1f), pathEffect = dashFine)
     scope.drawLine(p.outlineVariant.copy(alpha = 0.4f), pt(26f, 93f), pt(178f, 93f), strokeWidth = u(0.9f))
 
-    val cleanWave = Path().apply {
+    val cleanWave = cachedPath {
         for (px in 0..144 step 2) {
             val t = px / 144f
             val env = sin(t * PI).toFloat()
@@ -80,7 +80,7 @@ private fun EncyclopediaCanvasHelper.draw12WaveformClipping() {
     scope.drawLine(p.error, pt(222f, ceilY), pt(374f, ceilY), strokeWidth = u(1.5f), pathEffect = dashFine)
     scope.drawLine(p.error, pt(222f, floorY), pt(374f, floorY), strokeWidth = u(1.5f), pathEffect = dashFine)
 
-    val clippedWave = Path().apply {
+    val clippedWave = cachedPath {
         for (px in 0..144 step 2) {
             val t = px / 144f
             val env = sin(t * PI).toFloat()
@@ -113,7 +113,7 @@ private fun EncyclopediaCanvasHelper.draw13F0EdgePerturbation() {
     scope.drawLine(p.primary, pt(300f, 28f), pt(300f, 138f), strokeWidth = u(1.5f), pathEffect = dashFine)
 
     // Left Zone: Voiceless consonant F0 perturbation hook (清声母弯头)
-    val onsetHook = Path().apply {
+    val onsetHook = cachedPath {
         moveTo(x(58f), y(40f))
         cubicTo(x(74f), y(58f), x(94f), y(74f), x(116f), y(76f))
     }
@@ -122,7 +122,7 @@ private fun EncyclopediaCanvasHelper.draw13F0EdgePerturbation() {
     drawPill("声母微扰“弯头”", 79f, 114f, p.errorContainer.copy(alpha = 0.85f), p.error, fontPx = 7.6f, padH = 4.5f, padV = 1.8f)
 
     // Center Zone: Stable TBU Rhyme F0 contour with 5 sampling points
-    val steadyF0 = Path().apply {
+    val steadyF0 = cachedPath {
         moveTo(x(116f), y(76f))
         cubicTo(x(170f), y(75f), x(244f), y(76f), x(300f), y(78f))
     }
@@ -135,7 +135,7 @@ private fun EncyclopediaCanvasHelper.draw13F0EdgePerturbation() {
     drawPill("✓ 韵母稳态携调段（提取真实调值 55）", 208f, 44f, p.primary, p.onPrimary, fontPx = 8.3f)
 
     // Right Zone: Coda breathiness / creaky drop (末尾降尾/嘎裂跳点)
-    val codaTail = Path().apply {
+    val codaTail = cachedPath {
         moveTo(x(300f), y(78f))
         quadraticTo(x(324f), y(86f), x(342f), y(116f))
     }
@@ -229,7 +229,7 @@ private fun EncyclopediaCanvasHelper.draw15OralCavityToVowelChart() {
     drawLabel("生理口腔舌位（面朝左）", 93f, 27f, p.onSurface, 8.8f, FontWeight.ExtraBold)
 
     // Upper palate + nasal/lip silhouette facing left
-    val palate = Path().apply {
+    val palate = cachedPath {
         moveTo(x(32f), y(72f)) // Upper lip
         quadraticTo(x(46f), y(54f), x(74f), y(46f)) // Alveolar ridge & hard palate
         quadraticTo(x(122f), y(42f), x(146f), y(68f)) // Soft palate / velum
@@ -238,7 +238,7 @@ private fun EncyclopediaCanvasHelper.draw15OralCavityToVowelChart() {
     scope.drawPath(palate, p.onSurface.copy(alpha = 0.75f), style = Stroke(width = u(2.4f), cap = StrokeCap.Round))
 
     // Lower jaw & tongue contour
-    val tongue = Path().apply {
+    val tongue = cachedPath {
         moveTo(x(34f), y(98f)) // Lower lip
         cubicTo(x(58f), y(68f), x(118f), y(72f), x(136f), y(148f))
     }
@@ -271,7 +271,7 @@ private fun EncyclopediaCanvasHelper.draw15OralCavityToVowelChart() {
     drawStraightArrow(370f, 44f, 370f, 148f, p.tertiary, strokeW = 1.7f, headLen = 6.2f)
     drawLabel("F1", 370f, 160f, p.tertiary, 7.8f, FontWeight.Bold)
 
-    val chartQuad = Path().apply {
+    val chartQuad = cachedPath {
         moveTo(x(238f), y(48f))
         lineTo(x(350f), y(48f))
         lineTo(x(332f), y(146f))
@@ -299,10 +299,10 @@ private fun EncyclopediaCanvasHelper.draw16VocalTractNormalization() {
     drawPanel(22f, 38f, 150f, 108f, p.surfaceLowest, p.outlineVariant.copy(alpha = 0.5f), radius = 9f)
     drawSubtleGrid(22f, 38f, 150f, 108f, rows = 3, cols = 3)
 
-    val rawMale = Path().apply {
+    val rawMale = cachedPath {
         moveTo(x(84f), y(48f)); lineTo(x(158f), y(48f)); lineTo(x(126f), y(98f)); close()
     }
-    val rawFemale = Path().apply {
+    val rawFemale = cachedPath {
         moveTo(x(34f), y(74f)); lineTo(x(118f), y(74f)); lineTo(x(80f), y(136f)); close()
     }
     scope.drawPath(rawMale, p.primary.copy(alpha = 0.14f))
@@ -323,10 +323,10 @@ private fun EncyclopediaCanvasHelper.draw16VocalTractNormalization() {
     drawPanel(228f, 38f, 150f, 108f, p.surfaceLowest, p.primary.copy(alpha = 0.35f), radius = 9f)
     drawSubtleGrid(228f, 38f, 150f, 108f, rows = 3, cols = 3)
 
-    val normMale = Path().apply {
+    val normMale = cachedPath {
         moveTo(x(252f), y(52f)); lineTo(x(354f), y(52f)); lineTo(x(306f), y(130f)); close()
     }
-    val normFemale = Path().apply {
+    val normFemale = cachedPath {
         moveTo(x(258f), y(56f)); lineTo(x(350f), y(52f)); lineTo(x(304f), y(128f)); close()
     }
     scope.drawPath(normMale, p.primary.copy(alpha = 0.14f))
@@ -449,7 +449,7 @@ private fun EncyclopediaCanvasHelper.draw19MicDistanceAngle() {
     scope.drawCircle(p.secondaryContainer, radius = u(25f), center = pt(headCx, headCy))
     scope.drawCircle(p.onSurface.copy(alpha = 0.75f), radius = u(25f), center = pt(headCx, headCy), style = Stroke(width = u(2f)))
     // Nose bridge triangle pointing right (mouth axis = y:74)
-    val nose = Path().apply {
+    val nose = cachedPath {
         moveTo(x(85f), y(66f))
         lineTo(x(96f), y(74f))
         lineTo(x(85f), y(82f))
@@ -506,11 +506,16 @@ private fun EncyclopediaCanvasHelper.draw20LosslessWavVsMp3() {
     // Dense discrete PCM sampling stems matching continuous wave
     val baseLineY = 104f
     scope.drawLine(p.outlineVariant, pt(28f, baseLineY), pt(176f, baseLineY), strokeWidth = u(1f))
-    val analog = Path()
+    val analog = cachedPath {
+        for (i in 0..20) {
+            val sxPos = 32f + i * 7f
+            val syPos = baseLineY - sin(i * 0.42f) * 34f - cos(i * 0.85f) * 8f
+            if (i == 0) moveTo(x(sxPos), y(syPos)) else lineTo(x(sxPos), y(syPos))
+        }
+    }
     for (i in 0..20) {
         val sxPos = 32f + i * 7f
         val syPos = baseLineY - sin(i * 0.42f) * 34f - cos(i * 0.85f) * 8f
-        if (i == 0) analog.moveTo(x(sxPos), y(syPos)) else analog.lineTo(x(sxPos), y(syPos))
         scope.drawLine(p.primary.copy(alpha = 0.45f), pt(sxPos, baseLineY), pt(sxPos, syPos), strokeWidth = u(1.3f))
         scope.drawCircle(p.primary, radius = u(2.2f), center = pt(sxPos, syPos))
     }
@@ -573,7 +578,7 @@ private fun EncyclopediaCanvasHelper.draw21ZipExtractWorkflow() {
     // Right: Extracted regular folder with ready-to-use files
     drawPanel(218f, 14f, 168f, 162f, p.primaryContainer.copy(alpha = 0.42f), p.primary.copy(alpha = 0.42f), radius = 14f)
     // Folder tab silhouette
-    val folderPath = Path().apply {
+    val folderPath = cachedPath {
         moveTo(x(232f), y(40f))
         lineTo(x(278f), y(40f))
         lineTo(x(288f), y(50f))
@@ -810,7 +815,7 @@ private fun EncyclopediaCanvasHelper.draw26PhonationGlottalStates() {
                 // Posterior glottal chink with airflow dots
                 scope.drawOval(col.copy(alpha = 0.18f), topLeft = pt(cx - 18f, gy - 14f), size = sz(36f, 28f))
                 scope.drawOval(col, topLeft = pt(cx - 18f, gy - 14f), size = sz(36f, 28f), style = Stroke(width = u(1.7f)))
-                val chink = Path().apply {
+                val chink = cachedPath {
                     moveTo(x(cx), y(gy - 11f))
                     lineTo(x(cx - 5f), y(gy + 10f))
                     lineTo(x(cx + 5f), y(gy + 10f))
@@ -831,7 +836,7 @@ private fun EncyclopediaCanvasHelper.draw26PhonationGlottalStates() {
 
         // Waveform panel
         drawPanel(leftX + 8f, 96f, 100f, 48f, p.surfaceLowest, p.outlineVariant.copy(alpha = 0.45f), radius = 8f)
-        val wavePath = Path().apply {
+        val wavePath = cachedPath {
             for (px in 0..88 step 2) {
                 val t = px / 88f
                 val yOff = when (idx) {
@@ -926,11 +931,11 @@ private fun EncyclopediaCanvasHelper.draw28CoarticulationBoundaries() {
     }
 
     // Vowel F1 & F2 smooth coarticulatory curves between b2..b3
-    val f2Path = Path().apply {
+    val f2Path = cachedPath {
         moveTo(x(b2), y(st + 32f))
         quadraticTo(x(210f), y(st + 44f), x(b3), y(st + 38f))
     }
-    val f1Path = Path().apply {
+    val f1Path = cachedPath {
         moveTo(x(b2), y(st + 66f))
         quadraticTo(x(210f), y(st + 60f), x(b3), y(st + 68f))
     }

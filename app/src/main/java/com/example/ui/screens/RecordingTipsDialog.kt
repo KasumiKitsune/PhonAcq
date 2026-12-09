@@ -503,7 +503,7 @@ fun RecordingTipsDialog(
                                         pageSpacing = 12.dp,
                                         key = { tipPages[it].canvasIndex }
                                     ) { pageIndex ->
-                                        val page = tipPages[pageIndex]
+                                        val page = tipPages[pageIndex.coerceIn(tipPages.indices)]
                                         val isPageActive = pagerState.currentPage == pageIndex
                                         Column(
                                             modifier = Modifier.fillMaxSize(),
@@ -683,7 +683,7 @@ fun RecordingTipsDialog(
                                     pageSpacing = 12.dp,
                                     key = { tipPages[it].canvasIndex }
                                 ) { pageIndex ->
-                                    val page = tipPages[pageIndex]
+                                    val page = tipPages[pageIndex.coerceIn(tipPages.indices)]
                                     val isPageActive = pagerState.currentPage == pageIndex
                                     Box(
                                         modifier = Modifier
@@ -701,7 +701,7 @@ fun RecordingTipsDialog(
                                     }
                                 }
 
-                                val currentPage = tipPages[pagerState.currentPage]
+                                val currentPage = tipPages[pagerState.currentPage.coerceIn(tipPages.indices)]
                                 Column(
                                     modifier = Modifier
                                         .weight(0.94f)
@@ -825,7 +825,7 @@ fun RecordingTipsDialog(
                                 pageSpacing = 12.dp,
                                 key = { tipPages[it].canvasIndex }
                             ) { pageIndex ->
-                                val page = tipPages[pageIndex]
+                                val page = tipPages[pageIndex.coerceIn(tipPages.indices)]
                                 val isPageActive = pagerState.currentPage == pageIndex
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
@@ -996,9 +996,9 @@ private fun AnimatedTipPageCanvas(
         else -> 5000
     }
 
-    val t = if (isPageActive) {
+    val tState: State<Float>? = if (isPageActive) {
         val transition = rememberInfiniteTransition(label = "TipPageClock_$pageIndex")
-        val animVal by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -1007,64 +1007,70 @@ private fun AnimatedTipPageCanvas(
             ),
             label = "TipClockValue"
         )
-        animVal
     } else {
-        0f
+        null
+    }
+    val tProvider: () -> Float = remember(tState) {
+        if (tState != null) {
+            { tState.value }
+        } else {
+            { 0f }
+        }
     }
 
     when (pageIndex) {
         0 -> TipIllustrationSmartPaste(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         1 -> TipIllustrationSharedWordlist(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         2 -> TipIllustrationShuffleAndFocus(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         3 -> TipIllustrationLargeTextAndVolumeKey(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         4 -> TipIllustrationDistance(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         5 -> TipIllustrationVolumeBar(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         6 -> TipIllustrationQuickNotesAndTakes(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         7 -> TipIllustrationPitchCalibration(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
         8 -> TipIllustrationPlaybackAndExport(
             colorScheme = colorScheme,
             isDark = isDark,
-            t = t,
+            tProvider = tProvider,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -1091,11 +1097,14 @@ private data class Kf(
     val curve: BezierCurve = EaseInOut
 )
 
-private fun evalKf(t: Float, vararg frames: Kf): Float {
+private fun evalKf(t: Float, frames: Array<Kf>): Float {
     if (frames.isEmpty()) return 0f
-    val p = t.coerceIn(0f, 1f) * 100f
-    if (p <= frames.first().pct) return frames.first().v
-    if (p >= frames.last().pct) return frames.last().v
+    val safeT = if (t.isFinite()) t.coerceIn(0f, 1f) else 0f
+    val p = safeT * 100f
+    val first = frames[0]
+    if (p <= first.pct) return first.v
+    val last = frames[frames.size - 1]
+    if (p >= last.pct) return last.v
     for (i in 0 until frames.size - 1) {
         val a = frames[i]
         val b = frames[i + 1]
@@ -1107,7 +1116,7 @@ private fun evalKf(t: Float, vararg frames: Kf): Float {
             return a.v + (b.v - a.v) * eased
         }
     }
-    return frames.last().v
+    return last.v
 }
 
 private fun lerpF(a: Float, b: Float, f: Float): Float = lerpTipF(a, b, f)
@@ -1122,7 +1131,7 @@ private fun DrawScope.withPivotTransform(
     rotDeg: Float = 0f,
     skewXDeg: Float = 0f,
     block: DrawScope.() -> Unit
-) = withTipPivot(pivotX, pivotY, tx, ty, sx, sy, rotDeg, skewXDeg, block)
+) = withTipPivot(pivotX, pivotY, tx, ty, sx, sy, rotDeg, skewXDeg, block = block)
 
 private fun svgPath(pathData: String, evenOdd: Boolean = false): Path =
     parseTipSvgPath(pathData, evenOdd)
@@ -1184,7 +1193,7 @@ private object CachedTipDistancePaths {
 private fun TipIllustrationDistance(
     colorScheme: ColorScheme,
     isDark: Boolean,
-    t: Float,
+    tProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val paths = CachedTipDistancePaths
@@ -1239,17 +1248,12 @@ private fun TipIllustrationDistance(
     val waveDarkActive = colorScheme.primary
 
     // Curves from SVG 1
-    val cOvershoot1 = BezierCurve(0.18f, 0.89f, 0.32f, 1.15f)
-    val cOvershoot2 = BezierCurve(0.25f, 0.9f, 0.35f, 1.1f)
-    val cFastOut = BezierCurve(0.45f, 0f, 0.2f, 1f)
-    val cAura = BezierCurve(0.16f, 0.84f, 0.44f, 1f)
-    val cTorso1 = BezierCurve(0.2f, 0.85f, 0.35f, 1.1f)
-    val cHead2 = BezierCurve(0.22f, 0.88f, 0.36f, 1.12f)
-    val cBangs1 = BezierCurve(0.18f, 0.89f, 0.32f, 1.25f)
-    val cWave = BezierCurve(0.16f, 0.9f, 0.3f, 1.25f)
-    val cLipSpline = BezierCurve(0.18f, 0.88f, 0.32f, 1f)
 
     Canvas(modifier = modifier) {
+        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val t = tProvider()
         val viewW = 1208f
         val viewH = 660f
         val scale = min(size.width / viewW, size.height / viewH)
@@ -1267,19 +1271,19 @@ private fun TipIllustrationDistance(
                 drawRect(color = outerCreamBg, topLeft = Offset(20f, 13f), size = Size(1208f, 660f))
 
                 // 2. Large Circular Background (bgBreathe)
-                val bgTx = evalKf(t, Kf(0f, 0f), Kf(15f, -8f, cOvershoot1), Kf(38f, 14f, EaseSym), Kf(52f, 8f, cOvershoot2), Kf(66f, 12f, cFastOut), Kf(100f, 0f))
-                val bgTy = evalKf(t, Kf(0f, 0f), Kf(15f, 4f, cOvershoot1), Kf(38f, -10f, EaseSym), Kf(52f, -5f, cOvershoot2), Kf(66f, -8f, cFastOut), Kf(100f, 0f))
-                val bgScale = evalKf(t, Kf(0f, 1f), Kf(15f, 0.985f, cOvershoot1), Kf(38f, 1.035f, EaseSym), Kf(52f, 1.015f, cOvershoot2), Kf(66f, 1.028f, cFastOut), Kf(100f, 1f))
+                val bgTx = evalKf(t, KF_TIP_001)
+                val bgTy = evalKf(t, KF_TIP_002)
+                val bgScale = evalKf(t, KF_TIP_003)
                 withPivotTransform(535f, 535f, tx = bgTx, ty = bgTy, sx = bgScale) {
                     drawCircle(color = circleBgColor, radius = 603f, center = Offset(535f, 535f))
                 }
 
                 // Acoustic Aura Ring (bgAuraPulse)
-                val auraAlpha = evalKf(t, Kf(0f, 0f), Kf(16f, 0f, cAura), Kf(28f, 0.45f), Kf(52f, 0f), Kf(53f, 0f), Kf(64f, 0.35f), Kf(88f, 0f), Kf(100f, 0f))
+                val auraAlpha = evalKf(t, KF_TIP_004)
                 if (auraAlpha > 0.01f) {
-                    val auraTx = evalKf(t, Kf(0f, 0f), Kf(16f, 0f, cAura), Kf(52f, 110f), Kf(53f, 0f, cAura), Kf(88f, 100f), Kf(100f, 100f))
-                    val auraTy = evalKf(t, Kf(0f, 0f), Kf(16f, 0f, cAura), Kf(52f, 48f), Kf(53f, 0f, cAura), Kf(88f, 44f), Kf(100f, 44f))
-                    val auraScale = evalKf(t, Kf(0f, 0.35f), Kf(16f, 0.35f, cAura), Kf(52f, 1.35f), Kf(53f, 0.4f, cAura), Kf(88f, 1.25f), Kf(100f, 1.25f))
+                    val auraTx = evalKf(t, KF_TIP_005)
+                    val auraTy = evalKf(t, KF_TIP_006)
+                    val auraScale = evalKf(t, KF_TIP_007)
                     withPivotTransform(405f, 340f, tx = auraTx, ty = auraTy, sx = auraScale) {
                         drawCircle(
                             color = auraRingColor.copy(alpha = auraRingColor.alpha * auraAlpha),
@@ -1291,13 +1295,13 @@ private fun TipIllustrationDistance(
                 }
 
                 // CHARACTER GROUP (torso-anim around 120, 650)
-                val torsoTx = evalKf(t, Kf(0f, 0f), Kf(14f, -3f, cTorso1), Kf(34f, 5f, EaseSym), Kf(48f, 2f, cTorso1), Kf(62f, 4f, cFastOut), Kf(100f, 0f))
-                val torsoTy = evalKf(t, Kf(0f, 0f), Kf(14f, 4f, cTorso1), Kf(34f, -5f, EaseSym), Kf(48f, -2f, cTorso1), Kf(62f, -4f, cFastOut), Kf(100f, 0f))
-                val torsoRot = evalKf(t, Kf(0f, 0f), Kf(14f, -0.8f, cTorso1), Kf(34f, 1.2f, EaseSym), Kf(48f, 0.5f, cTorso1), Kf(62f, 0.9f, cFastOut), Kf(100f, 0f))
+                val torsoTx = evalKf(t, KF_TIP_008)
+                val torsoTy = evalKf(t, KF_TIP_009)
+                val torsoRot = evalKf(t, KF_TIP_010)
 
-                val headTx = evalKf(t, Kf(0f, 0f), Kf(14f, -5f, cOvershoot1), Kf(32f, 8f, EaseSym), Kf(44f, 4f, cHead2), Kf(58f, 7f, cFastOut), Kf(78f, 2f, EaseStandard), Kf(100f, 0f))
-                val headTy = evalKf(t, Kf(0f, 0f), Kf(14f, 2f, cOvershoot1), Kf(32f, -3f, EaseSym), Kf(44f, -1f, cHead2), Kf(58f, -2.5f, cFastOut), Kf(78f, -0.5f, EaseStandard), Kf(100f, 0f))
-                val headRot = evalKf(t, Kf(0f, 0f), Kf(14f, -2.2f, cOvershoot1), Kf(32f, 3.4f, EaseSym), Kf(44f, 1.6f, cHead2), Kf(58f, 3.0f, cFastOut), Kf(78f, 0.7f, EaseStandard), Kf(100f, 0f))
+                val headTx = evalKf(t, KF_TIP_011)
+                val headTy = evalKf(t, KF_TIP_012)
+                val headRot = evalKf(t, KF_TIP_013)
 
                 withPivotTransform(120f, 650f, tx = torsoTx, ty = torsoTy, rotDeg = torsoRot) {
                     // 3. Undershirt / Collar
@@ -1305,7 +1309,7 @@ private fun TipIllustrationDistance(
 
                     // 4 & 5. Back Hair and Shaded Neck moving with Head pivot (186, 405)
                     withPivotTransform(186f, 405f, tx = headTx, ty = headTy, rotDeg = headRot) {
-                        val backHairRot = evalKf(t, Kf(0f, 0f), Kf(17f, 2.2f, cBangs1), Kf(37f, -3.8f, EaseSym), Kf(50f, -1.0f, cTorso1), Kf(65f, -3.0f, EaseStandard), Kf(85f, 0.6f, EaseStandard), Kf(100f, 0f))
+                        val backHairRot = evalKf(t, KF_TIP_014)
                         withPivotTransform(180f, 360f, rotDeg = backHairRot) {
                             drawPath(paths.lowerBackHair, color = hairAndBadgeColor)
                         }
@@ -1318,16 +1322,7 @@ private fun TipIllustrationDistance(
                     // HEAD GROUP (186, 405)
                     withPivotTransform(186f, 405f, tx = headTx, ty = headTy, rotDeg = headRot) {
                         // Lip-sync openness factor (0 = closed, 1 = wide open syllable, -0.35 = slight anticipation pursing)
-                        val mouthOpen = evalKf(
-                            t,
-                            Kf(0f, 0f, EaseInOut),
-                            Kf(14f, -0.35f, cLipSpline),
-                            Kf(28f, 1.0f, EaseSym),
-                            Kf(42f, 0.25f, cLipSpline),
-                            Kf(58f, 1.12f, EaseSym),
-                            Kf(75f, 0.12f, EaseStandard),
-                            Kf(100f, 0f)
-                        )
+                        val mouthOpen = evalKf(t, KF_TIP_015)
 
                         // Interpolate mouth & jaw vertices smoothly
                         val mx0 = lerpF(408f, 410f, mouthOpen)
@@ -1383,7 +1378,7 @@ private fun TipIllustrationDistance(
                         drawPath(paths.upperHair1, color = hairAndBadgeColor)
 
                         // 9b. Upper Right Forehead Bangs (front-bangs-anim around 420, 13)
-                        val bangsRot = evalKf(t, Kf(0f, 0f), Kf(18f, 2.8f, cBangs1), Kf(36f, -4.5f, EaseSym), Kf(48f, -1.2f, cTorso1), Kf(63f, -3.6f, EaseStandard), Kf(84f, 0.8f, EaseStandard), Kf(100f, 0f))
+                        val bangsRot = evalKf(t, KF_TIP_016)
                         withPivotTransform(420f, 13f, rotDeg = bangsRot) {
                             drawPath(paths.upperHair2, color = hairAndBadgeColor)
                         }
@@ -1392,53 +1387,53 @@ private fun TipIllustrationDistance(
 
                 // 10. SOUND WAVES
                 // Travelling Acoustic Shockwave
-                val travelAlpha = evalKf(t, Kf(0f, 0f), Kf(19f, 0f), Kf(27f, 0.85f), Kf(47f, 0f), Kf(50f, 0f), Kf(58f, 0.75f), Kf(79f, 0f), Kf(100f, 0f))
+                val travelAlpha = evalKf(t, KF_TIP_017)
                 if (travelAlpha > 0.01f) {
-                    val travelTx = evalKf(t, Kf(0f, -75f), Kf(19f, -75f, cAura), Kf(47f, 65f), Kf(50f, -75f, cAura), Kf(79f, 60f), Kf(100f, 60f))
-                    val travelTy = evalKf(t, Kf(0f, -32f), Kf(19f, -32f, cAura), Kf(47f, 28f), Kf(50f, -32f, cAura), Kf(79f, 26f), Kf(100f, 26f))
-                    val travelScale = evalKf(t, Kf(0f, 0.65f), Kf(19f, 0.65f, cAura), Kf(47f, 1.32f), Kf(50f, 0.65f, cAura), Kf(79f, 1.28f), Kf(100f, 1.28f))
+                    val travelTx = evalKf(t, KF_TIP_018)
+                    val travelTy = evalKf(t, KF_TIP_019)
+                    val travelScale = evalKf(t, KF_TIP_020)
                     withPivotTransform(505f, 450f, tx = travelTx, ty = travelTy, sx = travelScale) {
                         drawPath(paths.waveTravel, color = waveLightActive.copy(alpha = travelAlpha * 0.7f), style = Stroke(width = 18f, cap = StrokeCap.Round))
                     }
                 }
 
                 // Wave 1 (Inner, pivot 458, 445)
-                val w1Tx = evalKf(t, Kf(0f, 0f), Kf(14f, -12f, cWave), Kf(29f, 18f, EaseSym), Kf(43f, 4f, cWave), Kf(59f, 16f, EaseStandard), Kf(80f, 3f, EaseStandard), Kf(100f, 0f))
-                val w1Ty = evalKf(t, Kf(0f, 0f), Kf(14f, -5f, cWave), Kf(29f, 8f, EaseSym), Kf(43f, 2f, cWave), Kf(59f, 7f, EaseStandard), Kf(80f, 1f, EaseStandard), Kf(100f, 0f))
-                val w1Scale = evalKf(t, Kf(0f, 1f), Kf(14f, 0.88f, cWave), Kf(29f, 1.14f, EaseSym), Kf(43f, 0.95f, cWave), Kf(59f, 1.12f, EaseStandard), Kf(80f, 1.01f, EaseStandard), Kf(100f, 1f))
-                val w1Alpha = evalKf(t, Kf(0f, 1f), Kf(14f, 0.72f, cWave), Kf(29f, 1f, EaseSym), Kf(43f, 0.85f, cWave), Kf(59f, 1f, EaseStandard), Kf(80f, 0.96f, EaseStandard), Kf(100f, 1f))
-                val w1Glow = evalKf(t, Kf(0f, 0f), Kf(14f, 0f), Kf(29f, 1f), Kf(43f, 0f), Kf(59f, 0.85f), Kf(80f, 0f), Kf(100f, 0f))
+                val w1Tx = evalKf(t, KF_TIP_021)
+                val w1Ty = evalKf(t, KF_TIP_022)
+                val w1Scale = evalKf(t, KF_TIP_023)
+                val w1Alpha = evalKf(t, KF_TIP_024)
+                val w1Glow = evalKf(t, KF_TIP_025)
                 withPivotTransform(458f, 445f, tx = w1Tx, ty = w1Ty, sx = w1Scale) {
                     drawPath(paths.wave1a, color = lerp(waveLightBase, waveLightActive, w1Glow).copy(alpha = waveLightBase.alpha * w1Alpha), style = Stroke(width = 22f, cap = StrokeCap.Round))
                     drawPath(paths.wave1b, color = lerp(waveDarkBase, waveDarkActive, w1Glow).copy(alpha = waveDarkBase.alpha * w1Alpha), style = Stroke(width = 23f, cap = StrokeCap.Round))
                 }
 
                 // Wave 2 (Middle, pivot 502, 450)
-                val w2Tx = evalKf(t, Kf(0f, 0f), Kf(16f, -14f, cWave), Kf(34f, 22f, EaseSym), Kf(48f, 6f, cWave), Kf(64f, 20f, EaseStandard), Kf(84f, 4f, EaseStandard), Kf(100f, 0f))
-                val w2Ty = evalKf(t, Kf(0f, 0f), Kf(16f, -6f, cWave), Kf(34f, 10f, EaseSym), Kf(48f, 3f, cWave), Kf(64f, 9f, EaseStandard), Kf(84f, 1.5f, EaseStandard), Kf(100f, 0f))
-                val w2Scale = evalKf(t, Kf(0f, 1f), Kf(16f, 0.9f, cWave), Kf(34f, 1.15f, EaseSym), Kf(48f, 0.96f, cWave), Kf(64f, 1.13f, EaseStandard), Kf(84f, 1.01f, EaseStandard), Kf(100f, 1f))
-                val w2Alpha = evalKf(t, Kf(0f, 1f), Kf(16f, 0.75f, cWave), Kf(34f, 1f, EaseSym), Kf(48f, 0.86f, cWave), Kf(64f, 1f, EaseStandard), Kf(84f, 0.97f, EaseStandard), Kf(100f, 1f))
-                val w2Glow = evalKf(t, Kf(0f, 0f), Kf(16f, 0f), Kf(34f, 1f), Kf(48f, 0f), Kf(64f, 0.85f), Kf(84f, 0f), Kf(100f, 0f))
+                val w2Tx = evalKf(t, KF_TIP_026)
+                val w2Ty = evalKf(t, KF_TIP_027)
+                val w2Scale = evalKf(t, KF_TIP_028)
+                val w2Alpha = evalKf(t, KF_TIP_029)
+                val w2Glow = evalKf(t, KF_TIP_030)
                 withPivotTransform(502f, 450f, tx = w2Tx, ty = w2Ty, sx = w2Scale) {
                     drawPath(paths.wave2a, color = lerp(waveLightBase, waveLightActive, w2Glow).copy(alpha = waveLightBase.alpha * w2Alpha), style = Stroke(width = 25f, cap = StrokeCap.Round))
                     drawPath(paths.wave2b, color = lerp(waveDarkBase, waveDarkActive, w2Glow).copy(alpha = waveDarkBase.alpha * w2Alpha), style = Stroke(width = 24f, cap = StrokeCap.Round))
                 }
 
                 // Wave 3 (Outer, pivot 545, 452)
-                val w3Tx = evalKf(t, Kf(0f, 0f), Kf(18f, -16f, cWave), Kf(39f, 26f, EaseSym), Kf(53f, 8f, cWave), Kf(69f, 24f, EaseStandard), Kf(88f, 5f, EaseStandard), Kf(100f, 0f))
-                val w3Ty = evalKf(t, Kf(0f, 0f), Kf(18f, -7f, cWave), Kf(39f, 12f, EaseSym), Kf(53f, 3.5f, cWave), Kf(69f, 11f, EaseStandard), Kf(88f, 2f, EaseStandard), Kf(100f, 0f))
-                val w3Scale = evalKf(t, Kf(0f, 1f), Kf(18f, 0.91f, cWave), Kf(39f, 1.17f, EaseSym), Kf(53f, 0.97f, cWave), Kf(69f, 1.14f, EaseStandard), Kf(88f, 1.01f, EaseStandard), Kf(100f, 1f))
-                val w3Alpha = evalKf(t, Kf(0f, 1f), Kf(18f, 0.78f, cWave), Kf(39f, 1f, EaseSym), Kf(53f, 0.88f, cWave), Kf(69f, 1f, EaseStandard), Kf(88f, 0.98f, EaseStandard), Kf(100f, 1f))
-                val w3Glow = evalKf(t, Kf(0f, 0f), Kf(18f, 0f), Kf(39f, 1f), Kf(53f, 0f), Kf(69f, 0.85f), Kf(88f, 0f), Kf(100f, 0f))
+                val w3Tx = evalKf(t, KF_TIP_031)
+                val w3Ty = evalKf(t, KF_TIP_032)
+                val w3Scale = evalKf(t, KF_TIP_033)
+                val w3Alpha = evalKf(t, KF_TIP_034)
+                val w3Glow = evalKf(t, KF_TIP_035)
                 withPivotTransform(545f, 452f, tx = w3Tx, ty = w3Ty, sx = w3Scale) {
                     drawPath(paths.wave3a, color = lerp(waveDarkBase, waveDarkActive, w3Glow).copy(alpha = waveDarkBase.alpha * w3Alpha), style = Stroke(width = 26f, cap = StrokeCap.Round))
                     drawPath(paths.wave3b, color = lerp(waveLightBase, waveLightActive, w3Glow).copy(alpha = waveLightBase.alpha * w3Alpha), style = Stroke(width = 28f, cap = StrokeCap.Round))
                 }
 
                 // HAND & SMARTPHONE ASSEMBLY (pivot 620, 660)
-                val hpTx = evalKf(t, Kf(0f, 0f), Kf(14f, -26f, cOvershoot1), Kf(38f, 32f, EaseSym), Kf(50f, 15f, cHead2), Kf(66f, 22f, cFastOut), Kf(85f, 4f, EaseStandard), Kf(100f, 0f))
-                val hpTy = evalKf(t, Kf(0f, 0f), Kf(14f, -11f, cOvershoot1), Kf(38f, 13.5f, EaseSym), Kf(50f, 6.3f, cHead2), Kf(66f, 9.3f, cFastOut), Kf(85f, 1.7f, EaseStandard), Kf(100f, 0f))
-                val hpRot = evalKf(t, Kf(0f, 0f), Kf(14f, 2.6f, cOvershoot1), Kf(38f, -3.8f, EaseSym), Kf(50f, -1.7f, cHead2), Kf(66f, -2.5f, cFastOut), Kf(85f, -0.4f, EaseStandard), Kf(100f, 0f))
+                val hpTx = evalKf(t, KF_TIP_036)
+                val hpTy = evalKf(t, KF_TIP_037)
+                val hpRot = evalKf(t, KF_TIP_038)
 
                 withPivotTransform(620f, 660f, tx = hpTx, ty = hpTy, rotDeg = hpRot) {
                     // 11. Hand (Back Layer)
@@ -1453,7 +1448,7 @@ private fun TipIllustrationDistance(
                             drawRect(color = phoneEndColor, topLeft = Offset(-12f, 0f), size = Size(527f, 59.2f))
                             drawRect(color = phoneBodyColor, topLeft = Offset(18f, 0f), size = Size(456f, 59.2f))
 
-                            val barPulse = evalKf(t, Kf(0f, 0f), Kf(32f, 0f), Kf(40f, 1f), Kf(52f, 0f), Kf(62f, 0f), Kf(70f, 0.85f), Kf(85f, 0f), Kf(100f, 0f))
+                            val barPulse = evalKf(t, KF_TIP_039)
                             drawRoundRect(
                                 color = lerp(phoneHighlightBase, phoneHighlightActive, barPulse),
                                 topLeft = Offset(40f, 12f),
@@ -1462,10 +1457,10 @@ private fun TipIllustrationDistance(
                             )
 
                             // Voice recognition shimmer bar
-                            val glowAlpha = evalKf(t, Kf(0f, 0f), Kf(30f, 0f, cAura), Kf(40f, 0.95f), Kf(52f, 0.2f), Kf(60f, 0f, cAura), Kf(70f, 0.85f), Kf(85f, 0f), Kf(100f, 0f))
+                            val glowAlpha = evalKf(t, KF_TIP_040)
                             if (glowAlpha > 0.01f) {
-                                val glowTx = evalKf(t, Kf(0f, -60f), Kf(30f, -60f, cAura), Kf(40f, 0f), Kf(52f, 30f), Kf(60f, -40f, cAura), Kf(70f, 0f), Kf(85f, 40f), Kf(100f, 40f))
-                                val glowSx = evalKf(t, Kf(0f, 0.6f), Kf(30f, 0.6f, cAura), Kf(40f, 1.08f), Kf(52f, 0.85f), Kf(60f, 0.7f, cAura), Kf(70f, 1.04f), Kf(85f, 0.8f), Kf(100f, 0.8f))
+                                val glowTx = evalKf(t, KF_TIP_041)
+                                val glowSx = evalKf(t, KF_TIP_042)
                                 withPivotTransform(267f, 20.5f, tx = glowTx, sx = glowSx, sy = 1f) {
                                     drawRoundRect(
                                         color = phoneShimmerColor.copy(alpha = glowAlpha),
@@ -1479,15 +1474,15 @@ private fun TipIllustrationDistance(
                     }
 
                     // 13. Hand (Front Thumb Layer with grip motion around 615, 625)
-                    val thumbRot = evalKf(t, Kf(0f, 0f), Kf(15f, 1.6f, cBangs1), Kf(40f, -2.4f, EaseSym), Kf(54f, -0.8f, cTorso1), Kf(68f, -1.8f, EaseStandard), Kf(100f, 0f))
+                    val thumbRot = evalKf(t, KF_TIP_043)
                     withPivotTransform(615f, 625f, rotDeg = thumbRot) {
                         drawPath(paths.frontThumb, color = skinColor)
                     }
                 }
 
                 // 14. DASHED DOUBLE-ARROW LINE
-                val arrowLTx = evalKf(t, Kf(0f, 0f), Kf(14f, -7f, cOvershoot1), Kf(32f, 9f, EaseSym), Kf(44f, 4.5f, cHead2), Kf(58f, 8f, cFastOut), Kf(78f, 2f, EaseStandard), Kf(100f, 0f))
-                val arrowLTy = evalKf(t, Kf(0f, 0f), Kf(14f, -3f, cOvershoot1), Kf(32f, 3.8f, EaseSym), Kf(44f, 1.9f, cHead2), Kf(58f, 3.4f, cFastOut), Kf(78f, 0.8f, EaseStandard), Kf(100f, 0f))
+                val arrowLTx = evalKf(t, KF_TIP_044)
+                val arrowLTy = evalKf(t, KF_TIP_045)
                 withTransform({ translate(arrowLTx, arrowLTy) }) {
                     drawPath(paths.leftArrowHead, color = hairAndBadgeColor)
                     drawPath(paths.leftArrowHead, color = hairAndBadgeColor, style = Stroke(width = 2f, join = StrokeJoin.Round))
@@ -1499,18 +1494,8 @@ private fun TipIllustrationDistance(
                 }
 
                 // Stretchy 8 rounded dash segments along 22.894° axis at (507, 279)
-                val dashTx = evalKf(t, Kf(0f, 0f), Kf(14f, -7.6f, cOvershoot1), Kf(38f, 9.8f, EaseSym), Kf(50f, 4.9f, cHead2), Kf(66f, 8.7f, cFastOut), Kf(85f, 1.8f, EaseStandard), Kf(100f, 0f))
-                val dashSx = evalKf(t, Kf(0f, 1f), Kf(14f, 0.935f, cOvershoot1), Kf(38f, 1.078f, EaseSym), Kf(50f, 1.035f, cHead2), Kf(66f, 1.05f, cFastOut), Kf(85f, 1.008f, EaseStandard), Kf(100f, 1f))
-                val dashSegments = listOf(
-                    Offset(525f, 286f) to Offset(549f, 296f),
-                    Offset(567f, 304f) to Offset(585f, 311f),
-                    Offset(601f, 318f) to Offset(619f, 325f),
-                    Offset(634f, 332f) to Offset(652f, 339f),
-                    Offset(668f, 346f) to Offset(686f, 353f),
-                    Offset(701f, 360f) to Offset(720f, 367f),
-                    Offset(735f, 374f) to Offset(753f, 381f),
-                    Offset(769f, 388f) to Offset(785f, 395f)
-                )
+                val dashTx = evalKf(t, KF_TIP_046)
+                val dashSx = evalKf(t, KF_TIP_047)
                 withTransform({
                     translate(507f, 279f)
                     rotate(22.894f, Offset.Zero)
@@ -1519,11 +1504,8 @@ private fun TipIllustrationDistance(
                     rotate(-22.894f, Offset.Zero)
                     translate(-507f, -279f)
                 }) {
-                    dashSegments.forEachIndexed { idx, (start, end) ->
-                        val startPct = 18f + idx * 2f
-                        val peakPct = startPct + 7f
-                        val endPct = startPct + 18f
-                        val highlight = evalKf(t, Kf(0f, 0f), Kf(startPct, 0f), Kf(peakPct, 1f), Kf(endPct, 0f), Kf(100f, 0f))
+                    TIP_DIST_DASH_SEGMENTS.forEachIndexed { idx, (start, end) ->
+                        val highlight = evalKf(t, TIP_DIST_DASH_HIGHLIGHT_KFS[idx])
                         drawLine(
                             color = lerp(hairAndBadgeColor, phoneHighlightActive, highlight),
                             start = start,
@@ -1535,10 +1517,10 @@ private fun TipIllustrationDistance(
                 }
 
                 // 15. "15-20cm" PILL BADGE & STAGGERED VECTOR TYPOGRAPHY (pivot 797.5, 223)
-                val ringAlpha = evalKf(t, Kf(0f, 0f), Kf(20f, 0f, cAura), Kf(30f, 0.55f), Kf(54f, 0f), Kf(100f, 0f))
+                val ringAlpha = evalKf(t, KF_TIP_048)
                 if (ringAlpha > 0.01f) {
-                    val ringSx = evalKf(t, Kf(0f, 0.95f), Kf(20f, 0.95f, cAura), Kf(54f, 1.22f), Kf(100f, 1.22f))
-                    val ringSy = evalKf(t, Kf(0f, 0.95f), Kf(20f, 0.95f, cAura), Kf(54f, 1.48f), Kf(100f, 1.48f))
+                    val ringSx = evalKf(t, KF_TIP_049)
+                    val ringSy = evalKf(t, KF_TIP_050)
                     withPivotTransform(797.5f, 223f, sx = ringSx, sy = ringSy) {
                         drawRoundRect(
                             color = hairAndBadgeColor.copy(alpha = ringAlpha),
@@ -1550,11 +1532,11 @@ private fun TipIllustrationDistance(
                     }
                 }
 
-                val bTx = evalKf(t, Kf(0f, 0f), Kf(14f, -6f, cBangs1), Kf(36f, 8f, EaseSym), Kf(49f, 2f, cHead2), Kf(63f, 5f, cFastOut), Kf(82f, 1f, EaseStandard), Kf(100f, 0f))
-                val bTy = evalKf(t, Kf(0f, 0f), Kf(14f, 6f, cBangs1), Kf(36f, -14f, EaseSym), Kf(49f, -3f, cHead2), Kf(63f, -8f, cFastOut), Kf(82f, -1f, EaseStandard), Kf(100f, 0f))
-                val bScale = evalKf(t, Kf(0f, 1f), Kf(14f, 0.94f, cBangs1), Kf(36f, 1.11f, EaseSym), Kf(49f, 0.97f, cHead2), Kf(63f, 1.045f, cFastOut), Kf(82f, 1f, EaseStandard), Kf(100f, 1f))
-                val bRot = evalKf(t, Kf(0f, 0f), Kf(14f, -1.8f, cBangs1), Kf(36f, 2.2f, EaseSym), Kf(49f, -0.8f, cHead2), Kf(63f, 1.0f, cFastOut), Kf(82f, 0f, EaseStandard), Kf(100f, 0f))
-                val bTint = evalKf(t, Kf(0f, 0f), Kf(14f, 0f), Kf(36f, 1f), Kf(52f, 0f), Kf(100f, 0f))
+                val bTx = evalKf(t, KF_TIP_051)
+                val bTy = evalKf(t, KF_TIP_052)
+                val bScale = evalKf(t, KF_TIP_053)
+                val bRot = evalKf(t, KF_TIP_054)
+                val bTint = evalKf(t, KF_TIP_055)
 
                 withPivotTransform(797.5f, 223f, tx = bTx, ty = bTy, sx = bScale, rotDeg = bRot) {
                     drawRoundRect(
@@ -1565,9 +1547,9 @@ private fun TipIllustrationDistance(
                     )
 
                     // Glossy Light Sweep clipped to pill
-                    val sheenAlpha = evalKf(t, Kf(0f, 0f), Kf(22f, 0f, cTorso1), Kf(30f, 0.22f), Kf(52f, 0f), Kf(100f, 0f))
+                    val sheenAlpha = evalKf(t, KF_TIP_056)
                     if (sheenAlpha > 0.01f) {
-                        val sheenTx = evalKf(t, Kf(0f, -260f), Kf(22f, -260f, cTorso1), Kf(52f, 320f), Kf(100f, 320f))
+                        val sheenTx = evalKf(t, KF_TIP_057)
                         clipPath(badgeClipPath) {
                             withPivotTransform(797.5f, 223f, tx = sheenTx, skewXDeg = -24f) {
                                 drawRect(
@@ -1580,16 +1562,12 @@ private fun TipIllustrationDistance(
                     }
 
                     // Staggered "15-20cm" Vector Typography
-                    val cHop = BezierCurve(0.2f, 0.9f, 0.3f, 1.3f)
                     withTransform({
                         translate(74f, 0f)
                         scale(0.892f, 1f, Offset.Zero)
                     }) {
                         fun drawHoppingGlyph(idx: Int, drawBlock: DrawScope.() -> Unit) {
-                            val sPct = 18f + idx * 3f
-                            val pPct = 30f + idx * 3f
-                            val ePct = 52f + idx * 3f
-                            val dy = evalKf(t, Kf(0f, 0f), Kf(sPct, 0f, cHop), Kf(pPct, -7f, EaseStandard), Kf(ePct, 0f), Kf(100f, 0f))
+                            val dy = evalKf(t, TIP_DIST_GLYPH_HOP_KFS[idx])
                             withTransform({ translate(0f, dy) }, drawBlock)
                         }
 
@@ -1647,7 +1625,7 @@ private object CachedTipVolumeBarPaths {
 private fun TipIllustrationVolumeBar(
     colorScheme: ColorScheme,
     isDark: Boolean,
-    t: Float,
+    tProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val paths = CachedTipVolumeBarPaths
@@ -1667,6 +1645,10 @@ private fun TipIllustrationVolumeBar(
     val redHot = if (isDark) Color(0xFFFF453A) else Color(0xFFD93829)
 
     Canvas(modifier = modifier) {
+        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val t = tProvider()
         val contentW = 392f
         val contentH = 216f
         val scale = min(size.width / contentW, size.height / contentH)
@@ -1678,9 +1660,9 @@ private fun TipIllustrationVolumeBar(
             scale(scale, scale, Offset.Zero)
         }) {
             // 1. Decorative bottom-right curve (arcBreathe around 348, 202)
-            val arcScale = evalKf(t, Kf(0f, 1f, EaseSmooth), Kf(50f, 1.04f, EaseSmooth), Kf(100f, 1f))
-            val arcTx = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(50f, -2f, EaseSmooth), Kf(100f, 0f))
-            val arcTy = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(50f, -1f, EaseSmooth), Kf(100f, 0f))
+            val arcScale = evalKf(t, KF_TIP_058)
+            val arcTx = evalKf(t, KF_TIP_059)
+            val arcTy = evalKf(t, KF_TIP_060)
             withPivotTransform(348f, 202f, tx = arcTx, ty = arcTy, sx = arcScale) {
                 drawPath(paths.bottomRightCurve, color = curveColor)
             }
@@ -1694,24 +1676,9 @@ private fun TipIllustrationVolumeBar(
             )
 
             // Main Card Group (cardShock vibration in Act 2: 54%..82%)
-            val shockTx = evalKf(
-                t,
-                Kf(0f, 0f), Kf(54f, 0f),
-                Kf(57f, 1.8f), Kf(60f, -1.6f), Kf(63f, 1.4f), Kf(66f, -1.2f),
-                Kf(69f, 1f), Kf(72f, -0.8f), Kf(76f, 0.4f), Kf(82f, 0f), Kf(100f, 0f)
-            )
-            val shockTy = evalKf(
-                t,
-                Kf(0f, 0f), Kf(54f, 0f),
-                Kf(57f, -1.2f), Kf(60f, 1f), Kf(63f, -0.8f), Kf(66f, 0.8f),
-                Kf(69f, -0.5f), Kf(72f, 0.4f), Kf(76f, -0.2f), Kf(82f, 0f), Kf(100f, 0f)
-            )
-            val shockRot = evalKf(
-                t,
-                Kf(0f, 0f), Kf(54f, 0f),
-                Kf(57f, 0.4f), Kf(60f, -0.35f), Kf(63f, 0.3f), Kf(66f, -0.25f),
-                Kf(69f, 0.2f), Kf(72f, -0.15f), Kf(76f, 0.08f), Kf(82f, 0f), Kf(100f, 0f)
-            )
+            val shockTx = evalKf(t, KF_TIP_061)
+            val shockTy = evalKf(t, KF_TIP_062)
+            val shockRot = evalKf(t, KF_TIP_063)
 
             withPivotTransform(200f, 121f, tx = shockTx, ty = shockTy, rotDeg = shockRot) {
                 drawRoundRect(
@@ -1732,17 +1699,17 @@ private fun TipIllustrationVolumeBar(
 
                 // 3. Left Zone: 11 Green Waveform Bars clipped to capsule slots
                 clipPath(paths.greenBarsClip) {
-                    val g1 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(10f, -16f, EaseSmooth), Kf(22f, 8f, EaseSmooth), Kf(34f, -10f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(72f, -3f, EaseSmooth), Kf(100f, 0f))
-                    val g2 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(12f, -22f, EaseSmooth), Kf(24f, 6f, EaseSmooth), Kf(36f, -14f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(74f, 3f, EaseSmooth), Kf(100f, 0f))
-                    val g3 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(14f, -18f, EaseSmooth), Kf(26f, 12f, EaseSmooth), Kf(38f, -12f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(76f, -4f, EaseSmooth), Kf(100f, 0f))
-                    val g4 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(10f, 18f, EaseSmooth), Kf(20f, -8f, EaseSmooth), Kf(32f, 14f, EaseSmooth), Kf(41f, -4f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(70f, 4f, EaseSmooth), Kf(100f, 0f))
-                    val g5 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(12f, -18f, EaseSmooth), Kf(23f, 14f, EaseSmooth), Kf(35f, -14f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(73f, -3f, EaseSmooth), Kf(100f, 0f))
-                    val g6 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(14f, -28f, EaseSmooth), Kf(26f, 6f, EaseSmooth), Kf(37f, -20f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(75f, -4f, EaseSmooth), Kf(100f, 0f))
-                    val g7 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(11f, 16f, EaseSmooth), Kf(22f, -14f, EaseSmooth), Kf(34f, 12f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(71f, 3f, EaseSmooth), Kf(100f, 0f))
-                    val g8 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(13f, 24f, EaseSmooth), Kf(25f, -4f, EaseSmooth), Kf(36f, 18f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(74f, 5f, EaseSmooth), Kf(100f, 0f))
-                    val g9 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(15f, -12f, EaseSmooth), Kf(27f, 16f, EaseSmooth), Kf(38f, -8f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(76f, -3f, EaseSmooth), Kf(100f, 0f))
-                    val g10 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(12f, -20f, EaseSmooth), Kf(24f, 8f, EaseSmooth), Kf(36f, -14f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(72f, -3f, EaseSmooth), Kf(100f, 0f))
-                    val g11 = evalKf(t, Kf(0f, 0f, EaseSmooth), Kf(15f, -16f, EaseSmooth), Kf(27f, 6f, EaseSmooth), Kf(39f, -10f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(75f, 3f, EaseSmooth), Kf(100f, 0f))
+                    val g1 = evalKf(t, KF_TIP_064)
+                    val g2 = evalKf(t, KF_TIP_065)
+                    val g3 = evalKf(t, KF_TIP_066)
+                    val g4 = evalKf(t, KF_TIP_067)
+                    val g5 = evalKf(t, KF_TIP_068)
+                    val g6 = evalKf(t, KF_TIP_069)
+                    val g7 = evalKf(t, KF_TIP_070)
+                    val g8 = evalKf(t, KF_TIP_071)
+                    val g9 = evalKf(t, KF_TIP_072)
+                    val g10 = evalKf(t, KF_TIP_073)
+                    val g11 = evalKf(t, KF_TIP_074)
 
                     val greenSpecs = listOf(
                         Triple(38f, 128f + g1, greenLight),
@@ -1763,25 +1730,11 @@ private fun TipIllustrationVolumeBar(
                 }
 
                 // 4. Right Zone: Distortion Ghost Block (ghostBuzz around 311, 124)
-                val ghostTx = evalKf(
-                    t,
-                    Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 0f, EaseOutExpo),
-                    Kf(57f, -3.5f), Kf(60f, 3.5f), Kf(63f, -3f), Kf(66f, 3f),
-                    Kf(69f, -2.5f), Kf(72f, 2.5f), Kf(75f, -2f), Kf(79f, 1.5f), Kf(92f, 0f), Kf(100f, 0f)
-                )
-                val ghostTy = evalKf(t, Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 12f, EaseOutExpo), Kf(57f, 0f), Kf(92f, 0f), Kf(100f, 0f))
-                val ghostSx = evalKf(
-                    t,
-                    Kf(0f, 1f), Kf(46f, 1f), Kf(51f, 0.85f, EaseOutExpo),
-                    Kf(57f, 1.36f), Kf(60f, 1.42f), Kf(63f, 1.38f), Kf(66f, 1.44f),
-                    Kf(69f, 1.35f), Kf(72f, 1.38f), Kf(75f, 1.28f), Kf(79f, 1.15f), Kf(92f, 1f), Kf(100f, 1f)
-                )
-                val ghostSy = evalKf(t, Kf(0f, 1f), Kf(46f, 1f), Kf(51f, 0.65f, EaseOutExpo), Kf(57f, 1f), Kf(92f, 1f), Kf(100f, 1f))
-                val ghostAlpha = evalKf(
-                    t,
-                    Kf(0f, 0.35f), Kf(46f, 0.35f), Kf(51f, 0.12f, EaseOutExpo),
-                    Kf(57f, 0.68f), Kf(66f, 0.75f), Kf(79f, 0.48f), Kf(92f, 0.35f), Kf(100f, 0.35f)
-                )
+                val ghostTx = evalKf(t, KF_TIP_075)
+                val ghostTy = evalKf(t, KF_TIP_076)
+                val ghostSx = evalKf(t, KF_TIP_077)
+                val ghostSy = evalKf(t, KF_TIP_078)
+                val ghostAlpha = evalKf(t, KF_TIP_079)
                 withPivotTransform(311f, 124f, tx = ghostTx, ty = ghostTy, sx = ghostSx, sy = ghostSy) {
                     drawRoundRect(
                         color = redSoft.copy(alpha = ghostAlpha),
@@ -1793,19 +1746,19 @@ private fun TipIllustrationVolumeBar(
 
                 // 10 Red Waveform Bars clipped to y=88..160
                 clipPath(paths.redBarsClip) {
-                    val rLead1Ty = evalKf(t, Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 20f, EaseOutExpo), Kf(57f, -16f), Kf(61f, -11f), Kf(69f, -11f), Kf(73f, -16f), Kf(82f, 4f), Kf(90f, 0f), Kf(100f, 0f))
-                    val rLead2Ty = evalKf(t, Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 26f, EaseOutExpo), Kf(57f, -10f), Kf(75f, -10f), Kf(82f, 3f), Kf(90f, 0f), Kf(100f, 0f))
+                    val rLead1Ty = evalKf(t, KF_TIP_080)
+                    val rLead2Ty = evalKf(t, KF_TIP_081)
 
-                    val clipATx = evalKf(t, Kf(0f, 0f), Kf(51f, 0f), Kf(57f, -1f), Kf(60f, 1f), Kf(63f, -1f), Kf(66f, 1f), Kf(69f, -0.8f), Kf(73f, 0.8f), Kf(77f, 0f), Kf(100f, 0f))
-                    val clipATy = evalKf(t, Kf(0f, 0f), Kf(20f, 1.5f), Kf(46f, 0f), Kf(51f, 32f, EaseOutExpo), Kf(57f, 0f), Kf(60f, 2f), Kf(63f, 0f), Kf(66f, 1.5f), Kf(69f, 0f), Kf(73f, 2f), Kf(77f, 0f), Kf(100f, 0f))
+                    val clipATx = evalKf(t, KF_TIP_082)
+                    val clipATy = evalKf(t, KF_TIP_083)
 
-                    val clipBTx = evalKf(t, Kf(0f, 0f), Kf(51.5f, 0f), Kf(57.5f, 1f), Kf(61f, -1f), Kf(64f, 1f), Kf(67f, -1f), Kf(71f, 0.8f), Kf(75f, -0.5f), Kf(79f, 0f), Kf(100f, 0f))
-                    val clipBTy = evalKf(t, Kf(0f, 0f), Kf(25f, 2f), Kf(46f, 0f), Kf(51.5f, 24f, EaseOutExpo), Kf(57.5f, 0f), Kf(61f, 1f), Kf(64f, 0f), Kf(67f, 2f), Kf(71f, 0f), Kf(75f, 1f), Kf(79f, 0f), Kf(100f, 0f))
+                    val clipBTx = evalKf(t, KF_TIP_084)
+                    val clipBTy = evalKf(t, KF_TIP_085)
 
-                    val clipCTx = evalKf(t, Kf(0f, 0f), Kf(52f, 0f), Kf(58f, -1f), Kf(61.5f, 1f), Kf(65f, -1f), Kf(68.5f, 1f), Kf(72f, -0.6f), Kf(78f, 0f), Kf(100f, 0f))
-                    val clipCTy = evalKf(t, Kf(0f, 0f), Kf(30f, 1.5f), Kf(46f, 0f), Kf(52f, 36f, EaseOutExpo), Kf(58f, 0f), Kf(61.5f, 2.5f), Kf(65f, 0f), Kf(68.5f, 1.5f), Kf(72f, 0f), Kf(78f, 0f), Kf(100f, 0f))
+                    val clipCTx = evalKf(t, KF_TIP_086)
+                    val clipCTy = evalKf(t, KF_TIP_087)
 
-                    val hotMix = evalKf(t, Kf(0f, 0f), Kf(52f, 0f), Kf(57f, 1f), Kf(73f, 1f), Kf(82f, 0f), Kf(100f, 0f))
+                    val hotMix = evalKf(t, KF_TIP_088)
                     val barRed = lerp(redMain, redHot, hotMix)
                     val barSoftRed = lerp(redSoft, redHot, hotMix)
 
@@ -1822,9 +1775,9 @@ private fun TipIllustrationVolumeBar(
                 }
 
                 // Clipping Ceiling Dashed Line at y=88
-                val ceilingAlpha = evalKf(t, Kf(0f, 0f), Kf(54f, 0f), Kf(57f, 0.95f), Kf(61f, 0.4f), Kf(65f, 0.95f), Kf(69f, 0.4f), Kf(73f, 0.95f), Kf(82f, 0f), Kf(100f, 0f))
+                val ceilingAlpha = evalKf(t, KF_TIP_089)
                 if (ceilingAlpha > 0.01f) {
-                    val ceilingSx = evalKf(t, Kf(0f, 0.6f), Kf(54f, 0.6f), Kf(57f, 1f), Kf(73f, 1f), Kf(82f, 0.6f), Kf(100f, 0.6f))
+                    val ceilingSx = evalKf(t, KF_TIP_090)
                     withPivotTransform(293f, 88f, sx = ceilingSx, sy = 1f) {
                         drawLine(
                             color = redHot.copy(alpha = ceilingAlpha),
@@ -1832,25 +1785,25 @@ private fun TipIllustrationVolumeBar(
                             end = Offset(361f, 88f),
                             strokeWidth = 2f,
                             cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f)
+                            pathEffect = TIP_VOL_DASH_4_3
                         )
                     }
                 }
             }
 
             // 5. Top-Left Green OK Badge (✓) & Ripple
-            val okRippleAlpha = evalKf(t, Kf(0f, 0f), Kf(6f, 0f), Kf(9f, 0.65f, EaseOutExpo), Kf(28f, 0f), Kf(100f, 0f))
+            val okRippleAlpha = evalKf(t, KF_TIP_091)
             if (okRippleAlpha > 0.01f) {
-                val okRippleScale = evalKf(t, Kf(0f, 0.9f), Kf(6f, 0.9f), Kf(9f, 1f, EaseOutExpo), Kf(28f, 1.65f), Kf(100f, 1.65f))
+                val okRippleScale = evalKf(t, KF_TIP_092)
                 withPivotTransform(114f, 60f, sx = okRippleScale) {
                     drawCircle(color = greenBadge.copy(alpha = okRippleAlpha), radius = 24f, center = Offset(114f, 60f), style = Stroke(width = 2.5f))
                 }
             }
 
-            val okTy = evalKf(t, Kf(0f, 0f), Kf(3f, 0f), Kf(6f, 2f, EaseOutBack), Kf(13f, -5f, EaseOutQuart), Kf(19f, 1f), Kf(25f, -1.5f), Kf(32f, 0f), Kf(100f, 0f))
-            val okScale = evalKf(t, Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.88f, EaseOutBack), Kf(13f, 1.18f, EaseOutQuart), Kf(19f, 0.95f), Kf(25f, 1.04f), Kf(32f, 1f), Kf(100f, 1f))
-            val okRot = evalKf(t, Kf(0f, 0f), Kf(3f, 0f), Kf(6f, -4f, EaseOutBack), Kf(13f, 5f, EaseOutQuart), Kf(19f, -2f), Kf(25f, 1f), Kf(32f, 0f), Kf(100f, 0f))
-            val checkScale = evalKf(t, Kf(0f, 1f), Kf(5f, 1f), Kf(7f, 0.85f, EaseOutQuart), Kf(15f, 1.15f), Kf(22f, 0.96f), Kf(36f, 1f), Kf(100f, 1f))
+            val okTy = evalKf(t, KF_TIP_093)
+            val okScale = evalKf(t, KF_TIP_094)
+            val okRot = evalKf(t, KF_TIP_095)
+            val checkScale = evalKf(t, KF_TIP_096)
             withPivotTransform(114f, 60f, ty = okTy, sx = okScale, rotDeg = okRot) {
                 drawCircle(color = greenBadge, radius = 24f, center = Offset(114f, 60f))
                 withPivotTransform(114f, 60f, sx = checkScale) {
@@ -1860,9 +1813,9 @@ private fun TipIllustrationVolumeBar(
 
             // 6. Top-Right Red Warning Badge (!) + Dual Ripples + Accent Rays
             fun drawWarnRipple(tShifted: Float, strokeW: Float) {
-                val wAlpha = evalKf(tShifted, Kf(0f, 0f), Kf(54f, 0f), Kf(57f, 0.75f, EaseOutExpo), Kf(78f, 0f), Kf(100f, 0f))
+                val wAlpha = evalKf(tShifted, KF_TIP_097)
                 if (wAlpha > 0.01f) {
-                    val wScale = evalKf(tShifted, Kf(0f, 0.9f), Kf(54f, 0.9f), Kf(57f, 1f, EaseOutExpo), Kf(78f, 1.85f), Kf(100f, 1.85f))
+                    val wScale = evalKf(tShifted, KF_TIP_098)
                     withPivotTransform(292f, 54f, sx = wScale) {
                         drawCircle(color = redMain.copy(alpha = wAlpha), radius = 24f, center = Offset(292f, 54f), style = Stroke(width = strokeW))
                     }
@@ -1871,26 +1824,11 @@ private fun TipIllustrationVolumeBar(
             drawWarnRipple(t, 2.5f)
             drawWarnRipple((t + 1f - 0.35f / 5.6f) % 1f, 2f)
 
-            val wTy = evalKf(
-                t,
-                Kf(0f, 0f), Kf(50f, 0f), Kf(53f, 3f, EaseOutBack),
-                Kf(57f, -6f), Kf(60f, -6f), Kf(63f, -5f), Kf(66f, -5f),
-                Kf(69f, -4f), Kf(72f, -3f), Kf(76f, -1f), Kf(81f, 1f), Kf(88f, 0f), Kf(100f, 0f)
-            )
-            val wScale = evalKf(
-                t,
-                Kf(0f, 1f), Kf(50f, 1f), Kf(53f, 0.86f, EaseOutBack),
-                Kf(57f, 1.24f), Kf(60f, 1.26f), Kf(63f, 1.22f), Kf(66f, 1.22f),
-                Kf(69f, 1.16f), Kf(72f, 1.12f), Kf(76f, 1.05f), Kf(81f, 0.97f), Kf(88f, 1f), Kf(100f, 1f)
-            )
-            val wRot = evalKf(
-                t,
-                Kf(0f, 0f), Kf(50f, 0f), Kf(53f, 0f, EaseOutBack),
-                Kf(57f, -14f), Kf(60f, 14f), Kf(63f, -12f), Kf(66f, 12f),
-                Kf(69f, -9f), Kf(72f, 8f), Kf(76f, -4f), Kf(81f, 2f), Kf(88f, 0f), Kf(100f, 0f)
-            )
-            val exclSx = evalKf(t, Kf(0f, 1f), Kf(53f, 1f), Kf(58f, 1.12f), Kf(62f, 0.94f), Kf(66f, 1.12f), Kf(70f, 0.94f), Kf(84f, 1f), Kf(100f, 1f))
-            val exclSy = evalKf(t, Kf(0f, 1f), Kf(53f, 1f), Kf(58f, 1.18f), Kf(62f, 0.92f), Kf(66f, 1.18f), Kf(70f, 0.92f), Kf(84f, 1f), Kf(100f, 1f))
+            val wTy = evalKf(t, KF_TIP_099)
+            val wScale = evalKf(t, KF_TIP_100)
+            val wRot = evalKf(t, KF_TIP_101)
+            val exclSx = evalKf(t, KF_TIP_102)
+            val exclSy = evalKf(t, KF_TIP_103)
 
             withPivotTransform(292f, 54f, ty = wTy, sx = wScale, rotDeg = wRot) {
                 drawCircle(color = redMain, radius = 24f, center = Offset(292f, 54f))
@@ -1901,17 +1839,17 @@ private fun TipIllustrationVolumeBar(
             }
 
             // Ray 1 (pivot 334, 38)
-            val r1Tx = evalKf(t, Kf(0f, 0f), Kf(50f, 0f), Kf(54f, -2f, EaseOutBack), Kf(58f, 4.5f), Kf(63f, 1f), Kf(68f, 4f), Kf(75f, -0.5f), Kf(88f, 0f), Kf(100f, 0f))
-            val r1Ty = evalKf(t, Kf(0f, 0f), Kf(50f, 0f), Kf(54f, 3.5f, EaseOutBack), Kf(58f, -8f), Kf(63f, -2f), Kf(68f, -7f), Kf(75f, 1f), Kf(88f, 0f), Kf(100f, 0f))
-            val r1Scale = evalKf(t, Kf(0f, 1f), Kf(50f, 1f), Kf(54f, 0.75f, EaseOutBack), Kf(58f, 1.22f), Kf(63f, 0.95f), Kf(68f, 1.18f), Kf(75f, 0.96f), Kf(88f, 1f), Kf(100f, 1f))
+            val r1Tx = evalKf(t, KF_TIP_104)
+            val r1Ty = evalKf(t, KF_TIP_105)
+            val r1Scale = evalKf(t, KF_TIP_106)
             withPivotTransform(334f, 38f, tx = r1Tx, ty = r1Ty, sx = r1Scale) {
                 drawPath(paths.accent1, color = redSoft, style = Stroke(width = 5f, cap = StrokeCap.Round))
             }
 
             // Ray 2 (pivot 342, 48)
-            val r2Tx = evalKf(t, Kf(0f, 0f), Kf(51f, 0f), Kf(55f, -3.5f, EaseOutBack), Kf(59f, 8f), Kf(64f, 2f), Kf(69f, 7f), Kf(76f, -1f), Kf(88f, 0f), Kf(100f, 0f))
-            val r2Ty = evalKf(t, Kf(0f, 0f), Kf(51f, 0f), Kf(55f, 1.5f, EaseOutBack), Kf(59f, -3.5f), Kf(64f, -1f), Kf(69f, -3f), Kf(76f, 0.5f), Kf(88f, 0f), Kf(100f, 0f))
-            val r2Scale = evalKf(t, Kf(0f, 1f), Kf(51f, 1f), Kf(55f, 0.75f, EaseOutBack), Kf(59f, 1.22f), Kf(64f, 0.95f), Kf(69f, 1.18f), Kf(76f, 0.96f), Kf(88f, 1f), Kf(100f, 1f))
+            val r2Tx = evalKf(t, KF_TIP_107)
+            val r2Ty = evalKf(t, KF_TIP_108)
+            val r2Scale = evalKf(t, KF_TIP_109)
             withPivotTransform(342f, 48f, tx = r2Tx, ty = r2Ty, sx = r2Scale) {
                 drawPath(paths.accent2, color = redSoft, style = Stroke(width = 5f, cap = StrokeCap.Round))
             }
@@ -1943,7 +1881,7 @@ private object CachedTipLargeTextPaths {
 private fun TipIllustrationLargeTextAndVolumeKey(
     colorScheme: ColorScheme,
     isDark: Boolean,
-    t: Float,
+    tProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val paths = CachedTipLargeTextPaths
@@ -1982,10 +1920,14 @@ private fun TipIllustrationLargeTextAndVolumeKey(
         svgPath("M229 122H239M235.5 118.5L239 122L235.5 125.5")
     }
 
-    // Marching dashes phase (24px total cycle over 6s)
-    val dashPhase = -24f * t
-
     Canvas(modifier = modifier) {
+        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val t = tProvider()
+        // Marching dashes phase (24px total cycle over 6s)
+        val dashPhase = -24f * t
+        val marchingDash = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), dashPhase)
         val contentW = if (isDesktopIllustration) 352f else 314f
         val contentH = if (isDesktopIllustration) 198f else 174f
         val scale = min(size.width / contentW, size.height / contentH)
@@ -1997,8 +1939,8 @@ private fun TipIllustrationLargeTextAndVolumeKey(
             scale(scale, scale, Offset.Zero)
         }) {
             // 1. Background Decorative Capsule
-            val bgScale = evalKf(t, Kf(0f, 1f, EaseSmooth), Kf(50f, 1.025f, EaseSmooth), Kf(100f, 1f))
-            val bgAlpha = evalKf(t, Kf(0f, 0.65f, EaseSmooth), Kf(50f, 0.8f, EaseSmooth), Kf(100f, 0.65f))
+            val bgScale = evalKf(t, KF_TIP_110)
+            val bgAlpha = evalKf(t, KF_TIP_111)
             if (isDesktopIllustration) {
                 withPivotTransform(176f, 99f, sx = bgScale) {
                     drawRoundRect(
@@ -2027,14 +1969,14 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     start = Offset(248f, 78f),
                     end = Offset(265f, 78f),
                     strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), dashPhase)
+                    pathEffect = marchingDash
                 )
                 drawLine(
                     color = phoneBodyColor,
                     start = Offset(248f, 122f),
                     end = Offset(265f, 122f),
                     strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), dashPhase)
+                    pathEffect = marchingDash
                 )
 
                 // Soft elevation shadow + Desktop Studio Window Outer Bezel (176x120 -> 1.47:1 landscape)
@@ -2069,7 +2011,7 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                 )
 
                 // Tactile [Space] Keycap (depresses on Act 2: 33%..60%)
-                val spacePress = evalKf(t, Kf(0f, 0f), Kf(33f, 0f), Kf(37f, 2.8f), Kf(52f, 2.8f, EaseOutBack), Kf(56f, -0.5f), Kf(60f, 0f), Kf(100f, 0f))
+                val spacePress = evalKf(t, KF_TIP_112)
                 drawRoundRect(
                     color = greenAccent.copy(alpha = 0.45f),
                     topLeft = Offset(222f, 67f),
@@ -2097,7 +2039,7 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                 }
 
                 // Tactile [→] Keycap (depresses on Act 3: 64%..84%)
-                val arrowPress = evalKf(t, Kf(0f, 0f), Kf(64f, 0f), Kf(67f, 2.8f), Kf(75f, 2.8f, EaseOutBack), Kf(79f, -0.5f), Kf(84f, 0f), Kf(100f, 0f))
+                val arrowPress = evalKf(t, KF_TIP_113)
                 drawRoundRect(
                     color = phoneBodyColor.copy(alpha = 0.45f),
                     topLeft = Offset(222f, 111f),
@@ -2129,11 +2071,11 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     start = Offset(205f, 85f),
                     end = Offset(234f, 85f),
                     strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), dashPhase)
+                    pathEffect = marchingDash
                 )
-                val gBeamAlpha = evalKf(t, Kf(0f, 0f), Kf(35f, 0f), Kf(37f, 1f, EaseOutQuart), Kf(44f, 1f), Kf(46f, 0f), Kf(100f, 0f))
+                val gBeamAlpha = evalKf(t, KF_TIP_114)
                 if (gBeamAlpha > 0.01f) {
-                    val gBeamProg = evalKf(t, Kf(0f, 0f), Kf(35f, 0f, EaseOutQuart), Kf(44f, 1f), Kf(100f, 1f))
+                    val gBeamProg = evalKf(t, KF_TIP_115)
                     val sX = lerpF(205f, 234f, (gBeamProg - 0.35f).coerceIn(0f, 1f))
                     val eX = lerpF(205f, 234f, (gBeamProg * 1.25f).coerceIn(0f, 1f))
                     if (eX > sX) {
@@ -2146,11 +2088,11 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     start = Offset(205f, 131f),
                     end = Offset(234f, 131f),
                     strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), dashPhase)
+                    pathEffect = marchingDash
                 )
-                val bBeamAlpha = evalKf(t, Kf(0f, 0f), Kf(65f, 0f), Kf(67f, 1f, EaseOutQuart), Kf(74f, 1f), Kf(76f, 0f), Kf(100f, 0f))
+                val bBeamAlpha = evalKf(t, KF_TIP_116)
                 if (bBeamAlpha > 0.01f) {
-                    val bBeamProg = evalKf(t, Kf(0f, 0f), Kf(65f, 0f, EaseOutQuart), Kf(74f, 1f), Kf(100f, 1f))
+                    val bBeamProg = evalKf(t, KF_TIP_117)
                     val sX = lerpF(205f, 234f, (bBeamProg - 0.35f).coerceIn(0f, 1f))
                     val eX = lerpF(205f, 234f, (bBeamProg * 1.25f).coerceIn(0f, 1f))
                     if (eX > sX) {
@@ -2158,13 +2100,13 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     }
                 }
 
-                val volUpTx = evalKf(t, Kf(0f, 0f), Kf(33f, 0f), Kf(37f, -4.8f), Kf(52f, -4.8f, EaseOutBack), Kf(56f, 1.2f), Kf(60f, 0f), Kf(100f, 0f))
+                val volUpTx = evalKf(t, KF_TIP_118)
                 withTransform({ translate(volUpTx, 0f) }) {
                     drawPath(paths.volUpBtn, color = greenAccent)
                     drawCircle(color = greenAccent, radius = 3f, center = Offset(211f, 85f))
                 }
 
-                val volDownTx = evalKf(t, Kf(0f, 0f), Kf(64f, 0f), Kf(67f, -4.8f), Kf(75f, -4.8f, EaseOutBack), Kf(79f, 1.2f), Kf(84f, 0f), Kf(100f, 0f))
+                val volDownTx = evalKf(t, KF_TIP_119)
                 withTransform({ translate(volDownTx, 0f) }) {
                     drawPath(paths.volDownBtn, color = phoneBodyColor)
                     drawCircle(color = phoneBodyColor, radius = 3f, center = Offset(211f, 131f))
@@ -2186,30 +2128,30 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     scale(0.80f, 0.80f, Offset(170f, 52f))
                 }
             }) {
-                val eyeRipAlpha = evalKf(t, Kf(0f, 0f), Kf(6f, 0f), Kf(8f, 0.75f, EaseOutExpo), Kf(22f, 0f), Kf(100f, 0f))
+                val eyeRipAlpha = evalKf(t, KF_TIP_120)
                 if (eyeRipAlpha > 0.01f) {
-                    val eyeRipScale = evalKf(t, Kf(0f, 0.9f), Kf(6f, 0.9f), Kf(8f, 1f, EaseOutExpo), Kf(22f, 1.85f), Kf(100f, 1.85f))
+                    val eyeRipScale = evalKf(t, KF_TIP_121)
                     withPivotTransform(170f, 52f, sx = eyeRipScale) {
                         drawCircle(color = primaryBright.copy(alpha = eyeRipAlpha), radius = 15f, center = Offset(170f, 52f), style = Stroke(width = 2f))
                     }
                 }
 
-                val eyeOuterScale = evalKf(t, Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.8f, EaseOutBack), Kf(12f, 1.24f, EaseOutQuart), Kf(18f, 0.95f), Kf(24f, 1.03f), Kf(32f, 1f), Kf(100f, 1f))
+                val eyeOuterScale = evalKf(t, KF_TIP_122)
                 withPivotTransform(170f, 52f, sx = eyeOuterScale) {
                     drawCircle(color = primaryAccent.copy(alpha = 0.24f), radius = 15f, center = Offset(170f, 52f))
                 }
 
-                val eyeInnerScale = evalKf(t, Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.78f, EaseOutBack), Kf(11f, 1.18f, EaseOutQuart), Kf(17f, 0.96f), Kf(23f, 1.02f), Kf(30f, 1f), Kf(100f, 1f))
-                val eyeInnerTint = evalKf(t, Kf(0f, 0f), Kf(6f, 0f), Kf(11f, 1f), Kf(17f, 0f), Kf(100f, 0f))
+                val eyeInnerScale = evalKf(t, KF_TIP_123)
+                val eyeInnerTint = evalKf(t, KF_TIP_124)
                 withPivotTransform(170f, 52f, sx = eyeInnerScale) {
                     drawCircle(color = lerp(phoneBodyColor, primaryBright, eyeInnerTint), radius = 11f, center = Offset(170f, 52f))
                 }
 
-                val eyeBlinkSx = evalKf(t, Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 1.08f, EaseOutBack), Kf(11f, 1.14f), Kf(18f, 0.98f), Kf(28f, 1f), Kf(100f, 1f))
-                val eyeBlinkSy = evalKf(t, Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.12f, EaseOutBack), Kf(11f, 1.18f), Kf(18f, 0.98f), Kf(28f, 1f), Kf(100f, 1f))
-                val pupilTx = evalKf(t, Kf(0f, 0f), Kf(7f, 0f), Kf(12f, -1.8f), Kf(20f, -1.8f), Kf(28f, 0f), Kf(100f, 0f))
-                val pupilTy = evalKf(t, Kf(0f, 0f), Kf(7f, 0f), Kf(12f, 1.2f), Kf(20f, 1.2f), Kf(28f, 0f), Kf(100f, 0f))
-                val pupilScale = evalKf(t, Kf(0f, 1f), Kf(7f, 1f), Kf(12f, 1.2f), Kf(20f, 1.2f), Kf(28f, 1f), Kf(100f, 1f))
+                val eyeBlinkSx = evalKf(t, KF_TIP_125)
+                val eyeBlinkSy = evalKf(t, KF_TIP_126)
+                val pupilTx = evalKf(t, KF_TIP_127)
+                val pupilTy = evalKf(t, KF_TIP_128)
+                val pupilScale = evalKf(t, KF_TIP_129)
                 withPivotTransform(170f, 52f, sx = eyeBlinkSx, sy = eyeBlinkSy) {
                     drawPath(paths.eyeOutline, color = onPrimaryAccent, style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     withPivotTransform(170f, 52f, tx = pupilTx, ty = pupilTy, sx = pupilScale) {
@@ -2223,9 +2165,9 @@ private fun TipIllustrationLargeTextAndVolumeKey(
             drawPath(
                 path = activeEyeArc,
                 color = phoneBodyColor,
-                style = Stroke(width = 1.8f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f), dashPhase))
+                style = Stroke(width = 1.8f, cap = StrokeCap.Round, pathEffect = marchingDash)
             )
-            val arcPulseAlpha = evalKf(t, Kf(0f, 0f), Kf(6f, 0f), Kf(8f, 1f, EaseOutQuart), Kf(17f, 1f), Kf(19f, 0f), Kf(100f, 0f))
+            val arcPulseAlpha = evalKf(t, KF_TIP_130)
             if (arcPulseAlpha > 0.01f) {
                 drawPath(
                     path = activeEyeArc,
@@ -2243,15 +2185,10 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     }
                 }) {
                 // Outgoing Card (Act 3: 68%..81% slides left -112px)
-                val outAlpha = evalKf(
-                    t,
-                    Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd),
-                    Kf(68f, 1f, BezierCurve(0.32f, 0f, 0.2f, 1f)),
-                    Kf(81f, 0f), Kf(100f, 0f)
-                )
+                val outAlpha = evalKf(t, KF_TIP_131)
                 if (outAlpha > 0.01f) {
-                    val outTx = evalKf(t, Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd), Kf(68f, 0f, BezierCurve(0.32f, 0f, 0.2f, 1f)), Kf(81f, -112f), Kf(100f, 0f))
-                    val outScale = evalKf(t, Kf(0f, 1f), Kf(67f, 1f, EaseStepEnd), Kf(68f, 1f, BezierCurve(0.32f, 0f, 0.2f, 1f)), Kf(81f, 0.88f), Kf(100f, 1f))
+                    val outTx = evalKf(t, KF_TIP_132)
+                    val outScale = evalKf(t, KF_TIP_133)
                     withPivotTransform(129f, 117f, tx = outTx, sx = outScale) {
                         drawRoundRect(color = charCardBgBase.copy(alpha = charCardBgBase.alpha * outAlpha), topLeft = Offset(76f, 74f), size = Size(106f, 86f), cornerRadius = CornerRadius(16f, 16f))
                         drawRoundRect(color = charCardStrokeBase.copy(alpha = charCardStrokeBase.alpha * outAlpha), topLeft = Offset(76f, 74f), size = Size(106f, 86f), cornerRadius = CornerRadius(16f, 16f), style = Stroke(width = 2f))
@@ -2261,44 +2198,13 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                 }
 
                 // Main Card (Act 1 bounce + Act 3 slide-in from right +112px)
-                val mainTx = evalKf(
-                    t,
-                    Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd),
-                    Kf(68f, 112f, EaseSpringIn),
-                    Kf(80f, -4.5f, EaseOutBack),
-                    Kf(86f, 1.2f),
-                    Kf(92f, 0f), Kf(100f, 0f)
-                )
-                val mainTy = evalKf(
-                    t,
-                    Kf(0f, 0f), Kf(8f, 0f),
-                    Kf(12f, 2f, EaseOutBack),
-                    Kf(18f, -2f, EaseOutQuart),
-                    Kf(24f, 0.5f),
-                    Kf(32f, 0f), Kf(100f, 0f)
-                )
-                val mainScale = evalKf(
-                    t,
-                    Kf(0f, 1f), Kf(8f, 1f),
-                    Kf(12f, 0.93f, EaseOutBack),
-                    Kf(18f, 1.05f, EaseOutQuart),
-                    Kf(24f, 0.99f),
-                    Kf(32f, 1f),
-                    Kf(67f, 1f, EaseStepEnd),
-                    Kf(68f, 0.88f, EaseSpringIn),
-                    Kf(80f, 1.02f, EaseOutBack),
-                    Kf(86f, 0.995f),
-                    Kf(92f, 1f), Kf(100f, 1f)
-                )
-                val mainAlpha = evalKf(
-                    t,
-                    Kf(0f, 1f), Kf(67f, 1f, EaseStepEnd),
-                    Kf(68f, 0f, EaseSpringIn),
-                    Kf(80f, 1f), Kf(100f, 1f)
-                )
+                val mainTx = evalKf(t, KF_TIP_134)
+                val mainTy = evalKf(t, KF_TIP_135)
+                val mainScale = evalKf(t, KF_TIP_136)
+                val mainAlpha = evalKf(t, KF_TIP_137)
 
-                val blueTint = evalKf(t, Kf(0f, 0f), Kf(10f, 0f), Kf(17f, 1f), Kf(30f, 0f), Kf(100f, 0f))
-                val greenTint = evalKf(t, Kf(0f, 0f), Kf(37f, 0f), Kf(43f, 1f), Kf(52f, 1f), Kf(60f, 0f), Kf(100f, 0f))
+                val blueTint = evalKf(t, KF_TIP_138)
+                val greenTint = evalKf(t, KF_TIP_139)
                 val cardBg = lerp(lerp(charCardBgBase, charCardBgBlue, blueTint), charCardBgGreen, greenTint)
                 val cardStroke = lerp(lerp(charCardStrokeBase, primaryBright, blueTint), greenAccent, greenTint)
 
@@ -2307,54 +2213,27 @@ private fun TipIllustrationLargeTextAndVolumeKey(
                     drawRoundRect(color = cardStroke.copy(alpha = cardStroke.alpha * mainAlpha), topLeft = Offset(76f, 74f), size = Size(106f, 86f), cornerRadius = CornerRadius(16f, 16f), style = Stroke(width = 2f))
 
                     // Pinyin Bar (pinyinAnim around 129, 87.5)
-                    val pySx = evalKf(t, Kf(0f, 1f), Kf(10f, 1f), Kf(17f, 1.18f), Kf(30f, 1f), Kf(37f, 1f), Kf(41f, 1.38f), Kf(46f, 1.15f), Kf(51f, 1.35f), Kf(60f, 1f), Kf(100f, 1f))
-                    val pySy = evalKf(t, Kf(0f, 1f), Kf(10f, 1f), Kf(17f, 1.15f), Kf(30f, 1f), Kf(37f, 1f), Kf(41f, 1.2f), Kf(46f, 1.1f), Kf(51f, 1.2f), Kf(60f, 1f), Kf(100f, 1f))
+                    val pySx = evalKf(t, KF_TIP_140)
+                    val pySy = evalKf(t, KF_TIP_141)
                     val pyColor = lerp(primaryAccent.copy(alpha = 0.42f), greenAccent, greenTint).copy(alpha = mainAlpha)
                     withPivotTransform(129f, 87.5f, sx = pySx, sy = pySy) {
                         drawRoundRect(color = pyColor, topLeft = Offset(115f, 85f), size = Size(28f, 5f), cornerRadius = CornerRadius(2.5f, 2.5f))
                     }
 
                     // Hanzi "文" (hanziZoom around 129, 120)
-                    val hzTx = evalKf(
-                        t,
-                        Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd),
-                        Kf(68f, 10f, EaseSpringIn),
-                        Kf(81f, -2f, EaseOutBack),
-                        Kf(87f, 0.5f),
-                        Kf(92f, 0f), Kf(100f, 0f)
-                    )
-                    val hzTy = evalKf(
-                        t,
-                        Kf(0f, 0f), Kf(8f, 0f),
-                        Kf(12f, 4f, EaseOutBack),
-                        Kf(18f, -3f, EaseOutQuart),
-                        Kf(23f, 1f), Kf(27f, -0.5f), Kf(32f, 0f),
-                        Kf(38f, 0f), Kf(42f, -1.5f), Kf(46f, 0f), Kf(50f, -1.5f), Kf(54f, 0f),
-                        Kf(100f, 0f)
-                    )
-                    val hzScale = evalKf(
-                        t,
-                        Kf(0f, 1f), Kf(8f, 1f),
-                        Kf(12f, 0.52f, EaseOutBack),
-                        Kf(18f, 1.24f, EaseOutQuart),
-                        Kf(23f, 0.93f), Kf(27f, 1.04f), Kf(32f, 1f),
-                        Kf(38f, 1f), Kf(42f, 1.08f), Kf(46f, 1.01f), Kf(50f, 1.09f), Kf(54f, 1.02f), Kf(60f, 1f),
-                        Kf(67f, 1f, EaseStepEnd),
-                        Kf(68f, 0.84f, EaseSpringIn),
-                        Kf(81f, 1.06f, EaseOutBack),
-                        Kf(87f, 0.985f),
-                        Kf(92f, 1f), Kf(100f, 1f)
-                    )
+                    val hzTx = evalKf(t, KF_TIP_142)
+                    val hzTy = evalKf(t, KF_TIP_143)
+                    val hzScale = evalKf(t, KF_TIP_144)
                     withPivotTransform(129f, 120f, tx = hzTx, ty = hzTy, sx = hzScale) {
                         drawPath(paths.charWen, color = phoneBodyColor.copy(alpha = mainAlpha), style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
 
                     // Act 2 Equalizer Bars at bottom of card (37%..58%)
-                    val eqAlpha = evalKf(t, Kf(0f, 0f), Kf(37f, 0f), Kf(40f, 0.95f), Kf(53f, 0.95f), Kf(58f, 0f), Kf(100f, 0f)) * mainAlpha
+                    val eqAlpha = evalKf(t, KF_TIP_145) * mainAlpha
                     if (eqAlpha > 0.01f) {
-                        val eq1Sy = evalKf(t, Kf(0f, 0.1f), Kf(37f, 0.1f), Kf(41f, 1f), Kf(46f, 0.4f), Kf(51f, 1f), Kf(58f, 0.1f), Kf(100f, 0.1f))
-                        val eq2Sy = evalKf(t, Kf(0f, 0.1f), Kf(37f, 0.1f), Kf(40f, 0.5f), Kf(44f, 1.25f), Kf(49f, 0.5f), Kf(53f, 1.25f), Kf(58f, 0.1f), Kf(100f, 0.1f))
-                        val eq3Sy = evalKf(t, Kf(0f, 0.1f), Kf(37f, 0.1f), Kf(41f, 1.45f), Kf(45f, 0.55f), Kf(50f, 1.45f), Kf(58f, 0.1f), Kf(100f, 0.1f))
+                        val eq1Sy = evalKf(t, KF_TIP_146)
+                        val eq2Sy = evalKf(t, KF_TIP_147)
+                        val eq3Sy = evalKf(t, KF_TIP_148)
 
                         val eqBars = listOf(
                             115.5f to eq1Sy,
@@ -2374,32 +2253,12 @@ private fun TipIllustrationLargeTextAndVolumeKey(
             }
 
             // 6. Left Floating "aA" Pill Badge (badgeBounce around 61, 82)
-            val aaTx = evalKf(
-                t,
-                Kf(0f, 0f), Kf(7f, 0f),
-                Kf(11f, 4f, EaseOutBack), Kf(17f, -6f, EaseOutQuart), Kf(22f, 2f), Kf(27f, -1f), Kf(32f, 0f),
-                Kf(68f, 0f), Kf(73f, -2f, EaseOutBack), Kf(79f, -3f), Kf(85f, 0.5f), Kf(92f, 0f), Kf(100f, 0f)
-            )
-            val aaTy = evalKf(
-                t,
-                Kf(0f, 0f), Kf(7f, 0f),
-                Kf(11f, 1f, EaseOutBack), Kf(17f, -3f, EaseOutQuart), Kf(22f, 1f), Kf(27f, -0.5f), Kf(32f, 0f),
-                Kf(68f, 0f), Kf(73f, 1f, EaseOutBack), Kf(79f, -3f), Kf(85f, 0.5f), Kf(92f, 0f), Kf(100f, 0f)
-            )
-            val aaScale = evalKf(
-                t,
-                Kf(0f, 1f), Kf(7f, 1f),
-                Kf(11f, 0.84f, EaseOutBack), Kf(17f, 1.22f, EaseOutQuart), Kf(22f, 0.95f), Kf(27f, 1.03f), Kf(32f, 1f),
-                Kf(68f, 1f), Kf(73f, 0.94f, EaseOutBack), Kf(79f, 1.08f), Kf(85f, 0.99f), Kf(92f, 1f), Kf(100f, 1f)
-            )
-            val aaRot = evalKf(
-                t,
-                Kf(0f, 0f), Kf(7f, 0f),
-                Kf(11f, 5f, EaseOutBack), Kf(17f, -8f, EaseOutQuart), Kf(22f, 3f), Kf(27f, -1f), Kf(32f, 0f),
-                Kf(68f, 0f), Kf(73f, -3f, EaseOutBack), Kf(79f, 4f), Kf(85f, -1f), Kf(92f, 0f), Kf(100f, 0f)
-            )
-            val bigATy = evalKf(t, Kf(0f, 0f), Kf(11f, 0f), Kf(17f, -2.2f, EaseOutBack), Kf(22f, 0.6f), Kf(28f, 0f), Kf(100f, 0f))
-            val bigAScale = evalKf(t, Kf(0f, 1f), Kf(11f, 1f), Kf(17f, 1.18f, EaseOutBack), Kf(22f, 0.95f), Kf(28f, 1f), Kf(100f, 1f))
+            val aaTx = evalKf(t, KF_TIP_149)
+            val aaTy = evalKf(t, KF_TIP_150)
+            val aaScale = evalKf(t, KF_TIP_151)
+            val aaRot = evalKf(t, KF_TIP_152)
+            val bigATy = evalKf(t, KF_TIP_153)
+            val bigAScale = evalKf(t, KF_TIP_154)
 
             withTransform({
                 if (isDesktopIllustration) {
@@ -2422,33 +2281,33 @@ private fun TipIllustrationLargeTextAndVolumeKey(
             withTransform({
                 if (isDesktopIllustration) translate(34f, -7f)
             }) {
-                val recHaloAlpha = evalKf(t, Kf(0f, 0f), Kf(36f, 0f), Kf(39f, 0.65f, EaseOutExpo), Kf(55f, 0f), Kf(100f, 0f))
+                val recHaloAlpha = evalKf(t, KF_TIP_155)
                 if (recHaloAlpha > 0.01f) {
-                    val recHaloScale = evalKf(t, Kf(0f, 0.95f), Kf(36f, 0.95f), Kf(39f, 1f, EaseOutExpo), Kf(55f, 1.36f), Kf(100f, 1.36f))
+                    val recHaloScale = evalKf(t, KF_TIP_156)
                     withPivotTransform(259f, 85f, sx = recHaloScale) {
                         drawRoundRect(color = greenAccent.copy(alpha = recHaloAlpha), topLeft = Offset(232f, 66f), size = Size(54f, 38f), cornerRadius = CornerRadius(14f, 14f), style = Stroke(width = 2f))
                     }
                 }
 
-                val recTx = evalKf(t, Kf(0f, 0f), Kf(35f, 0f), Kf(40f, 5f, EaseOutQuart), Kf(45f, 3f), Kf(50f, 4.5f, EaseOutBack), Kf(57f, -1.5f), Kf(63f, 0f), Kf(100f, 0f))
-                val recScale = evalKf(t, Kf(0f, 1f), Kf(35f, 1f), Kf(40f, 1.14f, EaseOutQuart), Kf(45f, 1.06f), Kf(50f, 1.12f, EaseOutBack), Kf(57f, 0.97f), Kf(63f, 1f), Kf(100f, 1f))
+                val recTx = evalKf(t, KF_TIP_157)
+                val recScale = evalKf(t, KF_TIP_158)
                 withPivotTransform(259f, 85f, tx = recTx, sx = recScale) {
                     drawRoundRect(color = greenPillBg, topLeft = Offset(232f, 66f), size = Size(54f, 38f), cornerRadius = CornerRadius(14f, 14f))
                     drawRoundRect(color = screenColor, topLeft = Offset(232f, 66f), size = Size(54f, 38f), cornerRadius = CornerRadius(14f, 14f), style = Stroke(width = 2f))
 
                     // Sound wave arcs around mic
-                    val swAlpha = evalKf(t, Kf(0f, 0f), Kf(37f, 0f), Kf(41f, 0.9f), Kf(46f, 0.4f), Kf(51f, 0.95f), Kf(58f, 0f), Kf(100f, 0f))
+                    val swAlpha = evalKf(t, KF_TIP_159)
                     if (swAlpha > 0.01f) {
-                        val swScale = evalKf(t, Kf(0f, 0.7f), Kf(37f, 0.7f), Kf(41f, 1.05f), Kf(46f, 0.85f), Kf(51f, 1.12f), Kf(58f, 0.7f), Kf(100f, 0.7f))
+                        val swScale = evalKf(t, KF_TIP_160)
                         withPivotTransform(259f, 81f, sx = swScale) {
                             drawPath(paths.micSoundWaves, color = greenAccent.copy(alpha = swAlpha), style = Stroke(width = 1.6f, cap = StrokeCap.Round))
                         }
                     }
 
                     // Mic Icon Dance (259, 83.5)
-                    val micTy = evalKf(t, Kf(0f, 0f), Kf(36f, 0f), Kf(40f, -2.5f), Kf(45f, 0.5f), Kf(50f, -2f), Kf(55f, 0f), Kf(100f, 0f))
-                    val micScale = evalKf(t, Kf(0f, 1f), Kf(36f, 1f), Kf(40f, 1.12f), Kf(45f, 0.96f), Kf(50f, 1.1f), Kf(55f, 1f), Kf(100f, 1f))
-                    val micRot = evalKf(t, Kf(0f, 0f), Kf(36f, 0f), Kf(40f, -7f), Kf(45f, 6f), Kf(50f, -4f), Kf(55f, 0f), Kf(100f, 0f))
+                    val micTy = evalKf(t, KF_TIP_161)
+                    val micScale = evalKf(t, KF_TIP_162)
+                    val micRot = evalKf(t, KF_TIP_163)
                     withPivotTransform(259f, 83.5f, ty = micTy, sx = micScale, rotDeg = micRot) {
                         drawRoundRect(color = greenAccent, topLeft = Offset(255f, 74f), size = Size(8f, 13f), cornerRadius = CornerRadius(4f, 4f))
                         drawPath(paths.micStand, color = greenAccent, style = Stroke(width = 2f, cap = StrokeCap.Round))
@@ -2460,30 +2319,30 @@ private fun TipIllustrationLargeTextAndVolumeKey(
             withTransform({
                 if (isDesktopIllustration) translate(34f, -9f)
             }) {
-                val nextHaloAlpha = evalKf(t, Kf(0f, 0f), Kf(66f, 0f), Kf(69f, 0.65f, EaseOutExpo), Kf(83f, 0f), Kf(100f, 0f))
+                val nextHaloAlpha = evalKf(t, KF_TIP_164)
                 if (nextHaloAlpha > 0.01f) {
-                    val nextHaloScale = evalKf(t, Kf(0f, 0.95f), Kf(66f, 0.95f), Kf(69f, 1f, EaseOutExpo), Kf(83f, 1.36f), Kf(100f, 1.36f))
+                    val nextHaloScale = evalKf(t, KF_TIP_165)
                     withPivotTransform(259f, 131f, sx = nextHaloScale) {
                         drawRoundRect(color = phoneBodyColor.copy(alpha = nextHaloAlpha), topLeft = Offset(232f, 112f), size = Size(54f, 38f), cornerRadius = CornerRadius(14f, 14f), style = Stroke(width = 2f))
                     }
                 }
 
-                val nextTx = evalKf(t, Kf(0f, 0f), Kf(65f, 0f), Kf(71f, 5.5f, EaseOutBack), Kf(78f, -1.5f), Kf(84f, 0.8f), Kf(90f, 0f), Kf(100f, 0f))
-                val nextScale = evalKf(t, Kf(0f, 1f), Kf(65f, 1f), Kf(71f, 1.14f, EaseOutBack), Kf(78f, 0.96f), Kf(84f, 1.02f), Kf(90f, 1f), Kf(100f, 1f))
+                val nextTx = evalKf(t, KF_TIP_166)
+                val nextScale = evalKf(t, KF_TIP_167)
                 withPivotTransform(259f, 131f, tx = nextTx, sx = nextScale) {
                     drawRoundRect(color = bluePillBg, topLeft = Offset(232f, 112f), size = Size(54f, 38f), cornerRadius = CornerRadius(14f, 14f))
                     drawRoundRect(color = screenColor, topLeft = Offset(232f, 112f), size = Size(54f, 38f), cornerRadius = CornerRadius(14f, 14f), style = Stroke(width = 2f))
 
                     // Next Arrow Dash (255.5, 131)
-                    val arrTx = evalKf(t, Kf(0f, 0f), Kf(65f, 0f), Kf(68f, -4f, EaseOutBack), Kf(73f, 3.8f, EaseOutQuart), Kf(79f, -1f), Kf(88f, 0f), Kf(100f, 0f))
-                    val arrSx = evalKf(t, Kf(0f, 1f), Kf(65f, 1f), Kf(68f, 0.88f, EaseOutBack), Kf(73f, 1.1f, EaseOutQuart), Kf(79f, 0.97f), Kf(88f, 1f), Kf(100f, 1f))
+                    val arrTx = evalKf(t, KF_TIP_168)
+                    val arrSx = evalKf(t, KF_TIP_169)
                     withPivotTransform(255.5f, 131f, tx = arrTx, sx = arrSx, sy = 1f) {
                         drawPath(paths.nextArrow, color = phoneBodyColor, style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
 
                     // Next Bar Recoil (267, 131)
-                    val barTx = evalKf(t, Kf(0f, 0f), Kf(71f, 0f), Kf(74f, 2.8f, EaseOutBack), Kf(80f, -0.8f), Kf(88f, 0f), Kf(100f, 0f))
-                    val barSy = evalKf(t, Kf(0f, 1f), Kf(71f, 1f), Kf(74f, 1.12f, EaseOutBack), Kf(80f, 0.96f), Kf(88f, 1f), Kf(100f, 1f))
+                    val barTx = evalKf(t, KF_TIP_170)
+                    val barSy = evalKf(t, KF_TIP_171)
                     withPivotTransform(267f, 131f, tx = barTx, sx = 1f, sy = barSy) {
                         drawPath(paths.nextBar, color = phoneBodyColor, style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
@@ -2517,7 +2376,7 @@ private object CachedTipPlaybackPaths {
 private fun TipIllustrationPlaybackAndExport(
     colorScheme: ColorScheme,
     isDark: Boolean,
-    t: Float,
+    tProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val paths = CachedTipPlaybackPaths
@@ -2555,12 +2414,12 @@ private fun TipIllustrationPlaybackAndExport(
     val exportBadgeColor = primaryColor
     val sparkColor = folderFrontColor
 
-    val cCardBounce = BezierCurve(0.18f, 0.9f, 0.32f, 1.25f)
-    val cPlayPop = BezierCurve(0.16f, 0.95f, 0.28f, 1.38f)
-    val cWaveBar = BezierCurve(0.2f, 0.9f, 0.3f, 1.3f)
-    val cSpin = BezierCurve(0.18f, 0.92f, 0.28f, 1.18f)
 
     Canvas(modifier = modifier) {
+        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val t = tProvider()
         val contentW = 392f
         val contentH = 216f
         val scale = min(size.width / contentW, size.height / contentH)
@@ -2573,19 +2432,19 @@ private fun TipIllustrationPlaybackAndExport(
         }) {
             clipPath(canvasClip) {
                 // 1. Background Arch (bgArchBreathe around 286, 150)
-                val archTx = evalKf(t, Kf(0f, 0f), Kf(25f, -3f, BezierCurve(0.2f, 0.85f, 0.35f, 1.15f)), Kf(60f, 4f, EaseStandard), Kf(100f, 0f))
-                val archTy = evalKf(t, Kf(0f, 0f), Kf(25f, 2f, BezierCurve(0.2f, 0.85f, 0.35f, 1.15f)), Kf(60f, -3f, EaseStandard), Kf(100f, 0f))
-                val archScale = evalKf(t, Kf(0f, 1f), Kf(25f, 0.985f, BezierCurve(0.2f, 0.85f, 0.35f, 1.15f)), Kf(60f, 1.03f, EaseStandard), Kf(100f, 1f))
+                val archTx = evalKf(t, KF_TIP_172)
+                val archTy = evalKf(t, KF_TIP_173)
+                val archScale = evalKf(t, KF_TIP_174)
                 withPivotTransform(286f, 150f, tx = archTx, ty = archTy, sx = archScale) {
                     drawPath(paths.bgArch, color = archColor)
                 }
 
                 // 2. Left Floating Playback Card & Shadow
-                val shTx = evalKf(t, Kf(0f, 0f, EaseSym), Kf(8f, 0f, cCardBounce), Kf(22f, 0f, EaseSym), Kf(45f, 1f, EaseStandard), Kf(100f, 0f))
-                val shTy = evalKf(t, Kf(0f, 0f, EaseSym), Kf(8f, -1f, cCardBounce), Kf(22f, 4f, EaseSym), Kf(45f, 2.5f, EaseStandard), Kf(100f, 0f))
-                val shSx = evalKf(t, Kf(0f, 1f, EaseSym), Kf(8f, 0.96f, cCardBounce), Kf(22f, 1.03f, EaseSym), Kf(45f, 1.015f, EaseStandard), Kf(100f, 1f))
-                val shSy = evalKf(t, Kf(0f, 1f, EaseSym), Kf(8f, 0.96f, cCardBounce), Kf(22f, 1.06f, EaseSym), Kf(45f, 1.015f, EaseStandard), Kf(100f, 1f))
-                val shAlpha = evalKf(t, Kf(0f, 0.6f, EaseSym), Kf(8f, 0.75f, cCardBounce), Kf(22f, 0.42f, EaseSym), Kf(45f, 0.48f, EaseStandard), Kf(100f, 0.6f))
+                val shTx = evalKf(t, KF_TIP_175)
+                val shTy = evalKf(t, KF_TIP_176)
+                val shSx = evalKf(t, KF_TIP_177)
+                val shSy = evalKf(t, KF_TIP_178)
+                val shAlpha = evalKf(t, KF_TIP_179)
                 withPivotTransform(117f, 133f, tx = shTx, ty = shTy, sx = shSx, sy = shSy) {
                     drawRoundRect(
                         color = cardShadow.copy(alpha = cardShadow.alpha * (shAlpha / 0.6f)),
@@ -2595,27 +2454,27 @@ private fun TipIllustrationPlaybackAndExport(
                     )
                 }
 
-                val cTx = evalKf(t, Kf(0f, 0f, EaseSym), Kf(8f, 0f, cCardBounce), Kf(22f, 0f, EaseSym), Kf(45f, 2f, EaseStandard), Kf(75f, 0f, EaseStandard), Kf(100f, 0f))
-                val cTy = evalKf(t, Kf(0f, 0f, EaseSym), Kf(8f, 2.5f, cCardBounce), Kf(22f, -5f, EaseSym), Kf(45f, -3f, EaseStandard), Kf(75f, 0.5f, EaseStandard), Kf(100f, 0f))
-                val cSx = evalKf(t, Kf(0f, 1f, EaseSym), Kf(8f, 0.98f, cCardBounce), Kf(22f, 1.02f, EaseSym), Kf(45f, 1.01f, EaseStandard), Kf(75f, 0.998f, EaseStandard), Kf(100f, 1f))
-                val cSy = evalKf(t, Kf(0f, 1f, EaseSym), Kf(8f, 0.97f, cCardBounce), Kf(22f, 1.02f, EaseSym), Kf(45f, 1.01f, EaseStandard), Kf(75f, 0.998f, EaseStandard), Kf(100f, 1f))
-                val cRot = evalKf(t, Kf(0f, 0f, EaseSym), Kf(8f, -0.4f, cCardBounce), Kf(22f, 0.6f, EaseSym), Kf(45f, 0.3f, EaseStandard), Kf(75f, 0f, EaseStandard), Kf(100f, 0f))
+                val cTx = evalKf(t, KF_TIP_180)
+                val cTy = evalKf(t, KF_TIP_181)
+                val cSx = evalKf(t, KF_TIP_182)
+                val cSy = evalKf(t, KF_TIP_183)
+                val cRot = evalKf(t, KF_TIP_184)
 
                 withPivotTransform(117f, 127f, tx = cTx, ty = cTy, sx = cSx, sy = cSy, rotDeg = cRot) {
                     drawRoundRect(color = cardColor, topLeft = Offset(18f, 86f), size = Size(198f, 82f), cornerRadius = CornerRadius(18f, 18f))
 
                     // Play Ripple (54, 127)
-                    val pRipAlpha = evalKf(t, Kf(0f, 0f), Kf(9f, 0f, EaseOutExpo), Kf(14f, 0.65f), Kf(38f, 0f), Kf(100f, 0f))
+                    val pRipAlpha = evalKf(t, KF_TIP_185)
                     if (pRipAlpha > 0.01f) {
-                        val pRipScale = evalKf(t, Kf(0f, 0.85f), Kf(9f, 0.85f, EaseOutExpo), Kf(38f, 1.65f), Kf(100f, 1.65f))
+                        val pRipScale = evalKf(t, KF_TIP_186)
                         withPivotTransform(54f, 127f, sx = pRipScale) {
                             drawCircle(color = primaryColor.copy(alpha = pRipAlpha), radius = 22f, center = Offset(54f, 127f), style = Stroke(width = 2.5f))
                         }
                     }
 
                     // Play Button (54, 127)
-                    val pScale = evalKf(t, Kf(0f, 1f, EaseSym), Kf(8f, 0.84f, cPlayPop), Kf(19f, 1.15f, EaseSym), Kf(30f, 0.96f, cCardBounce), Kf(44f, 1.04f, EaseStandard), Kf(65f, 1f), Kf(100f, 1f))
-                    val pRot = evalKf(t, Kf(0f, 0f, EaseSym), Kf(8f, -6f, cPlayPop), Kf(19f, 4f, EaseSym), Kf(30f, -1f, cCardBounce), Kf(44f, 0f, EaseStandard), Kf(100f, 0f))
+                    val pScale = evalKf(t, KF_TIP_187)
+                    val pRot = evalKf(t, KF_TIP_188)
                     withPivotTransform(54f, 127f, sx = pScale, rotDeg = pRot) {
                         drawCircle(color = primaryColor, radius = 22f, center = Offset(54f, 127f))
                         drawPath(paths.playTriangle, color = onPrimaryColor)
@@ -2623,47 +2482,9 @@ private fun TipIllustrationPlaybackAndExport(
                     }
 
                     // 9 Mini Waveform Bars (centered at y=127)
-                    data class WaveBarSpec(
-                        val cx: Float,
-                        val baseH: Float,
-                        val sPct: Float,
-                        val p1Pct: Float, val s1: Float,
-                        val p2Pct: Float, val s2: Float,
-                        val p3Pct: Float, val s3: Float,
-                        val ePct: Float
-                    )
-                    val barSpecs = listOf(
-                        WaveBarSpec(90.25f, 12f, 9f, 16f, 2.1f, 25f, 0.55f, 35f, 1.65f, 58f),
-                        WaveBarSpec(98.25f, 22f, 11f, 19f, 1.65f, 28f, 0.5f, 38f, 1.45f, 61f),
-                        WaveBarSpec(106.25f, 16f, 13f, 22f, 2.2f, 31f, 0.6f, 41f, 1.75f, 64f),
-                        WaveBarSpec(114.25f, 42f, 15f, 24f, 0.55f, 34f, 1.25f, 44f, 0.75f, 67f),
-                        WaveBarSpec(122.25f, 26f, 17f, 26f, 1.65f, 36f, 0.5f, 46f, 1.4f, 70f),
-                        WaveBarSpec(130.25f, 18f, 19f, 28f, 2.0f, 38f, 0.6f, 48f, 1.6f, 73f),
-                        WaveBarSpec(138.25f, 32f, 21f, 30f, 0.6f, 40f, 1.38f, 50f, 0.8f, 76f),
-                        WaveBarSpec(146.25f, 20f, 23f, 32f, 1.8f, 42f, 0.55f, 52f, 1.45f, 79f),
-                        WaveBarSpec(154.25f, 12f, 25f, 34f, 2.2f, 44f, 0.65f, 54f, 1.7f, 82f)
-                    )
-                    barSpecs.forEach { spec ->
-                        val sy = evalKf(
-                            t,
-                            Kf(0f, 1f),
-                            Kf(spec.sPct, 1f, cWaveBar),
-                            Kf(spec.p1Pct, spec.s1, EaseSym),
-                            Kf(spec.p2Pct, spec.s2, cWaveBar),
-                            Kf(spec.p3Pct, spec.s3, EaseStandard),
-                            Kf(spec.ePct, 1f),
-                            Kf(100f, 1f)
-                        )
-                        val colorMix = evalKf(
-                            t,
-                            Kf(0f, 0f),
-                            Kf(spec.sPct, 0f),
-                            Kf(spec.p1Pct, 1f),
-                            Kf(spec.p2Pct, 0.55f),
-                            Kf(spec.p3Pct, 1f),
-                            Kf(spec.ePct, 0f),
-                            Kf(100f, 0f)
-                        )
+                    TIP_PLAYBACK_WAVE_BAR_SPECS.forEach { spec ->
+                        val sy = evalKf(t, spec.syKfs)
+                        val colorMix = evalKf(t, spec.colorMixKfs)
                         val barColor = if (colorMix <= 0.5f) {
                             lerp(barIdleColor, barMidColor, colorMix * 2f)
                         } else {
@@ -2680,8 +2501,8 @@ private fun TipIllustrationPlaybackAndExport(
                     }
 
                     // Refresh / Re-record Icon (refreshSpin 360° around 185, 127)
-                    val refScale = evalKf(t, Kf(0f, 1f), Kf(22f, 1f, EaseSmooth), Kf(28f, 0.88f, cSpin), Kf(48f, 1.16f, EaseStandard), Kf(58f, 1f), Kf(100f, 1f))
-                    val refRot = evalKf(t, Kf(0f, 0f), Kf(22f, 0f, EaseSmooth), Kf(28f, -22f, cSpin), Kf(48f, 374f, EaseStandard), Kf(58f, 360f), Kf(100f, 360f))
+                    val refScale = evalKf(t, KF_TIP_189)
+                    val refRot = evalKf(t, KF_TIP_190)
                     withPivotTransform(185f, 127f, sx = refScale, rotDeg = refRot) {
                         drawPath(paths.refreshArc1, color = primaryColor, style = Stroke(width = 3.5f, cap = StrokeCap.Round))
                         drawPath(paths.refreshHead1, color = primaryColor, style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -2691,11 +2512,11 @@ private fun TipIllustrationPlaybackAndExport(
                 }
 
                 // 3. Flying Orb along Arc + Top Curved Guide Arrow
-                val orbAlpha = evalKf(t, Kf(0f, 0f), Kf(32f, 0f), Kf(38f, 0.95f), Kf(45f, 1f), Kf(52f, 0f), Kf(100f, 0f))
+                val orbAlpha = evalKf(t, KF_TIP_191)
                 if (orbAlpha > 0.01f) {
-                    val orbX = evalKf(t, Kf(0f, 156f), Kf(32f, 156f, EaseOutQuart), Kf(38f, 195f, EaseSmooth), Kf(45f, 248f, EaseSmooth), Kf(52f, 298f), Kf(100f, 298f))
-                    val orbY = evalKf(t, Kf(0f, 76f), Kf(32f, 76f, EaseOutQuart), Kf(38f, 52f, EaseSmooth), Kf(45f, 50f, EaseSmooth), Kf(52f, 118f), Kf(100f, 118f))
-                    val orbScale = evalKf(t, Kf(0f, 0.3f), Kf(32f, 0.3f, EaseOutQuart), Kf(38f, 1f, EaseSmooth), Kf(45f, 1.15f, EaseSmooth), Kf(52f, 0.4f), Kf(100f, 0f))
+                    val orbX = evalKf(t, KF_TIP_192)
+                    val orbY = evalKf(t, KF_TIP_193)
+                    val orbScale = evalKf(t, KF_TIP_194)
                     withPivotTransform(orbX, orbY, sx = orbScale) {
                         drawCircle(color = folderFrontColor.copy(alpha = orbAlpha), radius = 6f, center = Offset(orbX, orbY))
                         drawCircle(color = Color.White.copy(alpha = orbAlpha), radius = 3f, center = Offset(orbX, orbY))
@@ -2703,17 +2524,17 @@ private fun TipIllustrationPlaybackAndExport(
                 }
 
                 // Curved Guide Arrow (pivot 156, 76)
-                val gaTx = evalKf(t, Kf(0f, 0f), Kf(26f, 0f), Kf(33f, -4f, cSpin), Kf(47f, 5f, EaseSym), Kf(57f, -1f, EaseStandard), Kf(72f, 0f), Kf(100f, 0f))
-                val gaTy = evalKf(t, Kf(0f, 0f), Kf(26f, 0f), Kf(33f, 3f, cSpin), Kf(47f, -4f, EaseSym), Kf(57f, 1f, EaseStandard), Kf(72f, 0f), Kf(100f, 0f))
-                val gaSx = evalKf(t, Kf(0f, 1f), Kf(26f, 1f), Kf(33f, 0.92f, cSpin), Kf(47f, 1.06f, EaseSym), Kf(57f, 0.98f, EaseStandard), Kf(72f, 1f), Kf(100f, 1f))
-                val gaSy = evalKf(t, Kf(0f, 1f), Kf(26f, 1f), Kf(33f, 0.95f, cSpin), Kf(47f, 1.08f, EaseSym), Kf(57f, 0.98f, EaseStandard), Kf(72f, 1f), Kf(100f, 1f))
-                val gaRot = evalKf(t, Kf(0f, 0f), Kf(26f, 0f), Kf(33f, -4.5f, cSpin), Kf(47f, 3.2f, EaseSym), Kf(57f, -0.8f, EaseStandard), Kf(72f, 0f), Kf(100f, 0f))
+                val gaTx = evalKf(t, KF_TIP_195)
+                val gaTy = evalKf(t, KF_TIP_196)
+                val gaSx = evalKf(t, KF_TIP_197)
+                val gaSy = evalKf(t, KF_TIP_198)
+                val gaRot = evalKf(t, KF_TIP_199)
 
                 withPivotTransform(156f, 76f, tx = gaTx, ty = gaTy, sx = gaSx, sy = gaSy, rotDeg = gaRot) {
                     drawPath(paths.curvedArrow, color = primaryColor)
-                    val shimAlpha = evalKf(t, Kf(0f, 0f), Kf(31f, 0f, EaseOutQuart), Kf(38f, 0.55f), Kf(54f, 0f), Kf(100f, 0f))
+                    val shimAlpha = evalKf(t, KF_TIP_200)
                     if (shimAlpha > 0.01f) {
-                        val shimTx = evalKf(t, Kf(0f, 130f), Kf(31f, 130f, EaseOutQuart), Kf(54f, 325f), Kf(100f, 325f))
+                        val shimTx = evalKf(t, KF_TIP_201)
                         clipPath(paths.curvedArrow) {
                             withPivotTransform(0f, 65f, tx = shimTx, skewXDeg = -25f) {
                                 drawRect(color = arrowShimmerColor.copy(alpha = shimAlpha), topLeft = Offset(0f, 30f), size = Size(28f, 70f))
@@ -2724,9 +2545,9 @@ private fun TipIllustrationPlaybackAndExport(
 
                 // 4. Right 3D Archive Folder & Export Badge
                 // Folder Ground Shadow (pivot 304, 198)
-                val fsSx = evalKf(t, Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.86f, cCardBounce), Kf(54f, 1.12f, cCardBounce), Kf(65f, 0.92f, EaseSym), Kf(90f, 1f), Kf(100f, 1f))
-                val fsSy = evalKf(t, Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.8f, cCardBounce), Kf(54f, 1.2f, cCardBounce), Kf(65f, 0.9f, EaseSym), Kf(90f, 1f), Kf(100f, 1f))
-                val fsAlpha = evalKf(t, Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.65f, cCardBounce), Kf(54f, 1f, cCardBounce), Kf(65f, 0.78f, EaseSym), Kf(90f, 1f), Kf(100f, 1f))
+                val fsSx = evalKf(t, KF_TIP_202)
+                val fsSy = evalKf(t, KF_TIP_203)
+                val fsAlpha = evalKf(t, KF_TIP_204)
                 withPivotTransform(304f, 198f, sx = fsSx, sy = fsSy) {
                     drawOval(
                         color = cardShadow.copy(alpha = cardShadow.alpha * fsAlpha),
@@ -2736,19 +2557,19 @@ private fun TipIllustrationPlaybackAndExport(
                 }
 
                 // Folder Body Squash & Stretch (pivot 304, 198)
-                val fbTy = evalKf(t, Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(45f, -9f, cCardBounce), Kf(54f, 3f, cWaveBar), Kf(65f, -6f, EaseSym), Kf(76f, 1f, EaseStandard), Kf(90f, 0f), Kf(100f, 0f))
-                val fbSx = evalKf(t, Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.96f, cCardBounce), Kf(54f, 1.07f, cWaveBar), Kf(65f, 0.97f, EaseSym), Kf(76f, 1.01f, EaseStandard), Kf(90f, 1f), Kf(100f, 1f))
-                val fbSy = evalKf(t, Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 1.05f, cCardBounce), Kf(54f, 0.91f, cWaveBar), Kf(65f, 1.04f, EaseSym), Kf(76f, 0.99f, EaseStandard), Kf(90f, 1f), Kf(100f, 1f))
-                val fbRot = evalKf(t, Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(45f, -2.2f, cCardBounce), Kf(54f, 1.8f, cWaveBar), Kf(65f, -1.0f, EaseSym), Kf(76f, 0.3f, EaseStandard), Kf(90f, 0f), Kf(100f, 0f))
+                val fbTy = evalKf(t, KF_TIP_205)
+                val fbSx = evalKf(t, KF_TIP_206)
+                val fbSy = evalKf(t, KF_TIP_207)
+                val fbRot = evalKf(t, KF_TIP_208)
 
                 withPivotTransform(304f, 198f, ty = fbTy, sx = fbSx, sy = fbSy, rotDeg = fbRot) {
                     // Folder Back Plate
                     drawPath(paths.folderBack, color = folderBackColor)
 
                     // Inner White Paper (paperSlideIn around 303, 144)
-                    val pTx = evalKf(t, Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -2f, cWaveBar), Kf(55f, 1f, cCardBounce), Kf(66f, 0f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
-                    val pTy = evalKf(t, Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -11f, cWaveBar), Kf(55f, 4f, cCardBounce), Kf(66f, -4f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
-                    val pRot = evalKf(t, Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -2f, cWaveBar), Kf(55f, 1f, cCardBounce), Kf(66f, -0.6f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
+                    val pTx = evalKf(t, KF_TIP_209)
+                    val pTy = evalKf(t, KF_TIP_210)
+                    val pRot = evalKf(t, KF_TIP_211)
                     withPivotTransform(303f, 144f, tx = pTx, ty = pTy, rotDeg = pRot) {
                         drawRoundRect(
                             color = cardColor,
@@ -2762,16 +2583,16 @@ private fun TipIllustrationPlaybackAndExport(
                     drawPath(paths.folderCrease, color = folderCreaseColor)
 
                     // Folder Tilted Front Flap (flapOpenClose with 3D skewX & scaleY around 304, 198)
-                    val flapSkewX = evalKf(t, Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -6.5f, cCardBounce), Kf(55f, 2.2f, cCardBounce), Kf(67f, -1.5f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
-                    val flapSy = evalKf(t, Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(46f, 0.92f, cCardBounce), Kf(55f, 1.03f, cCardBounce), Kf(67f, 0.98f, EaseStandard), Kf(85f, 1f), Kf(100f, 1f))
+                    val flapSkewX = evalKf(t, KF_TIP_212)
+                    val flapSy = evalKf(t, KF_TIP_213)
                     withPivotTransform(304f, 198f, sx = 1f, sy = flapSy, skewXDeg = flapSkewX) {
                         drawPath(paths.folderFrontFlap, color = folderFrontColor)
                     }
 
                     // Top-Right Export Badge (exportBadgePop around 348, 108)
-                    val ebScale = evalKf(t, Kf(0f, 1f), Kf(46f, 1f, EaseSym), Kf(53f, 0.82f, cPlayPop), Kf(64f, 1.24f, EaseSym), Kf(75f, 0.94f, cCardBounce), Kf(86f, 1.04f, EaseStandard), Kf(96f, 1f), Kf(100f, 1f))
-                    val ebRot = evalKf(t, Kf(0f, 0f), Kf(46f, 0f, EaseSym), Kf(53f, -8f, cPlayPop), Kf(64f, 6f, EaseSym), Kf(75f, -2f, cCardBounce), Kf(86f, 0.5f, EaseStandard), Kf(96f, 0f), Kf(100f, 0f))
-                    val eaShoot = evalKf(t, Kf(0f, 0f), Kf(52f, 0f, cPlayPop), Kf(64f, 3.5f, EaseSym), Kf(76f, -1f, EaseStandard), Kf(94f, 0f), Kf(100f, 0f))
+                    val ebScale = evalKf(t, KF_TIP_214)
+                    val ebRot = evalKf(t, KF_TIP_215)
+                    val eaShoot = evalKf(t, KF_TIP_216)
 
                     withPivotTransform(348f, 108f, sx = ebScale, rotDeg = ebRot) {
                         drawCircle(color = exportBadgeColor, radius = 22f, center = Offset(348f, 108f))
@@ -2782,16 +2603,16 @@ private fun TipIllustrationPlaybackAndExport(
                 }
 
                 // 5. Top-Right Spark Rays (sparkRay1 around 358, 72; sparkRay2 around 368, 80)
-                val sp1Tx = evalKf(t, Kf(0f, 0f), Kf(48f, 0f, EaseSym), Kf(55f, -2f, cPlayPop), Kf(66f, 3.5f, EaseSym), Kf(79f, -0.8f, cCardBounce), Kf(90f, 0f), Kf(100f, 0f))
-                val sp1Ty = evalKf(t, Kf(0f, 0f), Kf(48f, 0f, EaseSym), Kf(55f, 6f, cPlayPop), Kf(66f, -11f, EaseSym), Kf(79f, 2.5f, cCardBounce), Kf(90f, 0f), Kf(100f, 0f))
-                val sp1Scale = evalKf(t, Kf(0f, 1f), Kf(48f, 1f, EaseSym), Kf(55f, 0.65f, cPlayPop), Kf(66f, 1.28f, EaseSym), Kf(79f, 0.92f, cCardBounce), Kf(90f, 1f), Kf(100f, 1f))
+                val sp1Tx = evalKf(t, KF_TIP_217)
+                val sp1Ty = evalKf(t, KF_TIP_218)
+                val sp1Scale = evalKf(t, KF_TIP_219)
                 withPivotTransform(358f, 72f, tx = sp1Tx, ty = sp1Ty, sx = sp1Scale) {
                     drawPath(paths.accent1, color = sparkColor, style = Stroke(width = 4.5f, cap = StrokeCap.Round))
                 }
 
-                val sp2Tx = evalKf(t, Kf(0f, 0f), Kf(51f, 0f, EaseSym), Kf(58f, -5f, cPlayPop), Kf(69f, 9f, EaseSym), Kf(82f, -2f, cCardBounce), Kf(92f, 0f), Kf(100f, 0f))
-                val sp2Ty = evalKf(t, Kf(0f, 0f), Kf(51f, 0f, EaseSym), Kf(58f, 3.8f, cPlayPop), Kf(69f, -6.8f, EaseSym), Kf(82f, 1.5f, cCardBounce), Kf(92f, 0f), Kf(100f, 0f))
-                val sp2Scale = evalKf(t, Kf(0f, 1f), Kf(51f, 1f, EaseSym), Kf(58f, 0.65f, cPlayPop), Kf(69f, 1.28f, EaseSym), Kf(82f, 0.92f, cCardBounce), Kf(92f, 1f), Kf(100f, 1f))
+                val sp2Tx = evalKf(t, KF_TIP_220)
+                val sp2Ty = evalKf(t, KF_TIP_221)
+                val sp2Scale = evalKf(t, KF_TIP_222)
                 withPivotTransform(368f, 80f, tx = sp2Tx, ty = sp2Ty, sx = sp2Scale) {
                     drawPath(paths.accent2, color = sparkColor, style = Stroke(width = 4.5f, cap = StrokeCap.Round))
                 }
@@ -2799,3 +2620,316 @@ private fun TipIllustrationPlaybackAndExport(
         }
     }
 }
+
+// Pre-allocated static animation curves, dash effects & keyframe tables (zero per-frame GC churn)
+private val TIP_VOL_DASH_4_3 = PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f)
+private val cOvershoot1 = BezierCurve(0.18f, 0.89f, 0.32f, 1.15f)
+private val cOvershoot2 = BezierCurve(0.25f, 0.9f, 0.35f, 1.1f)
+private val cFastOut = BezierCurve(0.45f, 0f, 0.2f, 1f)
+private val cAura = BezierCurve(0.16f, 0.84f, 0.44f, 1f)
+private val cTorso1 = BezierCurve(0.2f, 0.85f, 0.35f, 1.1f)
+private val cHead2 = BezierCurve(0.22f, 0.88f, 0.36f, 1.12f)
+private val cBangs1 = BezierCurve(0.18f, 0.89f, 0.32f, 1.25f)
+private val cWave = BezierCurve(0.16f, 0.9f, 0.3f, 1.25f)
+private val cLipSpline = BezierCurve(0.18f, 0.88f, 0.32f, 1f)
+private val cHop = BezierCurve(0.2f, 0.9f, 0.3f, 1.3f)
+private val cCardBounce = BezierCurve(0.18f, 0.9f, 0.32f, 1.25f)
+private val cPlayPop = BezierCurve(0.16f, 0.95f, 0.28f, 1.38f)
+private val cWaveBar = BezierCurve(0.2f, 0.9f, 0.3f, 1.3f)
+private val cSpin = BezierCurve(0.18f, 0.92f, 0.28f, 1.18f)
+
+private val TIP_DIST_DASH_SEGMENTS = arrayOf(
+    Offset(525f, 286f) to Offset(549f, 296f),
+    Offset(567f, 304f) to Offset(585f, 311f),
+    Offset(601f, 318f) to Offset(619f, 325f),
+    Offset(634f, 332f) to Offset(652f, 339f),
+    Offset(668f, 346f) to Offset(686f, 353f),
+    Offset(701f, 360f) to Offset(720f, 367f),
+    Offset(735f, 374f) to Offset(753f, 381f),
+    Offset(769f, 388f) to Offset(785f, 395f)
+)
+
+private val TIP_DIST_DASH_HIGHLIGHT_KFS: Array<Array<Kf>> = Array(TIP_DIST_DASH_SEGMENTS.size) { idx ->
+    val startPct = 18f + idx * 2f
+    arrayOf(
+        Kf(0f, 0f),
+        Kf(startPct, 0f),
+        Kf(startPct + 7f, 1f),
+        Kf(startPct + 18f, 0f),
+        Kf(100f, 0f)
+    )
+}
+
+private val TIP_DIST_GLYPH_HOP_KFS: Array<Array<Kf>> = Array(7) { idx ->
+    arrayOf(
+        Kf(0f, 0f),
+        Kf(18f + idx * 3f, 0f, cHop),
+        Kf(30f + idx * 3f, -7f, EaseStandard),
+        Kf(52f + idx * 3f, 0f),
+        Kf(100f, 0f)
+    )
+}
+
+private class TipWaveBarSpec(
+    val cx: Float,
+    val baseH: Float,
+    sPct: Float,
+    p1Pct: Float, s1: Float,
+    p2Pct: Float, s2: Float,
+    p3Pct: Float, s3: Float,
+    ePct: Float
+) {
+    val syKfs: Array<Kf> = arrayOf(
+        Kf(0f, 1f),
+        Kf(sPct, 1f, cWaveBar),
+        Kf(p1Pct, s1, EaseSym),
+        Kf(p2Pct, s2, cWaveBar),
+        Kf(p3Pct, s3, EaseStandard),
+        Kf(ePct, 1f),
+        Kf(100f, 1f)
+    )
+    val colorMixKfs: Array<Kf> = arrayOf(
+        Kf(0f, 0f),
+        Kf(sPct, 0f),
+        Kf(p1Pct, 1f),
+        Kf(p2Pct, 0.55f),
+        Kf(p3Pct, 1f),
+        Kf(ePct, 0f),
+        Kf(100f, 0f)
+    )
+}
+
+private val TIP_PLAYBACK_WAVE_BAR_SPECS = arrayOf(
+    TipWaveBarSpec(90.25f, 12f, 9f, 16f, 2.1f, 25f, 0.55f, 35f, 1.65f, 58f),
+    TipWaveBarSpec(98.25f, 22f, 11f, 19f, 1.65f, 28f, 0.5f, 38f, 1.45f, 61f),
+    TipWaveBarSpec(106.25f, 16f, 13f, 22f, 2.2f, 31f, 0.6f, 41f, 1.75f, 64f),
+    TipWaveBarSpec(114.25f, 42f, 15f, 24f, 0.55f, 34f, 1.25f, 44f, 0.75f, 67f),
+    TipWaveBarSpec(122.25f, 26f, 17f, 26f, 1.65f, 36f, 0.5f, 46f, 1.4f, 70f),
+    TipWaveBarSpec(130.25f, 18f, 19f, 28f, 2.0f, 38f, 0.6f, 48f, 1.6f, 73f),
+    TipWaveBarSpec(138.25f, 32f, 21f, 30f, 0.6f, 40f, 1.38f, 50f, 0.8f, 76f),
+    TipWaveBarSpec(146.25f, 20f, 23f, 32f, 1.8f, 42f, 0.55f, 52f, 1.45f, 79f),
+    TipWaveBarSpec(154.25f, 12f, 25f, 34f, 2.2f, 44f, 0.65f, 54f, 1.7f, 82f)
+)
+
+private val KF_TIP_001 = arrayOf(Kf(0f, 0f), Kf(15f, -8f, cOvershoot1), Kf(38f, 14f, EaseSym), Kf(52f, 8f, cOvershoot2), Kf(66f, 12f, cFastOut), Kf(100f, 0f))
+private val KF_TIP_002 = arrayOf(Kf(0f, 0f), Kf(15f, 4f, cOvershoot1), Kf(38f, -10f, EaseSym), Kf(52f, -5f, cOvershoot2), Kf(66f, -8f, cFastOut), Kf(100f, 0f))
+private val KF_TIP_003 = arrayOf(Kf(0f, 1f), Kf(15f, 0.985f, cOvershoot1), Kf(38f, 1.035f, EaseSym), Kf(52f, 1.015f, cOvershoot2), Kf(66f, 1.028f, cFastOut), Kf(100f, 1f))
+private val KF_TIP_004 = arrayOf(Kf(0f, 0f), Kf(16f, 0f, cAura), Kf(28f, 0.45f), Kf(52f, 0f), Kf(53f, 0f), Kf(64f, 0.35f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_005 = arrayOf(Kf(0f, 0f), Kf(16f, 0f, cAura), Kf(52f, 110f), Kf(53f, 0f, cAura), Kf(88f, 100f), Kf(100f, 100f))
+private val KF_TIP_006 = arrayOf(Kf(0f, 0f), Kf(16f, 0f, cAura), Kf(52f, 48f), Kf(53f, 0f, cAura), Kf(88f, 44f), Kf(100f, 44f))
+private val KF_TIP_007 = arrayOf(Kf(0f, 0.35f), Kf(16f, 0.35f, cAura), Kf(52f, 1.35f), Kf(53f, 0.4f, cAura), Kf(88f, 1.25f), Kf(100f, 1.25f))
+private val KF_TIP_008 = arrayOf(Kf(0f, 0f), Kf(14f, -3f, cTorso1), Kf(34f, 5f, EaseSym), Kf(48f, 2f, cTorso1), Kf(62f, 4f, cFastOut), Kf(100f, 0f))
+private val KF_TIP_009 = arrayOf(Kf(0f, 0f), Kf(14f, 4f, cTorso1), Kf(34f, -5f, EaseSym), Kf(48f, -2f, cTorso1), Kf(62f, -4f, cFastOut), Kf(100f, 0f))
+private val KF_TIP_010 = arrayOf(Kf(0f, 0f), Kf(14f, -0.8f, cTorso1), Kf(34f, 1.2f, EaseSym), Kf(48f, 0.5f, cTorso1), Kf(62f, 0.9f, cFastOut), Kf(100f, 0f))
+private val KF_TIP_011 = arrayOf(Kf(0f, 0f), Kf(14f, -5f, cOvershoot1), Kf(32f, 8f, EaseSym), Kf(44f, 4f, cHead2), Kf(58f, 7f, cFastOut), Kf(78f, 2f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_012 = arrayOf(Kf(0f, 0f), Kf(14f, 2f, cOvershoot1), Kf(32f, -3f, EaseSym), Kf(44f, -1f, cHead2), Kf(58f, -2.5f, cFastOut), Kf(78f, -0.5f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_013 = arrayOf(Kf(0f, 0f), Kf(14f, -2.2f, cOvershoot1), Kf(32f, 3.4f, EaseSym), Kf(44f, 1.6f, cHead2), Kf(58f, 3.0f, cFastOut), Kf(78f, 0.7f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_014 = arrayOf(Kf(0f, 0f), Kf(17f, 2.2f, cBangs1), Kf(37f, -3.8f, EaseSym), Kf(50f, -1.0f, cTorso1), Kf(65f, -3.0f, EaseStandard), Kf(85f, 0.6f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_015 = arrayOf(Kf(0f, 0f, EaseInOut), Kf(14f, -0.35f, cLipSpline), Kf(28f, 1.0f, EaseSym), Kf(42f, 0.25f, cLipSpline), Kf(58f, 1.12f, EaseSym), Kf(75f, 0.12f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_016 = arrayOf(Kf(0f, 0f), Kf(18f, 2.8f, cBangs1), Kf(36f, -4.5f, EaseSym), Kf(48f, -1.2f, cTorso1), Kf(63f, -3.6f, EaseStandard), Kf(84f, 0.8f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_017 = arrayOf(Kf(0f, 0f), Kf(19f, 0f), Kf(27f, 0.85f), Kf(47f, 0f), Kf(50f, 0f), Kf(58f, 0.75f), Kf(79f, 0f), Kf(100f, 0f))
+private val KF_TIP_018 = arrayOf(Kf(0f, -75f), Kf(19f, -75f, cAura), Kf(47f, 65f), Kf(50f, -75f, cAura), Kf(79f, 60f), Kf(100f, 60f))
+private val KF_TIP_019 = arrayOf(Kf(0f, -32f), Kf(19f, -32f, cAura), Kf(47f, 28f), Kf(50f, -32f, cAura), Kf(79f, 26f), Kf(100f, 26f))
+private val KF_TIP_020 = arrayOf(Kf(0f, 0.65f), Kf(19f, 0.65f, cAura), Kf(47f, 1.32f), Kf(50f, 0.65f, cAura), Kf(79f, 1.28f), Kf(100f, 1.28f))
+private val KF_TIP_021 = arrayOf(Kf(0f, 0f), Kf(14f, -12f, cWave), Kf(29f, 18f, EaseSym), Kf(43f, 4f, cWave), Kf(59f, 16f, EaseStandard), Kf(80f, 3f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_022 = arrayOf(Kf(0f, 0f), Kf(14f, -5f, cWave), Kf(29f, 8f, EaseSym), Kf(43f, 2f, cWave), Kf(59f, 7f, EaseStandard), Kf(80f, 1f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_023 = arrayOf(Kf(0f, 1f), Kf(14f, 0.88f, cWave), Kf(29f, 1.14f, EaseSym), Kf(43f, 0.95f, cWave), Kf(59f, 1.12f, EaseStandard), Kf(80f, 1.01f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_024 = arrayOf(Kf(0f, 1f), Kf(14f, 0.72f, cWave), Kf(29f, 1f, EaseSym), Kf(43f, 0.85f, cWave), Kf(59f, 1f, EaseStandard), Kf(80f, 0.96f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_025 = arrayOf(Kf(0f, 0f), Kf(14f, 0f), Kf(29f, 1f), Kf(43f, 0f), Kf(59f, 0.85f), Kf(80f, 0f), Kf(100f, 0f))
+private val KF_TIP_026 = arrayOf(Kf(0f, 0f), Kf(16f, -14f, cWave), Kf(34f, 22f, EaseSym), Kf(48f, 6f, cWave), Kf(64f, 20f, EaseStandard), Kf(84f, 4f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_027 = arrayOf(Kf(0f, 0f), Kf(16f, -6f, cWave), Kf(34f, 10f, EaseSym), Kf(48f, 3f, cWave), Kf(64f, 9f, EaseStandard), Kf(84f, 1.5f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_028 = arrayOf(Kf(0f, 1f), Kf(16f, 0.9f, cWave), Kf(34f, 1.15f, EaseSym), Kf(48f, 0.96f, cWave), Kf(64f, 1.13f, EaseStandard), Kf(84f, 1.01f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_029 = arrayOf(Kf(0f, 1f), Kf(16f, 0.75f, cWave), Kf(34f, 1f, EaseSym), Kf(48f, 0.86f, cWave), Kf(64f, 1f, EaseStandard), Kf(84f, 0.97f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_030 = arrayOf(Kf(0f, 0f), Kf(16f, 0f), Kf(34f, 1f), Kf(48f, 0f), Kf(64f, 0.85f), Kf(84f, 0f), Kf(100f, 0f))
+private val KF_TIP_031 = arrayOf(Kf(0f, 0f), Kf(18f, -16f, cWave), Kf(39f, 26f, EaseSym), Kf(53f, 8f, cWave), Kf(69f, 24f, EaseStandard), Kf(88f, 5f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_032 = arrayOf(Kf(0f, 0f), Kf(18f, -7f, cWave), Kf(39f, 12f, EaseSym), Kf(53f, 3.5f, cWave), Kf(69f, 11f, EaseStandard), Kf(88f, 2f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_033 = arrayOf(Kf(0f, 1f), Kf(18f, 0.91f, cWave), Kf(39f, 1.17f, EaseSym), Kf(53f, 0.97f, cWave), Kf(69f, 1.14f, EaseStandard), Kf(88f, 1.01f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_034 = arrayOf(Kf(0f, 1f), Kf(18f, 0.78f, cWave), Kf(39f, 1f, EaseSym), Kf(53f, 0.88f, cWave), Kf(69f, 1f, EaseStandard), Kf(88f, 0.98f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_035 = arrayOf(Kf(0f, 0f), Kf(18f, 0f), Kf(39f, 1f), Kf(53f, 0f), Kf(69f, 0.85f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_036 = arrayOf(Kf(0f, 0f), Kf(14f, -26f, cOvershoot1), Kf(38f, 32f, EaseSym), Kf(50f, 15f, cHead2), Kf(66f, 22f, cFastOut), Kf(85f, 4f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_037 = arrayOf(Kf(0f, 0f), Kf(14f, -11f, cOvershoot1), Kf(38f, 13.5f, EaseSym), Kf(50f, 6.3f, cHead2), Kf(66f, 9.3f, cFastOut), Kf(85f, 1.7f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_038 = arrayOf(Kf(0f, 0f), Kf(14f, 2.6f, cOvershoot1), Kf(38f, -3.8f, EaseSym), Kf(50f, -1.7f, cHead2), Kf(66f, -2.5f, cFastOut), Kf(85f, -0.4f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_039 = arrayOf(Kf(0f, 0f), Kf(32f, 0f), Kf(40f, 1f), Kf(52f, 0f), Kf(62f, 0f), Kf(70f, 0.85f), Kf(85f, 0f), Kf(100f, 0f))
+private val KF_TIP_040 = arrayOf(Kf(0f, 0f), Kf(30f, 0f, cAura), Kf(40f, 0.95f), Kf(52f, 0.2f), Kf(60f, 0f, cAura), Kf(70f, 0.85f), Kf(85f, 0f), Kf(100f, 0f))
+private val KF_TIP_041 = arrayOf(Kf(0f, -60f), Kf(30f, -60f, cAura), Kf(40f, 0f), Kf(52f, 30f), Kf(60f, -40f, cAura), Kf(70f, 0f), Kf(85f, 40f), Kf(100f, 40f))
+private val KF_TIP_042 = arrayOf(Kf(0f, 0.6f), Kf(30f, 0.6f, cAura), Kf(40f, 1.08f), Kf(52f, 0.85f), Kf(60f, 0.7f, cAura), Kf(70f, 1.04f), Kf(85f, 0.8f), Kf(100f, 0.8f))
+private val KF_TIP_043 = arrayOf(Kf(0f, 0f), Kf(15f, 1.6f, cBangs1), Kf(40f, -2.4f, EaseSym), Kf(54f, -0.8f, cTorso1), Kf(68f, -1.8f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_044 = arrayOf(Kf(0f, 0f), Kf(14f, -7f, cOvershoot1), Kf(32f, 9f, EaseSym), Kf(44f, 4.5f, cHead2), Kf(58f, 8f, cFastOut), Kf(78f, 2f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_045 = arrayOf(Kf(0f, 0f), Kf(14f, -3f, cOvershoot1), Kf(32f, 3.8f, EaseSym), Kf(44f, 1.9f, cHead2), Kf(58f, 3.4f, cFastOut), Kf(78f, 0.8f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_046 = arrayOf(Kf(0f, 0f), Kf(14f, -7.6f, cOvershoot1), Kf(38f, 9.8f, EaseSym), Kf(50f, 4.9f, cHead2), Kf(66f, 8.7f, cFastOut), Kf(85f, 1.8f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_047 = arrayOf(Kf(0f, 1f), Kf(14f, 0.935f, cOvershoot1), Kf(38f, 1.078f, EaseSym), Kf(50f, 1.035f, cHead2), Kf(66f, 1.05f, cFastOut), Kf(85f, 1.008f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_048 = arrayOf(Kf(0f, 0f), Kf(20f, 0f, cAura), Kf(30f, 0.55f), Kf(54f, 0f), Kf(100f, 0f))
+private val KF_TIP_049 = arrayOf(Kf(0f, 0.95f), Kf(20f, 0.95f, cAura), Kf(54f, 1.22f), Kf(100f, 1.22f))
+private val KF_TIP_050 = arrayOf(Kf(0f, 0.95f), Kf(20f, 0.95f, cAura), Kf(54f, 1.48f), Kf(100f, 1.48f))
+private val KF_TIP_051 = arrayOf(Kf(0f, 0f), Kf(14f, -6f, cBangs1), Kf(36f, 8f, EaseSym), Kf(49f, 2f, cHead2), Kf(63f, 5f, cFastOut), Kf(82f, 1f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_052 = arrayOf(Kf(0f, 0f), Kf(14f, 6f, cBangs1), Kf(36f, -14f, EaseSym), Kf(49f, -3f, cHead2), Kf(63f, -8f, cFastOut), Kf(82f, -1f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_053 = arrayOf(Kf(0f, 1f), Kf(14f, 0.94f, cBangs1), Kf(36f, 1.11f, EaseSym), Kf(49f, 0.97f, cHead2), Kf(63f, 1.045f, cFastOut), Kf(82f, 1f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_054 = arrayOf(Kf(0f, 0f), Kf(14f, -1.8f, cBangs1), Kf(36f, 2.2f, EaseSym), Kf(49f, -0.8f, cHead2), Kf(63f, 1.0f, cFastOut), Kf(82f, 0f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_055 = arrayOf(Kf(0f, 0f), Kf(14f, 0f), Kf(36f, 1f), Kf(52f, 0f), Kf(100f, 0f))
+private val KF_TIP_056 = arrayOf(Kf(0f, 0f), Kf(22f, 0f, cTorso1), Kf(30f, 0.22f), Kf(52f, 0f), Kf(100f, 0f))
+private val KF_TIP_057 = arrayOf(Kf(0f, -260f), Kf(22f, -260f, cTorso1), Kf(52f, 320f), Kf(100f, 320f))
+private val KF_TIP_058 = arrayOf(Kf(0f, 1f, EaseSmooth), Kf(50f, 1.04f, EaseSmooth), Kf(100f, 1f))
+private val KF_TIP_059 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(50f, -2f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_060 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(50f, -1f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_061 = arrayOf(Kf(0f, 0f), Kf(54f, 0f), Kf(57f, 1.8f), Kf(60f, -1.6f), Kf(63f, 1.4f), Kf(66f, -1.2f), Kf(69f, 1f), Kf(72f, -0.8f), Kf(76f, 0.4f), Kf(82f, 0f), Kf(100f, 0f))
+private val KF_TIP_062 = arrayOf(Kf(0f, 0f), Kf(54f, 0f), Kf(57f, -1.2f), Kf(60f, 1f), Kf(63f, -0.8f), Kf(66f, 0.8f), Kf(69f, -0.5f), Kf(72f, 0.4f), Kf(76f, -0.2f), Kf(82f, 0f), Kf(100f, 0f))
+private val KF_TIP_063 = arrayOf(Kf(0f, 0f), Kf(54f, 0f), Kf(57f, 0.4f), Kf(60f, -0.35f), Kf(63f, 0.3f), Kf(66f, -0.25f), Kf(69f, 0.2f), Kf(72f, -0.15f), Kf(76f, 0.08f), Kf(82f, 0f), Kf(100f, 0f))
+private val KF_TIP_064 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(10f, -16f, EaseSmooth), Kf(22f, 8f, EaseSmooth), Kf(34f, -10f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(72f, -3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_065 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(12f, -22f, EaseSmooth), Kf(24f, 6f, EaseSmooth), Kf(36f, -14f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(74f, 3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_066 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(14f, -18f, EaseSmooth), Kf(26f, 12f, EaseSmooth), Kf(38f, -12f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(76f, -4f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_067 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(10f, 18f, EaseSmooth), Kf(20f, -8f, EaseSmooth), Kf(32f, 14f, EaseSmooth), Kf(41f, -4f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(70f, 4f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_068 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(12f, -18f, EaseSmooth), Kf(23f, 14f, EaseSmooth), Kf(35f, -14f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(73f, -3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_069 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(14f, -28f, EaseSmooth), Kf(26f, 6f, EaseSmooth), Kf(37f, -20f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(75f, -4f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_070 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(11f, 16f, EaseSmooth), Kf(22f, -14f, EaseSmooth), Kf(34f, 12f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(71f, 3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_071 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(13f, 24f, EaseSmooth), Kf(25f, -4f, EaseSmooth), Kf(36f, 18f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(74f, 5f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_072 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(15f, -12f, EaseSmooth), Kf(27f, 16f, EaseSmooth), Kf(38f, -8f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(76f, -3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_073 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(12f, -20f, EaseSmooth), Kf(24f, 8f, EaseSmooth), Kf(36f, -14f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(72f, -3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_074 = arrayOf(Kf(0f, 0f, EaseSmooth), Kf(15f, -16f, EaseSmooth), Kf(27f, 6f, EaseSmooth), Kf(39f, -10f, EaseSmooth), Kf(48f, 0f, EaseSmooth), Kf(75f, 3f, EaseSmooth), Kf(100f, 0f))
+private val KF_TIP_075 = arrayOf(Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 0f, EaseOutExpo), Kf(57f, -3.5f), Kf(60f, 3.5f), Kf(63f, -3f), Kf(66f, 3f), Kf(69f, -2.5f), Kf(72f, 2.5f), Kf(75f, -2f), Kf(79f, 1.5f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_076 = arrayOf(Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 12f, EaseOutExpo), Kf(57f, 0f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_077 = arrayOf(Kf(0f, 1f), Kf(46f, 1f), Kf(51f, 0.85f, EaseOutExpo), Kf(57f, 1.36f), Kf(60f, 1.42f), Kf(63f, 1.38f), Kf(66f, 1.44f), Kf(69f, 1.35f), Kf(72f, 1.38f), Kf(75f, 1.28f), Kf(79f, 1.15f), Kf(92f, 1f), Kf(100f, 1f))
+private val KF_TIP_078 = arrayOf(Kf(0f, 1f), Kf(46f, 1f), Kf(51f, 0.65f, EaseOutExpo), Kf(57f, 1f), Kf(92f, 1f), Kf(100f, 1f))
+private val KF_TIP_079 = arrayOf(Kf(0f, 0.35f), Kf(46f, 0.35f), Kf(51f, 0.12f, EaseOutExpo), Kf(57f, 0.68f), Kf(66f, 0.75f), Kf(79f, 0.48f), Kf(92f, 0.35f), Kf(100f, 0.35f))
+private val KF_TIP_080 = arrayOf(Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 20f, EaseOutExpo), Kf(57f, -16f), Kf(61f, -11f), Kf(69f, -11f), Kf(73f, -16f), Kf(82f, 4f), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_081 = arrayOf(Kf(0f, 0f), Kf(46f, 0f), Kf(51f, 26f, EaseOutExpo), Kf(57f, -10f), Kf(75f, -10f), Kf(82f, 3f), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_082 = arrayOf(Kf(0f, 0f), Kf(51f, 0f), Kf(57f, -1f), Kf(60f, 1f), Kf(63f, -1f), Kf(66f, 1f), Kf(69f, -0.8f), Kf(73f, 0.8f), Kf(77f, 0f), Kf(100f, 0f))
+private val KF_TIP_083 = arrayOf(Kf(0f, 0f), Kf(20f, 1.5f), Kf(46f, 0f), Kf(51f, 32f, EaseOutExpo), Kf(57f, 0f), Kf(60f, 2f), Kf(63f, 0f), Kf(66f, 1.5f), Kf(69f, 0f), Kf(73f, 2f), Kf(77f, 0f), Kf(100f, 0f))
+private val KF_TIP_084 = arrayOf(Kf(0f, 0f), Kf(51.5f, 0f), Kf(57.5f, 1f), Kf(61f, -1f), Kf(64f, 1f), Kf(67f, -1f), Kf(71f, 0.8f), Kf(75f, -0.5f), Kf(79f, 0f), Kf(100f, 0f))
+private val KF_TIP_085 = arrayOf(Kf(0f, 0f), Kf(25f, 2f), Kf(46f, 0f), Kf(51.5f, 24f, EaseOutExpo), Kf(57.5f, 0f), Kf(61f, 1f), Kf(64f, 0f), Kf(67f, 2f), Kf(71f, 0f), Kf(75f, 1f), Kf(79f, 0f), Kf(100f, 0f))
+private val KF_TIP_086 = arrayOf(Kf(0f, 0f), Kf(52f, 0f), Kf(58f, -1f), Kf(61.5f, 1f), Kf(65f, -1f), Kf(68.5f, 1f), Kf(72f, -0.6f), Kf(78f, 0f), Kf(100f, 0f))
+private val KF_TIP_087 = arrayOf(Kf(0f, 0f), Kf(30f, 1.5f), Kf(46f, 0f), Kf(52f, 36f, EaseOutExpo), Kf(58f, 0f), Kf(61.5f, 2.5f), Kf(65f, 0f), Kf(68.5f, 1.5f), Kf(72f, 0f), Kf(78f, 0f), Kf(100f, 0f))
+private val KF_TIP_088 = arrayOf(Kf(0f, 0f), Kf(52f, 0f), Kf(57f, 1f), Kf(73f, 1f), Kf(82f, 0f), Kf(100f, 0f))
+private val KF_TIP_089 = arrayOf(Kf(0f, 0f), Kf(54f, 0f), Kf(57f, 0.95f), Kf(61f, 0.4f), Kf(65f, 0.95f), Kf(69f, 0.4f), Kf(73f, 0.95f), Kf(82f, 0f), Kf(100f, 0f))
+private val KF_TIP_090 = arrayOf(Kf(0f, 0.6f), Kf(54f, 0.6f), Kf(57f, 1f), Kf(73f, 1f), Kf(82f, 0.6f), Kf(100f, 0.6f))
+private val KF_TIP_091 = arrayOf(Kf(0f, 0f), Kf(6f, 0f), Kf(9f, 0.65f, EaseOutExpo), Kf(28f, 0f), Kf(100f, 0f))
+private val KF_TIP_092 = arrayOf(Kf(0f, 0.9f), Kf(6f, 0.9f), Kf(9f, 1f, EaseOutExpo), Kf(28f, 1.65f), Kf(100f, 1.65f))
+private val KF_TIP_093 = arrayOf(Kf(0f, 0f), Kf(3f, 0f), Kf(6f, 2f, EaseOutBack), Kf(13f, -5f, EaseOutQuart), Kf(19f, 1f), Kf(25f, -1.5f), Kf(32f, 0f), Kf(100f, 0f))
+private val KF_TIP_094 = arrayOf(Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.88f, EaseOutBack), Kf(13f, 1.18f, EaseOutQuart), Kf(19f, 0.95f), Kf(25f, 1.04f), Kf(32f, 1f), Kf(100f, 1f))
+private val KF_TIP_095 = arrayOf(Kf(0f, 0f), Kf(3f, 0f), Kf(6f, -4f, EaseOutBack), Kf(13f, 5f, EaseOutQuart), Kf(19f, -2f), Kf(25f, 1f), Kf(32f, 0f), Kf(100f, 0f))
+private val KF_TIP_096 = arrayOf(Kf(0f, 1f), Kf(5f, 1f), Kf(7f, 0.85f, EaseOutQuart), Kf(15f, 1.15f), Kf(22f, 0.96f), Kf(36f, 1f), Kf(100f, 1f))
+private val KF_TIP_097 = arrayOf(Kf(0f, 0f), Kf(54f, 0f), Kf(57f, 0.75f, EaseOutExpo), Kf(78f, 0f), Kf(100f, 0f))
+private val KF_TIP_098 = arrayOf(Kf(0f, 0.9f), Kf(54f, 0.9f), Kf(57f, 1f, EaseOutExpo), Kf(78f, 1.85f), Kf(100f, 1.85f))
+private val KF_TIP_099 = arrayOf(Kf(0f, 0f), Kf(50f, 0f), Kf(53f, 3f, EaseOutBack), Kf(57f, -6f), Kf(60f, -6f), Kf(63f, -5f), Kf(66f, -5f), Kf(69f, -4f), Kf(72f, -3f), Kf(76f, -1f), Kf(81f, 1f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_100 = arrayOf(Kf(0f, 1f), Kf(50f, 1f), Kf(53f, 0.86f, EaseOutBack), Kf(57f, 1.24f), Kf(60f, 1.26f), Kf(63f, 1.22f), Kf(66f, 1.22f), Kf(69f, 1.16f), Kf(72f, 1.12f), Kf(76f, 1.05f), Kf(81f, 0.97f), Kf(88f, 1f), Kf(100f, 1f))
+private val KF_TIP_101 = arrayOf(Kf(0f, 0f), Kf(50f, 0f), Kf(53f, 0f, EaseOutBack), Kf(57f, -14f), Kf(60f, 14f), Kf(63f, -12f), Kf(66f, 12f), Kf(69f, -9f), Kf(72f, 8f), Kf(76f, -4f), Kf(81f, 2f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_102 = arrayOf(Kf(0f, 1f), Kf(53f, 1f), Kf(58f, 1.12f), Kf(62f, 0.94f), Kf(66f, 1.12f), Kf(70f, 0.94f), Kf(84f, 1f), Kf(100f, 1f))
+private val KF_TIP_103 = arrayOf(Kf(0f, 1f), Kf(53f, 1f), Kf(58f, 1.18f), Kf(62f, 0.92f), Kf(66f, 1.18f), Kf(70f, 0.92f), Kf(84f, 1f), Kf(100f, 1f))
+private val KF_TIP_104 = arrayOf(Kf(0f, 0f), Kf(50f, 0f), Kf(54f, -2f, EaseOutBack), Kf(58f, 4.5f), Kf(63f, 1f), Kf(68f, 4f), Kf(75f, -0.5f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_105 = arrayOf(Kf(0f, 0f), Kf(50f, 0f), Kf(54f, 3.5f, EaseOutBack), Kf(58f, -8f), Kf(63f, -2f), Kf(68f, -7f), Kf(75f, 1f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_106 = arrayOf(Kf(0f, 1f), Kf(50f, 1f), Kf(54f, 0.75f, EaseOutBack), Kf(58f, 1.22f), Kf(63f, 0.95f), Kf(68f, 1.18f), Kf(75f, 0.96f), Kf(88f, 1f), Kf(100f, 1f))
+private val KF_TIP_107 = arrayOf(Kf(0f, 0f), Kf(51f, 0f), Kf(55f, -3.5f, EaseOutBack), Kf(59f, 8f), Kf(64f, 2f), Kf(69f, 7f), Kf(76f, -1f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_108 = arrayOf(Kf(0f, 0f), Kf(51f, 0f), Kf(55f, 1.5f, EaseOutBack), Kf(59f, -3.5f), Kf(64f, -1f), Kf(69f, -3f), Kf(76f, 0.5f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_109 = arrayOf(Kf(0f, 1f), Kf(51f, 1f), Kf(55f, 0.75f, EaseOutBack), Kf(59f, 1.22f), Kf(64f, 0.95f), Kf(69f, 1.18f), Kf(76f, 0.96f), Kf(88f, 1f), Kf(100f, 1f))
+private val KF_TIP_110 = arrayOf(Kf(0f, 1f, EaseSmooth), Kf(50f, 1.025f, EaseSmooth), Kf(100f, 1f))
+private val KF_TIP_111 = arrayOf(Kf(0f, 0.65f, EaseSmooth), Kf(50f, 0.8f, EaseSmooth), Kf(100f, 0.65f))
+private val KF_TIP_112 = arrayOf(Kf(0f, 0f), Kf(33f, 0f), Kf(37f, 2.8f), Kf(52f, 2.8f, EaseOutBack), Kf(56f, -0.5f), Kf(60f, 0f), Kf(100f, 0f))
+private val KF_TIP_113 = arrayOf(Kf(0f, 0f), Kf(64f, 0f), Kf(67f, 2.8f), Kf(75f, 2.8f, EaseOutBack), Kf(79f, -0.5f), Kf(84f, 0f), Kf(100f, 0f))
+private val KF_TIP_114 = arrayOf(Kf(0f, 0f), Kf(35f, 0f), Kf(37f, 1f, EaseOutQuart), Kf(44f, 1f), Kf(46f, 0f), Kf(100f, 0f))
+private val KF_TIP_115 = arrayOf(Kf(0f, 0f), Kf(35f, 0f, EaseOutQuart), Kf(44f, 1f), Kf(100f, 1f))
+private val KF_TIP_116 = arrayOf(Kf(0f, 0f), Kf(65f, 0f), Kf(67f, 1f, EaseOutQuart), Kf(74f, 1f), Kf(76f, 0f), Kf(100f, 0f))
+private val KF_TIP_117 = arrayOf(Kf(0f, 0f), Kf(65f, 0f, EaseOutQuart), Kf(74f, 1f), Kf(100f, 1f))
+private val KF_TIP_118 = arrayOf(Kf(0f, 0f), Kf(33f, 0f), Kf(37f, -4.8f), Kf(52f, -4.8f, EaseOutBack), Kf(56f, 1.2f), Kf(60f, 0f), Kf(100f, 0f))
+private val KF_TIP_119 = arrayOf(Kf(0f, 0f), Kf(64f, 0f), Kf(67f, -4.8f), Kf(75f, -4.8f, EaseOutBack), Kf(79f, 1.2f), Kf(84f, 0f), Kf(100f, 0f))
+private val KF_TIP_120 = arrayOf(Kf(0f, 0f), Kf(6f, 0f), Kf(8f, 0.75f, EaseOutExpo), Kf(22f, 0f), Kf(100f, 0f))
+private val KF_TIP_121 = arrayOf(Kf(0f, 0.9f), Kf(6f, 0.9f), Kf(8f, 1f, EaseOutExpo), Kf(22f, 1.85f), Kf(100f, 1.85f))
+private val KF_TIP_122 = arrayOf(Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.8f, EaseOutBack), Kf(12f, 1.24f, EaseOutQuart), Kf(18f, 0.95f), Kf(24f, 1.03f), Kf(32f, 1f), Kf(100f, 1f))
+private val KF_TIP_123 = arrayOf(Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.78f, EaseOutBack), Kf(11f, 1.18f, EaseOutQuart), Kf(17f, 0.96f), Kf(23f, 1.02f), Kf(30f, 1f), Kf(100f, 1f))
+private val KF_TIP_124 = arrayOf(Kf(0f, 0f), Kf(6f, 0f), Kf(11f, 1f), Kf(17f, 0f), Kf(100f, 0f))
+private val KF_TIP_125 = arrayOf(Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 1.08f, EaseOutBack), Kf(11f, 1.14f), Kf(18f, 0.98f), Kf(28f, 1f), Kf(100f, 1f))
+private val KF_TIP_126 = arrayOf(Kf(0f, 1f), Kf(3f, 1f), Kf(6f, 0.12f, EaseOutBack), Kf(11f, 1.18f), Kf(18f, 0.98f), Kf(28f, 1f), Kf(100f, 1f))
+private val KF_TIP_127 = arrayOf(Kf(0f, 0f), Kf(7f, 0f), Kf(12f, -1.8f), Kf(20f, -1.8f), Kf(28f, 0f), Kf(100f, 0f))
+private val KF_TIP_128 = arrayOf(Kf(0f, 0f), Kf(7f, 0f), Kf(12f, 1.2f), Kf(20f, 1.2f), Kf(28f, 0f), Kf(100f, 0f))
+private val KF_TIP_129 = arrayOf(Kf(0f, 1f), Kf(7f, 1f), Kf(12f, 1.2f), Kf(20f, 1.2f), Kf(28f, 1f), Kf(100f, 1f))
+private val KF_TIP_130 = arrayOf(Kf(0f, 0f), Kf(6f, 0f), Kf(8f, 1f, EaseOutQuart), Kf(17f, 1f), Kf(19f, 0f), Kf(100f, 0f))
+private val KF_TIP_131 = arrayOf(Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd), Kf(68f, 1f, BezierCurve(0.32f, 0f, 0.2f, 1f)), Kf(81f, 0f), Kf(100f, 0f))
+private val KF_TIP_132 = arrayOf(Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd), Kf(68f, 0f, BezierCurve(0.32f, 0f, 0.2f, 1f)), Kf(81f, -112f), Kf(100f, 0f))
+private val KF_TIP_133 = arrayOf(Kf(0f, 1f), Kf(67f, 1f, EaseStepEnd), Kf(68f, 1f, BezierCurve(0.32f, 0f, 0.2f, 1f)), Kf(81f, 0.88f), Kf(100f, 1f))
+private val KF_TIP_134 = arrayOf(Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd), Kf(68f, 112f, EaseSpringIn), Kf(80f, -4.5f, EaseOutBack), Kf(86f, 1.2f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_135 = arrayOf(Kf(0f, 0f), Kf(8f, 0f), Kf(12f, 2f, EaseOutBack), Kf(18f, -2f, EaseOutQuart), Kf(24f, 0.5f), Kf(32f, 0f), Kf(100f, 0f))
+private val KF_TIP_136 = arrayOf(Kf(0f, 1f), Kf(8f, 1f), Kf(12f, 0.93f, EaseOutBack), Kf(18f, 1.05f, EaseOutQuart), Kf(24f, 0.99f), Kf(32f, 1f), Kf(67f, 1f, EaseStepEnd), Kf(68f, 0.88f, EaseSpringIn), Kf(80f, 1.02f, EaseOutBack), Kf(86f, 0.995f), Kf(92f, 1f), Kf(100f, 1f))
+private val KF_TIP_137 = arrayOf(Kf(0f, 1f), Kf(67f, 1f, EaseStepEnd), Kf(68f, 0f, EaseSpringIn), Kf(80f, 1f), Kf(100f, 1f))
+private val KF_TIP_138 = arrayOf(Kf(0f, 0f), Kf(10f, 0f), Kf(17f, 1f), Kf(30f, 0f), Kf(100f, 0f))
+private val KF_TIP_139 = arrayOf(Kf(0f, 0f), Kf(37f, 0f), Kf(43f, 1f), Kf(52f, 1f), Kf(60f, 0f), Kf(100f, 0f))
+private val KF_TIP_140 = arrayOf(Kf(0f, 1f), Kf(10f, 1f), Kf(17f, 1.18f), Kf(30f, 1f), Kf(37f, 1f), Kf(41f, 1.38f), Kf(46f, 1.15f), Kf(51f, 1.35f), Kf(60f, 1f), Kf(100f, 1f))
+private val KF_TIP_141 = arrayOf(Kf(0f, 1f), Kf(10f, 1f), Kf(17f, 1.15f), Kf(30f, 1f), Kf(37f, 1f), Kf(41f, 1.2f), Kf(46f, 1.1f), Kf(51f, 1.2f), Kf(60f, 1f), Kf(100f, 1f))
+private val KF_TIP_142 = arrayOf(Kf(0f, 0f), Kf(67f, 0f, EaseStepEnd), Kf(68f, 10f, EaseSpringIn), Kf(81f, -2f, EaseOutBack), Kf(87f, 0.5f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_143 = arrayOf(Kf(0f, 0f), Kf(8f, 0f), Kf(12f, 4f, EaseOutBack), Kf(18f, -3f, EaseOutQuart), Kf(23f, 1f), Kf(27f, -0.5f), Kf(32f, 0f), Kf(38f, 0f), Kf(42f, -1.5f), Kf(46f, 0f), Kf(50f, -1.5f), Kf(54f, 0f), Kf(100f, 0f))
+private val KF_TIP_144 = arrayOf(Kf(0f, 1f), Kf(8f, 1f), Kf(12f, 0.52f, EaseOutBack), Kf(18f, 1.24f, EaseOutQuart), Kf(23f, 0.93f), Kf(27f, 1.04f), Kf(32f, 1f), Kf(38f, 1f), Kf(42f, 1.08f), Kf(46f, 1.01f), Kf(50f, 1.09f), Kf(54f, 1.02f), Kf(60f, 1f), Kf(67f, 1f, EaseStepEnd), Kf(68f, 0.84f, EaseSpringIn), Kf(81f, 1.06f, EaseOutBack), Kf(87f, 0.985f), Kf(92f, 1f), Kf(100f, 1f))
+private val KF_TIP_145 = arrayOf(Kf(0f, 0f), Kf(37f, 0f), Kf(40f, 0.95f), Kf(53f, 0.95f), Kf(58f, 0f), Kf(100f, 0f))
+private val KF_TIP_146 = arrayOf(Kf(0f, 0.1f), Kf(37f, 0.1f), Kf(41f, 1f), Kf(46f, 0.4f), Kf(51f, 1f), Kf(58f, 0.1f), Kf(100f, 0.1f))
+private val KF_TIP_147 = arrayOf(Kf(0f, 0.1f), Kf(37f, 0.1f), Kf(40f, 0.5f), Kf(44f, 1.25f), Kf(49f, 0.5f), Kf(53f, 1.25f), Kf(58f, 0.1f), Kf(100f, 0.1f))
+private val KF_TIP_148 = arrayOf(Kf(0f, 0.1f), Kf(37f, 0.1f), Kf(41f, 1.45f), Kf(45f, 0.55f), Kf(50f, 1.45f), Kf(58f, 0.1f), Kf(100f, 0.1f))
+private val KF_TIP_149 = arrayOf(Kf(0f, 0f), Kf(7f, 0f), Kf(11f, 4f, EaseOutBack), Kf(17f, -6f, EaseOutQuart), Kf(22f, 2f), Kf(27f, -1f), Kf(32f, 0f), Kf(68f, 0f), Kf(73f, -2f, EaseOutBack), Kf(79f, -3f), Kf(85f, 0.5f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_150 = arrayOf(Kf(0f, 0f), Kf(7f, 0f), Kf(11f, 1f, EaseOutBack), Kf(17f, -3f, EaseOutQuart), Kf(22f, 1f), Kf(27f, -0.5f), Kf(32f, 0f), Kf(68f, 0f), Kf(73f, 1f, EaseOutBack), Kf(79f, -3f), Kf(85f, 0.5f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_151 = arrayOf(Kf(0f, 1f), Kf(7f, 1f), Kf(11f, 0.84f, EaseOutBack), Kf(17f, 1.22f, EaseOutQuart), Kf(22f, 0.95f), Kf(27f, 1.03f), Kf(32f, 1f), Kf(68f, 1f), Kf(73f, 0.94f, EaseOutBack), Kf(79f, 1.08f), Kf(85f, 0.99f), Kf(92f, 1f), Kf(100f, 1f))
+private val KF_TIP_152 = arrayOf(Kf(0f, 0f), Kf(7f, 0f), Kf(11f, 5f, EaseOutBack), Kf(17f, -8f, EaseOutQuart), Kf(22f, 3f), Kf(27f, -1f), Kf(32f, 0f), Kf(68f, 0f), Kf(73f, -3f, EaseOutBack), Kf(79f, 4f), Kf(85f, -1f), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_153 = arrayOf(Kf(0f, 0f), Kf(11f, 0f), Kf(17f, -2.2f, EaseOutBack), Kf(22f, 0.6f), Kf(28f, 0f), Kf(100f, 0f))
+private val KF_TIP_154 = arrayOf(Kf(0f, 1f), Kf(11f, 1f), Kf(17f, 1.18f, EaseOutBack), Kf(22f, 0.95f), Kf(28f, 1f), Kf(100f, 1f))
+private val KF_TIP_155 = arrayOf(Kf(0f, 0f), Kf(36f, 0f), Kf(39f, 0.65f, EaseOutExpo), Kf(55f, 0f), Kf(100f, 0f))
+private val KF_TIP_156 = arrayOf(Kf(0f, 0.95f), Kf(36f, 0.95f), Kf(39f, 1f, EaseOutExpo), Kf(55f, 1.36f), Kf(100f, 1.36f))
+private val KF_TIP_157 = arrayOf(Kf(0f, 0f), Kf(35f, 0f), Kf(40f, 5f, EaseOutQuart), Kf(45f, 3f), Kf(50f, 4.5f, EaseOutBack), Kf(57f, -1.5f), Kf(63f, 0f), Kf(100f, 0f))
+private val KF_TIP_158 = arrayOf(Kf(0f, 1f), Kf(35f, 1f), Kf(40f, 1.14f, EaseOutQuart), Kf(45f, 1.06f), Kf(50f, 1.12f, EaseOutBack), Kf(57f, 0.97f), Kf(63f, 1f), Kf(100f, 1f))
+private val KF_TIP_159 = arrayOf(Kf(0f, 0f), Kf(37f, 0f), Kf(41f, 0.9f), Kf(46f, 0.4f), Kf(51f, 0.95f), Kf(58f, 0f), Kf(100f, 0f))
+private val KF_TIP_160 = arrayOf(Kf(0f, 0.7f), Kf(37f, 0.7f), Kf(41f, 1.05f), Kf(46f, 0.85f), Kf(51f, 1.12f), Kf(58f, 0.7f), Kf(100f, 0.7f))
+private val KF_TIP_161 = arrayOf(Kf(0f, 0f), Kf(36f, 0f), Kf(40f, -2.5f), Kf(45f, 0.5f), Kf(50f, -2f), Kf(55f, 0f), Kf(100f, 0f))
+private val KF_TIP_162 = arrayOf(Kf(0f, 1f), Kf(36f, 1f), Kf(40f, 1.12f), Kf(45f, 0.96f), Kf(50f, 1.1f), Kf(55f, 1f), Kf(100f, 1f))
+private val KF_TIP_163 = arrayOf(Kf(0f, 0f), Kf(36f, 0f), Kf(40f, -7f), Kf(45f, 6f), Kf(50f, -4f), Kf(55f, 0f), Kf(100f, 0f))
+private val KF_TIP_164 = arrayOf(Kf(0f, 0f), Kf(66f, 0f), Kf(69f, 0.65f, EaseOutExpo), Kf(83f, 0f), Kf(100f, 0f))
+private val KF_TIP_165 = arrayOf(Kf(0f, 0.95f), Kf(66f, 0.95f), Kf(69f, 1f, EaseOutExpo), Kf(83f, 1.36f), Kf(100f, 1.36f))
+private val KF_TIP_166 = arrayOf(Kf(0f, 0f), Kf(65f, 0f), Kf(71f, 5.5f, EaseOutBack), Kf(78f, -1.5f), Kf(84f, 0.8f), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_167 = arrayOf(Kf(0f, 1f), Kf(65f, 1f), Kf(71f, 1.14f, EaseOutBack), Kf(78f, 0.96f), Kf(84f, 1.02f), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_168 = arrayOf(Kf(0f, 0f), Kf(65f, 0f), Kf(68f, -4f, EaseOutBack), Kf(73f, 3.8f, EaseOutQuart), Kf(79f, -1f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_169 = arrayOf(Kf(0f, 1f), Kf(65f, 1f), Kf(68f, 0.88f, EaseOutBack), Kf(73f, 1.1f, EaseOutQuart), Kf(79f, 0.97f), Kf(88f, 1f), Kf(100f, 1f))
+private val KF_TIP_170 = arrayOf(Kf(0f, 0f), Kf(71f, 0f), Kf(74f, 2.8f, EaseOutBack), Kf(80f, -0.8f), Kf(88f, 0f), Kf(100f, 0f))
+private val KF_TIP_171 = arrayOf(Kf(0f, 1f), Kf(71f, 1f), Kf(74f, 1.12f, EaseOutBack), Kf(80f, 0.96f), Kf(88f, 1f), Kf(100f, 1f))
+private val KF_TIP_172 = arrayOf(Kf(0f, 0f), Kf(25f, -3f, BezierCurve(0.2f, 0.85f, 0.35f, 1.15f)), Kf(60f, 4f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_173 = arrayOf(Kf(0f, 0f), Kf(25f, 2f, BezierCurve(0.2f, 0.85f, 0.35f, 1.15f)), Kf(60f, -3f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_174 = arrayOf(Kf(0f, 1f), Kf(25f, 0.985f, BezierCurve(0.2f, 0.85f, 0.35f, 1.15f)), Kf(60f, 1.03f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_175 = arrayOf(Kf(0f, 0f, EaseSym), Kf(8f, 0f, cCardBounce), Kf(22f, 0f, EaseSym), Kf(45f, 1f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_176 = arrayOf(Kf(0f, 0f, EaseSym), Kf(8f, -1f, cCardBounce), Kf(22f, 4f, EaseSym), Kf(45f, 2.5f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_177 = arrayOf(Kf(0f, 1f, EaseSym), Kf(8f, 0.96f, cCardBounce), Kf(22f, 1.03f, EaseSym), Kf(45f, 1.015f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_178 = arrayOf(Kf(0f, 1f, EaseSym), Kf(8f, 0.96f, cCardBounce), Kf(22f, 1.06f, EaseSym), Kf(45f, 1.015f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_179 = arrayOf(Kf(0f, 0.6f, EaseSym), Kf(8f, 0.75f, cCardBounce), Kf(22f, 0.42f, EaseSym), Kf(45f, 0.48f, EaseStandard), Kf(100f, 0.6f))
+private val KF_TIP_180 = arrayOf(Kf(0f, 0f, EaseSym), Kf(8f, 0f, cCardBounce), Kf(22f, 0f, EaseSym), Kf(45f, 2f, EaseStandard), Kf(75f, 0f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_181 = arrayOf(Kf(0f, 0f, EaseSym), Kf(8f, 2.5f, cCardBounce), Kf(22f, -5f, EaseSym), Kf(45f, -3f, EaseStandard), Kf(75f, 0.5f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_182 = arrayOf(Kf(0f, 1f, EaseSym), Kf(8f, 0.98f, cCardBounce), Kf(22f, 1.02f, EaseSym), Kf(45f, 1.01f, EaseStandard), Kf(75f, 0.998f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_183 = arrayOf(Kf(0f, 1f, EaseSym), Kf(8f, 0.97f, cCardBounce), Kf(22f, 1.02f, EaseSym), Kf(45f, 1.01f, EaseStandard), Kf(75f, 0.998f, EaseStandard), Kf(100f, 1f))
+private val KF_TIP_184 = arrayOf(Kf(0f, 0f, EaseSym), Kf(8f, -0.4f, cCardBounce), Kf(22f, 0.6f, EaseSym), Kf(45f, 0.3f, EaseStandard), Kf(75f, 0f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_185 = arrayOf(Kf(0f, 0f), Kf(9f, 0f, EaseOutExpo), Kf(14f, 0.65f), Kf(38f, 0f), Kf(100f, 0f))
+private val KF_TIP_186 = arrayOf(Kf(0f, 0.85f), Kf(9f, 0.85f, EaseOutExpo), Kf(38f, 1.65f), Kf(100f, 1.65f))
+private val KF_TIP_187 = arrayOf(Kf(0f, 1f, EaseSym), Kf(8f, 0.84f, cPlayPop), Kf(19f, 1.15f, EaseSym), Kf(30f, 0.96f, cCardBounce), Kf(44f, 1.04f, EaseStandard), Kf(65f, 1f), Kf(100f, 1f))
+private val KF_TIP_188 = arrayOf(Kf(0f, 0f, EaseSym), Kf(8f, -6f, cPlayPop), Kf(19f, 4f, EaseSym), Kf(30f, -1f, cCardBounce), Kf(44f, 0f, EaseStandard), Kf(100f, 0f))
+private val KF_TIP_189 = arrayOf(Kf(0f, 1f), Kf(22f, 1f, EaseSmooth), Kf(28f, 0.88f, cSpin), Kf(48f, 1.16f, EaseStandard), Kf(58f, 1f), Kf(100f, 1f))
+private val KF_TIP_190 = arrayOf(Kf(0f, 0f), Kf(22f, 0f, EaseSmooth), Kf(28f, -22f, cSpin), Kf(48f, 374f, EaseStandard), Kf(58f, 360f), Kf(100f, 360f))
+private val KF_TIP_191 = arrayOf(Kf(0f, 0f), Kf(32f, 0f), Kf(38f, 0.95f), Kf(45f, 1f), Kf(52f, 0f), Kf(100f, 0f))
+private val KF_TIP_192 = arrayOf(Kf(0f, 156f), Kf(32f, 156f, EaseOutQuart), Kf(38f, 195f, EaseSmooth), Kf(45f, 248f, EaseSmooth), Kf(52f, 298f), Kf(100f, 298f))
+private val KF_TIP_193 = arrayOf(Kf(0f, 76f), Kf(32f, 76f, EaseOutQuart), Kf(38f, 52f, EaseSmooth), Kf(45f, 50f, EaseSmooth), Kf(52f, 118f), Kf(100f, 118f))
+private val KF_TIP_194 = arrayOf(Kf(0f, 0.3f), Kf(32f, 0.3f, EaseOutQuart), Kf(38f, 1f, EaseSmooth), Kf(45f, 1.15f, EaseSmooth), Kf(52f, 0.4f), Kf(100f, 0f))
+private val KF_TIP_195 = arrayOf(Kf(0f, 0f), Kf(26f, 0f), Kf(33f, -4f, cSpin), Kf(47f, 5f, EaseSym), Kf(57f, -1f, EaseStandard), Kf(72f, 0f), Kf(100f, 0f))
+private val KF_TIP_196 = arrayOf(Kf(0f, 0f), Kf(26f, 0f), Kf(33f, 3f, cSpin), Kf(47f, -4f, EaseSym), Kf(57f, 1f, EaseStandard), Kf(72f, 0f), Kf(100f, 0f))
+private val KF_TIP_197 = arrayOf(Kf(0f, 1f), Kf(26f, 1f), Kf(33f, 0.92f, cSpin), Kf(47f, 1.06f, EaseSym), Kf(57f, 0.98f, EaseStandard), Kf(72f, 1f), Kf(100f, 1f))
+private val KF_TIP_198 = arrayOf(Kf(0f, 1f), Kf(26f, 1f), Kf(33f, 0.95f, cSpin), Kf(47f, 1.08f, EaseSym), Kf(57f, 0.98f, EaseStandard), Kf(72f, 1f), Kf(100f, 1f))
+private val KF_TIP_199 = arrayOf(Kf(0f, 0f), Kf(26f, 0f), Kf(33f, -4.5f, cSpin), Kf(47f, 3.2f, EaseSym), Kf(57f, -0.8f, EaseStandard), Kf(72f, 0f), Kf(100f, 0f))
+private val KF_TIP_200 = arrayOf(Kf(0f, 0f), Kf(31f, 0f, EaseOutQuart), Kf(38f, 0.55f), Kf(54f, 0f), Kf(100f, 0f))
+private val KF_TIP_201 = arrayOf(Kf(0f, 130f), Kf(31f, 130f, EaseOutQuart), Kf(54f, 325f), Kf(100f, 325f))
+private val KF_TIP_202 = arrayOf(Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.86f, cCardBounce), Kf(54f, 1.12f, cCardBounce), Kf(65f, 0.92f, EaseSym), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_203 = arrayOf(Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.8f, cCardBounce), Kf(54f, 1.2f, cCardBounce), Kf(65f, 0.9f, EaseSym), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_204 = arrayOf(Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.65f, cCardBounce), Kf(54f, 1f, cCardBounce), Kf(65f, 0.78f, EaseSym), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_205 = arrayOf(Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(45f, -9f, cCardBounce), Kf(54f, 3f, cWaveBar), Kf(65f, -6f, EaseSym), Kf(76f, 1f, EaseStandard), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_206 = arrayOf(Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 0.96f, cCardBounce), Kf(54f, 1.07f, cWaveBar), Kf(65f, 0.97f, EaseSym), Kf(76f, 1.01f, EaseStandard), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_207 = arrayOf(Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(45f, 1.05f, cCardBounce), Kf(54f, 0.91f, cWaveBar), Kf(65f, 1.04f, EaseSym), Kf(76f, 0.99f, EaseStandard), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_208 = arrayOf(Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(45f, -2.2f, cCardBounce), Kf(54f, 1.8f, cWaveBar), Kf(65f, -1.0f, EaseSym), Kf(76f, 0.3f, EaseStandard), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_209 = arrayOf(Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -2f, cWaveBar), Kf(55f, 1f, cCardBounce), Kf(66f, 0f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
+private val KF_TIP_210 = arrayOf(Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -11f, cWaveBar), Kf(55f, 4f, cCardBounce), Kf(66f, -4f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
+private val KF_TIP_211 = arrayOf(Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -2f, cWaveBar), Kf(55f, 1f, cCardBounce), Kf(66f, -0.6f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
+private val KF_TIP_212 = arrayOf(Kf(0f, 0f), Kf(34f, 0f, EaseSym), Kf(46f, -6.5f, cCardBounce), Kf(55f, 2.2f, cCardBounce), Kf(67f, -1.5f, EaseStandard), Kf(85f, 0f), Kf(100f, 0f))
+private val KF_TIP_213 = arrayOf(Kf(0f, 1f), Kf(34f, 1f, EaseSym), Kf(46f, 0.92f, cCardBounce), Kf(55f, 1.03f, cCardBounce), Kf(67f, 0.98f, EaseStandard), Kf(85f, 1f), Kf(100f, 1f))
+private val KF_TIP_214 = arrayOf(Kf(0f, 1f), Kf(46f, 1f, EaseSym), Kf(53f, 0.82f, cPlayPop), Kf(64f, 1.24f, EaseSym), Kf(75f, 0.94f, cCardBounce), Kf(86f, 1.04f, EaseStandard), Kf(96f, 1f), Kf(100f, 1f))
+private val KF_TIP_215 = arrayOf(Kf(0f, 0f), Kf(46f, 0f, EaseSym), Kf(53f, -8f, cPlayPop), Kf(64f, 6f, EaseSym), Kf(75f, -2f, cCardBounce), Kf(86f, 0.5f, EaseStandard), Kf(96f, 0f), Kf(100f, 0f))
+private val KF_TIP_216 = arrayOf(Kf(0f, 0f), Kf(52f, 0f, cPlayPop), Kf(64f, 3.5f, EaseSym), Kf(76f, -1f, EaseStandard), Kf(94f, 0f), Kf(100f, 0f))
+private val KF_TIP_217 = arrayOf(Kf(0f, 0f), Kf(48f, 0f, EaseSym), Kf(55f, -2f, cPlayPop), Kf(66f, 3.5f, EaseSym), Kf(79f, -0.8f, cCardBounce), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_218 = arrayOf(Kf(0f, 0f), Kf(48f, 0f, EaseSym), Kf(55f, 6f, cPlayPop), Kf(66f, -11f, EaseSym), Kf(79f, 2.5f, cCardBounce), Kf(90f, 0f), Kf(100f, 0f))
+private val KF_TIP_219 = arrayOf(Kf(0f, 1f), Kf(48f, 1f, EaseSym), Kf(55f, 0.65f, cPlayPop), Kf(66f, 1.28f, EaseSym), Kf(79f, 0.92f, cCardBounce), Kf(90f, 1f), Kf(100f, 1f))
+private val KF_TIP_220 = arrayOf(Kf(0f, 0f), Kf(51f, 0f, EaseSym), Kf(58f, -5f, cPlayPop), Kf(69f, 9f, EaseSym), Kf(82f, -2f, cCardBounce), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_221 = arrayOf(Kf(0f, 0f), Kf(51f, 0f, EaseSym), Kf(58f, 3.8f, cPlayPop), Kf(69f, -6.8f, EaseSym), Kf(82f, 1.5f, cCardBounce), Kf(92f, 0f), Kf(100f, 0f))
+private val KF_TIP_222 = arrayOf(Kf(0f, 1f), Kf(51f, 1f, EaseSym), Kf(58f, 0.65f, cPlayPop), Kf(69f, 1.28f, EaseSym), Kf(82f, 0.92f, cCardBounce), Kf(92f, 1f), Kf(100f, 1f))

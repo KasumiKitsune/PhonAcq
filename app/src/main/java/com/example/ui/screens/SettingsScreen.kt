@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -57,6 +59,7 @@ import com.example.ui.components.rememberStudioInteraction
 import com.example.viewmodel.RecordingViewModel
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,50 +74,10 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
 
-    // Core settings states
+    // Only collect root-scoped structural state here; category-specific StateFlows are sunk
+    // into each category page and sidebar/menu summary item to avoid full-screen recomposition.
     val isSimpleMode by viewModel.isSimpleMode.collectAsState()
-    val isAutoNext by viewModel.autoNextEnabled.collectAsState()
-    val isPushToTalk by viewModel.pushToTalkEnabled.collectAsState()
-    val autoPlayAfterRecord by viewModel.autoPlayAfterRecord.collectAsState()
-    val volumeKeyControlEnabled by viewModel.volumeKeyControlEnabled.collectAsState()
-    val volumeKeyAction by viewModel.volumeKeyAction.collectAsState()
-    val confirmOverwrite by viewModel.confirmOverwriteRecording.collectAsState()
-
-    val characterSize by viewModel.characterSize.collectAsState()
-    val hideRemarkInCleanMode by viewModel.hideRemarkInCleanMode.collectAsState()
-    val carrierSentenceEnabled by viewModel.carrierSentenceEnabled.collectAsState()
-    val carrierSentenceTemplate by viewModel.carrierSentenceTemplate.collectAsState()
-    val keepScreenOn by viewModel.keepScreenOn.collectAsState()
-    val isShuffleEnabled by viewModel.isShuffleEnabled.collectAsState()
-    val shufflingMode by viewModel.shufflingMode.collectAsState()
-
-    val exportNamingStyle by viewModel.exportNamingStyle.collectAsState()
-    val exportFolderPerSpeaker by viewModel.exportFolderPerSpeaker.collectAsState()
-    val textGridConfig by viewModel.textGridFormatConfig.collectAsState()
-    val textGridVisualConfig by viewModel.textGridVisualConfig.collectAsState()
-
-    val themeMode by viewModel.themeMode.collectAsState()
-    val themePaletteId by viewModel.themePaletteId.collectAsState()
-    val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
-
-    // Advanced acoustic & hardware states
-    val vadThreshold by viewModel.vadThreshold.collectAsState()
-    val silenceDelayMs by viewModel.silenceDelayMs.collectAsState()
-    val lowVolumeThreshold by viewModel.lowVolumeThreshold.collectAsState()
-    val creakySensitivity by viewModel.creakySensitivity.collectAsState()
-    val sampleRateHz by viewModel.sampleRateHz.collectAsState()
-    val audioSourceStrategy by viewModel.audioSourceStrategy.collectAsState()
-    val preRollEnabled by viewModel.preRollEnabled.collectAsState()
-    val maxRetainedTakes by viewModel.maxRetainedTakes.collectAsState()
-    val quickToneSymbols by viewModel.quickToneSymbols.collectAsState()
-    val quickIpaInitials by viewModel.quickIpaInitials.collectAsState()
-    val quickIpaFinals by viewModel.quickIpaFinals.collectAsState()
-    val quickFieldTags by viewModel.quickFieldTags.collectAsState()
-
-    val promptPolicy by viewModel.wirelessLink.promptPolicy.collectAsState()
-    val isWirelessConnected by viewModel.wirelessLink.isConnected.collectAsState()
-    val activeLinkRole by viewModel.wirelessLink.activeRole.collectAsState()
-    val peerDeviceName by viewModel.wirelessLink.peerDeviceName.collectAsState()
+    val showGlobalManagement by viewModel.showGlobalManagement.collectAsState()
     var showPairingDialogInSettings by remember { mutableStateOf(false) }
 
     // Hierarchical navigation state:
@@ -156,7 +119,19 @@ fun SettingsScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var isTextGridCustomInputActive by remember { mutableStateOf(false) }
 
-    val storageSizeText by produceState(initialValue = S.settings.storageCalculating) {
+    var storageRefreshVersion by remember { mutableIntStateOf(0) }
+    var wasGlobalManagementOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(showGlobalManagement) {
+        if (wasGlobalManagementOpen && !showGlobalManagement) {
+            storageRefreshVersion++
+        }
+        wasGlobalManagementOpen = showGlobalManagement
+    }
+
+    val storageSizeText by produceState(
+        initialValue = S.settings.storageCalculating,
+        storageRefreshVersion
+    ) {
         value = withContext(Dispatchers.IO) {
             val root = context.getExternalFilesDir(null)
             var totalBytes = 0L
@@ -168,135 +143,39 @@ fun SettingsScreen(
         }
     }
 
-    // Dynamic live summary strings for each category in both Mobile Main Menu and Desktop Sidebar
-    fun summaryFor(category: SettingsCategory): String {
-        return when (category) {
-            SettingsCategory.INTERFACE_MODE -> if (isSimpleMode) {
-                S.settings.modeSummarySimple
-            } else {
-                S.settings.modeSummaryAdv
-            }
-
-            SettingsCategory.RECORDING_CONTROL -> if (isSimpleMode) {
-                buildString {
-                    if (isPushToTalk) {
-                        append(S.settings.simplePttSummary)
+    // Hoisted backup-ZIP import state & SAF stream opener (survives desktop category switches, opens SAF on Dispatchers.IO)
+    val settingsCoroutineScope = rememberCoroutineScope()
+    var isImportingBackupZip by remember { mutableStateOf(false) }
+    val importBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !isImportingBackupZip) {
+            isImportingBackupZip = true
+            settingsCoroutineScope.launch {
+                var openedStream: java.io.InputStream? = null
+                try {
+                    val (fallbackName, ins) = withContext(Dispatchers.IO) {
+                        val displayName = com.example.utils.WordImageManager.getUriDisplayName(context, uri)
+                        val name = displayName.substringBeforeLast('.').trim().ifBlank { null }
+                        name to context.contentResolver.openInputStream(uri)
+                    }
+                    if (ins != null) {
+                        openedStream = ins
+                        viewModel.importProjectZip(ins, fallbackProjectName = fallbackName) { summary ->
+                            isImportingBackupZip = false
+                            storageRefreshVersion++
+                            Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
+                        }
+                        openedStream = null // ownership transferred to viewModel.importProjectZip
                     } else {
-                        append(if (isAutoNext) S.settings.autoNextOnSummary else S.settings.manualNextSummary)
+                        isImportingBackupZip = false
                     }
-                    append(" · ")
-                    append(if (autoPlayAfterRecord) S.settings.autoPlayOnSummary else S.settings.manualPlaySummary)
-                    if (!DesktopAdaptiveState.isDesktopPlatform && volumeKeyControlEnabled) {
-                        append(S.settings.volumeKeySuffix)
-                    }
-                }
-            } else {
-                buildString {
-                    if (isPushToTalk) {
-                        append(S.settings.simplePttSummary)
-                    } else if (isAutoNext) {
-                        append(
-                            S.settings.simpleAutoDelaySummary.withArgs(
-                                "sec" to String.format(Locale.US, "%.1f", silenceDelayMs / 1000f)
-                            )
-                        )
-                    } else {
-                        append(S.settings.simpleManualTapSummary)
-                    }
-                    append(S.settings.retainTakesSummary.withArgs("count" to maxRetainedTakes))
-                    if (!DesktopAdaptiveState.isDesktopPlatform && volumeKeyControlEnabled) {
-                        append(S.settings.volumeKeySuffix)
-                    }
+                } catch (e: Exception) {
+                    runCatching { openedStream?.close() }
+                    isImportingBackupZip = false
+                    Toast.makeText(context, S.common.errorOccurred.withArgs("msg" to e.message), Toast.LENGTH_LONG).show()
                 }
             }
-
-            SettingsCategory.DISPLAY_PROMPT -> {
-                val sizeLabel = when (characterSize) {
-                    "小" -> S.settings.sizeSmallLabel
-                    "中" -> S.settings.sizeStandardLabel
-                    "大" -> S.settings.sizeLargeLabel
-                    else -> S.settings.sizeExtraLargeLabel
-                }
-                if (isSimpleMode) {
-                    if (DesktopAdaptiveState.isDesktopPlatform) {
-                        sizeLabel
-                    } else {
-                        S.settings.displaySummaryLine.withArgs(
-                            "size" to sizeLabel,
-                            "screenOn" to if (keepScreenOn) S.settings.screenOnTrue else S.settings.screenOnFalse
-                        )
-                    }
-                } else {
-                    buildString {
-                        append(sizeLabel)
-                        append(" · ")
-                        append(if (carrierSentenceEnabled) S.settings.carrierEnabledSummary else S.settings.carrierDisabledSummary)
-                        append(" · ")
-                        append(if (isShuffleEnabled) S.settings.shuffleEnabledSummary else S.settings.shuffleDisabledSummary)
-                    }
-                }
-            }
-
-            SettingsCategory.MULTI_DEVICE_LINK ->
-                formatPromptPolicySummary(
-                    policy = promptPolicy,
-                    isConnected = isWirelessConnected,
-                    activeRole = activeLinkRole,
-                    peerName = peerDeviceName
-                )
-
-            SettingsCategory.QUICK_NOTES ->
-                S.settings.quickNotesSummaryLine.withArgs(
-                    "symbols" to (quickToneSymbols.size + quickIpaInitials.size + quickIpaFinals.size),
-                    "tags" to quickFieldTags.size
-                )
-
-            SettingsCategory.PRAAT_TEXTGRID ->
-                "${textGridConfig.preset.title} · ${textGridConfig.shortSummaryLabel()}"
-
-            SettingsCategory.AUDIO_HARDWARE -> {
-                val rateLabel = when (sampleRateHz) {
-                    48000 -> "48 kHz"
-                    22050 -> "22.05 kHz"
-                    else -> "44.1 kHz"
-                }
-                val srcLabel = when (audioSourceStrategy) {
-                    "UNPROCESSED" -> S.settings.micUnprocessedShort
-                    "MIC" -> S.settings.micDefaultShort
-                    else -> S.settings.micCleanShort
-                }
-                "$rateLabel · $srcLabel"
-            }
-
-            SettingsCategory.EXPORT_STORAGE -> if (isSimpleMode) {
-                S.settings.usedSpaceSummary.withArgs("size" to storageSizeText)
-            } else {
-                val namingShort = when (exportNamingStyle) {
-                    "NAME_INDEX_WORD" -> S.settings.namingNameIndexWord
-                    "INDEX_WORD" -> S.settings.namingIndexWord
-                    else -> S.settings.namingCodeIndexWord
-                }
-                S.settings.exportSummaryLine.withArgs(
-                    "naming" to namingShort,
-                    "size" to storageSizeText
-                )
-            }
-
-            SettingsCategory.APPEARANCE -> {
-                val themeLabel = when (themeMode) {
-                    "LIGHT" -> S.settings.themeLightLabel
-                    "DARK" -> S.settings.themeDarkLabel
-                    else -> S.settings.themeSystemLabel
-                }
-                if (DesktopAdaptiveState.isDesktopPlatform || !dynamicColor) {
-                    "$themeLabel · ${S.settings.displayThemePalette(themePaletteId)}"
-                } else {
-                    "$themeLabel${S.settings.dynamicColorSuffix}"
-                }
-            }
-
-            SettingsCategory.ABOUT ->
-                "v${com.example.BuildConfig.VERSION_NAME.removePrefix("v")}"
         }
     }
 
@@ -313,29 +192,14 @@ fun SettingsScreen(
             SettingsCategory.RECORDING_CONTROL -> {
                 RecordingControlCategoryContent(
                     viewModel = viewModel,
-                    isSimpleMode = isSimpleMode,
-                    isAutoNext = isAutoNext,
-                    silenceDelayMs = silenceDelayMs,
-                    isPushToTalk = isPushToTalk,
-                    autoPlayAfterRecord = autoPlayAfterRecord,
-                    volumeKeyControlEnabled = volumeKeyControlEnabled,
-                    volumeKeyAction = volumeKeyAction,
-                    confirmOverwrite = confirmOverwrite,
-                    maxRetainedTakes = maxRetainedTakes
+                    isSimpleMode = isSimpleMode
                 )
             }
 
             SettingsCategory.DISPLAY_PROMPT -> {
                 DisplayPromptCategoryContent(
                     viewModel = viewModel,
-                    isSimpleMode = isSimpleMode,
-                    characterSize = characterSize,
-                    hideRemarkInCleanMode = hideRemarkInCleanMode,
-                    carrierSentenceEnabled = carrierSentenceEnabled,
-                    carrierSentenceTemplate = carrierSentenceTemplate,
-                    isShuffleEnabled = isShuffleEnabled,
-                    shufflingMode = shufflingMode,
-                    keepScreenOn = keepScreenOn
+                    isSimpleMode = isSimpleMode
                 )
             }
 
@@ -347,46 +211,23 @@ fun SettingsScreen(
             }
 
             SettingsCategory.QUICK_NOTES -> {
-                QuickNotesCategoryContent(
+                QuickNotesCategoryHost(
                     context = context,
-                    toneSymbols = quickToneSymbols,
-                    fieldTags = quickFieldTags,
-                    onAddToneSymbol = { viewModel.addQuickToneSymbol(it) },
-                    onRemoveToneSymbol = { viewModel.removeQuickToneSymbol(it) },
-                    onAddFieldTag = { viewModel.addQuickFieldTag(it) },
-                    onRemoveFieldTag = { viewModel.removeQuickFieldTag(it) },
-                    onResetDefaults = { viewModel.resetAllQuickNotesToDefault() },
-                    ipaInitials = quickIpaInitials,
-                    ipaFinals = quickIpaFinals,
-                    onAddIpaInitial = { viewModel.addQuickIpaInitial(it) },
-                    onRemoveIpaInitial = { viewModel.removeQuickIpaInitial(it) },
-                    onAddIpaFinal = { viewModel.addQuickIpaFinal(it) },
-                    onRemoveIpaFinal = { viewModel.removeQuickIpaFinal(it) }
+                    viewModel = viewModel
                 )
             }
 
             SettingsCategory.PRAAT_TEXTGRID -> {
-                PraatTextGridCategoryContent(
+                PraatTextGridCategoryHost(
+                    viewModel = viewModel,
                     isSimpleMode = isSimpleMode,
-                    textGridConfig = textGridConfig,
-                    visualConfig = textGridVisualConfig,
-                    onSelectPreset = { preset -> viewModel.selectTextGridPreset(preset) },
-                    onUpdateConfig = { updated -> viewModel.setTextGridFormatConfig(updated) },
-                    onUpdateVisualConfig = { updated -> viewModel.setTextGridVisualConfig(updated) },
-                    onSwitchToAdvancedMode = { viewModel.setSimpleMode(false) },
                     onCustomInputActiveChange = { active -> isTextGridCustomInputActive = active }
                 )
             }
 
             SettingsCategory.AUDIO_HARDWARE -> {
                 AudioHardwareCategoryContent(
-                    viewModel = viewModel,
-                    vadThreshold = vadThreshold,
-                    lowVolumeThreshold = lowVolumeThreshold,
-                    creakySensitivity = creakySensitivity,
-                    sampleRateHz = sampleRateHz,
-                    audioSourceStrategy = audioSourceStrategy,
-                    preRollEnabled = preRollEnabled
+                    viewModel = viewModel
                 )
             }
 
@@ -395,19 +236,26 @@ fun SettingsScreen(
                     context = context,
                     viewModel = viewModel,
                     isSimpleMode = isSimpleMode,
-                    exportNamingStyle = exportNamingStyle,
-                    exportFolderPerSpeaker = exportFolderPerSpeaker,
                     storageSizeText = storageSizeText,
+                    isImportingBackupZip = isImportingBackupZip,
+                    onLaunchImportBackupZip = {
+                        importBackupZipLauncher.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "application/octet-stream",
+                                "*/*"
+                            )
+                        )
+                    },
+                    onStorageMutated = { storageRefreshVersion++ },
                     onOpenRecordingsCleanup = onOpenRecordingsCleanup
                 )
             }
 
             SettingsCategory.APPEARANCE -> {
                 AppearanceCategoryContent(
-                    viewModel = viewModel,
-                    themeMode = themeMode,
-                    themePaletteId = themePaletteId,
-                    dynamicColor = dynamicColor
+                    viewModel = viewModel
                 )
             }
 
@@ -432,7 +280,6 @@ fun SettingsScreen(
 
         val shouldSuspendDesktopShortcuts = showResetConfirm ||
             activeCategoryForShortcuts == SettingsCategory.QUICK_NOTES ||
-            (activeCategoryForShortcuts == SettingsCategory.DISPLAY_PROMPT && carrierSentenceEnabled) ||
             (activeCategoryForShortcuts == SettingsCategory.PRAAT_TEXTGRID && isTextGridCustomInputActive)
         SuspendDesktopShortcutsWhen(shouldSuspendDesktopShortcuts)
 
@@ -568,7 +415,9 @@ fun SettingsScreen(
                                                 groupItems.forEach { category ->
                                                     SettingsDesktopSidebarItem(
                                                         category = category,
-                                                        summary = summaryFor(category),
+                                                        viewModel = viewModel,
+                                                        isSimpleMode = isSimpleMode,
+                                                        storageSizeText = storageSizeText,
                                                         selected = desktopSelectedCategory == category,
                                                         onClick = {
                                                             desktopSelectedCategoryId = category.id
@@ -729,7 +578,9 @@ fun SettingsScreen(
                                                     groupItems.forEachIndexed { idx, category ->
                                                         SettingsMobileMenuRow(
                                                             category = category,
-                                                            summary = summaryFor(category),
+                                                            viewModel = viewModel,
+                                                            isSimpleMode = isSimpleMode,
+                                                            storageSizeText = storageSizeText,
                                                             onClick = {
                                                                 mobileActiveCategoryId = category.id
                                                                 desktopSelectedCategoryId = category.id
@@ -847,11 +698,233 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun QuickNotesCategoryHost(
+    context: android.content.Context,
+    viewModel: RecordingViewModel
+) {
+    val quickToneSymbols by viewModel.quickToneSymbols.collectAsState()
+    val quickIpaInitials by viewModel.quickIpaInitials.collectAsState()
+    val quickIpaFinals by viewModel.quickIpaFinals.collectAsState()
+    val quickFieldTags by viewModel.quickFieldTags.collectAsState()
+    QuickNotesCategoryContent(
+        context = context,
+        toneSymbols = quickToneSymbols,
+        fieldTags = quickFieldTags,
+        onAddToneSymbol = { viewModel.addQuickToneSymbol(it) },
+        onRemoveToneSymbol = { viewModel.removeQuickToneSymbol(it) },
+        onAddFieldTag = { viewModel.addQuickFieldTag(it) },
+        onRemoveFieldTag = { viewModel.removeQuickFieldTag(it) },
+        onResetDefaults = { viewModel.resetAllQuickNotesToDefault() },
+        ipaInitials = quickIpaInitials,
+        ipaFinals = quickIpaFinals,
+        onAddIpaInitial = { viewModel.addQuickIpaInitial(it) },
+        onRemoveIpaInitial = { viewModel.removeQuickIpaInitial(it) },
+        onAddIpaFinal = { viewModel.addQuickIpaFinal(it) },
+        onRemoveIpaFinal = { viewModel.removeQuickIpaFinal(it) }
+    )
+}
+
+@Composable
+private fun PraatTextGridCategoryHost(
+    viewModel: RecordingViewModel,
+    isSimpleMode: Boolean,
+    onCustomInputActiveChange: (Boolean) -> Unit
+) {
+    val textGridConfig by viewModel.textGridFormatConfig.collectAsState()
+    val textGridVisualConfig by viewModel.textGridVisualConfig.collectAsState()
+    PraatTextGridCategoryContent(
+        isSimpleMode = isSimpleMode,
+        textGridConfig = textGridConfig,
+        visualConfig = textGridVisualConfig,
+        onSelectPreset = { preset -> viewModel.selectTextGridPreset(preset) },
+        onUpdateConfig = { updated -> viewModel.setTextGridFormatConfig(updated) },
+        onUpdateVisualConfig = { updated -> viewModel.setTextGridVisualConfig(updated) },
+        onSwitchToAdvancedMode = { viewModel.setSimpleMode(false) },
+        onCustomInputActiveChange = onCustomInputActiveChange
+    )
+}
+
+@Composable
+private fun rememberCategorySummary(
+    category: SettingsCategory,
+    viewModel: RecordingViewModel,
+    isSimpleMode: Boolean,
+    storageSizeText: String
+): String {
+    return when (category) {
+        SettingsCategory.INTERFACE_MODE -> if (isSimpleMode) {
+            S.settings.modeSummarySimple
+        } else {
+            S.settings.modeSummaryAdv
+        }
+
+        SettingsCategory.RECORDING_CONTROL -> {
+            val isPushToTalk by viewModel.pushToTalkEnabled.collectAsState()
+            val isAutoNext by viewModel.autoNextEnabled.collectAsState()
+            val volumeKeyControlEnabled by viewModel.volumeKeyControlEnabled.collectAsState()
+            if (isSimpleMode) {
+                val autoPlayAfterRecord by viewModel.autoPlayAfterRecord.collectAsState()
+                buildString {
+                    if (isPushToTalk) {
+                        append(S.settings.simplePttSummary)
+                    } else {
+                        append(if (isAutoNext) S.settings.autoNextOnSummary else S.settings.manualNextSummary)
+                    }
+                    append(" · ")
+                    append(if (autoPlayAfterRecord) S.settings.autoPlayOnSummary else S.settings.manualPlaySummary)
+                    if (!DesktopAdaptiveState.isDesktopPlatform && volumeKeyControlEnabled) {
+                        append(S.settings.volumeKeySuffix)
+                    }
+                }
+            } else {
+                val silenceDelayMs by viewModel.silenceDelayMs.collectAsState()
+                val maxRetainedTakes by viewModel.maxRetainedTakes.collectAsState()
+                buildString {
+                    if (isPushToTalk) {
+                        append(S.settings.simplePttSummary)
+                    } else if (isAutoNext) {
+                        append(
+                            S.settings.simpleAutoDelaySummary.withArgs(
+                                "sec" to String.format(Locale.US, "%.1f", silenceDelayMs / 1000f)
+                            )
+                        )
+                    } else {
+                        append(S.settings.simpleManualTapSummary)
+                    }
+                    append(S.settings.retainTakesSummary.withArgs("count" to maxRetainedTakes))
+                    if (!DesktopAdaptiveState.isDesktopPlatform && volumeKeyControlEnabled) {
+                        append(S.settings.volumeKeySuffix)
+                    }
+                }
+            }
+        }
+
+        SettingsCategory.DISPLAY_PROMPT -> {
+            val characterSize by viewModel.characterSize.collectAsState()
+            val sizeLabel = when (characterSize) {
+                "小" -> S.settings.sizeSmallLabel
+                "中" -> S.settings.sizeStandardLabel
+                "大" -> S.settings.sizeLargeLabel
+                else -> S.settings.sizeExtraLargeLabel
+            }
+            if (isSimpleMode) {
+                if (DesktopAdaptiveState.isDesktopPlatform) {
+                    sizeLabel
+                } else {
+                    val keepScreenOn by viewModel.keepScreenOn.collectAsState()
+                    S.settings.displaySummaryLine.withArgs(
+                        "size" to sizeLabel,
+                        "screenOn" to if (keepScreenOn) S.settings.screenOnTrue else S.settings.screenOnFalse
+                    )
+                }
+            } else {
+                val carrierSentenceEnabled by viewModel.carrierSentenceEnabled.collectAsState()
+                val isShuffleEnabled by viewModel.isShuffleEnabled.collectAsState()
+                buildString {
+                    append(sizeLabel)
+                    append(" · ")
+                    append(if (carrierSentenceEnabled) S.settings.carrierEnabledSummary else S.settings.carrierDisabledSummary)
+                    append(" · ")
+                    append(if (isShuffleEnabled) S.settings.shuffleEnabledSummary else S.settings.shuffleDisabledSummary)
+                }
+            }
+        }
+
+        SettingsCategory.MULTI_DEVICE_LINK -> {
+            val promptPolicy by viewModel.wirelessLink.promptPolicy.collectAsState()
+            val isWirelessConnected by viewModel.wirelessLink.isConnected.collectAsState()
+            val activeLinkRole by viewModel.wirelessLink.activeRole.collectAsState()
+            val peerDeviceName by viewModel.wirelessLink.peerDeviceName.collectAsState()
+            formatPromptPolicySummary(
+                policy = promptPolicy,
+                isConnected = isWirelessConnected,
+                activeRole = activeLinkRole,
+                peerName = peerDeviceName
+            )
+        }
+
+        SettingsCategory.QUICK_NOTES -> {
+            val quickToneSymbols by viewModel.quickToneSymbols.collectAsState()
+            val quickIpaInitials by viewModel.quickIpaInitials.collectAsState()
+            val quickIpaFinals by viewModel.quickIpaFinals.collectAsState()
+            val quickFieldTags by viewModel.quickFieldTags.collectAsState()
+            S.settings.quickNotesSummaryLine.withArgs(
+                "symbols" to (quickToneSymbols.size + quickIpaInitials.size + quickIpaFinals.size),
+                "tags" to quickFieldTags.size
+            )
+        }
+
+        SettingsCategory.PRAAT_TEXTGRID -> {
+            val textGridConfig by viewModel.textGridFormatConfig.collectAsState()
+            "${textGridConfig.preset.title} · ${textGridConfig.shortSummaryLabel()}"
+        }
+
+        SettingsCategory.AUDIO_HARDWARE -> {
+            val sampleRateHz by viewModel.sampleRateHz.collectAsState()
+            val audioSourceStrategy by viewModel.audioSourceStrategy.collectAsState()
+            val rateLabel = when (sampleRateHz) {
+                48000 -> "48 kHz"
+                22050 -> "22.05 kHz"
+                else -> "44.1 kHz"
+            }
+            val srcLabel = when (audioSourceStrategy) {
+                "UNPROCESSED" -> S.settings.micUnprocessedShort
+                "MIC" -> S.settings.micDefaultShort
+                else -> S.settings.micCleanShort
+            }
+            "$rateLabel · $srcLabel"
+        }
+
+        SettingsCategory.EXPORT_STORAGE -> if (isSimpleMode) {
+            S.settings.usedSpaceSummary.withArgs("size" to storageSizeText)
+        } else {
+            val exportNamingStyle by viewModel.exportNamingStyle.collectAsState()
+            val namingShort = when (exportNamingStyle) {
+                "NAME_INDEX_WORD" -> S.settings.namingNameIndexWord
+                "INDEX_WORD" -> S.settings.namingIndexWord
+                else -> S.settings.namingCodeIndexWord
+            }
+            S.settings.exportSummaryLine.withArgs(
+                "naming" to namingShort,
+                "size" to storageSizeText
+            )
+        }
+
+        SettingsCategory.APPEARANCE -> {
+            val themeMode by viewModel.themeMode.collectAsState()
+            val themePaletteId by viewModel.themePaletteId.collectAsState()
+            val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
+            val themeLabel = when (themeMode) {
+                "LIGHT" -> S.settings.themeLightLabel
+                "DARK" -> S.settings.themeDarkLabel
+                else -> S.settings.themeSystemLabel
+            }
+            if (DesktopAdaptiveState.isDesktopPlatform || !dynamicColor) {
+                "$themeLabel · ${S.settings.displayThemePalette(themePaletteId)}"
+            } else {
+                "$themeLabel${S.settings.dynamicColorSuffix}"
+            }
+        }
+
+        SettingsCategory.ABOUT ->
+            "v${com.example.BuildConfig.VERSION_NAME.removePrefix("v")}"
+    }
+}
+
+@Composable
 private fun SettingsMobileMenuRow(
     category: SettingsCategory,
-    summary: String,
+    viewModel: RecordingViewModel,
+    isSimpleMode: Boolean,
+    storageSizeText: String,
     onClick: () -> Unit
 ) {
+    val summary = rememberCategorySummary(
+        category = category,
+        viewModel = viewModel,
+        isSimpleMode = isSimpleMode,
+        storageSizeText = storageSizeText
+    )
     val colorScheme = MaterialTheme.colorScheme
     val (iconBg, iconFg) = categoryIconTintPair(category)
     val (interactionSource, isHoveredState) = rememberStudioInteraction()
@@ -940,10 +1013,18 @@ private fun SettingsMobileMenuRow(
 @Composable
 private fun SettingsDesktopSidebarItem(
     category: SettingsCategory,
-    summary: String,
+    viewModel: RecordingViewModel,
+    isSimpleMode: Boolean,
+    storageSizeText: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val summary = rememberCategorySummary(
+        category = category,
+        viewModel = viewModel,
+        isSimpleMode = isSimpleMode,
+        storageSizeText = storageSizeText
+    )
     val (iconBg, iconFg) = categoryIconTintPair(category)
     StudioSidebarNavItem(
         title = category.title,

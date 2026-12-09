@@ -188,8 +188,7 @@ fun ProjectSpeakerRosterDialog(
         set
     }
 
-    // Compute initial selection once per dialog open (keyed on project id)
-    var selectedIds by remember(liveProject?.id) {
+    fun computeInitialSelectedIds(): Set<Long> {
         val initial = LinkedHashSet<Long>()
         if (liveProject != null) {
             val assignedSet = parseAssignedSpeakerIds(liveProject.assignedSpeakerIds)
@@ -219,7 +218,23 @@ fun ProjectSpeakerRosterDialog(
                 allSpeakers.forEach { initial.add(it.id) }
             }
         }
-        mutableStateOf<Set<Long>>(initial)
+        return initial
+    }
+
+    // Compute initial selection once per dialog open (keyed on project id & draft selection)
+    val selectionInitKey = liveProject?.id ?: draftSelectedSpeakerIds
+    var hasSyncedInitialSpeakers by remember(selectionInitKey) {
+        mutableStateOf(allSpeakers.isNotEmpty())
+    }
+    var selectedIds by remember(selectionInitKey) {
+        mutableStateOf(computeInitialSelectedIds())
+    }
+    // When allSpeakers arrives asynchronously after dialog open, sync initial selection once
+    LaunchedEffect(allSpeakers, selectionInitKey) {
+        if (!hasSyncedInitialSpeakers && allSpeakers.isNotEmpty()) {
+            selectedIds = computeInitialSelectedIds()
+            hasSyncedInitialSpeakers = true
+        }
     }
 
     // Always ensure asynchronously fetched recorded speaker IDs remain selected & locked

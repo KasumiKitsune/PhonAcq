@@ -74,6 +74,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -520,6 +522,19 @@ fun StudioSwitch(
             .semantics {
                 role = Role.Switch
                 toggleableState = ToggleableState(checked)
+                if (!enabled) {
+                    disabled()
+                }
+                if (onCheckedChange != null) {
+                    onClick {
+                        if (enabled) {
+                            currentOnCheckedChange?.invoke(!currentChecked)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
             }
             .then(gestureModifier)
     ) {
@@ -1040,7 +1055,7 @@ fun StudioSegmentedControl(
     var isDragging by remember { mutableStateOf(false) }
     var dragIndexFloat by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
 
-    val animatedIndex by animateFloatAsState(
+    val animatedIndexState = animateFloatAsState(
         targetValue = if (isDragging) dragIndexFloat else selectedIndex.toFloat(),
         animationSpec = if (isDragging) {
             spring(dampingRatio = 1f, stiffness = 2800f)
@@ -1066,15 +1081,15 @@ fun StudioSegmentedControl(
                 .fillMaxSize()
                 .padding(3.dp)
                 .pointerInput(options.size) {
-                    val totalW = size.width.toFloat().coerceAtLeast(1f)
-                    val segW = totalW / options.size
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            val segW = size.width.toFloat().coerceAtLeast(1f) / options.size.coerceAtLeast(1)
                             isDragging = true
                             dragIndexFloat = ((offset.x / segW) - 0.5f).coerceIn(0f, options.lastIndex.toFloat())
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
+                            val segW = size.width.toFloat().coerceAtLeast(1f) / options.size.coerceAtLeast(1)
                             dragIndexFloat = (dragIndexFloat + dragAmount / segW).coerceIn(0f, options.lastIndex.toFloat())
                         },
                         onDragEnd = {
@@ -1098,8 +1113,6 @@ fun StudioSegmentedControl(
             }
             val segmentWidth = innerWidth / options.size.coerceAtLeast(1)
             val segmentWidthPx = with(LocalDensity.current) { segmentWidth.toPx() }.let { if (it.isFinite()) it else 0f }
-            val clampedIndex = (if (animatedIndex.isFinite()) animatedIndex else selectedIndex.toFloat())
-                .coerceIn(0f, options.lastIndex.toFloat())
 
             // Sliding active pill indicator
             Surface(
@@ -1112,7 +1125,10 @@ fun StudioSegmentedControl(
                     .width(segmentWidth)
                     .fillMaxHeight()
                     .offset {
-                        val offsetPx = clampedIndex * segmentWidthPx
+                        val rawIdx = animatedIndexState.value
+                        val clampedIdx = (if (rawIdx.isFinite()) rawIdx else currentSelected.toFloat())
+                            .coerceIn(0f, options.lastIndex.toFloat())
+                        val offsetPx = clampedIdx * segmentWidthPx
                         IntOffset(if (offsetPx.isFinite()) offsetPx.roundToInt() else 0, 0)
                     }
             ) {}

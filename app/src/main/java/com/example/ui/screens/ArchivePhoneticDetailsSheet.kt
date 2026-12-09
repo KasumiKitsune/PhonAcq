@@ -2017,6 +2017,7 @@ fun PhoneticDetailsContent(
                             try {
                                 val tgFile = withContext(Dispatchers.IO) {
                                     val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                    pruneExportCacheDir(cacheDir, excludeFileName = fileName)
                                     File(cacheDir, fileName).apply { writeText(src, Charsets.UTF_8) }
                                 }
                                 val uri = androidx.core.content.FileProvider.getUriForFile(
@@ -2089,6 +2090,7 @@ fun PhoneticDetailsContent(
                                                 val (colFile, ok) = withContext(Dispatchers.IO) {
                                                     val cacheDir = File(context.cacheDir, "exports").apply { mkdirs() }
                                                     val targetFile = File(cacheDir, fileName)
+                                                    pruneExportCacheDir(cacheDir, excludeFileName = targetFile.name)
                                                     val exported = FileOutputStream(targetFile).use { fos ->
                                                         PraatCollectionExporter.exportSingleWordPraatCollection(
                                                             wavFile = activeAudioFile,

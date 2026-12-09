@@ -33,12 +33,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +49,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+
+private class ZoomAnimJobHolder(var job: Job? = null)
 
 /**
  * Pinch-to-zoom, pan-to-move, and double-tap-to-zoom image container designed to coexist
@@ -83,13 +86,18 @@ fun ZoomableWordImage(
     onZoomActiveChanged: ((Boolean) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val scaleAnim = remember(resetKey) { Animatable(1f) }
-    val offsetAnim = remember(resetKey) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val scaleState = remember(resetKey) { mutableFloatStateOf(1f) }
+    val offsetState = remember(resetKey) { mutableStateOf(Offset.Zero) }
+    val animJobHolder = remember(resetKey) { ZoomAnimJobHolder() }
 
     val currentOnZoomActiveChanged by rememberUpdatedState(onZoomActiveChanged)
-    val isZoomed = scaleAnim.value > 1.02f
+    val isZoomed by remember(resetKey) {
+        derivedStateOf { scaleState.floatValue > 1.02f }
+    }
+    val isBadgeVisible by remember(resetKey) {
+        derivedStateOf { scaleState.floatValue > 1.06f }
+    }
 
     LaunchedEffect(isZoomed, resetKey) {
         currentOnZoomActiveChanged?.invoke(isZoomed)
@@ -97,6 +105,8 @@ fun ZoomableWordImage(
 
     DisposableEffect(resetKey) {
         onDispose {
+            animJobHolder.job?.cancel()
+            animJobHolder.job = null
             currentOnZoomActiveChanged?.invoke(false)
         }
     }
@@ -127,21 +137,34 @@ fun ZoomableWordImage(
         )
     }
 
-    fun animateResetZoom() {
-        scope.launch {
+    fun animateTransformTo(targetScale: Float, targetOffset: Offset, dampingRatio: Float) {
+        animJobHolder.job?.cancel()
+        val startScale = scaleState.floatValue
+        val startOffset = offsetState.value
+        animJobHolder.job = scope.launch {
+            val scaleAnim = Animatable(startScale)
+            val offsetAnim = Animatable(startOffset, Offset.VectorConverter)
             launch {
                 scaleAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                )
+                    targetValue = targetScale,
+                    animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMediumLow)
+                ) {
+                    scaleState.floatValue = value
+                }
             }
             launch {
                 offsetAnim.animateTo(
-                    targetValue = Offset.Zero,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                )
+                    targetValue = targetOffset,
+                    animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMediumLow)
+                ) {
+                    offsetState.value = value
+                }
             }
         }
+    }
+
+    fun animateResetZoom() {
+        animateTransformTo(targetScale = 1f, targetOffset = Offset.Zero, dampingRatio = 0.78f)
     }
 
     val shape = RoundedCornerShape(cornerRadius)
@@ -149,11 +172,10 @@ fun ZoomableWordImage(
     Box(
         modifier = modifier
             .clip(shape)
-            .onSizeChanged { containerSize = it }
             .pointerInput(resetKey, bitmap) {
                 detectTapGestures(
                     onDoubleTap = { tapPos ->
-                        val curScale = scaleAnim.value
+                        val curScale = scaleState.floatValue
                         if (curScale > 1.08f) {
                             animateResetZoom()
                         } else {
@@ -161,20 +183,11 @@ fun ZoomableWordImage(
                             val center = Offset(size.width / 2f, size.height / 2f)
                             val focusDelta = (center - tapPos) * (targetScale - 1f)
                             val targetOffset = clampOffset(focusDelta, targetScale, size)
-                            scope.launch {
-                                launch {
-                                    scaleAnim.animateTo(
-                                        targetValue = targetScale,
-                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow)
-                                    )
-                                }
-                                launch {
-                                    offsetAnim.animateTo(
-                                        targetValue = targetOffset,
-                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow)
-                                    )
-                                }
-                            }
+                            animateTransformTo(
+                                targetScale = targetScale,
+                                targetOffset = targetOffset,
+                                dampingRatio = 0.76f
+                            )
                         }
                     }
                 )
@@ -182,8 +195,8 @@ fun ZoomableWordImage(
             .pointerInput(resetKey, bitmap) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
-                    var zoom = scaleAnim.value
-                    var pan = offsetAnim.value
+                    var zoom = scaleState.floatValue
+                    var pan = offsetState.value
                     var pastTouchSlop = false
                     val touchSlop = viewConfiguration.touchSlop
                     var totalPanDistance = 0f
@@ -207,6 +220,10 @@ fun ZoomableWordImage(
 
                                 if (isMultiTouch || (zoom > 1.02f && totalPanDistance > touchSlop) || totalZoomMotion > touchSlop) {
                                     pastTouchSlop = true
+                                    animJobHolder.job?.cancel()
+                                    animJobHolder.job = null
+                                    zoom = scaleState.floatValue
+                                    pan = offsetState.value
                                 }
                             }
 
@@ -232,10 +249,8 @@ fun ZoomableWordImage(
                                     clampOffset(rawNewOffset, newZoom, size)
                                 }
 
-                                scope.launch {
-                                    scaleAnim.snapTo(zoom)
-                                    offsetAnim.snapTo(pan)
-                                }
+                                scaleState.floatValue = zoom
+                                offsetState.value = pan
 
                                 event.changes.forEach { change ->
                                     if (change.positionChanged()) {
@@ -247,7 +262,7 @@ fun ZoomableWordImage(
                     } while (event.changes.any { it.pressed })
 
                     // Snap cleanly back to 1.0f if released very close to unzoomed scale
-                    if (scaleAnim.value in 1.0001f..1.04f) {
+                    if (scaleState.floatValue in 1.0001f..1.04f) {
                         animateResetZoom()
                     }
                 }
@@ -261,17 +276,19 @@ fun ZoomableWordImage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scaleAnim.value
-                    scaleY = scaleAnim.value
-                    translationX = offsetAnim.value.x
-                    translationY = offsetAnim.value.y
+                    val s = scaleState.floatValue
+                    val o = offsetState.value
+                    scaleX = s
+                    scaleY = s
+                    translationX = o.x
+                    translationY = o.y
                 }
                 .testTag("zoomable_word_image_canvas")
         )
 
         if (showZoomBadge) {
             AnimatedVisibility(
-                visible = scaleAnim.value > 1.06f,
+                visible = isBadgeVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -302,18 +319,25 @@ fun ZoomableWordImage(
                             tint = MaterialTheme.colorScheme.inverseOnSurface,
                             modifier = Modifier.size(13.dp)
                         )
-                        Text(
-                            text = S.recording.zoomRestoreLabel.withArgs("scale" to String.format(Locale.US, "%.1f", scaleAnim.value)),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        ZoomBadgeLabel(scaleProvider = { scaleState.floatValue })
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ZoomBadgeLabel(scaleProvider: () -> Float) {
+    Text(
+        text = S.recording.zoomRestoreLabel.withArgs(
+            "scale" to String.format(Locale.US, "%.1f", scaleProvider())
+        ),
+        fontSize = 11.sp,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.inverseOnSurface,
+        maxLines = 1,
+        softWrap = false
+    )
 }

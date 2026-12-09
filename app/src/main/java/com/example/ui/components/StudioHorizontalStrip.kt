@@ -32,7 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -122,44 +122,51 @@ private fun StudioHorizontalStripShell(
     val isHovered by isHoveredState
     var activeScrollJob by remember(scrollableState) { mutableStateOf<Job?>(null) }
 
-    val leftFadeStrength by animateFloatAsState(
+    val leftFadeStrengthState = animateFloatAsState(
         targetValue = if (canScrollBackward) 1f else 0f,
         animationSpec = StudioMotion.microTween(),
         label = "StudioStripLeftFade"
     )
-    val rightFadeStrength by animateFloatAsState(
+    val rightFadeStrengthState = animateFloatAsState(
         targetValue = if (canScrollForward) 1f else 0f,
         animationSpec = StudioMotion.microTween(),
         label = "StudioStripRightFade"
     )
-    val needsFade = leftFadeStrength > 0.005f || rightFadeStrength > 0.005f
 
-    val contentEdgeFadeModifier = if (needsFade) {
-        Modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
+    val contentEdgeFadeModifier = Modifier
+        .graphicsLayer {
+            val active = leftFadeStrengthState.value > 0.005f || rightFadeStrengthState.value > 0.005f
+            compositingStrategy = if (active) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        }
+        .drawWithCache {
+            val width = size.width
+            val leftStrength = leftFadeStrengthState.value.coerceIn(0f, 1f)
+            val rightStrength = rightFadeStrengthState.value.coerceIn(0f, 1f)
+            val active = width > 1f && (leftStrength > 0.005f || rightStrength > 0.005f)
+            val cachedFadeBrush = if (active) {
+                val fadePx = 22.dp.toPx().coerceAtMost(width * 0.35f)
+                val fadeFraction = (fadePx / width).coerceIn(0.001f, 0.35f)
+                Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = 1f - leftStrength),
+                    fadeFraction to Color.Black,
+                    (1f - fadeFraction) to Color.Black,
+                    1f to Color.Black.copy(alpha = 1f - rightStrength),
+                    startX = 0f,
+                    endX = width
+                )
+            } else {
+                null
+            }
+            onDrawWithContent {
                 drawContent()
-                if (size.width > 1f) {
-                    val fadePx = 22.dp.toPx().coerceAtMost(size.width * 0.35f)
-                    val fadeFraction = (fadePx / size.width).coerceIn(0.001f, 0.35f)
-                    val leftEdgeAlpha = (1f - leftFadeStrength).coerceIn(0f, 1f)
-                    val rightEdgeAlpha = (1f - rightFadeStrength).coerceIn(0f, 1f)
+                if (cachedFadeBrush != null) {
                     drawRect(
-                        brush = Brush.horizontalGradient(
-                            0f to Color.Black.copy(alpha = leftEdgeAlpha),
-                            fadeFraction to Color.Black,
-                            (1f - fadeFraction) to Color.Black,
-                            1f to Color.Black.copy(alpha = rightEdgeAlpha),
-                            startX = 0f,
-                            endX = size.width
-                        ),
+                        brush = cachedFadeBrush,
                         blendMode = BlendMode.DstIn
                     )
                 }
             }
-    } else {
-        Modifier
-    }
+        }
 
     val desktopPointerModifier = if (isDesktop && hasOverflow) {
         Modifier

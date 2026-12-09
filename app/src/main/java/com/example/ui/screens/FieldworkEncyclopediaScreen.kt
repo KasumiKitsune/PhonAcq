@@ -61,7 +61,7 @@ import com.example.ui.components.StudioSidebarNavItem
 import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.rememberStudioInteraction
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -78,17 +78,26 @@ fun FieldworkEncyclopediaScreen(
     }
 
     val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val scope = rememberCoroutineScope()
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var debouncedSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedVolumeName by rememberSaveable { mutableStateOf("ALL") }
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedSearchQuery = ""
+        } else {
+            delay(120L)
+            debouncedSearchQuery = searchQuery
+        }
+    }
 
     val selectedVolume = remember(selectedVolumeName) {
         EncyclopediaVolume.entries.firstOrNull { it.name == selectedVolumeName }
     }
 
-    val filteredEntries = remember(searchQuery, selectedVolume) {
-        EncyclopediaRepository.filterEntries(query = searchQuery, volume = selectedVolume)
+    val filteredEntries = remember(debouncedSearchQuery, selectedVolume) {
+        EncyclopediaRepository.filterEntries(query = debouncedSearchQuery, volume = selectedVolume)
     }
 
     var selectedDesktopEntryId by rememberSaveable {
@@ -98,6 +107,12 @@ fun FieldworkEncyclopediaScreen(
     val expandedMobileIds = remember {
         mutableStateMapOf<String, Boolean>().apply {
             put(EncyclopediaRepository.allEntries.first().id, true)
+        }
+    }
+
+    LaunchedEffect(debouncedSearchQuery) {
+        if (debouncedSearchQuery.isNotBlank()) {
+            expandedMobileIds.clear()
         }
     }
 
@@ -113,27 +128,29 @@ fun FieldworkEncyclopediaScreen(
     }
 
     val mobileListState = rememberLazyListState()
+    var pendingMobileScrollId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(filteredEntries, pendingMobileScrollId) {
+        val targetId = pendingMobileScrollId ?: return@LaunchedEffect
+        val idx = filteredEntries.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            pendingMobileScrollId = null
+            mobileListState.animateScrollToItem(idx)
+        }
+    }
 
     fun jumpToRelatedEntry(targetId: String, isTwoPane: Boolean) {
         val target = EncyclopediaRepository.getEntryById(targetId) ?: return
         if (filteredEntries.none { it.id == targetId }) {
             searchQuery = ""
+            debouncedSearchQuery = ""
             selectedVolumeName = "ALL"
         }
         if (isTwoPane) {
             selectedDesktopEntryId = target.id
         } else {
             expandedMobileIds[target.id] = true
-            scope.launch {
-                val targetList = EncyclopediaRepository.filterEntries(
-                    query = if (filteredEntries.none { it.id == targetId }) "" else searchQuery,
-                    volume = if (filteredEntries.none { it.id == targetId }) null else selectedVolume
-                )
-                val idx = targetList.indexOfFirst { it.id == targetId }
-                if (idx >= 0) {
-                    mobileListState.animateScrollToItem(idx)
-                }
-            }
+            pendingMobileScrollId = target.id
         }
     }
 
@@ -364,7 +381,7 @@ fun FieldworkEncyclopediaScreen(
                                 items = filteredEntries,
                                 key = { it.id }
                             ) { entry ->
-                                val isOpen = expandedMobileIds[entry.id] == true || searchQuery.isNotBlank()
+                                val isOpen = expandedMobileIds[entry.id] ?: debouncedSearchQuery.isNotBlank()
                                 ExpandableEncyclopediaCard(
                                     entry = entry,
                                     expanded = isOpen,
@@ -684,8 +701,8 @@ private fun EncyclopediaSidebarItem(
 ) {
     val cs = MaterialTheme.colorScheme
     StudioSidebarNavItem(
-        title = entry.title,
-        subtitle = entry.oneLineSummary,
+        title = entry.title.stripInlineCodeTicks(),
+        subtitle = entry.oneLineSummary.stripInlineCodeTicks(),
         icon = entry.volume.icon,
         selected = selected,
         onClick = onClick,
@@ -743,7 +760,7 @@ private fun EncyclopediaDesktopHeaderCard(entry: EncyclopediaEntry) {
                 )
             }
             Text(
-                text = entry.title,
+                text = entry.title.stripInlineCodeTicks(),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 lineHeight = 24.sp,
@@ -863,7 +880,7 @@ private fun EncyclopediaEntryBodyContent(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = rel.title,
+                                text = rel.title.stripInlineCodeTicks(),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.primary,
@@ -944,7 +961,7 @@ private fun ExpandableEncyclopediaCard(
                         )
                     }
                     Text(
-                        text = entry.title,
+                        text = entry.title.stripInlineCodeTicks(),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
                         lineHeight = 20.sp,
@@ -952,7 +969,7 @@ private fun ExpandableEncyclopediaCard(
                     )
                     if (!expanded) {
                         Text(
-                            text = entry.oneLineSummary,
+                            text = entry.oneLineSummary.stripInlineCodeTicks(),
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = cs.onSurfaceVariant,
@@ -1026,7 +1043,7 @@ private fun EncyclopediaPrevNextBar(
                     .pointerHoverIcon(PointerIcon.Hand)
             ) {
                 Text(
-                    text = "← 上一篇：${prevEntry.title}",
+                    text = "← 上一篇：${prevEntry.title.stripInlineCodeTicks()}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1048,7 +1065,7 @@ private fun EncyclopediaPrevNextBar(
                     .pointerHoverIcon(PointerIcon.Hand)
             ) {
                 Text(
-                    text = "下一篇：${nextEntry.title} →",
+                    text = "下一篇：${nextEntry.title.stripInlineCodeTicks()} →",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -1115,3 +1132,5 @@ private fun EncyclopediaEmptySearchView(
         }
     }
 }
+
+private fun String.stripInlineCodeTicks(): String = replace("`", "")

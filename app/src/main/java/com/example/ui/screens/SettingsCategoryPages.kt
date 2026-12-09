@@ -289,16 +289,16 @@ internal fun InterfaceModeCategoryContent(
 @Composable
 internal fun RecordingControlCategoryContent(
     viewModel: RecordingViewModel,
-    isSimpleMode: Boolean,
-    isAutoNext: Boolean,
-    silenceDelayMs: Long,
-    isPushToTalk: Boolean,
-    autoPlayAfterRecord: Boolean,
-    volumeKeyControlEnabled: Boolean,
-    volumeKeyAction: String,
-    confirmOverwrite: Boolean,
-    maxRetainedTakes: Int
+    isSimpleMode: Boolean
 ) {
+    val isAutoNext by viewModel.autoNextEnabled.collectAsState()
+    val silenceDelayMs by viewModel.silenceDelayMs.collectAsState()
+    val isPushToTalk by viewModel.pushToTalkEnabled.collectAsState()
+    val autoPlayAfterRecord by viewModel.autoPlayAfterRecord.collectAsState()
+    val volumeKeyControlEnabled by viewModel.volumeKeyControlEnabled.collectAsState()
+    val volumeKeyAction by viewModel.volumeKeyAction.collectAsState()
+    val confirmOverwrite by viewModel.confirmOverwriteRecording.collectAsState()
+    val maxRetainedTakes by viewModel.maxRetainedTakes.collectAsState()
     val autoAdvanceOnHoldRelease by viewModel.autoAdvanceOnHoldRelease.collectAsState()
     val holdOnQualityIssue by viewModel.holdOnQualityIssue.collectAsState()
     val skipSilenceOnPlayback by viewModel.skipSilenceOnPlayback.collectAsState()
@@ -401,6 +401,9 @@ internal fun RecordingControlCategoryContent(
                         .padding(top = 4.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    var silenceDelayDraft by remember(silenceDelayMs) {
+                        mutableFloatStateOf(silenceDelayMs.toFloat())
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -413,7 +416,7 @@ internal fun RecordingControlCategoryContent(
                         ) {
                             Text(
                                 S.settings.silenceDelaySecFormat.withArgs(
-                                    "sec" to String.format(Locale.US, "%.1f", silenceDelayMs / 1000f)
+                                    "sec" to String.format(Locale.US, "%.1f", silenceDelayDraft / 1000f)
                                 ),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -423,8 +426,9 @@ internal fun RecordingControlCategoryContent(
                         }
                     }
                     Slider(
-                        value = silenceDelayMs.toFloat(),
-                        onValueChange = { viewModel.setSilenceDelayMs(it.toLong()) },
+                        value = silenceDelayDraft,
+                        onValueChange = { silenceDelayDraft = it },
+                        onValueChangeFinished = { viewModel.setSilenceDelayMs(silenceDelayDraft.toLong()) },
                         valueRange = 400f..2500f,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
                     )
@@ -611,16 +615,24 @@ internal fun RecordingControlCategoryContent(
 @Composable
 internal fun DisplayPromptCategoryContent(
     viewModel: RecordingViewModel,
-    isSimpleMode: Boolean,
-    characterSize: String,
-    hideRemarkInCleanMode: Boolean,
-    carrierSentenceEnabled: Boolean,
-    carrierSentenceTemplate: String,
-    isShuffleEnabled: Boolean,
-    shufflingMode: ShufflingMode,
-    keepScreenOn: Boolean
+    isSimpleMode: Boolean
 ) {
-    var carrierInputDraft by remember(carrierSentenceTemplate) { mutableStateOf(carrierSentenceTemplate) }
+    val characterSize by viewModel.characterSize.collectAsState()
+    val hideRemarkInCleanMode by viewModel.hideRemarkInCleanMode.collectAsState()
+    val carrierSentenceEnabled by viewModel.carrierSentenceEnabled.collectAsState()
+    val carrierSentenceTemplate by viewModel.carrierSentenceTemplate.collectAsState()
+    val isShuffleEnabled by viewModel.isShuffleEnabled.collectAsState()
+    val shufflingMode by viewModel.shufflingMode.collectAsState()
+    val keepScreenOn by viewModel.keepScreenOn.collectAsState()
+
+    com.example.ui.components.SuspendDesktopShortcutsWhen(!isSimpleMode && carrierSentenceEnabled)
+
+    var carrierInputDraft by remember { mutableStateOf(carrierSentenceTemplate) }
+    LaunchedEffect(carrierSentenceTemplate) {
+        if (carrierSentenceTemplate != carrierInputDraft) {
+            carrierInputDraft = carrierSentenceTemplate
+        }
+    }
 
     SettingsGroupCard(title = S.settings.cardTargetDisplayTitle) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1063,19 +1075,23 @@ internal fun PraatTextGridCategoryContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AudioHardwareCategoryContent(
-    viewModel: RecordingViewModel,
-    vadThreshold: Float,
-    lowVolumeThreshold: Float,
-    creakySensitivity: String,
-    sampleRateHz: Int,
-    audioSourceStrategy: String,
-    preRollEnabled: Boolean
+    viewModel: RecordingViewModel
 ) {
+    val vadThreshold by viewModel.vadThreshold.collectAsState()
+    val lowVolumeThreshold by viewModel.lowVolumeThreshold.collectAsState()
+    val creakySensitivity by viewModel.creakySensitivity.collectAsState()
+    val sampleRateHz by viewModel.sampleRateHz.collectAsState()
+    val audioSourceStrategy by viewModel.audioSourceStrategy.collectAsState()
+    val preRollEnabled by viewModel.preRollEnabled.collectAsState()
+
+    var vadThresholdDraft by remember(vadThreshold) { mutableFloatStateOf(vadThreshold) }
+    var lowVolumeThresholdDraft by remember(lowVolumeThreshold) { mutableFloatStateOf(lowVolumeThreshold) }
+
     SettingsGroupCard(title = S.settings.cardVadQualityTitle) {
         // 自动翻页收音灵敏度
         val activePreset = when {
-            vadThreshold <= 850f -> "高灵敏"
-            vadThreshold >= 1650f -> "抗噪"
+            vadThresholdDraft <= 850f -> "高灵敏"
+            vadThresholdDraft >= 1650f -> "抗噪"
             else -> "标准"
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1117,8 +1133,9 @@ internal fun AudioHardwareCategoryContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Slider(
-                value = vadThreshold,
-                onValueChange = { viewModel.setVadThreshold(it) },
+                value = vadThresholdDraft,
+                onValueChange = { vadThresholdDraft = it },
+                onValueChangeFinished = { viewModel.setVadThreshold(vadThresholdDraft) },
                 valueRange = 200f..3000f,
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
             )
@@ -1128,8 +1145,8 @@ internal fun AudioHardwareCategoryContent(
 
         // 声音偏小提醒门槛
         val lowVolLevelLabel = when {
-            lowVolumeThreshold < 400f -> "宽松"
-            lowVolumeThreshold > 950f -> "严格"
+            lowVolumeThresholdDraft < 400f -> "宽松"
+            lowVolumeThresholdDraft > 950f -> "严格"
             else -> "适中"
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1159,8 +1176,9 @@ internal fun AudioHardwareCategoryContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Slider(
-                value = lowVolumeThreshold,
-                onValueChange = { viewModel.setLowVolumeThreshold(it) },
+                value = lowVolumeThresholdDraft,
+                onValueChange = { lowVolumeThresholdDraft = it },
+                onValueChangeFinished = { viewModel.setLowVolumeThreshold(lowVolumeThresholdDraft) },
                 valueRange = 150f..2500f,
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
             )
@@ -1260,39 +1278,16 @@ internal fun ExportStorageCategoryContent(
     context: Context,
     viewModel: RecordingViewModel,
     isSimpleMode: Boolean,
-    exportNamingStyle: String,
-    exportFolderPerSpeaker: Boolean,
     storageSizeText: String,
+    isImportingBackupZip: Boolean,
+    onLaunchImportBackupZip: () -> Unit,
+    onStorageMutated: () -> Unit,
     onOpenRecordingsCleanup: () -> Unit
 ) {
+    val exportNamingStyle by viewModel.exportNamingStyle.collectAsState()
+    val exportFolderPerSpeaker by viewModel.exportFolderPerSpeaker.collectAsState()
     val exportAppendNoteToFileName by viewModel.exportAppendNoteToFileName.collectAsState()
     val coroutineScope = rememberCoroutineScope()
-    var isImportingBackupZip by remember { mutableStateOf(false) }
-    val importBackupZipLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null && !isImportingBackupZip) {
-            var openedStream: java.io.InputStream? = null
-            try {
-                val displayName = com.example.utils.WordImageManager.getUriDisplayName(context, uri)
-                val fallbackName = displayName.substringBeforeLast('.').trim().ifBlank { null }
-                val ins = context.contentResolver.openInputStream(uri)
-                if (ins != null) {
-                    openedStream = ins
-                    isImportingBackupZip = true
-                    viewModel.importProjectZip(ins, fallbackProjectName = fallbackName) { summary ->
-                        isImportingBackupZip = false
-                        Toast.makeText(context, summary.message, Toast.LENGTH_LONG).show()
-                    }
-                    openedStream = null // ownership transferred to viewModel.importProjectZip
-                }
-            } catch (e: Exception) {
-                runCatching { openedStream?.close() }
-                isImportingBackupZip = false
-                Toast.makeText(context, S.common.errorOccurred.withArgs("msg" to e.message), Toast.LENGTH_LONG).show()
-            }
-        }
-    }
 
     if (!isSimpleMode) {
         SettingsGroupCard(title = S.settings.cardExportNamingTitle) {
@@ -1360,14 +1355,7 @@ internal fun ExportStorageCategoryContent(
                 FilledTonalButton(
                     onClick = {
                         if (!isImportingBackupZip) {
-                            importBackupZipLauncher.launch(
-                                arrayOf(
-                                    "application/zip",
-                                    "application/x-zip-compressed",
-                                    "application/octet-stream",
-                                    "*/*"
-                                )
-                            )
+                            onLaunchImportBackupZip()
                         }
                     },
                     enabled = !isImportingBackupZip,
@@ -1391,6 +1379,7 @@ internal fun ExportStorageCategoryContent(
                                 val cacheExports = File(context.cacheDir, "exports")
                                 cacheExports.deleteRecursively()
                             }
+                            onStorageMutated()
                             Toast.makeText(context, S.settings.cleanedCacheToast, Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -1419,11 +1408,11 @@ internal fun ExportStorageCategoryContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppearanceCategoryContent(
-    viewModel: RecordingViewModel,
-    themeMode: String,
-    themePaletteId: String = PhonAcqThemePalette.STUDIO_BLUE.id,
-    dynamicColor: Boolean
+    viewModel: RecordingViewModel
 ) {
+    val themeMode by viewModel.themeMode.collectAsState()
+    val themePaletteId by viewModel.themePaletteId.collectAsState()
+    val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
     val systemDark = isSystemInDarkTheme()
     val previewDark = when (themeMode) {
         "LIGHT" -> false
@@ -2073,7 +2062,8 @@ fun QuickNoteCustomizationDialog(
                 onAddIpaInitial = onAddIpaInitial,
                 onRemoveIpaInitial = onRemoveIpaInitial,
                 onAddIpaFinal = onAddIpaFinal,
-                onRemoveIpaFinal = onRemoveIpaFinal
+                onRemoveIpaFinal = onRemoveIpaFinal,
+                enablePredictiveBack = false
             )
         }
     }
@@ -2095,14 +2085,18 @@ fun QuickNoteCustomizationScreen(
     onAddIpaInitial: (String) -> Unit = {},
     onRemoveIpaInitial: (String) -> Unit = {},
     onAddIpaFinal: (String) -> Unit = {},
-    onRemoveIpaFinal: (String) -> Unit = {}
+    onRemoveIpaFinal: (String) -> Unit = {},
+    enablePredictiveBack: Boolean = true
 ) {
+    com.example.ui.components.SuspendDesktopShortcutsWhen(true)
     val quickNoteBackState = rememberPredictiveBackVisualState()
-    PredictiveBackGestureHandler(
-        enabled = true,
-        state = quickNoteBackState
-    ) {
-        onBack()
+    if (enablePredictiveBack) {
+        PredictiveBackGestureHandler(
+            enabled = true,
+            state = quickNoteBackState
+        ) {
+            onBack()
+        }
     }
 
     var newToneInput by remember { mutableStateOf("") }

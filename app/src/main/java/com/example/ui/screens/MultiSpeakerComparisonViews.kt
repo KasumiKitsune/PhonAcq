@@ -1064,7 +1064,9 @@ fun MultiSpeakerToneComparisonCard(
                     .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    if (size.width <= 4f || size.height <= 4f) return@Canvas
+                    if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                        return@Canvas
+                    }
                     val leftAxisW = 28.dp.toPx()
                     val topHeaderH = 22.dp.toPx()
                     val bottomPad = 12.dp.toPx()
@@ -1099,7 +1101,8 @@ fun MultiSpeakerToneComparisonCard(
                     }
 
                     fun normPitchToY(p01: Float): Float {
-                        return plotTop + (1f - p01.coerceIn(0f, 1f)) * plotH
+                        val safeP = if (p01.isFinite()) p01.coerceIn(0f, 1f) else 0.5f
+                        return plotTop + (1f - safeP) * plotH
                     }
 
                     if (focusedCategory == null) {
@@ -1138,10 +1141,13 @@ fun MultiSpeakerToneComparisonCard(
                             val maxSpanW = (laneW - innerPad * 2f).coerceAtLeast(10f)
 
                             cat.cohortRealizations.forEach { real ->
+                                if (real.meanContour.size < 2) return@forEach
                                 val col = cohortColor(chartPalette, real.colorIndex)
-                                val spanW = maxSpanW * real.relativeDurationRatio.coerceIn(0.42f, 1.0f)
+                                val safeDur = if (real.relativeDurationRatio.isFinite()) real.relativeDurationRatio.coerceIn(0.42f, 1.0f) else 1.0f
+                                val spanW = maxSpanW * safeDur
+                                val denom = (real.meanContour.size - 1).toFloat()
                                 val pts = real.meanContour.mapIndexed { i, p ->
-                                    val px = laneX + innerPad + (i / 4f) * spanW
+                                    val px = laneX + innerPad + (i / denom) * spanW
                                     Offset(px, normPitchToY(p))
                                 }
                                 val path = buildSmoothVowelCurvePath(pts)
@@ -1191,18 +1197,22 @@ fun MultiSpeakerToneComparisonCard(
                         val maxSpanW = (plotW - innerPad * 2f).coerceAtLeast(20f)
 
                         focusedCategory.cohortRealizations.forEach { real ->
+                            if (real.meanContour.size < 2) return@forEach
                             val col = cohortColor(chartPalette, real.colorIndex)
-                            val spanW = maxSpanW * real.relativeDurationRatio.coerceIn(0.44f, 1.0f)
+                            val safeDur = if (real.relativeDurationRatio.isFinite()) real.relativeDurationRatio.coerceIn(0.44f, 1.0f) else 1.0f
+                            val spanW = maxSpanW * safeDur
 
-                            if (showSigmaRibbon && real.upperBand1Sigma.size >= 5 && real.lowerBand1Sigma.size >= 5) {
+                            val bandSize = minOf(real.meanContour.size, real.upperBand1Sigma.size, real.lowerBand1Sigma.size)
+                            if (showSigmaRibbon && bandSize >= 2) {
+                                val bandDenom = (bandSize - 1).toFloat()
                                 val rib = Path()
-                                for (i in 0..4) {
-                                    val px = plotLeft + innerPad + (i / 4f) * spanW
+                                for (i in 0 until bandSize) {
+                                    val px = plotLeft + innerPad + (i / bandDenom) * spanW
                                     val py = normPitchToY(real.upperBand1Sigma[i])
                                     if (i == 0) rib.moveTo(px, py) else rib.lineTo(px, py)
                                 }
-                                for (i in 4 downTo 0) {
-                                    val px = plotLeft + innerPad + (i / 4f) * spanW
+                                for (i in bandSize - 1 downTo 0) {
+                                    val px = plotLeft + innerPad + (i / bandDenom) * spanW
                                     val py = normPitchToY(real.lowerBand1Sigma[i])
                                     rib.lineTo(px, py)
                                 }
@@ -1210,8 +1220,9 @@ fun MultiSpeakerToneComparisonCard(
                                 drawPath(path = rib, color = col.copy(alpha = 0.12f), style = Fill)
                             }
 
+                            val denom = (real.meanContour.size - 1).toFloat()
                             val pts = real.meanContour.mapIndexed { i, p ->
-                                Offset(plotLeft + innerPad + (i / 4f) * spanW, normPitchToY(p))
+                                Offset(plotLeft + innerPad + (i / denom) * spanW, normPitchToY(p))
                             }
                             val path = buildSmoothVowelCurvePath(pts)
                             drawPath(
@@ -1710,7 +1721,9 @@ fun MultiSpeakerVowelWorkbenchCard(
                             )
                         }
                 ) {
-                    if (size.width <= 4f || size.height <= 4f) return@Canvas
+                    if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+                        return@Canvas
+                    }
                     hitList.clear()
                     placedBoxes.clear()
                     focusedWordMatchedPoints.clear()

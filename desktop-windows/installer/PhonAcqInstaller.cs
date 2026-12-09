@@ -47,6 +47,11 @@ namespace PhonAcqSetup
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
 
+        [DllImport("gdi32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool DeleteObject(IntPtr hObject);
+
         [DllImport("shell32.dll")]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
@@ -2828,8 +2833,45 @@ namespace PhonAcqSetup
             }
         }
 
-        public static void CreateShortcut(string shortcutPath, string targetExe, string workingDir, string description)
+        public static bool CreateShortcut(
+            string shortcutPath,
+            string targetExe,
+            string workingDir,
+            string description,
+            out string errorMessage)
         {
+            errorMessage = null;
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            {
+                return CreateShortcutStaCore(shortcutPath, targetExe, workingDir, description, out errorMessage);
+            }
+
+            bool ok = false;
+            string staErr = null;
+            Thread staThread = new Thread(delegate()
+            {
+                ok = CreateShortcutStaCore(shortcutPath, targetExe, workingDir, description, out staErr);
+            });
+            staThread.IsBackground = true;
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            if (!staThread.Join(5000))
+            {
+                errorMessage = "创建快捷方式超时";
+                return false;
+            }
+            errorMessage = staErr;
+            return ok;
+        }
+
+        private static bool CreateShortcutStaCore(
+            string shortcutPath,
+            string targetExe,
+            string workingDir,
+            string description,
+            out string errorMessage)
+        {
+            errorMessage = null;
             try
             {
                 string parent = Path.GetDirectoryName(shortcutPath);
@@ -2839,7 +2881,11 @@ namespace PhonAcqSetup
                 }
 
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                if (shellType == null) return;
+                if (shellType == null)
+                {
+                    errorMessage = "系统未注册 WScript.Shell COM 组件";
+                    return false;
+                }
                 object shell = Activator.CreateInstance(shellType);
                 try
                 {
@@ -2849,7 +2895,11 @@ namespace PhonAcqSetup
                         null,
                         shell,
                         new object[] { shortcutPath });
-                    if (shortcut == null) return;
+                    if (shortcut == null)
+                    {
+                        errorMessage = "无法创建快捷方式 COM 对象";
+                        return false;
+                    }
                     try
                     {
                         Type scType = shortcut.GetType();
@@ -2858,6 +2908,7 @@ namespace PhonAcqSetup
                         scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { targetExe + ",0" });
                         scType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { description });
                         scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+                        return true;
                     }
                     finally
                     {
@@ -2869,8 +2920,11 @@ namespace PhonAcqSetup
                     Marshal.FinalReleaseComObject(shell);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                errorMessage = ex.Message;
+                Trace.WriteLine("[PhonAcqInstaller] CreateShortcut failed for " + shortcutPath + ": " + ex);
+                return false;
             }
         }
 
@@ -3429,19 +3483,37 @@ namespace PhonAcqSetup
             if (onProgress != null) onProgress(97, "正在创建快捷方式...");
 
             string descText = "PhonAcq 田野语音与方言字表采录系统";
+            List<string> shortcutWarnings = new List<string>();
             if (createDesktopShortcut)
             {
                 string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                CreateShortcut(Path.Combine(desktopDir, "PhonAcq.lnk"), mainExe, installDir, descText);
+                string scErr;
+                if (!CreateShortcut(Path.Combine(desktopDir, "PhonAcq.lnk"), mainExe, installDir, descText, out scErr))
+                {
+                    shortcutWarnings.Add("桌面快捷方式(" + (scErr ?? "未知错误") + ")");
+                }
             }
             if (createStartMenuShortcut)
             {
                 string programsDir = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
                 string groupDir = Path.Combine(programsDir, APP_NAME);
-                CreateShortcut(Path.Combine(groupDir, "PhonAcq.lnk"), mainExe, installDir, descText);
+                string scErr;
+                if (!CreateShortcut(Path.Combine(groupDir, "PhonAcq.lnk"), mainExe, installDir, descText, out scErr))
+                {
+                    shortcutWarnings.Add("开始菜单快捷方式(" + (scErr ?? "未知错误") + ")");
+                }
             }
 
-            if (onProgress != null) onProgress(100, "安装完成");
+            if (shortcutWarnings.Count > 0)
+            {
+                string warnText = "安装完成（部分快捷方式未创建：" + string.Join("、", shortcutWarnings.ToArray()) + "）";
+                Trace.WriteLine("[PhonAcqInstaller] " + warnText);
+                if (onProgress != null) onProgress(100, warnText);
+            }
+            else
+            {
+                if (onProgress != null) onProgress(100, "安装完成");
+            }
             return installDir;
         }
 
@@ -3728,6 +3800,15 @@ namespace PhonAcqSetup
         private float _dpiScale = 1.0f;
         private bool _hasDwmRound = false;
         private readonly TextBox _pathTextBox;
+        private Font _pathTextBoxFont = null;
+        private Region _customRoundRegion = null;
+
+        // Reusable GDI+ StringFormat instances (disposed in OnFormClosed to prevent 60fps handle leaks)
+        private readonly StringFormat _sfCenter;
+        private readonly StringFormat _sfLeftMiddle;
+        private readonly StringFormat _sfLeftMiddleEllipsis;
+        private readonly StringFormat _sfLeftMiddlePath;
+        private readonly StringFormat _sfRightTop;
 
         private Rectangle _rectMinBtn;
         private Rectangle _rectCloseBtn;
@@ -3783,6 +3864,26 @@ namespace PhonAcqSetup
             }
 
             _logoImage = LoadEmbeddedLogo();
+
+            _sfCenter = new StringFormat();
+            _sfCenter.Alignment = StringAlignment.Center;
+            _sfCenter.LineAlignment = StringAlignment.Center;
+
+            _sfLeftMiddle = new StringFormat();
+            _sfLeftMiddle.LineAlignment = StringAlignment.Center;
+
+            _sfLeftMiddleEllipsis = new StringFormat();
+            _sfLeftMiddleEllipsis.LineAlignment = StringAlignment.Center;
+            _sfLeftMiddleEllipsis.Trimming = StringTrimming.EllipsisCharacter;
+            _sfLeftMiddleEllipsis.FormatFlags = StringFormatFlags.NoWrap;
+
+            _sfLeftMiddlePath = new StringFormat();
+            _sfLeftMiddlePath.LineAlignment = StringAlignment.Center;
+            _sfLeftMiddlePath.Trimming = StringTrimming.EllipsisPath;
+            _sfLeftMiddlePath.FormatFlags = StringFormatFlags.NoWrap;
+
+            _sfRightTop = new StringFormat();
+            _sfRightTop.Alignment = StringAlignment.Far;
 
             string detectedDir;
             string detectedVer;
@@ -3869,6 +3970,23 @@ namespace PhonAcqSetup
                 _animTimer.Stop();
                 _animTimer.Dispose();
             }
+            if (_logoImage != null) _logoImage.Dispose();
+            if (_pathTextBoxFont != null)
+            {
+                _pathTextBoxFont.Dispose();
+                _pathTextBoxFont = null;
+            }
+            if (_customRoundRegion != null)
+            {
+                Region = null;
+                _customRoundRegion.Dispose();
+                _customRoundRegion = null;
+            }
+            if (_sfCenter != null) _sfCenter.Dispose();
+            if (_sfLeftMiddle != null) _sfLeftMiddle.Dispose();
+            if (_sfLeftMiddleEllipsis != null) _sfLeftMiddleEllipsis.Dispose();
+            if (_sfLeftMiddlePath != null) _sfLeftMiddlePath.Dispose();
+            if (_sfRightTop != null) _sfRightTop.Dispose();
             base.OnFormClosed(e);
         }
 
@@ -3925,7 +4043,21 @@ namespace PhonAcqSetup
             if (!_hasDwmRound)
             {
                 IntPtr rgn = NativeMethods.CreateRoundRectRgn(0, 0, w + 1, h + 1, S(24), S(24));
-                Region = Region.FromHrgn(rgn);
+                if (rgn != IntPtr.Zero)
+                {
+                    try
+                    {
+                        Region newRegion = Region.FromHrgn(rgn);
+                        Region oldRegion = _customRoundRegion;
+                        _customRoundRegion = newRegion;
+                        Region = newRegion;
+                        if (oldRegion != null) oldRegion.Dispose();
+                    }
+                    finally
+                    {
+                        NativeMethods.DeleteObject(rgn);
+                    }
+                }
             }
 
             LayoutPathTextBox();
@@ -3938,7 +4070,11 @@ namespace PhonAcqSetup
             _pathTextBox.Visible = showPath;
             if (showPath)
             {
-                _pathTextBox.Font = new Font("Microsoft YaHei UI", Sf(12.5f), FontStyle.Regular, GraphicsUnit.Pixel);
+                Font newFont = new Font("Microsoft YaHei UI", Sf(12.5f), FontStyle.Regular, GraphicsUnit.Pixel);
+                Font oldFont = _pathTextBoxFont;
+                _pathTextBoxFont = newFont;
+                _pathTextBox.Font = newFont;
+                if (oldFont != null) oldFont.Dispose();
                 int boxX = S(44);
                 int boxY = S(138);
                 int boxW = S(342);
@@ -4379,10 +4515,7 @@ namespace PhonAcqSetup
                     {
                         g.FillPath(chipFill, cp);
                     }
-                    StringFormat csf = new StringFormat();
-                    csf.Alignment = StringAlignment.Center;
-                    csf.LineAlignment = StringAlignment.Center;
-                    g.DrawString(chipText, chipFont, chipFg, chipRect, csf);
+                    g.DrawString(chipText, chipFont, chipFg, chipRect, _sfCenter);
                 }
             }
 
@@ -4468,11 +4601,7 @@ namespace PhonAcqSetup
                         ? String.Format("已安装 v{0} · 覆盖保留本地数据", _existingVersion)
                         : "已安装旧版 · 覆盖保留本地数据";
                     RectangleF nr = new RectangleF(dotRect.Right + S(8), btnY, _rectSecondaryBtn.X - dotRect.Right - S(14), btnH);
-                    StringFormat nsf = new StringFormat();
-                    nsf.LineAlignment = StringAlignment.Center;
-                    nsf.Trimming = StringTrimming.EllipsisCharacter;
-                    nsf.FormatFlags = StringFormatFlags.NoWrap;
-                    g.DrawString(verHint, noteFont, noteBrush, nr, nsf);
+                    g.DrawString(verHint, noteFont, noteBrush, nr, _sfLeftMiddleEllipsis);
                 }
             }
 
@@ -4506,13 +4635,9 @@ namespace PhonAcqSetup
             using (SolidBrush pb = new SolidBrush(_theme.OnSurfaceVariant))
             {
                 g.FillPath(pbFill, pp);
-                StringFormat psf = new StringFormat();
-                psf.LineAlignment = StringAlignment.Center;
-                psf.Trimming = StringTrimming.EllipsisPath;
-                psf.FormatFlags = StringFormatFlags.NoWrap;
                 RectangleF pr = new RectangleF(pathPill.X + S(12), pathPill.Y, pathPill.Width - S(24), pathPill.Height);
                 string displayDir = string.IsNullOrEmpty(_installDir) ? "未检测到有效的 PhonAcq 安装目录" : _installDir;
-                g.DrawString("安装目录：" + displayDir, pFont, pb, pr, psf);
+                g.DrawString("安装目录：" + displayDir, pFont, pb, pr, _sfLeftMiddlePath);
             }
 
             int btnY = S(316);
@@ -4541,14 +4666,12 @@ namespace PhonAcqSetup
             using (Font pctFont = new Font("Segoe UI Semibold", Sf(15f), FontStyle.Bold, GraphicsUnit.Pixel))
             using (SolidBrush pctBrush = new SolidBrush(_theme.Primary))
             {
-                StringFormat rsf = new StringFormat();
-                rsf.Alignment = StringAlignment.Far;
                 g.DrawString(
                     String.Format("{0}%", shownPct),
                     pctFont,
                     pctBrush,
                     new RectangleF(S(46), cardRect.Y + S(43), cardRect.Width - S(44), S(28)),
-                    rsf);
+                    _sfRightTop);
             }
 
             // Smooth M3 LinearProgressIndicator with subtle moving highlight shimmer
@@ -4727,10 +4850,7 @@ namespace PhonAcqSetup
             {
                 g.FillPath(b, p);
                 DrawRipplesForControl(g, rawRect, rawRect.Height / 2, true);
-                StringFormat sf = new StringFormat();
-                sf.Alignment = StringAlignment.Center;
-                sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(text, f, tb, r, sf);
+                g.DrawString(text, f, tb, r, _sfCenter);
             }
         }
 
@@ -4748,10 +4868,7 @@ namespace PhonAcqSetup
             {
                 g.FillPath(b, p);
                 DrawRipplesForControl(g, rawRect, rawRect.Height / 2, false);
-                StringFormat sf = new StringFormat();
-                sf.Alignment = StringAlignment.Center;
-                sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(text, f, tb, r, sf);
+                g.DrawString(text, f, tb, r, _sfCenter);
             }
         }
 
@@ -4776,10 +4893,7 @@ namespace PhonAcqSetup
             using (Font f = new Font("Microsoft YaHei UI", Sf(12.8f), FontStyle.Bold, GraphicsUnit.Pixel))
             using (SolidBrush tb = new SolidBrush(fg))
             {
-                StringFormat sf = new StringFormat();
-                sf.Alignment = StringAlignment.Center;
-                sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(text, f, tb, r, sf);
+                g.DrawString(text, f, tb, r, _sfCenter);
             }
         }
 
@@ -4810,9 +4924,7 @@ namespace PhonAcqSetup
             using (Font f = new Font("Microsoft YaHei UI", Sf(12.5f), FontStyle.Regular, GraphicsUnit.Pixel))
             using (SolidBrush tb = new SolidBrush(_theme.OnSurface))
             {
-                StringFormat sf = new StringFormat();
-                sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(label, f, tb, new RectangleF(rowRect.X + S(10), rowRect.Y, rowRect.Width - S(80), rowRect.Height), sf);
+                g.DrawString(label, f, tb, new RectangleF(rowRect.X + S(10), rowRect.Y, rowRect.Width - S(80), rowRect.Height), _sfLeftMiddle);
             }
 
             // Google Material 3 Expressive Switch on right

@@ -1239,7 +1239,7 @@ fun MainScreen(
                                                         },
                                                         label = "TabletWorkspaceTransition"
                                                     ) { activeProjectId ->
-                                                        if (activeProjectId <= 0L || currentProject == null) {
+                                                        if (activeProjectId <= 0L) {
                                                             NoProjectPlaceholder(
                                                                 title = S.nav.selectProjectFirstTitle,
                                                                 description = S.nav.selectProjectRecordingSidebarHint,
@@ -2061,6 +2061,12 @@ private fun TextGridViewerHostOverlay(
                 mimeType = "image/svg+xml",
                 chooserTitle = tgVis.exportSvg
             )
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopPlayback()
         }
     }
 

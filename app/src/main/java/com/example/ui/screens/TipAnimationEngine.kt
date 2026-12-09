@@ -74,11 +74,16 @@ internal data class TipKf(
     val curve: TipBezierCurve = TipEaseOutQuart
 )
 
-internal fun evalTipKf(t: Float, vararg frames: TipKf): Float {
+private val tipSkewMatrixPool = ThreadLocal.withInitial { Matrix() }
+
+internal fun evalTipKf(t: Float, frames: Array<TipKf>): Float {
     if (frames.isEmpty()) return 0f
-    val p = t.coerceIn(0f, 1f) * 100f
-    if (p <= frames.first().pct) return frames.first().v
-    if (p >= frames.last().pct) return frames.last().v
+    val safeT = if (t.isFinite()) t.coerceIn(0f, 1f) else 0f
+    val p = safeT * 100f
+    val first = frames[0]
+    if (p <= first.pct) return first.v
+    val last = frames[frames.size - 1]
+    if (p >= last.pct) return last.v
     for (i in 0 until frames.size - 1) {
         val a = frames[i]
         val b = frames[i + 1]
@@ -90,7 +95,7 @@ internal fun evalTipKf(t: Float, vararg frames: TipKf): Float {
             return a.v + (b.v - a.v) * eased
         }
     }
-    return frames.last().v
+    return last.v
 }
 
 internal fun lerpTipF(a: Float, b: Float, f: Float): Float = a + (b - a) * f
@@ -104,15 +109,16 @@ internal fun DrawScope.withTipPivot(
     sy: Float = sx,
     rotDeg: Float = 0f,
     skewXDeg: Float = 0f,
+    reusableMatrix: Matrix? = null,
     block: DrawScope.() -> Unit
 ) {
     withTransform({
         translate(pivotX + tx, pivotY + ty)
         if (rotDeg != 0f) rotate(rotDeg, Offset.Zero)
         if (skewXDeg != 0f) {
-            val skewMatrix = Matrix().apply {
-                values[Matrix.SkewX] = tan(Math.toRadians(skewXDeg.toDouble())).toFloat()
-            }
+            val skewMatrix = reusableMatrix ?: tipSkewMatrixPool.get()!!
+            skewMatrix.reset()
+            skewMatrix.values[Matrix.SkewX] = tan(Math.toRadians(skewXDeg.toDouble())).toFloat()
             transform(skewMatrix)
         }
         if (sx != 1f || sy != 1f) scale(sx, sy, Offset.Zero)

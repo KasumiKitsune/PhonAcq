@@ -8,6 +8,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -36,17 +37,18 @@ fun MyApplicationTheme(
   content: @Composable () -> Unit,
 ) {
   val palette = PhonAcqThemePalette.fromId(themePaletteId)
-  val rawColorScheme =
+  val context = LocalContext.current
+  val colorScheme = remember(palette, darkTheme, dynamicColor, context) {
     if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      val context = LocalContext.current
       val dyn = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
       dyn.copy(surfaceTint = Color.Transparent)
     } else {
       buildPhonAcqColorScheme(palette = palette, darkTheme = darkTheme)
     }
-
-  val animatedColorScheme = rawColorScheme.animated()
-  val extendedColors = buildPhonAcqExtendedColors(darkTheme = darkTheme)
+  }
+  val extendedColors = remember(darkTheme) {
+    buildPhonAcqExtendedColors(darkTheme = darkTheme)
+  }
 
   val view = LocalView.current
   if (!view.isInEditMode) {
@@ -60,7 +62,7 @@ fun MyApplicationTheme(
   }
 
   MaterialTheme(
-    colorScheme = animatedColorScheme,
+    colorScheme = colorScheme,
     typography = AndroidPhonAcqTypography,
     shapes = PhonAcqShapes
   ) {

@@ -869,6 +869,12 @@ fun SpeakerSelectionAndManagementDialog(
                         // Group filter chips inside dialog
                         if (!isSimpleMode && speakerGroups.isNotEmpty()) {
                             val speakerDialogGroupState = rememberLazyListState()
+                            val groupSpeakerCounts = remember(speakers, speakerGroups) {
+                                speakerGroups.associateWith { grp -> speakers.count { it.belongsToGroup(grp) } }
+                            }
+                            val projectGroupSet = remember(projectGroupName) {
+                                parseSpeakerGroups(projectGroupName).mapTo(HashSet()) { it.lowercase() }
+                            }
                             StudioHorizontalLazyStrip(
                                 state = speakerDialogGroupState,
                                 modifier = Modifier
@@ -880,17 +886,17 @@ fun SpeakerSelectionAndManagementDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    item {
+                                    item(key = "all_speakers") {
                                         StudioFilterChip(
                                             selected = selectedFilterGroup == "ALL",
                                             onClick = { selectedFilterGroup = "ALL" },
                                             labelText = S.recording.allSpeakersChip.withArgs("count" to speakers.size)
                                         )
                                     }
-                                    items(speakerGroups.size) { idx ->
+                                    items(count = speakerGroups.size, key = { idx -> speakerGroups[idx] }) { idx ->
                                         val grp = speakerGroups[idx]
-                                        val count = speakers.count { it.belongsToGroup(grp) }
-                                        val isProjectGrp = parseSpeakerGroups(projectGroupName).any { it.equals(grp, ignoreCase = true) }
+                                        val count = groupSpeakerCounts[grp] ?: 0
+                                        val isProjectGrp = grp.lowercase() in projectGroupSet
                                         StudioFilterChip(
                                             selected = selectedFilterGroup == grp,
                                             onClick = { selectedFilterGroup = grp },

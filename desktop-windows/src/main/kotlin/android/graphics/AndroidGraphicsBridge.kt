@@ -49,8 +49,12 @@ class Bitmap internal constructor(
         WEBP
     }
 
+    @Volatile
+    var isRecycled: Boolean = false
+        private set
+
     fun recycle() {
-        // Managed by JVM GC on Desktop
+        isRecycled = true
     }
 
     fun hasAlpha(): Boolean = config == Config.ARGB_8888 || config == Config.ALPHA_8
@@ -82,13 +86,45 @@ class Bitmap internal constructor(
         return try {
             val w = width.coerceAtLeast(1)
             val h = height.coerceAtLeast(1)
-            if (format == CompressFormat.PNG) {
-                val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
-                if (pixels.size >= w * h) {
-                    img.setRGB(0, 0, w, h, pixels, 0, w)
+            when (format) {
+                CompressFormat.PNG -> {
+                    val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                    if (pixels.size >= w * h) {
+                        img.setRGB(0, 0, w, h, pixels, 0, w)
+                    }
+                    ImageIO.write(img, "png", stream)
                 }
-                ImageIO.write(img, "png", stream)
-            } else {
+                CompressFormat.WEBP -> {
+                    val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+                    if (pixels.size >= w * h) {
+                        img.setRGB(0, 0, w, h, pixels, 0, w)
+                    }
+                    val webpWriters = ImageIO.getImageWritersByFormatName("webp")
+                    if (webpWriters.hasNext()) {
+                        val writer = webpWriters.next()
+                        try {
+                            val param = writer.defaultWriteParam
+                            if (param.canWriteCompressed()) {
+                                param.compressionMode = ImageWriteParam.MODE_EXPLICIT
+                                param.compressionQuality = (quality.coerceIn(10, 100) / 100f)
+                            }
+                            ImageIO.createImageOutputStream(stream).use { ios ->
+                                writer.output = ios
+                                writer.write(null, IIOImage(img, null, null), param)
+                            }
+                            true
+                        } finally {
+                            writer.dispose()
+                        }
+                    } else {
+                        android.util.Log.w(
+                            "Bitmap",
+                            "Desktop ImageIO has no WebP writer plugin; falling back to PNG encoding for CompressFormat.WEBP"
+                        )
+                        ImageIO.write(img, "png", stream)
+                    }
+                }
+                CompressFormat.JPEG -> {
                 // Flatten any alpha channel onto warm white before writing 3-channel RGB JPEG
                 val rgbPixels = IntArray(w * h)
                 val limit = minOf(pixels.size, w * h)
@@ -129,6 +165,7 @@ class Bitmap internal constructor(
                     }
                 } else {
                     ImageIO.write(img, "jpg", stream)
+                }
                 }
             }
         } catch (_: Exception) {

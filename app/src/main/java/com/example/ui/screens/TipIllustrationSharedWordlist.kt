@@ -90,7 +90,7 @@ private object SharedWordlistPaths {
 internal fun TipIllustrationSharedWordlist(
     colorScheme: ColorScheme,
     isDark: Boolean,
-    t: Float,
+    tProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val p = remember(colorScheme, isDark) { TipDynamicPalette(colorScheme, isDark) }
@@ -106,12 +106,14 @@ internal fun TipIllustrationSharedWordlist(
         Path().apply { addRoundRect(RoundRect(Rect(308f, 182f, 356f, 188f), CornerRadius(3f, 3f))) }
     }
 
-    val cPulseShoot = TipBezierCurve(0.35f, 0f, 0.25f, 1f)
-    val cFlipIn = TipBezierCurve(0.55f, 0f, 0.85f, 0.35f)
     val dash4 = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f) }
     val dash2 = remember { PathEffect.dashPathEffect(floatArrayOf(2f, 2f), 0f) }
 
     Canvas(modifier = modifier) {
+        if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
+            return@Canvas
+        }
+        val t = tProvider()
         val contentW = 388f
         val contentH = 214f
         val scale = min(size.width / contentW, size.height / contentH)
@@ -124,15 +126,15 @@ internal fun TipIllustrationSharedWordlist(
         }) {
             // 1. Background decorative M3 shapes
 
-                val bg1Tx = evalTipKf(t, TipKf(0f, 0f, TipEaseSmooth), TipKf(50f, 4f, TipEaseSmooth), TipKf(100f, 0f))
-                val bg1Ty = evalTipKf(t, TipKf(0f, 0f, TipEaseSmooth), TipKf(50f, 3f, TipEaseSmooth), TipKf(100f, 0f))
-                val bg1S = evalTipKf(t, TipKf(0f, 1f, TipEaseSmooth), TipKf(50f, 1.04f, TipEaseSmooth), TipKf(100f, 1f))
+                val bg1Tx = evalTipKf(t, KF_SHARED_01)
+                val bg1Ty = evalTipKf(t, KF_SHARED_02)
+                val bg1S = evalTipKf(t, KF_SHARED_03)
                 withTipPivot(45f, 30f, tx = bg1Tx, ty = bg1Ty, sx = bg1S) {
                     drawCircle(color = p.decoLight, radius = 88f, center = Offset(45f, 30f))
                 }
 
-                val bg2Rot = evalTipKf(t, TipKf(0f, -18f, TipEaseSmooth), TipKf(50f, -15f, TipEaseSmooth), TipKf(100f, -18f))
-                val bg2S = evalTipKf(t, TipKf(0f, 1f, TipEaseSmooth), TipKf(50f, 1.05f, TipEaseSmooth), TipKf(100f, 1f))
+                val bg2Rot = evalTipKf(t, KF_SHARED_04)
+                val bg2S = evalTipKf(t, KF_SHARED_05)
                 withTipPivot(355f, 180f, rotDeg = bg2Rot, sx = bg2S) {
                     drawRoundRect(
                         color = p.decoMid.copy(alpha = 0.65f),
@@ -155,18 +157,8 @@ internal fun TipIllustrationSharedWordlist(
                 drawCircle(color = p.decoStroke, radius = 3f, center = Offset(52f, 62f))
 
                 // Shared state layers
-                val chipMidDoneAlpha = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(33f, 0f, TipEaseOutQuart),
-                    TipKf(38f, 1f), TipKf(77f, 1f, TipEaseStandard),
-                    TipKf(85f, 0f), TipKf(100f, 0f)
-                )
-                val chipRightActiveAlpha = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(40f, 0f, TipEaseOutQuart),
-                    TipKf(45f, 1f), TipKf(74f, 1f, TipEaseStandard),
-                    TipKf(83f, 0f), TipKf(100f, 0f)
-                )
+                val chipMidDoneAlpha = evalTipKf(t, KF_SHARED_06)
+                val chipRightActiveAlpha = evalTipKf(t, KF_SHARED_07)
 
                 // 2. Connector Lines & Energy Pulses
                 drawPath(paths.connLeft, color = p.greenMid.copy(alpha = 0.75f), style = Stroke(width = 2f, cap = StrokeCap.Round, pathEffect = dash4))
@@ -180,57 +172,27 @@ internal fun TipIllustrationSharedWordlist(
                 }
 
                 // Act 1 Mid Blue Energy Pulse (5%..15%)
-                val pulseMidAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(4.9f, 0f), TipKf(5f, 1f), TipKf(15f, 1f), TipKf(15.1f, 0f), TipKf(100f, 0f))
+                val pulseMidAlpha = evalTipKf(t, KF_SHARED_08)
                 if (pulseMidAlpha > 0.01f) {
-                    val offset = evalTipKf(t, TipKf(0f, 0f), TipKf(5f, 0f, cPulseShoot), TipKf(15f, -90f), TipKf(100f, 0f))
+                    val offset = evalTipKf(t, KF_SHARED_09)
                     val pulseEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 400f), offset)
                     drawPath(paths.pulseMidTrack, color = p.skyBlue.copy(alpha = pulseMidAlpha), style = Stroke(width = 8f, cap = StrokeCap.Round, pathEffect = pulseEffect))
                     drawPath(paths.pulseMidTrack, color = p.brightBlue.copy(alpha = pulseMidAlpha), style = Stroke(width = 3.5f, cap = StrokeCap.Round, pathEffect = pulseEffect))
                 }
 
                 // Act 2 Right Gold Energy Pulse (42.5%..52.5%)
-                val pulseRightAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(42.4f, 0f), TipKf(42.5f, 1f), TipKf(52.5f, 1f), TipKf(52.6f, 0f), TipKf(100f, 0f))
+                val pulseRightAlpha = evalTipKf(t, KF_SHARED_10)
                 if (pulseRightAlpha > 0.01f) {
-                    val offset = evalTipKf(t, TipKf(0f, 0f), TipKf(42.5f, 0f, cPulseShoot), TipKf(52.5f, -156f), TipKf(100f, 0f))
+                    val offset = evalTipKf(t, KF_SHARED_11)
                     val pulseEffect = PathEffect.dashPathEffect(floatArrayOf(26f, 400f), offset)
                     drawPath(paths.pulseRightTrack, color = p.goldSoft.copy(alpha = pulseRightAlpha), style = Stroke(width = 8f, cap = StrokeCap.Round, pathEffect = pulseEffect))
                     drawPath(paths.pulseRightTrack, color = p.goldStrong.copy(alpha = pulseRightAlpha), style = Stroke(width = 3.5f, cap = StrokeCap.Round, pathEffect = pulseEffect))
                 }
 
                 // 3. Top Master Wordlist Card
-                val mcTy = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(10f, 0f, TipEaseOutBack),
-                    TipKf(13.5f, -3.5f, TipEaseOutQuart),
-                    TipKf(19f, 0f), TipKf(45.5f, 0f, TipEaseSym),
-                    TipKf(48.5f, 1.5f, TipEaseOutBack),
-                    TipKf(52.5f, -4f, TipEaseOutQuart),
-                    TipKf(58f, 0f), TipKf(83f, 0f, TipEaseStandard),
-                    TipKf(86.5f, 1f, TipEaseOutBack),
-                    TipKf(91f, 0f), TipKf(100f, 0f)
-                )
-                val mcSx = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(10f, 1f, TipEaseOutBack),
-                    TipKf(13.5f, 1.015f, TipEaseOutQuart),
-                    TipKf(19f, 1f), TipKf(45.5f, 1f, TipEaseSym),
-                    TipKf(48.5f, 1.02f, TipEaseOutBack),
-                    TipKf(52.5f, 0.99f, TipEaseOutQuart),
-                    TipKf(58f, 1f), TipKf(83f, 1f, TipEaseStandard),
-                    TipKf(86.5f, 1.01f, TipEaseOutBack),
-                    TipKf(91f, 1f), TipKf(100f, 1f)
-                )
-                val mcSy = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(10f, 1f, TipEaseOutBack),
-                    TipKf(13.5f, 1.02f, TipEaseOutQuart),
-                    TipKf(19f, 1f), TipKf(45.5f, 1f, TipEaseSym),
-                    TipKf(48.5f, 0.96f, TipEaseOutBack),
-                    TipKf(52.5f, 1.03f, TipEaseOutQuart),
-                    TipKf(58f, 1f), TipKf(83f, 1f, TipEaseStandard),
-                    TipKf(86.5f, 0.98f, TipEaseOutBack),
-                    TipKf(91f, 1f), TipKf(100f, 1f)
-                )
+                val mcTy = evalTipKf(t, KF_SHARED_12)
+                val mcSx = evalTipKf(t, KF_SHARED_13)
+                val mcSy = evalTipKf(t, KF_SHARED_14)
 
                 withTipPivot(200f, 65f, ty = mcTy, sx = mcSx, sy = mcSy) {
                     // Shadow & Base Card
@@ -275,14 +237,7 @@ internal fun TipIllustrationSharedWordlist(
                     drawRoundRect(color = p.decoStroke, topLeft = Offset(105f, 78.5f), size = Size(16f, 3f), cornerRadius = CornerRadius(1.5f, 1.5f))
 
                     // Shared Badge Pulse (126, 89)
-                    val sbScale = evalTipKf(
-                        t,
-                        TipKf(0f, 1f), TipKf(11f, 1f),
-                        TipKf(14.5f, 1.28f, TipEaseOutBack),
-                        TipKf(20f, 1f), TipKf(46f, 1f),
-                        TipKf(50.5f, 1.28f, TipEaseOutBack),
-                        TipKf(58f, 1f), TipKf(100f, 1f)
-                    )
+                    val sbScale = evalTipKf(t, KF_SHARED_15)
                     withTipPivot(126f, 89f, sx = sbScale) {
                         drawCircle(color = p.brightBlue, radius = 8.5f, center = Offset(126f, 89f))
                         drawCircle(color = p.cardWhite, radius = 8.5f, center = Offset(126f, 89f), style = Stroke(width = 2f))
@@ -293,25 +248,10 @@ internal fun TipIllustrationSharedWordlist(
                     }
 
                     // 3.2 Session A (Blue Speaker 2 Workspace)
-                    val sBlueAlpha = evalTipKf(
-                        t,
-                        TipKf(0f, 1f), TipKf(45.5f, 1f, cFlipIn),
-                        TipKf(48.5f, 0f), TipKf(86f, 0f, TipEaseOutBack),
-                        TipKf(91f, 1f), TipKf(100f, 1f)
-                    )
+                    val sBlueAlpha = evalTipKf(t, KF_SHARED_16)
                     if (sBlueAlpha > 0.01f) {
-                        val sBlueTy = evalTipKf(
-                            t,
-                            TipKf(0f, 0f), TipKf(45.5f, 0f, cFlipIn),
-                            TipKf(48.5f, 4f), TipKf(86f, 4f, TipEaseOutBack),
-                            TipKf(91f, 0f), TipKf(100f, 0f)
-                        )
-                        val sBlueSy = evalTipKf(
-                            t,
-                            TipKf(0f, 1f), TipKf(45.5f, 1f, cFlipIn),
-                            TipKf(48.5f, 0.05f), TipKf(86f, 0.05f, TipEaseOutBack),
-                            TipKf(91f, 1f), TipKf(100f, 1f)
-                        )
+                        val sBlueTy = evalTipKf(t, KF_SHARED_17)
+                        val sBlueSy = evalTipKf(t, KF_SHARED_18)
                         withTipPivot(230f, 65f, ty = sBlueTy, sx = 1f, sy = sBlueSy) {
                             drawRoundRect(color = p.blueContainer.copy(alpha = sBlueAlpha), topLeft = Offset(142f, 35f), size = Size(32f, 14f), cornerRadius = CornerRadius(7f, 7f))
                             drawCircle(color = p.brightBlue.copy(alpha = sBlueAlpha), radius = 2.2f, center = Offset(150f, 40f))
@@ -321,7 +261,7 @@ internal fun TipIllustrationSharedWordlist(
 
                             // Progress bar
                             drawRoundRect(color = p.decoLight.copy(alpha = sBlueAlpha), topLeft = Offset(180f, 38f), size = Size(72f, 8f), cornerRadius = CornerRadius(4f, 4f))
-                            val progBlueTx = evalTipKf(t, TipKf(0f, -42f), TipKf(11f, -42f, TipEaseSpringIn), TipKf(31f, 0f), TipKf(48f, 0f), TipKf(50f, -42f), TipKf(100f, -42f))
+                            val progBlueTx = evalTipKf(t, KF_SHARED_19)
                             clipPath(clipProgMaster) {
                                 drawRoundRect(color = p.brightBlue.copy(alpha = sBlueAlpha), topLeft = Offset(180f + progBlueTx, 38f), size = Size(72f, 8f), cornerRadius = CornerRadius(4f, 4f))
                             }
@@ -339,9 +279,9 @@ internal fun TipIllustrationSharedWordlist(
                             drawCircle(color = p.brightBlue.copy(alpha = sBlueAlpha), radius = 2.2f, center = Offset(228f, 71f))
 
                             // Master Blue Check pop
-                            val mbCheckAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(29f, 0f, TipEaseOutBack), TipKf(34f, 1f), TipKf(47f, 1f), TipKf(49f, 0f), TipKf(100f, 0f)) * sBlueAlpha
+                            val mbCheckAlpha = evalTipKf(t, KF_SHARED_20) * sBlueAlpha
                             if (mbCheckAlpha > 0.01f) {
-                                val mbCheckScale = evalTipKf(t, TipKf(0f, 0.2f), TipKf(29f, 0.2f, TipEaseOutBack), TipKf(34f, 1f), TipKf(47f, 1f), TipKf(49f, 0.2f), TipKf(100f, 0.2f))
+                                val mbCheckScale = evalTipKf(t, KF_SHARED_21)
                                 withTipPivot(241f, 67f, sx = mbCheckScale) {
                                     drawCircle(color = p.greenStrong.copy(alpha = mbCheckAlpha), radius = 6.5f, center = Offset(241f, 67f))
                                     drawPath(paths.masterBlueCheck, color = Color.White.copy(alpha = mbCheckAlpha), style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -354,11 +294,11 @@ internal fun TipIllustrationSharedWordlist(
                             drawCircle(color = p.redAlert.copy(alpha = 0.22f * sBlueAlpha), radius = 4.5f, center = Offset(309f, 43f))
                             drawCircle(color = p.redAlert.copy(alpha = sBlueAlpha), radius = 2.5f, center = Offset(309f, 43f))
 
-                            val wb1 = evalTipKf(t, TipKf(0f, 1f), TipKf(11f, 1f), TipKf(15f, 1.9f), TipKf(19f, 0.6f), TipKf(23f, 2.2f), TipKf(28f, 0.75f), TipKf(33f, 1f), TipKf(100f, 1f))
-                            val wb2 = evalTipKf(t, TipKf(0f, 1f), TipKf(11f, 1f), TipKf(14f, 0.55f), TipKf(18f, 1.55f), TipKf(22f, 0.7f), TipKf(26f, 1.45f), TipKf(30f, 0.8f), TipKf(33f, 1f), TipKf(100f, 1f))
-                            val wb3 = evalTipKf(t, TipKf(0f, 1f), TipKf(11f, 1f), TipKf(15f, 1.3f), TipKf(19.5f, 0.5f), TipKf(24f, 1.35f), TipKf(28.5f, 0.65f), TipKf(33f, 1f), TipKf(100f, 1f))
-                            val wb4 = evalTipKf(t, TipKf(0f, 1f), TipKf(11f, 1f), TipKf(16f, 0.6f), TipKf(20f, 1.7f), TipKf(25f, 0.65f), TipKf(29f, 1.5f), TipKf(33f, 1f), TipKf(100f, 1f))
-                            val wb5 = evalTipKf(t, TipKf(0f, 1f), TipKf(11f, 1f), TipKf(14.5f, 2.1f), TipKf(19f, 0.7f), TipKf(23.5f, 1.8f), TipKf(28f, 1.2f), TipKf(33f, 1f), TipKf(100f, 1f))
+                            val wb1 = evalTipKf(t, KF_SHARED_22)
+                            val wb2 = evalTipKf(t, KF_SHARED_23)
+                            val wb3 = evalTipKf(t, KF_SHARED_24)
+                            val wb4 = evalTipKf(t, KF_SHARED_25)
+                            val wb5 = evalTipKf(t, KF_SHARED_26)
 
                             withTipPivot(273f, 66f, sx = 1f, sy = wb1) { drawRoundRect(color = p.skyBlue.copy(alpha = sBlueAlpha), topLeft = Offset(271f, 59f), size = Size(4f, 14f), cornerRadius = CornerRadius(2f, 2f)) }
                             withTipPivot(281.5f, 66f, sx = 1f, sy = wb2) { drawRoundRect(color = p.brightBlue.copy(alpha = sBlueAlpha), topLeft = Offset(279.5f, 54f), size = Size(4f, 24f), cornerRadius = CornerRadius(2f, 2f)) }
@@ -369,25 +309,10 @@ internal fun TipIllustrationSharedWordlist(
                     }
 
                     // 3.3 Session B (Gold/Green Speaker 3 Workspace)
-                    val sGoldAlpha = evalTipKf(
-                        t,
-                        TipKf(0f, 0f), TipKf(48f, 0f, TipEaseOutBack),
-                        TipKf(53f, 1f), TipKf(83f, 1f, cFlipIn),
-                        TipKf(86.5f, 0f), TipKf(100f, 0f)
-                    )
+                    val sGoldAlpha = evalTipKf(t, KF_SHARED_27)
                     if (sGoldAlpha > 0.01f) {
-                        val sGoldTy = evalTipKf(
-                            t,
-                            TipKf(0f, -4f), TipKf(48f, -4f, TipEaseOutBack),
-                            TipKf(53f, 0f), TipKf(83f, 0f, cFlipIn),
-                            TipKf(86.5f, 4f), TipKf(100f, 4f)
-                        )
-                        val sGoldSy = evalTipKf(
-                            t,
-                            TipKf(0f, 0.05f), TipKf(48f, 0.05f, TipEaseOutBack),
-                            TipKf(53f, 1f), TipKf(83f, 1f, cFlipIn),
-                            TipKf(86.5f, 0.05f), TipKf(100f, 0.05f)
-                        )
+                        val sGoldTy = evalTipKf(t, KF_SHARED_28)
+                        val sGoldSy = evalTipKf(t, KF_SHARED_29)
                         withTipPivot(230f, 65f, ty = sGoldTy, sx = 1f, sy = sGoldSy) {
                             drawRoundRect(color = p.goldSoft.copy(alpha = 0.65f * sGoldAlpha), topLeft = Offset(142f, 35f), size = Size(34f, 14f), cornerRadius = CornerRadius(7f, 7f))
                             drawCircle(color = p.deepNavy.copy(alpha = sGoldAlpha), radius = 2.2f, center = Offset(149.5f, 40f))
@@ -398,7 +323,7 @@ internal fun TipIllustrationSharedWordlist(
 
                             // Progress bar
                             drawRoundRect(color = p.slotWarm.copy(alpha = sGoldAlpha), topLeft = Offset(180f, 38f), size = Size(72f, 8f), cornerRadius = CornerRadius(4f, 4f))
-                            val progGoldTx = evalTipKf(t, TipKf(0f, -66f), TipKf(51f, -66f, TipEaseSpringIn), TipKf(72f, -20f), TipKf(85f, -20f), TipKf(88f, -66f), TipKf(100f, -66f))
+                            val progGoldTx = evalTipKf(t, KF_SHARED_30)
                             clipPath(clipProgMaster) {
                                 drawRoundRect(color = p.goldStrong.copy(alpha = sGoldAlpha), topLeft = Offset(180f + progGoldTx, 38f), size = Size(72f, 8f), cornerRadius = CornerRadius(4f, 4f))
                             }
@@ -421,11 +346,11 @@ internal fun TipIllustrationSharedWordlist(
                             drawCircle(color = p.redAlert.copy(alpha = 0.22f * sGoldAlpha), radius = 4.5f, center = Offset(309f, 43f))
                             drawCircle(color = p.redAlert.copy(alpha = sGoldAlpha), radius = 2.5f, center = Offset(309f, 43f))
 
-                            val wg1 = evalTipKf(t, TipKf(0f, 1f), TipKf(51f, 1f), TipKf(55f, 2.0f), TipKf(59f, 0.65f), TipKf(64f, 2.25f), TipKf(69f, 0.8f), TipKf(74f, 1f), TipKf(100f, 1f))
-                            val wg2 = evalTipKf(t, TipKf(0f, 1f), TipKf(51f, 1f), TipKf(54f, 0.6f), TipKf(58.5f, 1.5f), TipKf(63f, 0.65f), TipKf(67.5f, 1.6f), TipKf(71f, 0.85f), TipKf(74f, 1f), TipKf(100f, 1f))
-                            val wg3 = evalTipKf(t, TipKf(0f, 1f), TipKf(51f, 1f), TipKf(55.5f, 1.35f), TipKf(60f, 0.5f), TipKf(65f, 1.3f), TipKf(69.5f, 0.65f), TipKf(74f, 1f), TipKf(100f, 1f))
-                            val wg4 = evalTipKf(t, TipKf(0f, 1f), TipKf(51f, 1f), TipKf(56f, 0.6f), TipKf(60.5f, 1.75f), TipKf(65.5f, 0.7f), TipKf(70f, 1.55f), TipKf(74f, 1f), TipKf(100f, 1f))
-                            val wg5 = evalTipKf(t, TipKf(0f, 1f), TipKf(51f, 1f), TipKf(54.5f, 2.15f), TipKf(59f, 0.75f), TipKf(64f, 1.9f), TipKf(68.5f, 1.3f), TipKf(74f, 1f), TipKf(100f, 1f))
+                            val wg1 = evalTipKf(t, KF_SHARED_31)
+                            val wg2 = evalTipKf(t, KF_SHARED_32)
+                            val wg3 = evalTipKf(t, KF_SHARED_33)
+                            val wg4 = evalTipKf(t, KF_SHARED_34)
+                            val wg5 = evalTipKf(t, KF_SHARED_35)
 
                             withTipPivot(273f, 66f, sx = 1f, sy = wg1) { drawRoundRect(color = p.goldSoft.copy(alpha = sGoldAlpha), topLeft = Offset(271f, 59f), size = Size(4f, 14f), cornerRadius = CornerRadius(2f, 2f)) }
                             withTipPivot(281.5f, 66f, sx = 1f, sy = wg2) { drawRoundRect(color = p.goldStrong.copy(alpha = sGoldAlpha), topLeft = Offset(279.5f, 54f), size = Size(4f, 24f), cornerRadius = CornerRadius(2f, 2f)) }
@@ -438,8 +363,8 @@ internal fun TipIllustrationSharedWordlist(
 
                 // 4. Bottom 3 Speaker Chips
                 // 4.1 Left Chip (Speaker 1 - Completed)
-                val clTy = evalTipKf(t, TipKf(0f, 0f), TipKf(34f, 0f), TipKf(39f, -2f, TipEaseOutBack), TipKf(46f, 0f), TipKf(100f, 0f))
-                val clS = evalTipKf(t, TipKf(0f, 1f), TipKf(34f, 1f), TipKf(39f, 1.02f, TipEaseOutBack), TipKf(46f, 1f), TipKf(100f, 1f))
+                val clTy = evalTipKf(t, KF_SHARED_36)
+                val clS = evalTipKf(t, KF_SHARED_37)
                 withTipPivot(82f, 178f, ty = clTy, sx = clS) {
                     drawRoundRect(color = p.shadowColor.copy(alpha = 0.4f), topLeft = Offset(30f, 160f), size = Size(104f, 44f), cornerRadius = CornerRadius(22f, 22f))
                     drawRoundRect(color = p.greenContainer, topLeft = Offset(30f, 156f), size = Size(104f, 44f), cornerRadius = CornerRadius(22f, 22f))
@@ -455,42 +380,18 @@ internal fun TipIllustrationSharedWordlist(
                 }
 
                 // 4.2 Middle Chip (Speaker 2 - Active in Act 1 -> Completed in Act 2)
-                val ripMidAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(4.5f, 0f), TipKf(6.5f, 0.75f, TipEaseOutExpo), TipKf(21f, 0f), TipKf(100f, 0f))
+                val ripMidAlpha = evalTipKf(t, KF_SHARED_38)
                 if (ripMidAlpha > 0.01f) {
-                    val ripMidSx = evalTipKf(t, TipKf(0f, 0.88f), TipKf(4.5f, 0.88f), TipKf(6.5f, 0.96f, TipEaseOutExpo), TipKf(21f, 1.32f), TipKf(100f, 0.88f))
-                    val ripMidSy = evalTipKf(t, TipKf(0f, 0.88f), TipKf(4.5f, 0.88f), TipKf(6.5f, 0.96f, TipEaseOutExpo), TipKf(21f, 1.48f), TipKf(100f, 0.88f))
+                    val ripMidSx = evalTipKf(t, KF_SHARED_39)
+                    val ripMidSy = evalTipKf(t, KF_SHARED_40)
                     withTipPivot(200f, 178f, sx = ripMidSx, sy = ripMidSy) {
                         drawRoundRect(color = p.skyBlue.copy(alpha = ripMidAlpha), topLeft = Offset(148f, 156f), size = Size(104f, 44f), cornerRadius = CornerRadius(22f, 22f), style = Stroke(width = 2.5f))
                     }
                 }
 
-                val cmTy = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(2f, 0f, TipEaseSym),
-                    TipKf(4.5f, 2.5f, TipEaseOutBack),
-                    TipKf(10f, -8f, TipEaseOutQuart),
-                    TipKf(14f, -6f), TipKf(33f, -6f, TipEaseStandard),
-                    TipKf(38f, 1.5f, TipEaseOutBack),
-                    TipKf(42f, 0f), TipKf(100f, 0f)
-                )
-                val cmSx = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(2f, 1f, TipEaseSym),
-                    TipKf(4.5f, 1.03f, TipEaseOutBack),
-                    TipKf(10f, 0.98f, TipEaseOutQuart),
-                    TipKf(14f, 1.04f), TipKf(33f, 1.04f, TipEaseStandard),
-                    TipKf(38f, 1.02f, TipEaseOutBack),
-                    TipKf(42f, 1f), TipKf(100f, 1f)
-                )
-                val cmSy = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(2f, 1f, TipEaseSym),
-                    TipKf(4.5f, 0.95f, TipEaseOutBack),
-                    TipKf(10f, 1.06f, TipEaseOutQuart),
-                    TipKf(14f, 1.04f), TipKf(33f, 1.04f, TipEaseStandard),
-                    TipKf(38f, 0.97f, TipEaseOutBack),
-                    TipKf(42f, 1f), TipKf(100f, 1f)
-                )
+                val cmTy = evalTipKf(t, KF_SHARED_41)
+                val cmSx = evalTipKf(t, KF_SHARED_42)
+                val cmSy = evalTipKf(t, KF_SHARED_43)
 
                 withTipPivot(200f, 178f, ty = cmTy, sx = cmSx, sy = cmSy) {
                     drawRoundRect(color = p.shadowColor.copy(alpha = 0.45f), topLeft = Offset(148f, 160f), size = Size(104f, 44f), cornerRadius = CornerRadius(22f, 22f))
@@ -515,10 +416,10 @@ internal fun TipIllustrationSharedWordlist(
                     drawPath(paths.chipMidShoulders, color = Color.White, style = Stroke(width = 2.2f, cap = StrokeCap.Round))
 
                     // Pop Check Badge on Avatar
-                    val cmCheckAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(33f, 0f, TipEaseOutBack), TipKf(39f, 1f), TipKf(77f, 1f, TipEaseStandard), TipKf(85f, 0f), TipKf(100f, 0f))
+                    val cmCheckAlpha = evalTipKf(t, KF_SHARED_44)
                     if (cmCheckAlpha > 0.01f) {
-                        val cmCheckScale = evalTipKf(t, TipKf(0f, 0.3f), TipKf(33f, 0.3f, TipEaseOutBack), TipKf(39f, 1f), TipKf(77f, 1f, TipEaseStandard), TipKf(85f, 0.3f), TipKf(100f, 0.3f))
-                        val cmCheckRot = evalTipKf(t, TipKf(0f, -25f), TipKf(33f, -25f, TipEaseOutBack), TipKf(39f, 0f), TipKf(100f, 0f))
+                        val cmCheckScale = evalTipKf(t, KF_SHARED_45)
+                        val cmCheckRot = evalTipKf(t, KF_SHARED_46)
                         withTipPivot(170f, 178f, sx = cmCheckScale, rotDeg = cmCheckRot) {
                             drawCircle(color = p.greenStrong.copy(alpha = cmCheckAlpha), radius = 14f, center = Offset(170f, 178f))
                             drawPath(paths.chipMidCheck, color = Color.White.copy(alpha = cmCheckAlpha), style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -533,7 +434,7 @@ internal fun TipIllustrationSharedWordlist(
                     }
 
                     drawRoundRect(color = p.cardWhite.copy(alpha = 0.75f), topLeft = Offset(190f, 182f), size = Size(48f, 6f), cornerRadius = CornerRadius(3f, 3f))
-                    val progMidTx = evalTipKf(t, TipKf(0f, -28f), TipKf(11f, -28f, TipEaseSpringIn), TipKf(31f, 0f), TipKf(78f, 0f, TipEaseStandard), TipKf(88f, -28f), TipKf(100f, -28f))
+                    val progMidTx = evalTipKf(t, KF_SHARED_47)
                     clipPath(clipProgChipMid) {
                         drawRoundRect(color = p.brightBlue, topLeft = Offset(190f + progMidTx, 182f), size = Size(48f, 6f), cornerRadius = CornerRadius(3f, 3f))
                         if (chipMidDoneAlpha > 0.01f) {
@@ -543,42 +444,18 @@ internal fun TipIllustrationSharedWordlist(
                 }
 
                 // 4.3 Right Chip (Speaker 3 - Idle -> Active in Act 2)
-                val ripRightAlpha = evalTipKf(t, TipKf(0f, 0f), TipKf(41.5f, 0f), TipKf(43.5f, 0.75f, TipEaseOutExpo), TipKf(58f, 0f), TipKf(100f, 0f))
+                val ripRightAlpha = evalTipKf(t, KF_SHARED_48)
                 if (ripRightAlpha > 0.01f) {
-                    val ripRightSx = evalTipKf(t, TipKf(0f, 0.88f), TipKf(41.5f, 0.88f), TipKf(43.5f, 0.96f, TipEaseOutExpo), TipKf(58f, 1.32f), TipKf(100f, 0.88f))
-                    val ripRightSy = evalTipKf(t, TipKf(0f, 0.88f), TipKf(41.5f, 0.88f), TipKf(43.5f, 0.96f, TipEaseOutExpo), TipKf(58f, 1.48f), TipKf(100f, 0.88f))
+                    val ripRightSx = evalTipKf(t, KF_SHARED_49)
+                    val ripRightSy = evalTipKf(t, KF_SHARED_50)
                     withTipPivot(318f, 178f, sx = ripRightSx, sy = ripRightSy) {
                         drawRoundRect(color = p.goldStrong.copy(alpha = ripRightAlpha), topLeft = Offset(266f, 156f), size = Size(104f, 44f), cornerRadius = CornerRadius(22f, 22f), style = Stroke(width = 2.5f))
                     }
                 }
 
-                val crTy = evalTipKf(
-                    t,
-                    TipKf(0f, 0f), TipKf(39f, 0f, TipEaseSym),
-                    TipKf(41.5f, 2.5f, TipEaseOutBack),
-                    TipKf(47f, -8f, TipEaseOutQuart),
-                    TipKf(51f, -6f), TipKf(74f, -6f, TipEaseStandard),
-                    TipKf(79f, 1.5f, TipEaseOutBack),
-                    TipKf(84f, 0f), TipKf(100f, 0f)
-                )
-                val crSx = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(39f, 1f, TipEaseSym),
-                    TipKf(41.5f, 1.03f, TipEaseOutBack),
-                    TipKf(47f, 0.98f, TipEaseOutQuart),
-                    TipKf(51f, 1.04f), TipKf(74f, 1.04f, TipEaseStandard),
-                    TipKf(79f, 1.02f, TipEaseOutBack),
-                    TipKf(84f, 1f), TipKf(100f, 1f)
-                )
-                val crSy = evalTipKf(
-                    t,
-                    TipKf(0f, 1f), TipKf(39f, 1f, TipEaseSym),
-                    TipKf(41.5f, 0.95f, TipEaseOutBack),
-                    TipKf(47f, 1.06f, TipEaseOutQuart),
-                    TipKf(51f, 1.04f), TipKf(74f, 1.04f, TipEaseStandard),
-                    TipKf(79f, 0.97f, TipEaseOutBack),
-                    TipKf(84f, 1f), TipKf(100f, 1f)
-                )
+                val crTy = evalTipKf(t, KF_SHARED_51)
+                val crSx = evalTipKf(t, KF_SHARED_52)
+                val crSy = evalTipKf(t, KF_SHARED_53)
 
                 withTipPivot(318f, 178f, ty = crTy, sx = crSx, sy = crSy) {
                     drawRoundRect(color = p.shadowColor.copy(alpha = 0.4f), topLeft = Offset(266f, 160f), size = Size(104f, 44f), cornerRadius = CornerRadius(22f, 22f))
@@ -616,7 +493,7 @@ internal fun TipIllustrationSharedWordlist(
                     }
 
                     drawRoundRect(color = p.decoLight, topLeft = Offset(308f, 182f), size = Size(48f, 6f), cornerRadius = CornerRadius(3f, 3f))
-                    val progRightTx = evalTipKf(t, TipKf(0f, -48f), TipKf(49f, -48f, TipEaseSpringIn), TipKf(71f, -13f), TipKf(75f, -13f, TipEaseStandard), TipKf(84f, -48f), TipKf(100f, -48f))
+                    val progRightTx = evalTipKf(t, KF_SHARED_54)
                     clipPath(clipProgChipRight) {
                         drawRoundRect(color = p.goldStrong, topLeft = Offset(308f + progRightTx, 182f), size = Size(48f, 6f), cornerRadius = CornerRadius(3f, 3f))
                     }
@@ -624,3 +501,61 @@ internal fun TipIllustrationSharedWordlist(
         }
     }
 }
+
+// Pre-allocated static animation curves & keyframe tables (zero per-frame GC churn)
+private val cPulseShoot = TipBezierCurve(0.35f, 0f, 0.25f, 1f)
+private val cFlipIn = TipBezierCurve(0.55f, 0f, 0.85f, 0.35f)
+private val KF_SHARED_01 = arrayOf(TipKf(0f, 0f, TipEaseSmooth), TipKf(50f, 4f, TipEaseSmooth), TipKf(100f, 0f))
+private val KF_SHARED_02 = arrayOf(TipKf(0f, 0f, TipEaseSmooth), TipKf(50f, 3f, TipEaseSmooth), TipKf(100f, 0f))
+private val KF_SHARED_03 = arrayOf(TipKf(0f, 1f, TipEaseSmooth), TipKf(50f, 1.04f, TipEaseSmooth), TipKf(100f, 1f))
+private val KF_SHARED_04 = arrayOf(TipKf(0f, -18f, TipEaseSmooth), TipKf(50f, -15f, TipEaseSmooth), TipKf(100f, -18f))
+private val KF_SHARED_05 = arrayOf(TipKf(0f, 1f, TipEaseSmooth), TipKf(50f, 1.05f, TipEaseSmooth), TipKf(100f, 1f))
+private val KF_SHARED_06 = arrayOf(TipKf(0f, 0f), TipKf(33f, 0f, TipEaseOutQuart), TipKf(38f, 1f), TipKf(77f, 1f, TipEaseStandard), TipKf(85f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_07 = arrayOf(TipKf(0f, 0f), TipKf(40f, 0f, TipEaseOutQuart), TipKf(45f, 1f), TipKf(74f, 1f, TipEaseStandard), TipKf(83f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_08 = arrayOf(TipKf(0f, 0f), TipKf(4.9f, 0f), TipKf(5f, 1f), TipKf(15f, 1f), TipKf(15.1f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_09 = arrayOf(TipKf(0f, 0f), TipKf(5f, 0f, cPulseShoot), TipKf(15f, -90f), TipKf(100f, 0f))
+private val KF_SHARED_10 = arrayOf(TipKf(0f, 0f), TipKf(42.4f, 0f), TipKf(42.5f, 1f), TipKf(52.5f, 1f), TipKf(52.6f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_11 = arrayOf(TipKf(0f, 0f), TipKf(42.5f, 0f, cPulseShoot), TipKf(52.5f, -156f), TipKf(100f, 0f))
+private val KF_SHARED_12 = arrayOf(TipKf(0f, 0f), TipKf(10f, 0f, TipEaseOutBack), TipKf(13.5f, -3.5f, TipEaseOutQuart), TipKf(19f, 0f), TipKf(45.5f, 0f, TipEaseSym), TipKf(48.5f, 1.5f, TipEaseOutBack), TipKf(52.5f, -4f, TipEaseOutQuart), TipKf(58f, 0f), TipKf(83f, 0f, TipEaseStandard), TipKf(86.5f, 1f, TipEaseOutBack), TipKf(91f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_13 = arrayOf(TipKf(0f, 1f), TipKf(10f, 1f, TipEaseOutBack), TipKf(13.5f, 1.015f, TipEaseOutQuart), TipKf(19f, 1f), TipKf(45.5f, 1f, TipEaseSym), TipKf(48.5f, 1.02f, TipEaseOutBack), TipKf(52.5f, 0.99f, TipEaseOutQuart), TipKf(58f, 1f), TipKf(83f, 1f, TipEaseStandard), TipKf(86.5f, 1.01f, TipEaseOutBack), TipKf(91f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_14 = arrayOf(TipKf(0f, 1f), TipKf(10f, 1f, TipEaseOutBack), TipKf(13.5f, 1.02f, TipEaseOutQuart), TipKf(19f, 1f), TipKf(45.5f, 1f, TipEaseSym), TipKf(48.5f, 0.96f, TipEaseOutBack), TipKf(52.5f, 1.03f, TipEaseOutQuart), TipKf(58f, 1f), TipKf(83f, 1f, TipEaseStandard), TipKf(86.5f, 0.98f, TipEaseOutBack), TipKf(91f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_15 = arrayOf(TipKf(0f, 1f), TipKf(11f, 1f), TipKf(14.5f, 1.28f, TipEaseOutBack), TipKf(20f, 1f), TipKf(46f, 1f), TipKf(50.5f, 1.28f, TipEaseOutBack), TipKf(58f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_16 = arrayOf(TipKf(0f, 1f), TipKf(45.5f, 1f, cFlipIn), TipKf(48.5f, 0f), TipKf(86f, 0f, TipEaseOutBack), TipKf(91f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_17 = arrayOf(TipKf(0f, 0f), TipKf(45.5f, 0f, cFlipIn), TipKf(48.5f, 4f), TipKf(86f, 4f, TipEaseOutBack), TipKf(91f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_18 = arrayOf(TipKf(0f, 1f), TipKf(45.5f, 1f, cFlipIn), TipKf(48.5f, 0.05f), TipKf(86f, 0.05f, TipEaseOutBack), TipKf(91f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_19 = arrayOf(TipKf(0f, -42f), TipKf(11f, -42f, TipEaseSpringIn), TipKf(31f, 0f), TipKf(48f, 0f), TipKf(50f, -42f), TipKf(100f, -42f))
+private val KF_SHARED_20 = arrayOf(TipKf(0f, 0f), TipKf(29f, 0f, TipEaseOutBack), TipKf(34f, 1f), TipKf(47f, 1f), TipKf(49f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_21 = arrayOf(TipKf(0f, 0.2f), TipKf(29f, 0.2f, TipEaseOutBack), TipKf(34f, 1f), TipKf(47f, 1f), TipKf(49f, 0.2f), TipKf(100f, 0.2f))
+private val KF_SHARED_22 = arrayOf(TipKf(0f, 1f), TipKf(11f, 1f), TipKf(15f, 1.9f), TipKf(19f, 0.6f), TipKf(23f, 2.2f), TipKf(28f, 0.75f), TipKf(33f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_23 = arrayOf(TipKf(0f, 1f), TipKf(11f, 1f), TipKf(14f, 0.55f), TipKf(18f, 1.55f), TipKf(22f, 0.7f), TipKf(26f, 1.45f), TipKf(30f, 0.8f), TipKf(33f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_24 = arrayOf(TipKf(0f, 1f), TipKf(11f, 1f), TipKf(15f, 1.3f), TipKf(19.5f, 0.5f), TipKf(24f, 1.35f), TipKf(28.5f, 0.65f), TipKf(33f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_25 = arrayOf(TipKf(0f, 1f), TipKf(11f, 1f), TipKf(16f, 0.6f), TipKf(20f, 1.7f), TipKf(25f, 0.65f), TipKf(29f, 1.5f), TipKf(33f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_26 = arrayOf(TipKf(0f, 1f), TipKf(11f, 1f), TipKf(14.5f, 2.1f), TipKf(19f, 0.7f), TipKf(23.5f, 1.8f), TipKf(28f, 1.2f), TipKf(33f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_27 = arrayOf(TipKf(0f, 0f), TipKf(48f, 0f, TipEaseOutBack), TipKf(53f, 1f), TipKf(83f, 1f, cFlipIn), TipKf(86.5f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_28 = arrayOf(TipKf(0f, -4f), TipKf(48f, -4f, TipEaseOutBack), TipKf(53f, 0f), TipKf(83f, 0f, cFlipIn), TipKf(86.5f, 4f), TipKf(100f, 4f))
+private val KF_SHARED_29 = arrayOf(TipKf(0f, 0.05f), TipKf(48f, 0.05f, TipEaseOutBack), TipKf(53f, 1f), TipKf(83f, 1f, cFlipIn), TipKf(86.5f, 0.05f), TipKf(100f, 0.05f))
+private val KF_SHARED_30 = arrayOf(TipKf(0f, -66f), TipKf(51f, -66f, TipEaseSpringIn), TipKf(72f, -20f), TipKf(85f, -20f), TipKf(88f, -66f), TipKf(100f, -66f))
+private val KF_SHARED_31 = arrayOf(TipKf(0f, 1f), TipKf(51f, 1f), TipKf(55f, 2.0f), TipKf(59f, 0.65f), TipKf(64f, 2.25f), TipKf(69f, 0.8f), TipKf(74f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_32 = arrayOf(TipKf(0f, 1f), TipKf(51f, 1f), TipKf(54f, 0.6f), TipKf(58.5f, 1.5f), TipKf(63f, 0.65f), TipKf(67.5f, 1.6f), TipKf(71f, 0.85f), TipKf(74f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_33 = arrayOf(TipKf(0f, 1f), TipKf(51f, 1f), TipKf(55.5f, 1.35f), TipKf(60f, 0.5f), TipKf(65f, 1.3f), TipKf(69.5f, 0.65f), TipKf(74f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_34 = arrayOf(TipKf(0f, 1f), TipKf(51f, 1f), TipKf(56f, 0.6f), TipKf(60.5f, 1.75f), TipKf(65.5f, 0.7f), TipKf(70f, 1.55f), TipKf(74f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_35 = arrayOf(TipKf(0f, 1f), TipKf(51f, 1f), TipKf(54.5f, 2.15f), TipKf(59f, 0.75f), TipKf(64f, 1.9f), TipKf(68.5f, 1.3f), TipKf(74f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_36 = arrayOf(TipKf(0f, 0f), TipKf(34f, 0f), TipKf(39f, -2f, TipEaseOutBack), TipKf(46f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_37 = arrayOf(TipKf(0f, 1f), TipKf(34f, 1f), TipKf(39f, 1.02f, TipEaseOutBack), TipKf(46f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_38 = arrayOf(TipKf(0f, 0f), TipKf(4.5f, 0f), TipKf(6.5f, 0.75f, TipEaseOutExpo), TipKf(21f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_39 = arrayOf(TipKf(0f, 0.88f), TipKf(4.5f, 0.88f), TipKf(6.5f, 0.96f, TipEaseOutExpo), TipKf(21f, 1.32f), TipKf(100f, 0.88f))
+private val KF_SHARED_40 = arrayOf(TipKf(0f, 0.88f), TipKf(4.5f, 0.88f), TipKf(6.5f, 0.96f, TipEaseOutExpo), TipKf(21f, 1.48f), TipKf(100f, 0.88f))
+private val KF_SHARED_41 = arrayOf(TipKf(0f, 0f), TipKf(2f, 0f, TipEaseSym), TipKf(4.5f, 2.5f, TipEaseOutBack), TipKf(10f, -8f, TipEaseOutQuart), TipKf(14f, -6f), TipKf(33f, -6f, TipEaseStandard), TipKf(38f, 1.5f, TipEaseOutBack), TipKf(42f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_42 = arrayOf(TipKf(0f, 1f), TipKf(2f, 1f, TipEaseSym), TipKf(4.5f, 1.03f, TipEaseOutBack), TipKf(10f, 0.98f, TipEaseOutQuart), TipKf(14f, 1.04f), TipKf(33f, 1.04f, TipEaseStandard), TipKf(38f, 1.02f, TipEaseOutBack), TipKf(42f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_43 = arrayOf(TipKf(0f, 1f), TipKf(2f, 1f, TipEaseSym), TipKf(4.5f, 0.95f, TipEaseOutBack), TipKf(10f, 1.06f, TipEaseOutQuart), TipKf(14f, 1.04f), TipKf(33f, 1.04f, TipEaseStandard), TipKf(38f, 0.97f, TipEaseOutBack), TipKf(42f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_44 = arrayOf(TipKf(0f, 0f), TipKf(33f, 0f, TipEaseOutBack), TipKf(39f, 1f), TipKf(77f, 1f, TipEaseStandard), TipKf(85f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_45 = arrayOf(TipKf(0f, 0.3f), TipKf(33f, 0.3f, TipEaseOutBack), TipKf(39f, 1f), TipKf(77f, 1f, TipEaseStandard), TipKf(85f, 0.3f), TipKf(100f, 0.3f))
+private val KF_SHARED_46 = arrayOf(TipKf(0f, -25f), TipKf(33f, -25f, TipEaseOutBack), TipKf(39f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_47 = arrayOf(TipKf(0f, -28f), TipKf(11f, -28f, TipEaseSpringIn), TipKf(31f, 0f), TipKf(78f, 0f, TipEaseStandard), TipKf(88f, -28f), TipKf(100f, -28f))
+private val KF_SHARED_48 = arrayOf(TipKf(0f, 0f), TipKf(41.5f, 0f), TipKf(43.5f, 0.75f, TipEaseOutExpo), TipKf(58f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_49 = arrayOf(TipKf(0f, 0.88f), TipKf(41.5f, 0.88f), TipKf(43.5f, 0.96f, TipEaseOutExpo), TipKf(58f, 1.32f), TipKf(100f, 0.88f))
+private val KF_SHARED_50 = arrayOf(TipKf(0f, 0.88f), TipKf(41.5f, 0.88f), TipKf(43.5f, 0.96f, TipEaseOutExpo), TipKf(58f, 1.48f), TipKf(100f, 0.88f))
+private val KF_SHARED_51 = arrayOf(TipKf(0f, 0f), TipKf(39f, 0f, TipEaseSym), TipKf(41.5f, 2.5f, TipEaseOutBack), TipKf(47f, -8f, TipEaseOutQuart), TipKf(51f, -6f), TipKf(74f, -6f, TipEaseStandard), TipKf(79f, 1.5f, TipEaseOutBack), TipKf(84f, 0f), TipKf(100f, 0f))
+private val KF_SHARED_52 = arrayOf(TipKf(0f, 1f), TipKf(39f, 1f, TipEaseSym), TipKf(41.5f, 1.03f, TipEaseOutBack), TipKf(47f, 0.98f, TipEaseOutQuart), TipKf(51f, 1.04f), TipKf(74f, 1.04f, TipEaseStandard), TipKf(79f, 1.02f, TipEaseOutBack), TipKf(84f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_53 = arrayOf(TipKf(0f, 1f), TipKf(39f, 1f, TipEaseSym), TipKf(41.5f, 0.95f, TipEaseOutBack), TipKf(47f, 1.06f, TipEaseOutQuart), TipKf(51f, 1.04f), TipKf(74f, 1.04f, TipEaseStandard), TipKf(79f, 0.97f, TipEaseOutBack), TipKf(84f, 1f), TipKf(100f, 1f))
+private val KF_SHARED_54 = arrayOf(TipKf(0f, -48f), TipKf(49f, -48f, TipEaseSpringIn), TipKf(71f, -13f), TipKf(75f, -13f, TipEaseStandard), TipKf(84f, -48f), TipKf(100f, -48f))

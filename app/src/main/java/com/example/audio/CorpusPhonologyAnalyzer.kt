@@ -34,7 +34,7 @@ object CorpusPhonologyAnalyzer {
         }
     }
 
-    private const val MAX_REPORT_CACHE_ENTRIES = 24
+    private const val MAX_REPORT_CACHE_ENTRIES = 12
 
     private data class ReportCacheKey(
         val projectId: Long,
