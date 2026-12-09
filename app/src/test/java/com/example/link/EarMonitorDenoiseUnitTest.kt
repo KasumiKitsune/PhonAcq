@@ -20,6 +20,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
@@ -406,7 +407,7 @@ class EarMonitorDenoiseUnitTest {
         val drainedCount = AtomicInteger(0)
         val startedLatch = CountDownLatch(1)
         val drainedLatch = CountDownLatch(1)
-        @Volatile var keepRunning = true
+        val keepRunning = AtomicBoolean(true)
 
         val reader = Thread {
             val out = ShortArray(LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_16K)
@@ -414,7 +415,7 @@ class EarMonitorDenoiseUnitTest {
             val n = ring.readAvailableBlocking(
                 dst = out,
                 minSamplesToStart = LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_16K
-            ) { keepRunning }
+            ) { keepRunning.get() }
             drainedCount.set(n)
             drainedLatch.countDown()
         }
@@ -430,7 +431,7 @@ class EarMonitorDenoiseUnitTest {
         ring.write(ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 300 })
         assertTrue("Should drain once 30 ms jitter pre-buffer watermark is met", drainedLatch.await(1, TimeUnit.SECONDS))
         assertEquals(LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_16K, drainedCount.get())
-        keepRunning = false
+        keepRunning.set(false)
         ring.wakeAll()
         reader.join(500)
     }
@@ -450,13 +451,13 @@ class EarMonitorDenoiseUnitTest {
         val firstSample = AtomicInteger(0)
         val startedLatch = CountDownLatch(1)
         val drainedLatch = CountDownLatch(1)
-        @Volatile var keepRunning = true
+        val keepRunning = AtomicBoolean(true)
 
         val reader = Thread {
             val out = ShortArray(LiveEarMonitorPlayer.RING_CAPACITY_SAMPLES_48K)
             val outRate = IntArray(1)
             startedLatch.countDown()
-            while (keepRunning) {
+            while (keepRunning.get()) {
                 val rateBeforeRead = ring.currentSampleRate()
                 val minStart = if (rateBeforeRead == LiveEarMonitorPlayer.DENOISE_SAMPLE_RATE) {
                     LiveEarMonitorPlayer.JITTER_PREBUFFER_SAMPLES_48K
@@ -468,9 +469,9 @@ class EarMonitorDenoiseUnitTest {
                     minSamplesToStart = minStart,
                     expectedSampleRate = rateBeforeRead,
                     outSampleRate = outRate
-                ) { keepRunning }
+                ) { keepRunning.get() }
                 if (n <= 0) {
-                    if (!keepRunning || Thread.currentThread().isInterrupted) break
+                    if (!keepRunning.get() || Thread.currentThread().isInterrupted) break
                     continue
                 }
                 drainedCount.set(n)
@@ -502,7 +503,7 @@ class EarMonitorDenoiseUnitTest {
         assertEquals(LiveEarMonitorPlayer.MONITOR_SAMPLE_RATE, drainedRate.get())
         assertEquals(123, firstSample.get())
 
-        keepRunning = false
+        keepRunning.set(false)
         ring.wakeAll()
         reader.join(500)
     }
