@@ -447,7 +447,12 @@ fn fill_windowed_frame(pcm: &[f32], win: &[f32], frame_origin: isize, dst: &mut 
 
 #[inline]
 fn conv2d_f_out(f_in: usize, desc: &LayerDesc2D) -> Option<usize> {
-    (f_in + desc.pad_f_top + desc.pad_f_bottom).checked_sub(desc.dil_f * (desc.kf - 1))
+    let padded = f_in
+        .checked_add(desc.pad_f_top)?
+        .checked_add(desc.pad_f_bottom)?;
+    let span = desc.dil_f.checked_mul(desc.kf.checked_sub(1)?)?;
+    let f_out = padded.checked_sub(span)?;
+    (f_out > 0).then_some(f_out)
 }
 
 impl SwiftF0Net {
@@ -502,9 +507,21 @@ impl SwiftF0Net {
         let n_weight_bytes = weight_bytes as usize;
 
         let descs_off = TGNN_HEADER_BYTES + SWIFT_F0_META_BYTES;
-        let biases_off = descs_off + n_layers * SWIFT_F0_LAYER_DESC_BYTES;
-        let weights_off = biases_off + n_biases * 4;
-        let expected_total = weights_off + n_weight_bytes;
+        let descs_bytes = n_layers
+            .checked_mul(SWIFT_F0_LAYER_DESC_BYTES)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let biases_off = descs_off
+            .checked_add(descs_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let biases_bytes = n_biases
+            .checked_mul(4)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let weights_off = biases_off
+            .checked_add(biases_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let expected_total = weights_off
+            .checked_add(n_weight_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
         if bytes.len() != expected_total {
             return Err(TgnnError::InvalidLength {
                 expected: expected_total,
@@ -552,7 +569,10 @@ impl SwiftF0Net {
         let log_eps = read_f32_le(m, 20);
         let silence_peak = read_f32_le(m, 24);
 
-        if !win0.is_power_of_two()
+        if win0 < 16
+            || win1 < 16
+            || win2 < 16
+            || !win0.is_power_of_two()
             || !win1.is_power_of_two()
             || !win2.is_power_of_two()
             || n_log != in_dim as usize
@@ -618,27 +638,56 @@ impl SwiftF0Net {
                 weight_off: read_u32_le(bytes, off + 20) as usize,
             };
 
+            let bias_end = desc
+                .bias_idx
+                .checked_add(desc.c_out)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
             if desc.c_in == 0
                 || desc.c_out == 0
                 || desc.kf == 0
                 || desc.kt == 0
                 || desc.groups != 1
-                || desc.bias_idx + desc.c_out > n_biases
+                || bias_end > n_biases
             {
+                return Err(TgnnError::InvalidLayerDesc(i));
+            }
+            let expected_pad_t2 = desc
+                .dil_t
+                .checked_mul(desc.kt - 1)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            if desc.pad_t.checked_mul(2) != Some(expected_pad_t2) {
                 return Err(TgnnError::InvalidLayerDesc(i));
             }
 
             let is_sym = (desc.flags & FLAG_TIME_SYM) != 0;
+            if is_sym && desc.kt % 2 == 0 {
+                return Err(TgnnError::InvalidLayerDesc(i));
+            }
             let kt_stored = if is_sym { desc.kt / 2 + 1 } else { desc.kt };
-            let n_stored = desc.c_out * desc.c_in * desc.kf * kt_stored;
-            let byte_span = n_stored * elem_bytes;
-            if desc.weight_off + byte_span > n_weight_bytes {
+            let n_planes = desc
+                .c_out
+                .checked_mul(desc.c_in)
+                .and_then(|v| v.checked_mul(desc.kf))
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            let n_stored = n_planes
+                .checked_mul(kt_stored)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            let byte_span = n_stored
+                .checked_mul(elem_bytes)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            let weight_end = desc
+                .weight_off
+                .checked_add(byte_span)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            if weight_end > n_weight_bytes {
                 return Err(TgnnError::InvalidLayerDesc(i));
             }
 
-            let mut w_full = vec![0.0f32; desc.c_out * desc.c_in * desc.kf * desc.kt];
+            let n_full = n_planes
+                .checked_mul(desc.kt)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            let mut w_full = vec![0.0f32; n_full];
             let mut src_pos = desc.weight_off;
-            let n_planes = desc.c_out * desc.c_in * desc.kf;
 
             for p in 0..n_planes {
                 let dst_base = p * desc.kt;
@@ -703,36 +752,125 @@ impl SwiftF0Net {
             cached_fft_plan(meta.windows[2]),
         ];
 
-        let mut max_spatial_per_frame = 3 * meta.n_log;
+        let mut max_spatial_per_frame = 3usize
+            .checked_mul(meta.n_log)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let mut sim_c = 3usize;
         let mut sim_f = meta.n_log;
+        let mut res_state: Option<(usize, usize)> = None;
+        let mut proj_c: Option<usize> = None;
+        let mut conf_c: Option<usize> = None;
+        let mut has_pitch_head = false;
+        let mut has_conf_head_2 = false;
         for (i, layer) in layers.iter().enumerate() {
             let d = &layer.desc;
             match d.res_mode {
-                RES_NONE | RES_PUSH_INPUT | RES_POP_ADD_BEFORE_ACT => {
+                RES_NONE => {
+                    if d.c_in != sim_c {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
                     let f_out = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
-                    max_spatial_per_frame = max_spatial_per_frame.max(d.c_out * f_out);
+                    let spatial = d
+                        .c_out
+                        .checked_mul(f_out)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(spatial);
+                    sim_c = d.c_out;
+                    sim_f = f_out;
+                }
+                RES_PUSH_INPUT => {
+                    if d.c_in != sim_c {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    let f_out = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let spatial = d
+                        .c_out
+                        .checked_mul(f_out)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(spatial);
+                    res_state = Some((sim_c, sim_f));
+                    sim_c = d.c_out;
+                    sim_f = f_out;
+                }
+                RES_POP_ADD_BEFORE_ACT => {
+                    if d.c_in != sim_c {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    let f_out = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    match res_state.take() {
+                        Some((rc, rf)) if rc == d.c_out && rf == f_out => {}
+                        _ => return Err(TgnnError::InvalidLayerDesc(i)),
+                    }
+                    let spatial = d
+                        .c_out
+                        .checked_mul(f_out)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(spatial);
+                    sim_c = d.c_out;
                     sim_f = f_out;
                 }
                 RES_SAVE_PROJ => {
+                    if d.c_in != sim_c {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
                     let slice_f = (meta.n_bins + 1).min(sim_f);
                     let f_out = conv2d_f_out(slice_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
-                    max_spatial_per_frame = max_spatial_per_frame.max(d.c_out * f_out);
+                    if f_out < meta.n_bins {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    let spatial = d
+                        .c_out
+                        .checked_mul(f_out)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(spatial);
+                    proj_c = Some(d.c_out);
+                    sim_c = d.c_out;
                     sim_f = meta.n_bins;
                 }
                 RES_PITCH_HEAD => {
-                    let _ = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    if proj_c != Some(d.c_in) || d.c_out != 1 {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    let f_out = conv2d_f_out(meta.n_bins, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    if f_out != meta.n_bins {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    has_pitch_head = true;
                 }
                 RES_CONF_PROJ_AMAX => {
-                    let f_out = conv2d_f_out(sim_f, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
-                    max_spatial_per_frame = max_spatial_per_frame
-                        .max(d.c_out * f_out)
-                        .max(d.c_out + 1);
+                    if proj_c != Some(d.c_in) {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    let f_out = conv2d_f_out(meta.n_bins, d).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let spatial = d
+                        .c_out
+                        .checked_mul(f_out)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let conf_out = d
+                        .c_out
+                        .checked_add(1)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    max_spatial_per_frame = max_spatial_per_frame.max(spatial).max(conf_out);
+                    conf_c = Some(conf_out);
                 }
                 RES_CONF_HEAD_1 => {
+                    if conf_c != Some(d.c_in) || d.kf != 1 {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
                     max_spatial_per_frame = max_spatial_per_frame.max(d.c_out);
+                    conf_c = Some(d.c_out);
                 }
-                _ => {}
+                RES_CONF_HEAD_2 => {
+                    if conf_c != Some(d.c_in) || d.kf != 1 || d.c_out != 1 {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    has_conf_head_2 = true;
+                }
+                _ => return Err(TgnnError::InvalidLayerDesc(i)),
             }
+        }
+        if !has_pitch_head || !has_conf_head_2 {
+            return Err(TgnnError::InvalidDimensions);
         }
 
         Ok(Self {
@@ -1264,7 +1402,10 @@ fn run_conv2d_into(
     let dil_f = desc.dil_f as isize;
     let dil_t = desc.dil_t as isize;
 
-    let f_out = f_in + desc.pad_f_top + desc.pad_f_bottom - desc.dil_f * (kf - 1);
+    let f_out = match conv2d_f_out(f_in, desc) {
+        Some(v) => v,
+        None => return,
+    };
     let t_out = t_len + 2 * desc.pad_t - desc.dil_t * (kt - 1);
     debug_assert_eq!(t_out, t_len);
     debug_assert_eq!(out.len(), c_out * f_out * t_len);
@@ -1781,5 +1922,37 @@ mod tests {
                 tr.confidence[idx]
             );
         }
+    }
+
+    #[test]
+    fn swift_f0_rejects_even_kt_time_sym_and_tiny_window() {
+        // Mutate a copy of BUILTIN_SWIFTF0_BYTES and recompute IEEE CRC32.
+        let mut even_kt = crate::nn::BUILTIN_SWIFTF0_BYTES.to_vec();
+        let l0_off = TGNN_HEADER_BYTES + SWIFT_F0_META_BYTES;
+        // Layer 0 has FLAG_TIME_SYM set; set kt = 2 (even) -> must return Err without panic
+        even_kt[l0_off + 3] |= FLAG_TIME_SYM;
+        even_kt[l0_off + 5] = 2; // kt = 2
+        even_kt[l0_off + 10] = 2; // dil_t = 2 so 2*pad_t == dil_t*(kt-1) passes
+        let crc = crc32_ieee(&even_kt[TGNN_HEADER_BYTES..]);
+        even_kt[32..36].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(
+            SwiftF0Net::from_bytes(&even_kt).unwrap_err(),
+            TgnnError::InvalidLayerDesc(0)
+        );
+
+        // Set win0 = 1 (power of two, but < 16) -> must return Err(InvalidDimensions)
+        let mut tiny_win = crate::nn::BUILTIN_SWIFTF0_BYTES.to_vec();
+        tiny_win[TGNN_HEADER_BYTES..TGNN_HEADER_BYTES + 2].copy_from_slice(&1u16.to_le_bytes());
+        let crc2 = crc32_ieee(&tiny_win[TGNN_HEADER_BYTES..]);
+        tiny_win[32..36].copy_from_slice(&crc2.to_le_bytes());
+        assert_eq!(
+            SwiftF0Net::from_bytes(&tiny_win).unwrap_err(),
+            TgnnError::InvalidDimensions
+        );
+
+        // Overflowing channel_count = 0x4000_0001 -> must return Err(InvalidDimensions)
+        let mut ovf = crate::nn::BUILTIN_SWIFTF0_BYTES.to_vec();
+        ovf[28..32].copy_from_slice(&0x4000_0001u32.to_le_bytes());
+        assert!(SwiftF0Net::from_bytes(&ovf).is_err());
     }
 }

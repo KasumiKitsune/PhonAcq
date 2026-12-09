@@ -98,11 +98,30 @@ pub fn generate_spectrogram_contours(
     levels: usize,
     palette_key: &str,
 ) -> Vec<ContourPath> {
-    if grid.len() < cols * rows
-        || cols < 2
+    let Some(grid_cells) = cols.checked_mul(rows) else {
+        return Vec::new();
+    };
+    let Some(p_cols) = cols.checked_add(2) else {
+        return Vec::new();
+    };
+    let Some(p_rows) = rows.checked_add(2) else {
+        return Vec::new();
+    };
+    let Some(padded_cells) = p_cols.checked_mul(p_rows) else {
+        return Vec::new();
+    };
+
+    if cols < 2
         || rows < 2
+        || grid.len() < grid_cells
+        || !box_rect.x.is_finite()
+        || !box_rect.y.is_finite()
+        || !box_rect.width.is_finite()
+        || !box_rect.height.is_finite()
         || box_rect.width <= 0.0
         || box_rect.height <= 0.0
+        || !(box_rect.x + box_rect.width).is_finite()
+        || !(box_rect.y + box_rect.height).is_finite()
     {
         return Vec::new();
     }
@@ -113,9 +132,7 @@ pub fn generate_spectrogram_contours(
         _ => &[0.08, 0.22, 0.38, 0.54, 0.70, 0.84],
     };
 
-    let p_cols = cols + 2;
-    let p_rows = rows + 2;
-    let mut padded = vec![-1.0_f32; p_cols * p_rows];
+    let mut padded = vec![-1.0_f32; padded_cells];
     for r in 0..rows {
         let src_off = r * cols;
         let dst_off = (r + 1) * p_cols + 1;
@@ -298,4 +315,60 @@ pub fn generate_spectrogram_contours(
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_dimension_overflow_without_panic() {
+        let grid = vec![0.5_f32; 16];
+        let rect = ContourBox {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        assert!(generate_spectrogram_contours(&grid, usize::MAX / 2, 4, rect, 4, "bw").is_empty());
+        assert!(generate_spectrogram_contours(&grid, usize::MAX, 2, rect, 4, "bw").is_empty());
+        assert!(generate_spectrogram_contours(&grid, 2, usize::MAX - 1, rect, 4, "bw").is_empty());
+    }
+
+    #[test]
+    fn rejects_non_finite_contour_box_fields() {
+        let grid = vec![0.5_f32; 16];
+        let cases = [
+            ContourBox { x: f64::NAN, y: 0.0, width: 100.0, height: 100.0 },
+            ContourBox { x: 0.0, y: f64::INFINITY, width: 100.0, height: 100.0 },
+            ContourBox { x: 0.0, y: 0.0, width: f64::NAN, height: 100.0 },
+            ContourBox { x: 0.0, y: 0.0, width: 100.0, height: f64::NEG_INFINITY },
+            ContourBox { x: f64::MAX, y: 0.0, width: f64::MAX, height: 100.0 },
+        ];
+        for rect in cases {
+            assert!(generate_spectrogram_contours(&grid, 4, 4, rect, 4, "bw").is_empty());
+        }
+    }
+
+    #[test]
+    fn generates_contours_for_valid_grid() {
+        let mut grid = vec![0.0_f32; 64];
+        for r in 2..6 {
+            for c in 2..6 {
+                grid[r * 8 + c] = 0.9;
+            }
+        }
+        let rect = ContourBox {
+            x: 10.0,
+            y: 20.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        let paths = generate_spectrogram_contours(&grid, 8, 8, rect, 4, "bw");
+        assert!(!paths.is_empty());
+        for p in &paths {
+            assert!(!p.d.contains("NaN"));
+            assert!(!p.d.contains("inf"));
+        }
+    }
 }

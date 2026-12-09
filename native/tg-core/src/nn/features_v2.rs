@@ -4,6 +4,7 @@ use crate::nn::features::{
 };
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
+use std::sync::OnceLock;
 
 pub const NUM_MEL_BANDS_V2: usize = 32;
 pub const FEATURE_DIM_V2: usize = 48;
@@ -223,6 +224,62 @@ fn build_mel_bank_32() -> Vec<Vec<(usize, f64)>> {
     bank
 }
 
+struct FeatureV2Tables {
+    hann: [f32; WIN_SAMPLES],
+    power_norm: f64,
+    mel_bank: Vec<Vec<(usize, f64)>>,
+    tot_bins: Vec<(usize, f64)>,
+    vbar_bins: Vec<usize>,
+    inv_tot_bins: f64,
+}
+
+fn build_feature_v2_tables() -> FeatureV2Tables {
+    let half_fft = N_FFT / 2;
+    let df = (CANONICAL_SAMPLE_RATE as f64) / (N_FFT as f64);
+
+    let mut hann = [0.0f32; WIN_SAMPLES];
+    let mut s_h = 0.0f64;
+    for (i, h) in hann.iter_mut().enumerate() {
+        let v = 0.5 - 0.5 * (TAU * (i as f64) / (WIN_SAMPLES as f64)).cos();
+        *h = v as f32;
+        s_h += v * v;
+    }
+    let power_norm = 1.0 / ((N_FFT as f64) * s_h);
+
+    let mel_bank = build_mel_bank_32();
+    let tot_bins: Vec<(usize, f64)> = (0..=half_fft)
+        .filter_map(|k| {
+            let f = (k as f64) * df;
+            if (60.0..=7800.0).contains(&f) {
+                Some((k, f))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let vbar_bins: Vec<usize> = (0..=half_fft)
+        .filter(|&k| {
+            let f = (k as f64) * df;
+            (60.0..=350.0).contains(&f)
+        })
+        .collect();
+    let inv_tot_bins = 1.0 / (tot_bins.len() as f64);
+
+    FeatureV2Tables {
+        hann,
+        power_norm,
+        mel_bank,
+        tot_bins,
+        vbar_bins,
+        inv_tot_bins,
+    }
+}
+
+fn feature_v2_tables() -> &'static FeatureV2Tables {
+    static TABLES: OnceLock<FeatureV2Tables> = OnceLock::new();
+    TABLES.get_or_init(build_feature_v2_tables)
+}
+
 fn build_anchor_indices(t_len: usize) -> Vec<usize> {
     if t_len == 0 {
         return Vec::new();
@@ -328,36 +385,13 @@ pub fn extract_features_v2_from_clean_16k(
     let n = x.len();
     let t_len = ((n + SUB_HOP_SAMPLES) / HOP_SAMPLES).max(1);
     let half_fft = N_FFT / 2;
-    let df = (CANONICAL_SAMPLE_RATE as f64) / (N_FFT as f64);
-
-    // Periodic 25 ms Hann window (400 samples)
-    let mut hann = [0.0f32; WIN_SAMPLES];
-    let mut s_h = 0.0f64;
-    for (i, h) in hann.iter_mut().enumerate() {
-        let v = 0.5 - 0.5 * (TAU * (i as f64) / (WIN_SAMPLES as f64)).cos();
-        *h = v as f32;
-        s_h += v * v;
-    }
-    let power_norm = 1.0 / ((N_FFT as f64) * s_h);
-
-    let mel_bank = build_mel_bank_32();
-    let tot_bins: Vec<(usize, f64)> = (0..=half_fft)
-        .filter_map(|k| {
-            let f = (k as f64) * df;
-            if (60.0..=7800.0).contains(&f) {
-                Some((k, f))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let vbar_bins: Vec<usize> = (0..=half_fft)
-        .filter(|&k| {
-            let f = (k as f64) * df;
-            (60.0..=350.0).contains(&f)
-        })
-        .collect();
-    let inv_tot_bins = 1.0 / (tot_bins.len() as f64);
+    let tables = feature_v2_tables();
+    let hann = &tables.hann;
+    let power_norm = tables.power_norm;
+    let mel_bank = &tables.mel_bank;
+    let tot_bins = &tables.tot_bins;
+    let vbar_bins = &tables.vbar_bins;
+    let inv_tot_bins = tables.inv_tot_bins;
 
     // Store mel_db band-major [NUM_MEL_BANDS_V2][t_len] for cache-friendly P08 tracking
     let mut mel_db_by_band = vec![vec![-100.0f64; t_len]; NUM_MEL_BANDS_V2];
@@ -434,7 +468,7 @@ pub fn extract_features_v2_from_clean_16k(
             let mut tot_p = 0.0f64;
             let mut log_sum = 0.0f64;
             let mut freq_num = 0.0f64;
-            for &(b, f_hz) in &tot_bins {
+            for &(b, f_hz) in tot_bins {
                 let pb = spec[b];
                 tot_p += pb;
                 log_sum += (pb + 1e-12).ln();
@@ -443,7 +477,7 @@ pub fn extract_features_v2_from_clean_16k(
             e_tot[t_idx] = 10.0 * (tot_p + 1e-10).log10();
 
             let mut vbar_p = 0.0f64;
-            for &b in &vbar_bins {
+            for &b in vbar_bins {
                 vbar_p += spec[b];
             }
             vbar_ratio[t_idx] = (vbar_p / (tot_p + 1e-12)).clamp(0.0, 1.0) as f32;
@@ -642,5 +676,30 @@ pub fn extract_features_v2_from_clean_16k(
         e_tot_db: e_tot,
         noise_floor_tot_db: n_tot,
         global_profile: profile,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_v2_tables_match_fresh_builders_and_extraction_is_deterministic() {
+        let cached = feature_v2_tables();
+        let fresh = build_feature_v2_tables();
+        assert_eq!(cached.hann, fresh.hann);
+        assert_eq!(cached.power_norm.to_bits(), fresh.power_norm.to_bits());
+        assert_eq!(cached.mel_bank, fresh.mel_bank);
+        assert_eq!(cached.tot_bins, fresh.tot_bins);
+        assert_eq!(cached.vbar_bins, fresh.vbar_bins);
+        assert_eq!(cached.inv_tot_bins.to_bits(), fresh.inv_tot_bins.to_bits());
+
+        let pcm: Vec<f32> = (0..9600)
+            .map(|i| ((TAU * 220.0 * (i as f64) / 48_000.0).sin() * 0.4) as f32)
+            .collect();
+        let f1 = extract_features_v2(&pcm, 48_000, None);
+        let f2 = extract_features_v2(&pcm, 48_000, None);
+        assert_eq!(f1.num_frames, f2.num_frames);
+        assert_eq!(f1.data, f2.data);
     }
 }

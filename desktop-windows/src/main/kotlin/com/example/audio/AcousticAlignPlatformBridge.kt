@@ -1,8 +1,10 @@
 package com.example.audio
 
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -11,13 +13,19 @@ import java.util.Locale
  *
  * Exposes the exact same public API as Android's `AcousticAlignPlatformBridge`.
  * Resolves the native library in order:
- * 1. Bundled classpath resource `/native/<os-arch>/<lib>` extracted to a temp file;
- * 2. Local development Cargo release output `native/tg-jni/target/release/<lib>`;
+ * 1. Bundled classpath resource `/native/<os-arch>/<lib>` cached deterministically by SHA-256;
+ * 2. Local development Cargo release output `native/tg-jni/target/<triple>/release/<lib>` and `target/release/<lib>`;
  * 3. Standard `System.loadLibrary("tg_jni")`.
  *
  * Gracefully degrades with `isAvailable() == false` when no compatible library is present.
  */
 object AcousticAlignPlatformBridge {
+
+    private data class PlatformLibrarySpec(
+        val platformDir: String,
+        val libFileName: String,
+        val rustTargetTriple: String
+    )
 
     private val nativeCaps: AcousticAlignJsonCodec.NativeCapabilities by lazy {
         loadDesktopNativeLibrary()
@@ -27,23 +35,20 @@ object AcousticAlignPlatformBridge {
         get() = nativeCaps.loaded
 
     private fun loadDesktopNativeLibrary(): AcousticAlignJsonCodec.NativeCapabilities {
-        val (platformDir, libFileName) = resolvePlatformLibrarySpec()
+        val spec = resolvePlatformLibrarySpec()
+        val platformDir = spec.platformDir
+        val libFileName = spec.libFileName
 
-        // 1. Classpath resource `/native/<os-arch>/<lib>`
+        // 1. Classpath resource `/native/<os-arch>/<lib>` extracted to a deterministic SHA-256 cache
         val resourcePath = "/native/$platformDir/$libFileName"
         try {
             val stream = AcousticAlignPlatformBridge::class.java.getResourceAsStream(resourcePath)
                 ?: Thread.currentThread().contextClassLoader?.getResourceAsStream(resourcePath.removePrefix("/"))
             if (stream != null) {
-                stream.use { input ->
-                    val tempDir = Files.createTempDirectory("phonacq-tg-jni-").toFile()
-                    tempDir.deleteOnExit()
-                    val tempLib = File(tempDir, libFileName)
-                    tempLib.deleteOnExit()
-                    FileOutputStream(tempLib).use { out ->
-                        input.copyTo(out, bufferSize = 65_536)
-                    }
-                    System.load(tempLib.absolutePath)
+                val libBytes = stream.use { it.readBytes() }
+                if (libBytes.isNotEmpty()) {
+                    val cachedLib = materializeCachedNativeLibrary(platformDir, libFileName, libBytes)
+                    System.load(cachedLib.canonicalPath)
                     val caps = probeJniCapabilities()
                     if (caps.loaded) return caps
                 }
@@ -52,9 +57,12 @@ object AcousticAlignPlatformBridge {
             // Fall through to development path / system path
         }
 
-        // 2. Development workspace target/release fallback
+        // 2. Development workspace target/<triple>/release & target/release fallback
         val userDir = File(System.getProperty("user.dir") ?: ".")
+        val triple = spec.rustTargetTriple
         val devCandidates = listOf(
+            File(userDir, "native/tg-jni/target/$triple/release/$libFileName"),
+            File(userDir, "../native/tg-jni/target/$triple/release/$libFileName"),
             File(userDir, "native/tg-jni/target/release/$libFileName"),
             File(userDir, "../native/tg-jni/target/release/$libFileName"),
             File(userDir, "desktop-windows/src/main/resources/native/$platformDir/$libFileName"),
@@ -80,27 +88,131 @@ object AcousticAlignPlatformBridge {
         }
     }
 
+    private fun materializeCachedNativeLibrary(
+        platformDir: String,
+        libFileName: String,
+        libBytes: ByteArray
+    ): File {
+        val fullHashHex = sha256Hex(libBytes)
+        val hashPrefix = fullHashHex.substring(0, 16)
+        val targetDir = File(resolveNativeCacheBaseDir(), "$platformDir/$hashPrefix")
+        val targetFile = File(targetDir, libFileName)
+
+        if (isMatchingCachedFile(targetFile, libBytes.size.toLong(), fullHashHex)) {
+            return targetFile
+        }
+
+        Files.createDirectories(targetDir.toPath())
+        val tmpPath = Files.createTempFile(targetDir.toPath(), "$libFileName.", ".tmp")
+        try {
+            Files.write(tmpPath, libBytes)
+            val targetPath = targetFile.toPath()
+            try {
+                Files.move(tmpPath, targetPath, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmpPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+            } catch (moveErr: Throwable) {
+                // On Windows, a concurrent instance may have already moved & loaded targetFile.
+                if (!isMatchingCachedFile(targetFile, libBytes.size.toLong(), fullHashHex)) {
+                    try {
+                        Files.move(tmpPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+                    } catch (_: Throwable) {
+                        if (!isMatchingCachedFile(targetFile, libBytes.size.toLong(), fullHashHex)) {
+                            throw moveErr
+                        }
+                    }
+                }
+            }
+        } finally {
+            runCatching { Files.deleteIfExists(tmpPath) }
+        }
+        return targetFile
+    }
+
+    private fun isMatchingCachedFile(file: File, expectedLength: Long, expectedSha256Hex: String): Boolean {
+        if (!file.isFile || file.length() != expectedLength) return false
+        return runCatching {
+            sha256Hex(Files.readAllBytes(file.toPath())) == expectedSha256Hex
+        }.getOrDefault(false)
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hexChars = "0123456789abcdef"
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = hexChars[v ushr 4]
+            out[i * 2 + 1] = hexChars[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    private fun resolveNativeCacheBaseDir(): File {
+        val osName = System.getProperty("os.name", "").lowercase(Locale.ROOT)
+        val userHome = System.getProperty("user.home")
+        return when {
+            osName.contains("win") -> {
+                val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+                when {
+                    localAppData != null -> File(localAppData, "PhonAcq/native")
+                    !userHome.isNullOrBlank() -> File(userHome, "AppData/Local/PhonAcq/native")
+                    else -> File(System.getProperty("java.io.tmpdir", "."), "PhonAcq/native")
+                }
+            }
+            osName.contains("mac") || osName.contains("darwin") -> {
+                if (!userHome.isNullOrBlank()) {
+                    File(userHome, "Library/Caches/PhonAcq/native")
+                } else {
+                    File(System.getProperty("java.io.tmpdir", "."), "PhonAcq/native")
+                }
+            }
+            else -> {
+                val xdgCache = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }
+                when {
+                    xdgCache != null -> File(xdgCache, "PhonAcq/native")
+                    !userHome.isNullOrBlank() -> File(userHome, ".cache/PhonAcq/native")
+                    else -> File(System.getProperty("java.io.tmpdir", "."), "PhonAcq/native")
+                }
+            }
+        }
+    }
+
     private fun probeJniCapabilities(): AcousticAlignJsonCodec.NativeCapabilities {
         return try {
-            AcousticAlignJsonCodec.decodeVersionCapabilities(TgAcousticJni.nativeVersionJson())
+            val ver = TgAcousticJni.nativeVersionJson()
+                ?: return AcousticAlignJsonCodec.NativeCapabilities(false, false, false, "")
+            AcousticAlignJsonCodec.decodeVersionCapabilities(ver)
         } catch (_: Throwable) {
             AcousticAlignJsonCodec.NativeCapabilities(false, false, false, "")
         }
     }
 
-    private fun resolvePlatformLibrarySpec(): Pair<String, String> {
+    private fun resolvePlatformLibrarySpec(): PlatformLibrarySpec {
         val osName = System.getProperty("os.name", "").lowercase(Locale.ROOT)
         val osArch = System.getProperty("os.arch", "").lowercase(Locale.ROOT)
         val isArm64 = osArch.contains("aarch64") || osArch.contains("arm64")
         return when {
             osName.contains("win") -> {
-                (if (isArm64) "win-arm64" else "win-x64") to "tg_jni.dll"
+                if (isArm64) {
+                    PlatformLibrarySpec("win-arm64", "tg_jni.dll", "aarch64-pc-windows-msvc")
+                } else {
+                    PlatformLibrarySpec("win-x64", "tg_jni.dll", "x86_64-pc-windows-msvc")
+                }
             }
             osName.contains("mac") || osName.contains("darwin") -> {
-                (if (isArm64) "macos-arm64" else "macos-x64") to "libtg_jni.dylib"
+                if (isArm64) {
+                    PlatformLibrarySpec("macos-arm64", "libtg_jni.dylib", "aarch64-apple-darwin")
+                } else {
+                    PlatformLibrarySpec("macos-x64", "libtg_jni.dylib", "x86_64-apple-darwin")
+                }
             }
             else -> {
-                (if (isArm64) "linux-arm64" else "linux-x64") to "libtg_jni.so"
+                if (isArm64) {
+                    PlatformLibrarySpec("linux-arm64", "libtg_jni.so", "aarch64-unknown-linux-gnu")
+                } else {
+                    PlatformLibrarySpec("linux-x64", "libtg_jni.so", "x86_64-unknown-linux-gnu")
+                }
             }
         }
     }
@@ -114,7 +226,7 @@ object AcousticAlignPlatformBridge {
     fun getModelsInfoJson(): String? {
         if (!nativeLoaded) return null
         return try {
-            TgAcousticJni.nativeModelsInfoJson().takeIf { it.contains("\"ok\":true") }
+            TgAcousticJni.nativeModelsInfoJson()?.takeIf { it.contains("\"ok\":true") }
         } catch (_: Throwable) {
             null
         }
@@ -129,6 +241,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeDetectSpeechVadV2FromWavJson(wavFile.absolutePath, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadResult(resp)
         } catch (_: Throwable) {
             null
@@ -145,6 +258,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeDetectSpeechVadV2FromPcmJson(samples, sampleRate, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadResult(resp)
         } catch (_: Throwable) {
             null
@@ -174,6 +288,7 @@ object AcousticAlignPlatformBridge {
                 includeAcousticProfile = includeAcousticProfile
             )
             val resp = TgAcousticJni.nativeAlignSplitSegV2FromWavJson(wavFile.absolutePath, req)
+                ?: return null
             AcousticAlignJsonCodec.decodeAlignResult(resp)
         } catch (_: Throwable) {
             null
@@ -206,6 +321,7 @@ object AcousticAlignPlatformBridge {
                 samplesOriginSec = samplesOriginSec
             )
             val resp = TgAcousticJni.nativeAlignSplitSegV2FromPcmJson(samples, sampleRate, req)
+                ?: return null
             AcousticAlignJsonCodec.decodeAlignResult(resp)
         } catch (_: Throwable) {
             null
@@ -266,6 +382,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeExtractVadPosteriorsV2FromPcmJson(samples, sampleRate, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadPosteriors(resp)
         } catch (_: Throwable) {
             null
@@ -281,6 +398,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeExtractVadPosteriorsV2FromWavJson(wavFile.absolutePath, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadPosteriors(resp)
         } catch (_: Throwable) {
             null
@@ -293,10 +411,17 @@ object AcousticAlignPlatformBridge {
         targetTimeSec: Double,
         minTimeSec: Double,
         maxTimeSec: Double,
-        maxSnapSec: Double = 0.08
+        maxSnapSec: Double = 0.08,
+        samplesOriginSec: Double = 0.0
     ): NeuralSnapResult? {
         if (!nativeLoaded || samples.isEmpty() || sampleRate < 4000) return null
-        if (!targetTimeSec.isFinite() || !minTimeSec.isFinite() || !maxTimeSec.isFinite() || maxTimeSec <= minTimeSec) {
+        if (
+            !samplesOriginSec.isFinite() ||
+            !targetTimeSec.isFinite() ||
+            !minTimeSec.isFinite() ||
+            !maxTimeSec.isFinite() ||
+            maxTimeSec <= minTimeSec
+        ) {
             return null
         }
         return try {
@@ -304,9 +429,11 @@ object AcousticAlignPlatformBridge {
                 targetTimeSec = targetTimeSec,
                 minTimeSec = minTimeSec,
                 maxTimeSec = maxTimeSec,
-                maxSnapSec = maxSnapSec
+                maxSnapSec = maxSnapSec,
+                samplesOriginSec = samplesOriginSec
             )
             val resp = TgAcousticJni.nativeSnapBoundarySegV2FromPcmJson(samples, sampleRate, req)
+                ?: return null
             AcousticAlignJsonCodec.decodeSnapResult(resp)
         } catch (_: Throwable) {
             null
@@ -357,6 +484,21 @@ object AcousticAlignPlatformBridge {
                 ?.takeIf { it.size == 480 }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    fun processDenoiseFrame48kInto(
+        handle: Long,
+        inFrame480: FloatArray,
+        outFrame480: FloatArray
+    ): Boolean {
+        if (!hasDenoiser() || handle <= 0L || inFrame480.size != 480 || outFrame480.size != 480) {
+            return false
+        }
+        return try {
+            TgAcousticJni.nativeDenoiseStreamProcess48kInto(handle, inFrame480, outFrame480)
+        } catch (_: Throwable) {
+            false
         }
     }
 

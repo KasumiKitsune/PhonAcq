@@ -1456,11 +1456,24 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
         })
         .collect();
 
+    enum BoundaryCurves {
+        Shared(Vec<f64>),
+        PerCut(Vec<Vec<f64>>),
+    }
+    impl BoundaryCurves {
+        #[inline]
+        fn curve(&self, cut_idx: usize) -> &[f64] {
+            match self {
+                BoundaryCurves::Shared(v) => v,
+                BoundaryCurves::PerCut(vs) => &vs[cut_idx],
+            }
+        }
+    }
+
     // Boundary score curves B_k(m) for k = 1..K (stored at index k - 1)
-    let mut b_scores: Vec<Vec<f64>> = Vec::with_capacity(k - 1);
     let mut nuclei_corridors: Option<Vec<(usize, usize)>> = None;
 
-    if !is_branch_b {
+    let raw_b_for_prom: BoundaryCurves = if !is_branch_b {
         // Branch A: Syllable / Word level
         let smooth_hw = ((0.015 / dt).round() as usize).max(1);
         let s_env = triangular_smooth(&e_mid_c, smooth_hw);
@@ -1566,11 +1579,10 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
                 .clamp(0.0, 1.0);
         }
 
-        for _ in 0..(k - 1) {
-            b_scores.push(b_syl.clone());
-        }
+        BoundaryCurves::Shared(b_syl)
     } else {
         // Branch B: Onset-Rime / Phone level
+        let mut per_cut = Vec::with_capacity(k - 1);
         for cut_idx in 0..(k - 1) {
             let c_l = classes[cut_idx];
             let c_r = classes[cut_idx + 1];
@@ -1597,33 +1609,49 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
                 );
             }
 
-            b_scores.push(b_curve);
+            per_cut.push(b_curve);
         }
-    }
+        BoundaryCurves::PerCut(per_cut)
+    };
 
-    let mut raw_b_for_prom = Vec::with_capacity(k - 1);
-    for b_curve in &mut b_scores {
-        raw_b_for_prom.push(b_curve.clone());
-        if k >= 3 && !is_blind_classes {
-            let orig = b_curve.clone();
-            for m in 1..(m_frames.saturating_sub(1)) {
-                let is_peak = orig[m] >= orig[m - 1] && orig[m] >= orig[m + 1];
-                if !is_peak {
-                    b_curve[m] = 0.80 * orig[m];
-                }
+    let sharpen_curve = |orig: &[f64]| -> Vec<f64> {
+        let mut sharpened = orig.to_vec();
+        for m in 1..(m_frames.saturating_sub(1)) {
+            let is_peak = orig[m] >= orig[m - 1] && orig[m] >= orig[m + 1];
+            if !is_peak {
+                sharpened[m] = 0.80 * orig[m];
             }
         }
-    }
+        sharpened
+    };
+
+    let sharpened_storage: Option<BoundaryCurves> = if k >= 3 && !is_blind_classes {
+        Some(match &raw_b_for_prom {
+            BoundaryCurves::Shared(v) => BoundaryCurves::Shared(sharpen_curve(v)),
+            BoundaryCurves::PerCut(vs) => {
+                BoundaryCurves::PerCut(vs.iter().map(|c| sharpen_curve(c)).collect())
+            }
+        })
+    } else {
+        None
+    };
+    let b_scores: &BoundaryCurves = sharpened_storage.as_ref().unwrap_or(&raw_b_for_prom);
 
     // Build combined boundary curve b_final for unselected candidate peak extraction
-    let mut b_final = vec![0.0f64; m_frames];
-    for b_curve in &raw_b_for_prom {
-        for m in 0..m_frames {
-            if b_curve[m] > b_final[m] {
-                b_final[m] = b_curve[m];
+    let b_final: Vec<f64> = match &raw_b_for_prom {
+        BoundaryCurves::Shared(v) => v.clone(),
+        BoundaryCurves::PerCut(vs) => {
+            let mut combined = vec![0.0f64; m_frames];
+            for b_curve in vs {
+                for m in 0..m_frames {
+                    if b_curve[m] > combined[m] {
+                        combined[m] = b_curve[m];
+                    }
+                }
             }
+            combined
         }
-    }
+    };
 
     // Prefix sums for Ward intra-segment spectral variance regularization
     let mut pref_s1 = vec![[0.0f64; 6]; m_frames + 1];
@@ -1699,18 +1727,28 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
 
         let mut n_bar = vec![0usize; sub_num_cuts];
         let mut cum_p = 0.0f64;
+        let c_slice = &c_pref[(sub_vs + 1)..sub_ve];
         for idx in 0..sub_num_cuts {
             cum_p += sub_probs[idx];
             let target_c = sub_c_tot * cum_p;
-            let mut best_m = sub_vs + 1;
-            let mut best_diff = f64::INFINITY;
-            for m in (sub_vs + 1)..sub_ve {
-                let d = ((c_pref[m] - sub_c_base) - target_c).abs();
-                if d < best_diff {
-                    best_diff = d;
-                    best_m = m;
+            let best_m = if c_slice.is_empty() {
+                sub_vs + 1
+            } else {
+                let rel = c_slice.partition_point(|&v| (v - sub_c_base) < target_c);
+                if rel == 0 {
+                    sub_vs + 1
+                } else if rel >= c_slice.len() {
+                    sub_ve - 1
+                } else {
+                    let d_lo = ((c_slice[rel - 1] - sub_c_base) - target_c).abs();
+                    let d_hi = ((c_slice[rel] - sub_c_base) - target_c).abs();
+                    if d_lo <= d_hi {
+                        sub_vs + rel
+                    } else {
+                        sub_vs + 1 + rel
+                    }
                 }
-            }
+            };
             n_bar[idx] = best_m;
         }
 
@@ -1837,27 +1875,52 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
             quad + short_guard + seg_ward_sse(j, m, w_ward)
         };
 
-        let solve_dp_window = |wl: &[usize], wr: &[usize]| -> Option<Vec<usize>> {
-            let mut dp = vec![vec![f64::NEG_INFINITY; m_frames]; sub_num_cuts];
-            let mut ptr = vec![vec![0usize; m_frames]; sub_num_cuts];
+        let mut dp_buf: Vec<f64> = Vec::new();
+        let mut ptr_buf: Vec<usize> = Vec::new();
+        let mut row_off: Vec<usize> = Vec::with_capacity(sub_num_cuts);
+        let mut solve_dp_window = |wl: &[usize], wr: &[usize]| -> Option<Vec<usize>> {
+            row_off.clear();
+            let mut total_cells = 0usize;
+            for c in 0..sub_num_cuts {
+                if wl[c] > wr[c] {
+                    return None;
+                }
+                row_off.push(total_cells);
+                total_cells += wr[c] - wl[c] + 1;
+            }
+            dp_buf.clear();
+            dp_buf.resize(total_cells, f64::NEG_INFINITY);
+            ptr_buf.clear();
+            ptr_buf.resize(total_cells, 0usize);
 
-            for m in wl[0]..=wr[0] {
-                dp[0][m] = b_scores[seg_start][m] - seg_cost(0, sub_vs, m);
+            let b0 = b_scores.curve(seg_start);
+            let off0 = row_off[0];
+            let wl0 = wl[0];
+            for m in wl0..=wr[0] {
+                dp_buf[off0 + (m - wl0)] = b0[m] - seg_cost(0, sub_vs, m);
             }
 
             for local_cut in 1..sub_num_cuts {
                 let min_step = d_min[local_cut];
-                let b_cur = &b_scores[seg_start + local_cut];
-                for m in wl[local_cut]..=wr[local_cut] {
-                    let j_lo = wl[local_cut - 1];
-                    let j_hi = wr[local_cut - 1].min(m.saturating_sub(min_step));
+                let max_step = ((4.0 * mu_frames[local_cut]).round() as usize)
+                    .max(300)
+                    .max(min_step);
+                let b_cur = b_scores.curve(seg_start + local_cut);
+                let prev_off = row_off[local_cut - 1];
+                let prev_wl = wl[local_cut - 1];
+                let prev_wr = wr[local_cut - 1];
+                let cur_off = row_off[local_cut];
+                let cur_wl = wl[local_cut];
+                for m in cur_wl..=wr[local_cut] {
+                    let j_lo = prev_wl.max(m.saturating_sub(max_step));
+                    let j_hi = prev_wr.min(m.saturating_sub(min_step));
                     if j_lo > j_hi {
                         continue;
                     }
                     let mut best_val = f64::NEG_INFINITY;
                     let mut best_j = j_lo;
                     for j in j_lo..=j_hi {
-                        let prev = dp[local_cut - 1][j];
+                        let prev = dp_buf[prev_off + (j - prev_wl)];
                         if !prev.is_finite() {
                             continue;
                         }
@@ -1868,20 +1931,22 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
                         }
                     }
                     if best_val.is_finite() {
-                        dp[local_cut][m] = b_cur[m] + best_val;
-                        ptr[local_cut][m] = best_j;
+                        dp_buf[cur_off + (m - cur_wl)] = b_cur[m] + best_val;
+                        ptr_buf[cur_off + (m - cur_wl)] = best_j;
                     }
                 }
             }
 
+            let last_wl = wl[last_cut];
+            let last_off = row_off[last_cut];
             let last_hi = wr[last_cut].min(sub_ve.saturating_sub(d_min[sub_k - 1]));
-            if wl[last_cut] > last_hi {
+            if last_wl > last_hi {
                 return None;
             }
             let mut best_end_val = f64::NEG_INFINITY;
-            let mut best_last_m = wl[last_cut];
-            for j in wl[last_cut]..=last_hi {
-                let prev = dp[last_cut][j];
+            let mut best_last_m = last_wl;
+            for j in last_wl..=last_hi {
+                let prev = dp_buf[last_off + (j - last_wl)];
                 if !prev.is_finite() {
                     continue;
                 }
@@ -1898,7 +1963,7 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
             let mut frames = vec![0usize; sub_num_cuts];
             frames[last_cut] = best_last_m;
             for local_cut in (1..sub_num_cuts).rev() {
-                frames[local_cut - 1] = ptr[local_cut][frames[local_cut]];
+                frames[local_cut - 1] = ptr_buf[row_off[local_cut] + (frames[local_cut] - wl[local_cut])];
             }
             Some(frames)
         };
@@ -1908,7 +1973,7 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
         let mut t_dp = Vec::with_capacity(sub_num_cuts);
         for local_cut in 0..sub_num_cuts {
             let n_star = best_frames[local_cut];
-            let b = &raw_b_for_prom[seg_start + local_cut];
+            let b = raw_b_for_prom.curve(seg_start + local_cut);
             let delta = if n_star >= 1 && n_star + 1 < m_frames {
                 let b_prev = b[n_star - 1];
                 let b_cur = b[n_star];
@@ -1933,7 +1998,7 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
         let mut prom_sum = 0.0f64;
         for local_cut in 0..sub_num_cuts {
             let n_star = best_frames[local_cut];
-            let b = &raw_b_for_prom[seg_start + local_cut];
+            let b = raw_b_for_prom.curve(seg_start + local_cut);
             let lo = n_star.saturating_sub(w_loc);
             let hi = (n_star + w_loc).min(m_frames - 1);
             let med_loc = percentile(&b[lo..=hi], 0.50);
@@ -1991,7 +2056,7 @@ pub fn align_split_boundaries(input: &AcousticSplitInput<'_>) -> AcousticSplitOu
         let sub_confs: Vec<f64> = (0..sub_num_cuts)
             .map(|local_cut| {
                 compute_single_cut_confidence(
-                    &raw_b_for_prom[seg_start + local_cut],
+                    raw_b_for_prom.curve(seg_start + local_cut),
                     best_frames[local_cut],
                     dt,
                     0.44,
@@ -3035,5 +3100,39 @@ mod tests {
         assert_eq!(out.cuts.len(), 1);
         assert_eq!(out.cut_confidences.len(), 1);
         assert!((out.cuts[0] - 0.27).abs() < 0.045, "expected ~0.27s, got {}", out.cuts[0]);
+    }
+
+    #[test]
+    fn align_split_25s_40_syllables_banded_dp_completes_fast_and_monotone() {
+        let sr = 16_000u32;
+        let dur_s = 25.0f64;
+        let n = (dur_s * sr as f64) as usize;
+        let mut samples = vec![0.0f32; n];
+        let n_syl = 40usize;
+        let syl_dur = dur_s / (n_syl as f64);
+        for i in 0..n {
+            let t = (i as f64) / (sr as f64);
+            let local = t % syl_dur;
+            // 0.45s voiced vowel + 0.175s quiet dip per syllable
+            let env = if local < syl_dur * 0.72 { 0.45 } else { 0.02 };
+            samples[i] = (env * (2.0 * std::f64::consts::PI * 220.0 * t).sin()) as f32;
+        }
+        let weights = vec![1.0f64; n_syl];
+        let classes = vec![AcousticClass::Syllable; n_syl];
+        let out = align_split_boundaries(&AcousticSplitInput {
+            samples: &samples,
+            sample_rate: sr,
+            samples_origin_sec: 0.0,
+            xmin: 0.0,
+            xmax: dur_s,
+            granularity: SplitGranularity::Syllable,
+            duration_weights: &weights,
+            acoustic_classes: &classes,
+            f0_frames: None,
+            pause_after_indices: &[],
+            pinned_cuts: &[],
+        });
+        assert_eq!(out.cuts.len(), n_syl - 1);
+        assert!(out.cuts.windows(2).all(|w| w[0] < w[1]));
     }
 }

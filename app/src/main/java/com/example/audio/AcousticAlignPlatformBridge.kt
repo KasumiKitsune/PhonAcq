@@ -14,6 +14,7 @@ object AcousticAlignPlatformBridge {
         try {
             System.loadLibrary("tg_jni")
             val ver = TgAcousticJni.nativeVersionJson()
+                ?: return@lazy AcousticAlignJsonCodec.NativeCapabilities(false, false, false, "")
             AcousticAlignJsonCodec.decodeVersionCapabilities(ver)
         } catch (_: Throwable) {
             AcousticAlignJsonCodec.NativeCapabilities(false, false, false, "")
@@ -32,7 +33,7 @@ object AcousticAlignPlatformBridge {
     fun getModelsInfoJson(): String? {
         if (!nativeLoaded) return null
         return try {
-            TgAcousticJni.nativeModelsInfoJson().takeIf { it.contains("\"ok\":true") }
+            TgAcousticJni.nativeModelsInfoJson()?.takeIf { it.contains("\"ok\":true") }
         } catch (_: Throwable) {
             null
         }
@@ -47,6 +48,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeDetectSpeechVadV2FromWavJson(wavFile.absolutePath, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadResult(resp)
         } catch (_: Throwable) {
             null
@@ -63,6 +65,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeDetectSpeechVadV2FromPcmJson(samples, sampleRate, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadResult(resp)
         } catch (_: Throwable) {
             null
@@ -92,6 +95,7 @@ object AcousticAlignPlatformBridge {
                 includeAcousticProfile = includeAcousticProfile
             )
             val resp = TgAcousticJni.nativeAlignSplitSegV2FromWavJson(wavFile.absolutePath, req)
+                ?: return null
             AcousticAlignJsonCodec.decodeAlignResult(resp)
         } catch (_: Throwable) {
             null
@@ -124,6 +128,7 @@ object AcousticAlignPlatformBridge {
                 samplesOriginSec = samplesOriginSec
             )
             val resp = TgAcousticJni.nativeAlignSplitSegV2FromPcmJson(samples, sampleRate, req)
+                ?: return null
             AcousticAlignJsonCodec.decodeAlignResult(resp)
         } catch (_: Throwable) {
             null
@@ -184,6 +189,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeExtractVadPosteriorsV2FromPcmJson(samples, sampleRate, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadPosteriors(resp)
         } catch (_: Throwable) {
             null
@@ -199,6 +205,7 @@ object AcousticAlignPlatformBridge {
         return try {
             val opts = AcousticAlignJsonCodec.encodeVadOptions(minSpeechSec, minSilenceSec)
             val resp = TgAcousticJni.nativeExtractVadPosteriorsV2FromWavJson(wavFile.absolutePath, opts)
+                ?: return null
             AcousticAlignJsonCodec.decodeVadPosteriors(resp)
         } catch (_: Throwable) {
             null
@@ -211,10 +218,17 @@ object AcousticAlignPlatformBridge {
         targetTimeSec: Double,
         minTimeSec: Double,
         maxTimeSec: Double,
-        maxSnapSec: Double = 0.08
+        maxSnapSec: Double = 0.08,
+        samplesOriginSec: Double = 0.0
     ): NeuralSnapResult? {
         if (!nativeLoaded || samples.isEmpty() || sampleRate < 4000) return null
-        if (!targetTimeSec.isFinite() || !minTimeSec.isFinite() || !maxTimeSec.isFinite() || maxTimeSec <= minTimeSec) {
+        if (
+            !samplesOriginSec.isFinite() ||
+            !targetTimeSec.isFinite() ||
+            !minTimeSec.isFinite() ||
+            !maxTimeSec.isFinite() ||
+            maxTimeSec <= minTimeSec
+        ) {
             return null
         }
         return try {
@@ -222,9 +236,11 @@ object AcousticAlignPlatformBridge {
                 targetTimeSec = targetTimeSec,
                 minTimeSec = minTimeSec,
                 maxTimeSec = maxTimeSec,
-                maxSnapSec = maxSnapSec
+                maxSnapSec = maxSnapSec,
+                samplesOriginSec = samplesOriginSec
             )
             val resp = TgAcousticJni.nativeSnapBoundarySegV2FromPcmJson(samples, sampleRate, req)
+                ?: return null
             AcousticAlignJsonCodec.decodeSnapResult(resp)
         } catch (_: Throwable) {
             null
@@ -275,6 +291,21 @@ object AcousticAlignPlatformBridge {
                 ?.takeIf { it.size == 480 }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    fun processDenoiseFrame48kInto(
+        handle: Long,
+        inFrame480: FloatArray,
+        outFrame480: FloatArray
+    ): Boolean {
+        if (!hasDenoiser() || handle <= 0L || inFrame480.size != 480 || outFrame480.size != 480) {
+            return false
+        }
+        return try {
+            TgAcousticJni.nativeDenoiseStreamProcess48kInto(handle, inFrame480, outFrame480)
+        } catch (_: Throwable) {
+            false
         }
     }
 

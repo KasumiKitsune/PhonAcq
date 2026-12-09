@@ -7,8 +7,8 @@
 //!    on input and divide by `32768.0` on output internally.
 //! 3. **Offline warm-up**: prepends 2 silent frames (960 samples = 20 ms @ 48 kHz) before processing
 //!    and trims them off afterwards so frame-0 attenuation does not clip speech onset.
-//! 4. **Zero extra crate dependencies for resampling**: uses a lightweight 10-zero-crossing
-//!    Hann-windowed Sinc resampler for 44.1/22.05/16 kHz <-> 48 kHz conversion.
+//! 4. **Zero extra crate dependencies for resampling**: uses a lightweight 12-zero-crossing
+//!    Blackman-windowed Sinc resampler for 44.1/22.05/16 kHz <-> 48 kHz conversion.
 
 use nnnoiseless::{DenoiseState, FRAME_SIZE};
 use std::collections::HashMap;
@@ -55,6 +55,11 @@ fn build_windowed_sinc_lut() -> Vec<f32> {
     lut
 }
 
+fn windowed_sinc_lut() -> &'static [f32] {
+    static LUT: OnceLock<Vec<f32>> = OnceLock::new();
+    LUT.get_or_init(build_windowed_sinc_lut)
+}
+
 /// Band-limited Blackman-windowed Sinc resampler from `src_sr` to `dst_sr`, producing `out_len` samples.
 pub fn resample_windowed_sinc(samples: &[f32], src_sr: u32, dst_sr: u32, out_len: usize) -> Vec<f32> {
     if samples.is_empty() || out_len == 0 || src_sr == 0 || dst_sr == 0 {
@@ -77,7 +82,7 @@ pub fn resample_windowed_sinc(samples: &[f32], src_sr: u32, dst_sr: u32, out_len
     let inv_half_r_lut = (SINC_LUT_LEN as f64) / half_r;
     let step_in = fs_in / fs_out;
 
-    let lut = build_windowed_sinc_lut();
+    let lut = windowed_sinc_lut();
     let mut out = vec![0.0f32; out_len];
 
     for (i, slot) in out.iter_mut().enumerate() {
@@ -174,11 +179,15 @@ pub fn denoise_aux_pcm(samples: &[f32], sample_rate: u32) -> Option<Vec<f32>> {
         }
     }
 
+    drop(pcm_48k);
+
     let aligned_start = warmup_samples + DENOISE_FRAME_SIZE;
-    let trimmed_48k = &denoised_padded[aligned_start..aligned_start + n48];
     if sample_rate == DENOISE_SAMPLE_RATE {
-        Some(trimmed_48k.to_vec())
+        denoised_padded.copy_within(aligned_start..aligned_start + n48, 0);
+        denoised_padded.truncate(n48);
+        Some(denoised_padded)
     } else {
+        let trimmed_48k = &denoised_padded[aligned_start..aligned_start + n48];
         let mut back = resample_windowed_sinc(trimmed_48k, DENOISE_SAMPLE_RATE, sample_rate, orig_len);
         for s in &mut back {
             *s = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };

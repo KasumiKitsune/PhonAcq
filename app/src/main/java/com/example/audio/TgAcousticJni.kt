@@ -8,43 +8,43 @@ import java.util.Locale
  */
 internal object TgAcousticJni {
     @JvmStatic
-    external fun nativeVersionJson(): String
+    external fun nativeVersionJson(): String?
 
     @JvmStatic
-    external fun nativeModelsInfoJson(): String
+    external fun nativeModelsInfoJson(): String?
 
     @JvmStatic
     external fun nativeDetectSpeechVadV2FromPcmJson(
         samples: FloatArray,
         sampleRate: Int,
         optionsJson: String
-    ): String
+    ): String?
 
     @JvmStatic
     external fun nativeDetectSpeechVadV2FromWavJson(
         wavPath: String,
         optionsJson: String
-    ): String
+    ): String?
 
     @JvmStatic
     external fun nativeAlignSplitSegV2FromPcmJson(
         samples: FloatArray,
         sampleRate: Int,
         requestJson: String
-    ): String
+    ): String?
 
     @JvmStatic
     external fun nativeAlignSplitSegV2FromWavJson(
         wavPath: String,
         requestJson: String
-    ): String
+    ): String?
 
     @JvmStatic
     external fun nativeSnapBoundarySegV2FromPcmJson(
         samples: FloatArray,
         sampleRate: Int,
         requestJson: String
-    ): String
+    ): String?
 
     @JvmStatic
     external fun nativeExtractAcousticProfileSegV2FromPcm(
@@ -67,13 +67,13 @@ internal object TgAcousticJni {
         samples: FloatArray,
         sampleRate: Int,
         optionsJson: String
-    ): String
+    ): String?
 
     @JvmStatic
     external fun nativeExtractVadPosteriorsV2FromWavJson(
         wavPath: String,
         optionsJson: String
-    ): String
+    ): String?
 
     /**
      * Compact flat float array wire layout:
@@ -102,6 +102,13 @@ internal object TgAcousticJni {
         handle: Long,
         frame480: FloatArray
     ): FloatArray?
+
+    @JvmStatic
+    external fun nativeDenoiseStreamProcess48kInto(
+        handle: Long,
+        inFrame480: FloatArray,
+        outFrame480: FloatArray
+    ): Boolean
 
     @JvmStatic
     external fun nativeDenoiseStreamDestroy48k(handle: Long)
@@ -172,14 +179,18 @@ internal object AcousticAlignJsonCodec {
         targetTimeSec: Double,
         minTimeSec: Double,
         maxTimeSec: Double,
-        maxSnapSec: Double
+        maxSnapSec: Double,
+        samplesOriginSec: Double = 0.0
     ): String {
-        return buildString(128) {
+        return buildString(160) {
             append('{')
             append("\"targetTimeSec\":").append(formatNumber(targetTimeSec))
             append(",\"minTimeSec\":").append(formatNumber(minTimeSec))
             append(",\"maxTimeSec\":").append(formatNumber(maxTimeSec))
             append(",\"maxSnapSec\":").append(formatNumber(maxSnapSec))
+            if (samplesOriginSec.isFinite() && samplesOriginSec != 0.0) {
+                append(",\"samplesOriginSec\":").append(formatNumber(samplesOriginSec))
+            }
             append('}')
         }
     }

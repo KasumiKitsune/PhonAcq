@@ -1,4 +1,5 @@
 use std::f64::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 pub const CANONICAL_SAMPLE_RATE: u32 = 16_000;
 pub const HOP_SAMPLES: usize = 160;
@@ -51,6 +52,11 @@ fn build_hann_sinc_lut() -> Vec<f32> {
     lut
 }
 
+fn hann_sinc_lut() -> &'static [f32] {
+    static LUT: OnceLock<Vec<f32>> = OnceLock::new();
+    LUT.get_or_init(build_hann_sinc_lut)
+}
+
 /// Remove DC mean (replacing non-finite samples with 0.0) and resample to canonical 16,000 Hz
 /// using a fixed-table Hann-Sinc band-limited resampler (fc = min(7600 Hz, 0.45 * fs_in), Nz = 16).
 pub fn resample_to_16k(samples: &[f32], sample_rate: u32) -> Vec<f32> {
@@ -93,7 +99,7 @@ pub fn resample_to_16k(samples: &[f32], sample_rate: u32) -> Vec<f32> {
     let inv_half_r_lut = (SINC_LUT_LEN as f64) / half_r;
     let step_in = fs_in / fs_out;
 
-    let lut = build_hann_sinc_lut();
+    let lut = hann_sinc_lut();
     let mut out = vec![0.0f32; n_out];
 
     for (i, slot) in out.iter_mut().enumerate() {
@@ -224,6 +230,46 @@ fn build_mel_bank_24() -> Vec<Vec<(usize, f64)>> {
     bank
 }
 
+struct FeatureV1Tables {
+    hann: [f32; WIN_SAMPLES],
+    power_norm: f64,
+    mel_bank: Vec<Vec<(usize, f64)>>,
+    tot_bins: Vec<usize>,
+}
+
+fn build_feature_v1_tables() -> FeatureV1Tables {
+    let half_fft = N_FFT / 2;
+    let df = (CANONICAL_SAMPLE_RATE as f64) / (N_FFT as f64);
+
+    let mut hann = [0.0f32; WIN_SAMPLES];
+    let mut s_h = 0.0f64;
+    for (i, h) in hann.iter_mut().enumerate() {
+        let v = 0.5 - 0.5 * (TAU * (i as f64) / (WIN_SAMPLES as f64)).cos();
+        *h = v as f32;
+        s_h += v * v;
+    }
+    let power_norm = 1.0 / ((N_FFT as f64) * s_h);
+    let mel_bank = build_mel_bank_24();
+    let tot_bins: Vec<usize> = (0..=half_fft)
+        .filter(|&k| {
+            let f = (k as f64) * df;
+            (60.0..=7600.0).contains(&f)
+        })
+        .collect();
+
+    FeatureV1Tables {
+        hann,
+        power_norm,
+        mel_bank,
+        tot_bins,
+    }
+}
+
+fn feature_v1_tables() -> &'static FeatureV1Tables {
+    static TABLES: OnceLock<FeatureV1Tables> = OnceLock::new();
+    TABLES.get_or_init(build_feature_v1_tables)
+}
+
 fn compute_e_ref_per_frame(e_tot: &[f64]) -> Vec<f64> {
     let t_len = e_tot.len();
     if t_len == 0 {
@@ -305,25 +351,11 @@ pub fn extract_features_from_clean_16k(x: &[f32]) -> AcousticFeatures {
     let n = x.len();
     let t_len = ((n + SUB_HOP_SAMPLES) / HOP_SAMPLES).max(1);
     let half_fft = N_FFT / 2;
-    let df = (CANONICAL_SAMPLE_RATE as f64) / (N_FFT as f64);
-
-    // Periodic 25 ms Hann window (400 samples)
-    let mut hann = [0.0f32; WIN_SAMPLES];
-    let mut s_h = 0.0f64;
-    for (i, h) in hann.iter_mut().enumerate() {
-        let v = 0.5 - 0.5 * (TAU * (i as f64) / (WIN_SAMPLES as f64)).cos();
-        *h = v as f32;
-        s_h += v * v;
-    }
-    let power_norm = 1.0 / ((N_FFT as f64) * s_h);
-
-    let mel_bank = build_mel_bank_24();
-    let tot_bins: Vec<usize> = (0..=half_fft)
-        .filter(|&k| {
-            let f = (k as f64) * df;
-            (60.0..=7600.0).contains(&f)
-        })
-        .collect();
+    let tables = feature_v1_tables();
+    let hann = &tables.hann;
+    let power_norm = tables.power_norm;
+    let mel_bank = &tables.mel_bank;
+    let tot_bins = &tables.tot_bins;
 
     let mut mel_db = vec![[-100.0f64; NUM_MEL_BANDS]; t_len];
     let mut e_tot = vec![-100.0f64; t_len];
@@ -389,7 +421,7 @@ pub fn extract_features_from_clean_16k(x: &[f32]) -> AcousticFeatures {
 
         let mut store_spec = |t_idx: usize, spec: &[f64]| {
             let mut tot_p = 0.0f64;
-            for &b in &tot_bins {
+            for &b in tot_bins {
                 tot_p += spec[b];
             }
             e_tot[t_idx] = 10.0 * (tot_p + 1e-10).log10();
@@ -542,5 +574,30 @@ pub fn extract_features_from_clean_16k(x: &[f32]) -> AcousticFeatures {
         data,
         e_tot_db: e_tot,
         e_ref_db: e_ref,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_sinc_lut_and_v1_tables_match_fresh_builders() {
+        assert_eq!(hann_sinc_lut(), build_hann_sinc_lut().as_slice());
+        let cached = feature_v1_tables();
+        let fresh = build_feature_v1_tables();
+        assert_eq!(cached.hann, fresh.hann);
+        assert_eq!(cached.power_norm.to_bits(), fresh.power_norm.to_bits());
+        assert_eq!(cached.mel_bank, fresh.mel_bank);
+        assert_eq!(cached.tot_bins, fresh.tot_bins);
+
+        // Verify resample_to_16k determinism across repeated calls
+        let pcm_48k: Vec<f32> = (0..4800)
+            .map(|i| ((TAU * 440.0 * (i as f64) / 48_000.0).sin() * 0.5) as f32)
+            .collect();
+        let r1 = resample_to_16k(&pcm_48k, 48_000);
+        let r2 = resample_to_16k(&pcm_48k, 48_000);
+        assert_eq!(r1, r2);
+        assert_eq!(r1.len(), 1600);
     }
 }

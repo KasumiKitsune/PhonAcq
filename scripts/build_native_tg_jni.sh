@@ -17,7 +17,7 @@ usage() {
 Usage: scripts/build_native_tg_jni.sh [--android] [--desktop] [--all] [--target <rust-triple>]
 
 Options:
-  --android             Build Android arm64-v8a & armeabi-v7a libtg_jni.so (16KB page-aligned)
+  --android             Build Android arm64-v8a (16KB page-aligned) & armeabi-v7a libtg_jni.so
                         into app/src/main/jniLibs/<abi>/libtg_jni.so
   --desktop             Build Desktop native library into desktop-windows/src/main/resources/native/<platform>/
   --all                 Build both --desktop and --android
@@ -112,8 +112,8 @@ verify_elf_align() {
   fi
 
   if [ -z "$readelf_bin" ]; then
-    echo "WARN: Neither readelf nor llvm-readelf found; skipping ELF PT_LOAD alignment check for $so_file" >&2
-    return 0
+    echo "ERROR: Neither readelf nor llvm-readelf found; cannot verify ELF PT_LOAD alignment for $so_file" >&2
+    exit 1
   fi
 
   echo "Verifying ELF PT_LOAD alignment (>= ${min_align_hex}) for $so_file ($readelf_bin):"
@@ -160,12 +160,22 @@ build_android() {
 
   mkdir -p "${JNI_LIBS_DIR}"
   local page_flag="-C link-arg=-Wl,-z,max-page-size=16384"
-  local combined_rustflags="${RUSTFLAGS:+${RUSTFLAGS} }${page_flag}"
+  local base_rustflags="${RUSTFLAGS:-}"
+  local aarch64_rustflags="${base_rustflags:+${base_rustflags} }${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:+${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS} }${page_flag}"
+  local armv7_rustflags="${base_rustflags:+${base_rustflags} }${CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS:-}"
+  armv7_rustflags="${armv7_rustflags% }"
 
-  echo "Building Android tg_jni (arm64-v8a, armeabi-v7a) with 16KB page-size alignment..."
+  echo "Building Android tg_jni (arm64-v8a with 16KB page-size alignment, armeabi-v7a)..."
   (
     cd "${CRATE_DIR}"
-    RUSTFLAGS="${combined_rustflags}" cargo ndk \
+    # Apply 16KB page-size alignment strictly to aarch64-linux-android; unset global RUSTFLAGS
+    # so it neither overrides target-specific rustflags nor injects 16KB alignment into 32-bit armeabi-v7a.
+    unset RUSTFLAGS
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${aarch64_rustflags}"
+    if [ -n "${armv7_rustflags}" ]; then
+      export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS="${armv7_rustflags}"
+    fi
+    cargo ndk \
       --platform "${ANDROID_API_LEVEL}" \
       -t arm64-v8a \
       -t armeabi-v7a \

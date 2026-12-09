@@ -370,7 +370,7 @@ def export_tgnn_v3(
         assert b.shape == (c_out,), f"{name} bias mismatch {b.shape} vs {c_out}"
 
         flags = 0
-        if kt > 1 and float(np.max(np.abs(w4[..., 0] - w4[..., -1]))) == 0.0:
+        if kt > 1 and (kt % 2 == 1) and np.array_equal(w4, w4[..., ::-1]):
             flags |= FLAG_TIME_SYM
             # Store [center_tap (kt//2), right_taps (kt//2+1 .. kt)] matching expand_time_symmetry
             mid = kt // 2

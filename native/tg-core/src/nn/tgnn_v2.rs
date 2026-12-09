@@ -450,10 +450,24 @@ impl VadNetV2 {
         let n_layers = num_layers as usize;
         let n_channels = channel_count as usize;
         let n_weights = weight_bytes as usize;
-        let scales_off = TGNN_HEADER_BYTES + n_layers * TGNN_LAYER_DESC_V2_BYTES;
-        let biases_off = scales_off + n_channels * 4;
-        let weights_off = biases_off + n_channels * 4;
-        let expected_total = weights_off + n_weights;
+        let layer_table_bytes = n_layers
+            .checked_mul(TGNN_LAYER_DESC_V2_BYTES)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let scales_off = TGNN_HEADER_BYTES
+            .checked_add(layer_table_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let channel_bytes = n_channels
+            .checked_mul(4)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let biases_off = scales_off
+            .checked_add(channel_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let weights_off = biases_off
+            .checked_add(channel_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let expected_total = weights_off
+            .checked_add(n_weights)
+            .ok_or(TgnnError::InvalidDimensions)?;
 
         if bytes.len() != expected_total {
             return Err(TgnnError::InvalidLength {
@@ -491,6 +505,9 @@ impl VadNetV2 {
 
         let mut layers = Vec::with_capacity(n_layers);
         let mut max_channels = FEATURE_DIM_V2.max(hidden_dim as usize);
+        let mut cur_c = FEATURE_DIM_V2;
+        let mut cur_t_scale: u64 = 1;
+        let mut res_state: Option<(usize, u64)> = None;
         for i in 0..n_layers {
             let off = TGNN_HEADER_BYTES + i * TGNN_LAYER_DESC_V2_BYTES;
             let desc = LayerDescV2 {
@@ -507,54 +524,101 @@ impl VadNetV2 {
             };
             let ci = desc.c_in as usize;
             let co = desc.c_out as usize;
+            if ci == 0 || ci != cur_c {
+                return Err(TgnnError::InvalidLayerDesc(i));
+            }
             let (p_needed, w_needed) = match desc.op_kind {
                 OP_POINTWISE_1D => {
-                    if ci == 0 || co == 0 {
+                    if co == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co, ci * co)
+                    let w = ci.checked_mul(co).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (co, w)
                 }
                 OP_DEPTHWISE_1D => {
-                    if ci == 0 || ci != co || desc.kernel == 0 || desc.kernel % 2 == 0 || desc.stride == 0 {
+                    if ci != co || desc.kernel == 0 || desc.kernel % 2 == 0 || desc.stride == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co, (desc.kernel as usize) * co)
+                    let w = (desc.kernel as usize)
+                        .checked_mul(co)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (co, w)
                 }
                 OP_CONV_1D => {
-                    if ci == 0 || co == 0 || desc.kernel == 0 || desc.kernel % 2 == 0 || desc.stride == 0 {
+                    if co == 0 || desc.kernel == 0 || desc.kernel % 2 == 0 || desc.stride == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co, co * (desc.kernel as usize) * ci)
+                    let w = co
+                        .checked_mul(desc.kernel as usize)
+                        .and_then(|v| v.checked_mul(ci))
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (co, w)
                 }
                 OP_LOCAL_SE => {
-                    if ci == 0 || co == 0 || desc.kernel == 0 || desc.kernel % 2 == 0 {
+                    if co == 0 || desc.kernel == 0 || desc.kernel % 2 == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co + ci, 2 * ci * co)
+                    let p = co.checked_add(ci).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let w = 2usize
+                        .checked_mul(ci)
+                        .and_then(|v| v.checked_mul(co))
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (p, w)
                 }
                 OP_BIGRU => {
-                    if ci == 0 || co == 0 {
+                    if co == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (12 * co, 6 * co * (ci + co))
+                    let p = 12usize.checked_mul(co).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let ci_plus_co = ci.checked_add(co).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let w = 6usize
+                        .checked_mul(co)
+                        .and_then(|v| v.checked_mul(ci_plus_co))
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (p, w)
                 }
                 _ => return Err(TgnnError::InvalidLayerDesc(i)),
             };
-            if (desc.param_idx as usize) + p_needed > n_channels
-                || (desc.weight_off as usize) + w_needed > n_weights
-            {
+            let param_end = (desc.param_idx as usize)
+                .checked_add(p_needed)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            let weight_end = (desc.weight_off as usize)
+                .checked_add(w_needed)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            if param_end > n_channels || weight_end > n_weights {
                 return Err(TgnnError::InvalidLayerDesc(i));
             }
-            if desc.res_mode == RES_WRAP_RESIDUAL && desc.out_channels() != ci {
-                return Err(TgnnError::InvalidLayerDesc(i));
+            let c_out_eff = desc.out_channels();
+            let stride = (desc.stride as u64).max(1);
+            let next_t_scale = match desc.op_kind {
+                OP_CONV_1D | OP_DEPTHWISE_1D if stride > 1 => cur_t_scale
+                    .checked_mul(stride)
+                    .ok_or(TgnnError::InvalidLayerDesc(i))?,
+                _ => cur_t_scale,
+            };
+            match desc.res_mode {
+                RES_NONE => {}
+                RES_PUSH_AND_KEEP => {
+                    res_state = Some((ci, cur_t_scale));
+                }
+                RES_POP_AND_ADD => match res_state.take() {
+                    Some((rc, rt)) if rc == c_out_eff && rt == next_t_scale => {}
+                    _ => return Err(TgnnError::InvalidLayerDesc(i)),
+                },
+                RES_WRAP_RESIDUAL => {
+                    if c_out_eff != ci || next_t_scale != cur_t_scale {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                }
+                _ => return Err(TgnnError::InvalidLayerDesc(i)),
             }
-            max_channels = max_channels.max(ci).max(desc.out_channels());
+            cur_c = c_out_eff;
+            cur_t_scale = next_t_scale;
+            max_channels = max_channels.max(ci).max(c_out_eff);
             layers.push(desc);
         }
 
-        if layers.first().map(|l| l.c_in as usize) != Some(FEATURE_DIM_V2)
-            || layers.last().map(|l| l.out_channels()) != Some(VAD_V2_OUT_SUBFRAME_DIM)
-        {
+        if cur_c != VAD_V2_OUT_SUBFRAME_DIM {
             return Err(TgnnError::InvalidDimensions);
         }
 
@@ -620,16 +684,31 @@ impl VadNetV2 {
         Ok(VadHeadWeightsF32 { head_hid, head_out })
     }
 
-    /// Keep all frozen trunk + BiGRU INT8 bytes/scales/biases untouched, symmetrically per-channel
-    /// INT8 re-quantize ONLY `head_hid` and `head_out`, and emit a valid `.tgnn v2` binary with CRC32.
-    pub fn clone_with_updated_heads_to_bytes(
+    /// Fallible variant of [`Self::clone_with_updated_heads_to_bytes`] that returns `Err`
+    /// instead of panicking if the model's head layout or supplied head tensor shapes do not match.
+    pub fn try_clone_with_updated_heads_to_bytes(
         &self,
         updated_heads: &VadHeadWeightsF32,
         model_tag: &str,
-    ) -> Vec<u8> {
-        let [i_hid, i_out] = self
-            .head_layer_indices()
-            .expect("VadNetV2 must have valid head_hid/head_out layers");
+    ) -> Result<Vec<u8>, TgnnError> {
+        let [i_hid, i_out] = self.head_layer_indices()?;
+        let check_layer = |idx: usize, lw: &LayerWeightsF32| -> Result<(), TgnnError> {
+            let desc = &self.layers[idx];
+            let expected_w = (desc.c_out as usize)
+                .checked_mul(desc.c_in as usize)
+                .ok_or(TgnnError::InvalidLayerDesc(idx))?;
+            if lw.c_in != desc.c_in as usize
+                || lw.c_out != desc.c_out as usize
+                || lw.biases.len() != desc.c_out as usize
+                || lw.weights.len() != expected_w
+            {
+                return Err(TgnnError::InvalidLayerDesc(idx));
+            }
+            Ok(())
+        };
+        check_layer(i_hid, &updated_heads.head_hid)?;
+        check_layer(i_out, &updated_heads.head_out)?;
+
         let mut scales = self.scales.clone();
         let mut biases = self.biases.clone();
         let mut weights = self.weights.clone();
@@ -649,14 +728,25 @@ impl VadNetV2 {
             &updated_heads.head_out,
         );
 
-        pack_tgnn_v2_bytes(
+        Ok(pack_tgnn_v2_bytes(
             &self.header,
             &self.layers,
             &scales,
             &biases,
             &weights,
             model_tag,
-        )
+        ))
+    }
+
+    /// Keep all frozen trunk + BiGRU INT8 bytes/scales/biases untouched, symmetrically per-channel
+    /// INT8 re-quantize ONLY `head_hid` and `head_out`, and emit a valid `.tgnn v2` binary with CRC32.
+    pub fn clone_with_updated_heads_to_bytes(
+        &self,
+        updated_heads: &VadHeadWeightsF32,
+        model_tag: &str,
+    ) -> Vec<u8> {
+        self.try_clone_with_updated_heads_to_bytes(updated_heads, model_tag)
+            .expect("VadNetV2 must have valid head_hid/head_out layers")
     }
 
     fn forward_features_internal(
@@ -1207,10 +1297,24 @@ impl SegNetV2 {
         let n_layers = num_layers as usize;
         let n_channels = channel_count as usize;
         let n_weights = weight_bytes as usize;
-        let scales_off = TGNN_HEADER_BYTES + n_layers * TGNN_LAYER_DESC_V2_BYTES;
-        let biases_off = scales_off + n_channels * 4;
-        let weights_off = biases_off + n_channels * 4;
-        let expected_total = weights_off + n_weights;
+        let layer_table_bytes = n_layers
+            .checked_mul(TGNN_LAYER_DESC_V2_BYTES)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let scales_off = TGNN_HEADER_BYTES
+            .checked_add(layer_table_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let channel_bytes = n_channels
+            .checked_mul(4)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let biases_off = scales_off
+            .checked_add(channel_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let weights_off = biases_off
+            .checked_add(channel_bytes)
+            .ok_or(TgnnError::InvalidDimensions)?;
+        let expected_total = weights_off
+            .checked_add(n_weights)
+            .ok_or(TgnnError::InvalidDimensions)?;
 
         if bytes.len() != expected_total {
             return Err(TgnnError::InvalidLength {
@@ -1247,7 +1351,12 @@ impl SegNetV2 {
         };
 
         let mut layers = Vec::with_capacity(n_layers);
-        let mut max_channels = FEATURE_DIM_V2.max(hidden_dim as usize);
+        let h_dim = hidden_dim as usize;
+        let mut max_channels = FEATURE_DIM_V2.max(h_dim);
+        let mut cur_c = FEATURE_DIM_V2;
+        let mut res_c: Option<usize> = None;
+        let mut skip_c: Option<usize> = None;
+        let mut trunk_c: Option<usize> = None;
         let mut emitted_dim = 0usize;
 
         for i in 0..n_layers {
@@ -1271,7 +1380,8 @@ impl SegNetV2 {
                     if ci == 0 || co == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co, ci * co)
+                    let w = ci.checked_mul(co).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (co, w)
                 }
                 OP_DEPTHWISE_1D => {
                     if ci == 0
@@ -1282,7 +1392,10 @@ impl SegNetV2 {
                     {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co, (desc.kernel as usize) * co)
+                    let w = (desc.kernel as usize)
+                        .checked_mul(co)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (co, w)
                 }
                 OP_CONV_1D => {
                     if ci == 0
@@ -1293,31 +1406,96 @@ impl SegNetV2 {
                     {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co, co * (desc.kernel as usize) * ci)
+                    let w = co
+                        .checked_mul(desc.kernel as usize)
+                        .and_then(|v| v.checked_mul(ci))
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (co, w)
                 }
                 OP_LOCAL_SE => {
                     if ci == 0 || co == 0 || desc.kernel == 0 || desc.kernel % 2 == 0 {
                         return Err(TgnnError::InvalidLayerDesc(i));
                     }
-                    (co + ci, 2 * ci * co)
+                    let p = co.checked_add(ci).ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    let w = 2usize
+                        .checked_mul(ci)
+                        .and_then(|v| v.checked_mul(co))
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    (p, w)
                 }
                 _ => return Err(TgnnError::InvalidLayerDesc(i)),
             };
-            if (desc.param_idx as usize) + p_needed > n_channels
-                || (desc.weight_off as usize) + w_needed > n_weights
-            {
+            let param_end = (desc.param_idx as usize)
+                .checked_add(p_needed)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            let weight_end = (desc.weight_off as usize)
+                .checked_add(w_needed)
+                .ok_or(TgnnError::InvalidLayerDesc(i))?;
+            if param_end > n_channels || weight_end > n_weights {
                 return Err(TgnnError::InvalidLayerDesc(i));
             }
-            if desc.res_mode == RES_HEAD_EMIT {
-                emitted_dim += desc.out_channels();
+
+            // Static topology & arena bounds validation
+            if desc.res_mode == RES_HEAD_START {
+                if desc.op_kind == OP_CONCAT_SKIP_PW || trunk_c != Some(ci) || ci > h_dim {
+                    return Err(TgnnError::InvalidLayerDesc(i));
+                }
+            } else if desc.op_kind == OP_CONCAT_SKIP_PW {
+                match skip_c {
+                    Some(sc) if sc <= h_dim && cur_c.checked_add(sc) == Some(ci) => {}
+                    _ => return Err(TgnnError::InvalidLayerDesc(i)),
+                }
+            } else if ci != cur_c {
+                return Err(TgnnError::InvalidLayerDesc(i));
             }
-            max_channels = max_channels.max(ci).max(desc.out_channels());
+
+            let c_out_eff = desc.out_channels();
+            match desc.res_mode {
+                RES_NONE | RES_HEAD_START => {}
+                RES_PUSH_AND_KEEP => {
+                    if desc.op_kind == OP_CONCAT_SKIP_PW || ci > h_dim {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    res_c = Some(ci);
+                }
+                RES_POP_AND_ADD => match res_c.take() {
+                    Some(rc) if rc == c_out_eff && rc <= h_dim => {}
+                    _ => return Err(TgnnError::InvalidLayerDesc(i)),
+                },
+                RES_POP_ADD_AND_SAVE_SKIP => match res_c.take() {
+                    Some(rc) if rc == c_out_eff && rc <= h_dim => {
+                        skip_c = Some(c_out_eff);
+                    }
+                    _ => return Err(TgnnError::InvalidLayerDesc(i)),
+                },
+                RES_WRAP_RESIDUAL => {
+                    if desc.op_kind == OP_CONCAT_SKIP_PW || c_out_eff != ci {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                }
+                RES_SAVE_TRUNK => {
+                    if c_out_eff > h_dim {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                    trunk_c = Some(c_out_eff);
+                }
+                RES_HEAD_EMIT => {
+                    emitted_dim = emitted_dim
+                        .checked_add(c_out_eff)
+                        .ok_or(TgnnError::InvalidLayerDesc(i))?;
+                    if emitted_dim > SEG_V2_OUT_DIM {
+                        return Err(TgnnError::InvalidLayerDesc(i));
+                    }
+                }
+                _ => return Err(TgnnError::InvalidLayerDesc(i)),
+            }
+
+            cur_c = c_out_eff;
+            max_channels = max_channels.max(ci).max(c_out_eff);
             layers.push(desc);
         }
 
-        if layers.first().map(|l| l.c_in as usize) != Some(FEATURE_DIM_V2)
-            || emitted_dim != SEG_V2_OUT_DIM
-        {
+        if emitted_dim != SEG_V2_OUT_DIM {
             return Err(TgnnError::InvalidDimensions);
         }
 
@@ -1395,16 +1573,41 @@ impl SegNetV2 {
         })
     }
 
-    /// Keep all frozen trunk INT8 bytes/scales/biases untouched, symmetrically per-channel INT8
-    /// re-quantize ONLY the 6 head layers, and emit a valid `.tgnn v2` binary with recomputed IEEE CRC32.
-    pub fn clone_with_updated_heads_to_bytes(
+    /// Fallible variant of [`Self::clone_with_updated_heads_to_bytes`] that returns `Err`
+    /// instead of panicking if the model's head layout or supplied head tensor shapes do not match.
+    pub fn try_clone_with_updated_heads_to_bytes(
         &self,
         updated_heads: &SegHeadWeightsF32,
         model_tag: &str,
-    ) -> Vec<u8> {
-        let [p0, p1, s0, s1, m0, m1] = self
-            .head_layer_indices()
-            .expect("SegNetV2 must have valid 6-layer multi-head layout");
+    ) -> Result<Vec<u8>, TgnnError> {
+        let [p0, p1, s0, s1, m0, m1] = self.head_layer_indices()?;
+        let check_layer = |idx: usize, lw: &LayerWeightsF32| -> Result<(), TgnnError> {
+            let desc = &self.layers[idx];
+            let k = if desc.op_kind == OP_CONV_1D {
+                desc.kernel as usize
+            } else {
+                1
+            };
+            let expected_w = (desc.c_out as usize)
+                .checked_mul(k)
+                .and_then(|v| v.checked_mul(desc.c_in as usize))
+                .ok_or(TgnnError::InvalidLayerDesc(idx))?;
+            if lw.c_in != desc.c_in as usize
+                || lw.c_out != desc.c_out as usize
+                || lw.biases.len() != desc.c_out as usize
+                || lw.weights.len() != expected_w
+            {
+                return Err(TgnnError::InvalidLayerDesc(idx));
+            }
+            Ok(())
+        };
+        check_layer(p0, &updated_heads.head_phone_0)?;
+        check_layer(p1, &updated_heads.head_phone_1)?;
+        check_layer(s0, &updated_heads.head_syl_0)?;
+        check_layer(s1, &updated_heads.head_syl_1)?;
+        check_layer(m0, &updated_heads.head_manner_0)?;
+        check_layer(m1, &updated_heads.head_manner_1)?;
+
         let mut scales = self.scales.clone();
         let mut biases = self.biases.clone();
         let mut weights = self.weights.clone();
@@ -1416,14 +1619,25 @@ impl SegNetV2 {
         overwrite_quantized_layer(&mut scales, &mut biases, &mut weights, &self.layers[m0], &updated_heads.head_manner_0);
         overwrite_quantized_layer(&mut scales, &mut biases, &mut weights, &self.layers[m1], &updated_heads.head_manner_1);
 
-        pack_tgnn_v2_bytes(
+        Ok(pack_tgnn_v2_bytes(
             &self.header,
             &self.layers,
             &scales,
             &biases,
             &weights,
             model_tag,
-        )
+        ))
+    }
+
+    /// Keep all frozen trunk INT8 bytes/scales/biases untouched, symmetrically per-channel INT8
+    /// re-quantize ONLY the 6 head layers, and emit a valid `.tgnn v2` binary with recomputed IEEE CRC32.
+    pub fn clone_with_updated_heads_to_bytes(
+        &self,
+        updated_heads: &SegHeadWeightsF32,
+        model_tag: &str,
+    ) -> Vec<u8> {
+        self.try_clone_with_updated_heads_to_bytes(updated_heads, model_tag)
+            .expect("SegNetV2 must have valid 6-layer multi-head layout")
     }
 
     /// Run stem + 6 ConvNeXt-SE + `skip_fuse` (returning `trunk [n_frames * 144]`) AND the 3
@@ -2346,6 +2560,121 @@ mod tests {
         assert!(
             max_logit_diff < 1e-4,
             "SegNetV2 max_logit_diff={max_logit_diff:.6e} (must be < 1e-4)"
+        );
+    }
+
+    #[test]
+    fn vad_v2_rejects_overflow_header_and_broken_topology() {
+        let mut hdr = vec![0u8; TGNN_HEADER_BYTES];
+        hdr[0..4].copy_from_slice(TGNN_MAGIC);
+        hdr[4..6].copy_from_slice(&TGNN_VERSION_V2.to_le_bytes());
+        hdr[6..8].copy_from_slice(&TGNN_ARCH_VAD_V2.to_le_bytes());
+        hdr[8..12].copy_from_slice(&16_000u32.to_le_bytes());
+        hdr[12..14].copy_from_slice(&160u16.to_le_bytes());
+        hdr[14..16].copy_from_slice(&(FEATURE_DIM_V2 as u16).to_le_bytes());
+        hdr[16..18].copy_from_slice(&(VAD_V2_OUT_SUBFRAME_DIM as u16).to_le_bytes());
+        hdr[18..20].copy_from_slice(&64u16.to_le_bytes());
+        hdr[20..22].copy_from_slice(&1u16.to_le_bytes());
+        hdr[24..28].copy_from_slice(&1u32.to_le_bytes());
+        hdr[28..32].copy_from_slice(&0x4000_0001u32.to_le_bytes());
+        assert!(VadNetV2::from_bytes(&hdr).is_err());
+
+        // Valid CRC but residual pop after stride=2 downsample must be rejected
+        let base_hdr = TgnnHeader {
+            version: TGNN_VERSION_V2,
+            arch_id: TGNN_ARCH_VAD_V2,
+            sample_rate: 16_000,
+            hop_samples: 160,
+            in_dim: FEATURE_DIM_V2 as u16,
+            out_dim: VAD_V2_OUT_SUBFRAME_DIM as u16,
+            hidden_dim: 48,
+            num_layers: 2,
+            weight_bytes: 0,
+            channel_count: 0,
+            crc32_ieee: 0,
+            model_tag: "bad-vad".into(),
+        };
+        let layers = vec![
+            LayerDescV2 {
+                op_kind: OP_CONV_1D,
+                act_kind: 1,
+                res_mode: RES_PUSH_AND_KEEP,
+                kernel: 3,
+                stride: 2,
+                dilation: 1,
+                c_in: FEATURE_DIM_V2 as u16,
+                c_out: FEATURE_DIM_V2 as u16,
+                param_idx: 0,
+                weight_off: 0,
+            },
+            LayerDescV2 {
+                op_kind: OP_POINTWISE_1D,
+                act_kind: 0,
+                res_mode: RES_POP_AND_ADD,
+                kernel: 1,
+                stride: 1,
+                dilation: 1,
+                c_in: FEATURE_DIM_V2 as u16,
+                c_out: VAD_V2_OUT_SUBFRAME_DIM as u16,
+                param_idx: FEATURE_DIM_V2 as u32,
+                weight_off: (FEATURE_DIM_V2 * 3 * FEATURE_DIM_V2) as u32,
+            },
+        ];
+        let n_ch = FEATURE_DIM_V2 + VAD_V2_OUT_SUBFRAME_DIM;
+        let n_w = FEATURE_DIM_V2 * 3 * FEATURE_DIM_V2 + FEATURE_DIM_V2 * VAD_V2_OUT_SUBFRAME_DIM;
+        let blob = pack_tgnn_v2_bytes(
+            &base_hdr,
+            &layers,
+            &vec![1.0; n_ch],
+            &vec![0.0; n_ch],
+            &vec![0i8; n_w],
+            "bad-vad",
+        );
+        assert_eq!(
+            VadNetV2::from_bytes(&blob).unwrap_err(),
+            TgnnError::InvalidLayerDesc(1)
+        );
+    }
+
+    #[test]
+    fn seg_v2_rejects_disconnected_concat_skip_pw() {
+        let base_hdr = TgnnHeader {
+            version: TGNN_VERSION_V2,
+            arch_id: TGNN_ARCH_SEG_V2,
+            sample_rate: 16_000,
+            hop_samples: 160,
+            in_dim: FEATURE_DIM_V2 as u16,
+            out_dim: SEG_V2_OUT_DIM as u16,
+            hidden_dim: 48,
+            num_layers: 1,
+            weight_bytes: 0,
+            channel_count: 0,
+            crc32_ieee: 0,
+            model_tag: "bad-seg".into(),
+        };
+        let layers = vec![LayerDescV2 {
+            op_kind: OP_CONCAT_SKIP_PW,
+            act_kind: 0,
+            res_mode: RES_HEAD_EMIT,
+            kernel: 1,
+            stride: 1,
+            dilation: 1,
+            c_in: FEATURE_DIM_V2 as u16,
+            c_out: SEG_V2_OUT_DIM as u16,
+            param_idx: 0,
+            weight_off: 0,
+        }];
+        let blob = pack_tgnn_v2_bytes(
+            &base_hdr,
+            &layers,
+            &vec![1.0; SEG_V2_OUT_DIM],
+            &vec![0.0; SEG_V2_OUT_DIM],
+            &vec![0i8; FEATURE_DIM_V2 * SEG_V2_OUT_DIM],
+            "bad-seg",
+        );
+        assert_eq!(
+            SegNetV2::from_bytes(&blob).unwrap_err(),
+            TgnnError::InvalidLayerDesc(0)
         );
     }
 }

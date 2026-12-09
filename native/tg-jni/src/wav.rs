@@ -48,7 +48,10 @@ pub struct WavMonoWindow {
     pub total_duration_sec: f64,
 }
 
-/// Hard safety limit (~2 hours at 48 kHz mono = ~345M samples) to prevent pathological allocations.
+/// Hard safety limit to prevent pathological allocations (tightened on 32-bit targets to avoid OOM).
+#[cfg(target_pointer_width = "32")]
+const MAX_FULL_READ_FRAMES: u64 = 15 * 60 * 48_000;
+#[cfg(not(target_pointer_width = "32"))]
 const MAX_FULL_READ_FRAMES: u64 = 120 * 60 * 48_000;
 const IO_CHUNK_BYTES: usize = 65_536;
 
@@ -100,6 +103,7 @@ fn parse_wav_metadata<R: Read + Seek>(reader: &mut R) -> Result<WavMetadata, Str
         let chunk_id = &chdr[0..4];
         let raw_chunk_size = u32::from_le_bytes([chdr[4], chdr[5], chdr[6], chdr[7]]) as u64;
         let payload_start = pos + 8;
+        let mut step_size = raw_chunk_size;
 
         if chunk_id == b"ds64" && is_rf64 && raw_chunk_size >= 24 && payload_start + 24 <= file_len
         {
@@ -149,12 +153,13 @@ fn parse_wav_metadata<R: Read + Seek>(reader: &mut R) -> Result<WavMetadata, Str
             let clamped_size = effective_size.min(file_len.saturating_sub(payload_start));
             data_offset = Some(payload_start);
             data_size = clamped_size;
+            step_size = effective_size;
             if sample_format.is_some() {
                 break;
             }
         }
 
-        let padded_size = raw_chunk_size.saturating_add(raw_chunk_size & 1);
+        let padded_size = step_size.saturating_add(step_size & 1);
         match payload_start.checked_add(padded_size) {
             Some(next_pos) if next_pos > pos => pos = next_pos,
             _ => break,
@@ -273,10 +278,14 @@ fn stream_frames_to_mono<R: Read + Seek>(
         .seek(SeekFrom::Start(seek_pos))
         .map_err(|e| format!("WAV seek frame failed: {e}"))?;
 
+    let frame_count_usize = usize::try_from(frame_count)
+        .map_err(|_| format!("WAV frame count overflows address space ({frame_count})"))?;
     let frames_per_chunk = (IO_CHUNK_BYTES / block_align).max(1);
     let mut raw_buf = vec![0u8; frames_per_chunk * block_align];
-    let mut out = Vec::with_capacity(frame_count as usize);
-    let mut remaining = frame_count as usize;
+    let mut out = Vec::new();
+    out.try_reserve_exact(frame_count_usize)
+        .map_err(|e| format!("WAV allocation failed for {frame_count_usize} frames: {e}"))?;
+    let mut remaining = frame_count_usize;
     let inv_ch = 1.0f32 / (channels as f32);
 
     while remaining > 0 {
@@ -323,6 +332,13 @@ fn stream_frames_to_mono<R: Read + Seek>(
     }
 
     Ok(out)
+}
+
+/// Parse only WAV container metadata (sample rate, channels, total frames, duration) without decoding PCM.
+pub fn read_wav_metadata(path: &Path) -> Result<WavMetadata, String> {
+    let file = File::open(path).map_err(|e| format!("Failed to open WAV '{}': {e}", path.display()))?;
+    let mut reader = BufReader::with_capacity(IO_CHUNK_BYTES, file);
+    parse_wav_metadata(&mut reader)
 }
 
 /// Stream-read an entire WAV file directly into mono `f32` samples without double buffering.
@@ -382,4 +398,61 @@ pub fn read_wav_mono_window(
         samples_origin_sec,
         total_duration_sec,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn rf64_data_chunk_before_fmt_parses_using_ds64_effective_size() {
+        let pcm_samples: [i16; 32] = std::array::from_fn(|i| ((i as i16) - 16) * 512);
+        let data_bytes_len = (pcm_samples.len() * 2) as u64; // 64 bytes
+
+        let mut wav = Vec::new();
+        // RF64 header (12 bytes)
+        wav.extend_from_slice(b"RF64");
+        wav.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+
+        // ds64 chunk (8 + 28 bytes)
+        wav.extend_from_slice(b"ds64");
+        wav.extend_from_slice(&28u32.to_le_bytes());
+        wav.extend_from_slice(&0u64.to_le_bytes()); // riffSize (unused here)
+        wav.extend_from_slice(&data_bytes_len.to_le_bytes()); // dataSize = 64
+        wav.extend_from_slice(&(pcm_samples.len() as u64).to_le_bytes()); // sampleCount
+        wav.extend_from_slice(&0u32.to_le_bytes()); // tableLength
+
+        // data chunk placed BEFORE fmt chunk, with raw size = 0xFFFF_FFFF (RF64 sentinel)
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        for s in pcm_samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        // fmt chunk placed AFTER data chunk
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&16_000u32.to_le_bytes()); // 16 kHz
+        wav.extend_from_slice(&32_000u32.to_le_bytes()); // byte rate
+        wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+
+        let mut cursor = Cursor::new(wav);
+        let meta = parse_wav_metadata(&mut cursor).expect("RF64 data-before-fmt must parse");
+        assert_eq!(meta.sample_rate, 16_000);
+        assert_eq!(meta.channels, 1);
+        assert_eq!(meta.total_frames, 32);
+
+        let decoded = stream_frames_to_mono(&mut cursor, meta, 0, meta.total_frames)
+            .expect("stream decode must succeed");
+        assert_eq!(decoded.len(), 32);
+        for (i, &v) in decoded.iter().enumerate() {
+            let expected = (pcm_samples[i] as f32) / 32768.0;
+            assert!((v - expected).abs() < 1e-6);
+        }
+    }
 }

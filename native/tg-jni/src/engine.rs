@@ -1,15 +1,18 @@
 use crate::denoise;
-use crate::wav::{read_wav_mono_all, read_wav_mono_window};
+use crate::wav::{read_wav_metadata, read_wav_mono_all, read_wav_mono_window, WavMetadata};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use tg_core::acoustic_split::{AcousticClass, AcousticSplitInput, SplitGranularity};
+use tg_core::nn::hybrid::decode_vad_segments_from_track_no_zc;
 use tg_core::nn::{
-    active_models_info, align_split_with_profile_seg_v2, builtin_seg2_net, builtin_swift_f0_net,
-    builtin_vad2_net, decode_vad_segments_from_track, detect_speech_segments_vad_v2,
-    extract_seg_v2_acoustic_profile, extract_vad_posteriors_v2_with_model,
-    prescan_global_energy_profile, snap_boundary_to_acoustic_edge_seg_v2, SegNetV2, SwiftF0Net,
-    VadNetV2, VadParams, BUILTIN_SEG2_BYTES, BUILTIN_SWIFTF0_BYTES, BUILTIN_VAD2_BYTES,
+    active_models_info, active_seg2_net, active_vad2_net, align_split_with_profile_seg_v2,
+    builtin_swift_f0_net, decode_vad_segments_from_track, detect_speech_segments_vad_v2,
+    extract_seg_v2_acoustic_profile, extract_vad_posteriors_v2_window_with_model,
+    extract_vad_posteriors_v2_with_model, prescan_global_energy_profile,
+    snap_boundary_to_acoustic_edge_seg_v2, GlobalEnergyProfile, SegNetV2, SwiftF0Net, VadNetV2,
+    VadParams, VadPosteriorTrack, VadSegment, BUILTIN_SEG2_BYTES, BUILTIN_SWIFTF0_BYTES,
+    BUILTIN_VAD2_BYTES,
 };
 
 const SEG_CONTEXT_PAD_SEC: f64 = 0.70;
@@ -49,18 +52,16 @@ fn base64_encode(input: &[u8]) -> String {
     unsafe { String::from_utf8_unchecked(out) }
 }
 
-static VAD_SINGLETON: OnceLock<&'static VadNetV2> = OnceLock::new();
-static SEG_SINGLETON: OnceLock<&'static SegNetV2> = OnceLock::new();
 static SWIFT_F0_SINGLETON: OnceLock<&'static SwiftF0Net> = OnceLock::new();
 
 #[inline]
-fn vad2_singleton() -> &'static VadNetV2 {
-    *VAD_SINGLETON.get_or_init(builtin_vad2_net)
+fn vad2_active() -> Arc<VadNetV2> {
+    active_vad2_net()
 }
 
 #[inline]
-fn seg2_singleton() -> &'static SegNetV2 {
-    *SEG_SINGLETON.get_or_init(builtin_seg2_net)
+fn seg2_active() -> Arc<SegNetV2> {
+    active_seg2_net()
 }
 
 #[inline]
@@ -136,8 +137,8 @@ struct ModelsInfoResponse {
 }
 
 pub fn models_info_json() -> String {
-    let _ = vad2_singleton();
-    let _ = seg2_singleton();
+    let _ = vad2_active();
+    let _ = seg2_active();
     let sf0 = swift_f0_singleton();
     let models = active_models_info();
     let resp = ModelsInfoResponse {
@@ -247,9 +248,9 @@ pub fn detect_speech_vad_v2_from_pcm_json(
         Err(e) => return error_json(e),
     };
 
-    let model = vad2_singleton();
+    let model = vad2_active();
     let duration_sec = (samples.len() as f64) / (sample_rate as f64);
-    let raw_segs = detect_speech_segments_vad_v2(samples, sample_rate, &params, model);
+    let raw_segs = detect_speech_segments_vad_v2(samples, sample_rate, &params, model.as_ref());
     let segments: Vec<VadSegmentDto> = raw_segs
         .into_iter()
         .filter(|s| s.start.is_finite() && s.end.is_finite() && s.end > s.start)
@@ -269,15 +270,259 @@ pub fn detect_speech_vad_v2_from_pcm_json(
     serde_json::to_string(&resp).unwrap_or_else(|e| error_json(e.to_string()))
 }
 
+const STREAMING_VAD_DIRECT_MAX_SEC: f64 = 36.0;
+const STREAMING_VAD_CHUNK_SEC: f64 = 30.0;
+const STREAMING_VAD_OVERLAP_SEC: f64 = 2.0;
+
+fn percentile_sorted_f64(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return -100.0;
+    }
+    let n = sorted.len();
+    if n == 1 {
+        return sorted[0];
+    }
+    let pos = p.clamp(0.0, 1.0) * ((n - 1) as f64);
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    let frac = pos - (lo as f64);
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+fn prescan_wav_global_energy_profile(
+    path: &Path,
+    sample_rate: u32,
+    duration_sec: f64,
+) -> Result<GlobalEnergyProfile, String> {
+    if sample_rate == 0 || !duration_sec.is_finite() || duration_sec <= 0.0 {
+        return Ok(GlobalEnergyProfile {
+            noise_floor_db: -100.0,
+            peak_ref_db: -55.0,
+            dynamic_range_db: 0.0,
+        });
+    }
+    let fs = sample_rate as f64;
+    let win = ((0.020 * fs).round() as usize).max(16);
+    let hop = ((0.050 * fs).round() as usize).max(8);
+    let stride = (sample_rate / 16_000).max(1) as usize;
+
+    let mut frame_db: Vec<f64> = Vec::new();
+    let mut t_start = 0.0f64;
+    while t_start < duration_sec - 1e-6 {
+        let t_end = (t_start + STREAMING_VAD_CHUNK_SEC).min(duration_sec);
+        let chunk = read_wav_mono_window(path, t_start, t_end)?;
+        let samples = &chunk.samples;
+        if samples.len() >= win {
+            let n_frames = (samples.len() - win) / hop + 1;
+            frame_db.reserve(n_frames);
+            for f in 0..n_frames {
+                let base = f * hop;
+                let end = base + win;
+                let mut sum = 0.0f64;
+                let mut sum_sq = 0.0f64;
+                let mut cnt = 0usize;
+                let mut idx = base;
+                while idx < end {
+                    let s = samples[idx];
+                    if s.is_finite() {
+                        let v = s as f64;
+                        sum += v;
+                        sum_sq += v * v;
+                        cnt += 1;
+                    }
+                    idx += stride;
+                }
+                let var = if cnt > 0 {
+                    let inv = 1.0 / (cnt as f64);
+                    let mean = sum * inv;
+                    (sum_sq * inv - mean * mean).max(0.0)
+                } else {
+                    0.0
+                };
+                frame_db.push(10.0 * (var + 1e-10).log10());
+            }
+        }
+        t_start = t_end;
+    }
+
+    if frame_db.is_empty() {
+        return Ok(GlobalEnergyProfile {
+            noise_floor_db: -100.0,
+            peak_ref_db: -55.0,
+            dynamic_range_db: 0.0,
+        });
+    }
+    frame_db.sort_by(|a, b| a.total_cmp(b));
+    let noise_floor_db = percentile_sorted_f64(&frame_db, 0.10).clamp(-100.0, 0.0);
+    let peak_ref_db = percentile_sorted_f64(&frame_db, 0.95).clamp(-55.0, 0.0);
+    let dynamic_range_db = (peak_ref_db - noise_floor_db).max(0.0);
+    Ok(GlobalEnergyProfile {
+        noise_floor_db,
+        peak_ref_db,
+        dynamic_range_db,
+    })
+}
+
+fn extract_vad_posteriors_v2_streaming_wav(
+    path: &Path,
+    meta: WavMetadata,
+    model: &VadNetV2,
+) -> Result<(VadPosteriorTrack, GlobalEnergyProfile), String> {
+    let duration_sec = meta.duration_sec();
+    let global_profile = prescan_wav_global_energy_profile(path, meta.sample_rate, duration_sec)?;
+    let total_frames = ((duration_sec * 100.0).round() as usize).max(1);
+    let mut p_vad = vec![0u8; total_frames];
+    let mut p_obstruent = vec![0u8; total_frames];
+    let mut p_stop_cl = vec![0u8; total_frames];
+
+    let mut t_start = 0.0f64;
+    while t_start < duration_sec - 1e-6 {
+        let t_end = (t_start + STREAMING_VAD_CHUNK_SEC).min(duration_sec);
+        let pad_l = (t_start - STREAMING_VAD_OVERLAP_SEC).max(0.0);
+        let pad_r = (t_end + STREAMING_VAD_OVERLAP_SEC).min(duration_sec);
+        let win = read_wav_mono_window(path, pad_l, pad_r)?;
+        if !win.samples.is_empty() {
+            let chunk_track = extract_vad_posteriors_v2_window_with_model(
+                &win.samples,
+                win.sample_rate,
+                win.samples_origin_sec,
+                t_start,
+                t_end,
+                Some(global_profile),
+                model,
+            );
+            let f_base = (chunk_track.origin_sec * 100.0).round() as usize;
+            let count = chunk_track
+                .num_frames
+                .min(chunk_track.p_vad.len())
+                .min(chunk_track.p_obstruent.len())
+                .min(chunk_track.p_stop_cl.len());
+            for i in 0..count {
+                let dst = f_base + i;
+                if dst < total_frames {
+                    p_vad[dst] = chunk_track.p_vad[i];
+                    p_obstruent[dst] = chunk_track.p_obstruent[i];
+                    p_stop_cl[dst] = chunk_track.p_stop_cl[i];
+                }
+            }
+        }
+        t_start = t_end;
+    }
+
+    let track = VadPosteriorTrack {
+        hop_ms: 10,
+        origin_sec: 0.0,
+        num_frames: total_frames,
+        p_vad,
+        p_obstruent,
+        p_stop_cl,
+    };
+    Ok((track, global_profile))
+}
+
+fn find_zero_crossing_window(path: &Path, t_sec: f64, duration_sec: f64) -> f64 {
+    let win_lo = (t_sec - 0.015).max(0.0);
+    let win_hi = (t_sec + 0.015).min(duration_sec);
+    let Ok(win) = read_wav_mono_window(path, win_lo, win_hi) else {
+        return t_sec;
+    };
+    if win.samples.len() < 2 || win.sample_rate == 0 {
+        return t_sec;
+    }
+    let fs = win.sample_rate as f64;
+    let rel_t = (t_sec - win.samples_origin_sec).max(0.0);
+    let center = (rel_t * fs).round() as isize;
+    let search_rad = ((0.008 * fs).round() as isize).max(8);
+    let lo = (center - search_rad).max(1) as usize;
+    let hi = (center + search_rad).min((win.samples.len() as isize) - 1) as usize;
+    let mut best_idx = center.clamp(0, (win.samples.len() - 1) as isize) as usize;
+    let mut best_dist = usize::MAX;
+    for i in lo..=hi {
+        let prev = win.samples[i - 1];
+        let cur = win.samples[i];
+        if (prev <= 0.0 && cur >= 0.0) || (prev >= 0.0 && cur <= 0.0) {
+            let d = i.abs_diff(center.max(0) as usize);
+            if d < best_dist {
+                best_dist = d;
+                best_idx = i;
+            }
+        }
+    }
+    win.samples_origin_sec + (best_idx as f64) / fs
+}
+
+fn snap_segments_zero_crossing_wav(
+    path: &Path,
+    duration_sec: f64,
+    segs: Vec<VadSegment>,
+) -> Vec<VadSegment> {
+    if segs.is_empty() {
+        return segs;
+    }
+    let mut out = Vec::with_capacity(segs.len());
+    for i in 0..segs.len() {
+        let seg = segs[i];
+        let lo = if i > 0 { segs[i - 1].end } else { 0.0 };
+        let hi = if i + 1 < segs.len() {
+            segs[i + 1].start
+        } else {
+            duration_sec
+        };
+        let s = find_zero_crossing_window(path, seg.start, duration_sec).clamp(lo, seg.end);
+        let e = find_zero_crossing_window(path, seg.end, duration_sec).clamp(s, hi);
+        if e - s > 0.005 {
+            out.push(VadSegment { start: s, end: e });
+        }
+    }
+    out
+}
+
 pub fn detect_speech_vad_v2_from_wav_json(wav_path: &str, options_json: &str) -> String {
     if wav_path.trim().is_empty() {
         return error_json("Empty WAV path");
     }
-    let wav = match read_wav_mono_all(Path::new(wav_path)) {
-        Ok(w) => w,
+    let path = Path::new(wav_path);
+    let meta = match read_wav_metadata(path) {
+        Ok(m) => m,
         Err(e) => return error_json(e),
     };
-    detect_speech_vad_v2_from_pcm_json(&wav.samples, wav.sample_rate, options_json)
+    if meta.total_frames == 0 || meta.sample_rate < 4000 {
+        return error_json(format!(
+            "Invalid WAV input for VAD (frames={}, sampleRate={})",
+            meta.total_frames, meta.sample_rate
+        ));
+    }
+    if meta.duration_sec() <= STREAMING_VAD_DIRECT_MAX_SEC {
+        let wav = match read_wav_mono_all(path) {
+            Ok(w) => w,
+            Err(e) => return error_json(e),
+        };
+        return detect_speech_vad_v2_from_pcm_json(&wav.samples, wav.sample_rate, options_json);
+    }
+
+    let params = match parse_vad_params(options_json) {
+        Ok(p) => p,
+        Err(e) => return error_json(e),
+    };
+    let model = vad2_active();
+    let duration_sec = meta.duration_sec();
+    let (track, _) = match extract_vad_posteriors_v2_streaming_wav(path, meta, model.as_ref()) {
+        Ok(v) => v,
+        Err(e) => return error_json(e),
+    };
+    let mut raw_segs = decode_vad_segments_from_track_no_zc(&track, duration_sec, &params);
+    if params.snap_zero_crossing {
+        raw_segs = snap_segments_zero_crossing_wav(path, duration_sec, raw_segs);
+    }
+    let segments = clamp_vad_segments(raw_segs, duration_sec);
+    let resp = VadResponse {
+        ok: true,
+        segments,
+        duration_sec,
+        used_neural: true,
+        model_tag: model.header.model_tag.clone(),
+    };
+    serde_json::to_string(&resp).unwrap_or_else(|e| error_json(e.to_string()))
 }
 
 fn clamp_vad_segments(
@@ -309,7 +554,7 @@ pub fn extract_vad_posteriors_v2_from_pcm_json(
         Err(e) => return error_json(e),
     };
 
-    let model = vad2_singleton();
+    let model = vad2_active();
     let duration_sec = (samples.len() as f64) / (sample_rate as f64);
     let global_profile = prescan_global_energy_profile(samples, sample_rate);
     let track = extract_vad_posteriors_v2_with_model(
@@ -317,7 +562,7 @@ pub fn extract_vad_posteriors_v2_from_pcm_json(
         sample_rate,
         0.0,
         Some(global_profile),
-        model,
+        model.as_ref(),
     );
 
     // Strictly unpadded raw hysteresis segments (pad_ms = 0, no zero-crossing jitter)
@@ -356,11 +601,70 @@ pub fn extract_vad_posteriors_v2_from_wav_json(wav_path: &str, options_json: &st
     if wav_path.trim().is_empty() {
         return error_json("Empty WAV path");
     }
-    let wav = match read_wav_mono_all(Path::new(wav_path)) {
-        Ok(w) => w,
+    let path = Path::new(wav_path);
+    let meta = match read_wav_metadata(path) {
+        Ok(m) => m,
         Err(e) => return error_json(e),
     };
-    extract_vad_posteriors_v2_from_pcm_json(&wav.samples, wav.sample_rate, options_json)
+    if meta.total_frames == 0 || meta.sample_rate < 4000 {
+        return error_json(format!(
+            "Invalid WAV input for VAD posteriors (frames={}, sampleRate={})",
+            meta.total_frames, meta.sample_rate
+        ));
+    }
+    if meta.duration_sec() <= STREAMING_VAD_DIRECT_MAX_SEC {
+        let wav = match read_wav_mono_all(path) {
+            Ok(w) => w,
+            Err(e) => return error_json(e),
+        };
+        return extract_vad_posteriors_v2_from_pcm_json(
+            &wav.samples,
+            wav.sample_rate,
+            options_json,
+        );
+    }
+
+    let params = match parse_vad_params(options_json) {
+        Ok(p) => p,
+        Err(e) => return error_json(e),
+    };
+    let model = vad2_active();
+    let duration_sec = meta.duration_sec();
+    let (track, global_profile) =
+        match extract_vad_posteriors_v2_streaming_wav(path, meta, model.as_ref()) {
+            Ok(v) => v,
+            Err(e) => return error_json(e),
+        };
+
+    let raw_params = VadParams {
+        pad_ms: 0.0,
+        snap_zero_crossing: false,
+        ..params
+    };
+    let raw_segments = clamp_vad_segments(
+        decode_vad_segments_from_track_no_zc(&track, duration_sec, &raw_params),
+        duration_sec,
+    );
+    let mut compat_segs = decode_vad_segments_from_track_no_zc(&track, duration_sec, &params);
+    if params.snap_zero_crossing {
+        compat_segs = snap_segments_zero_crossing_wav(path, duration_sec, compat_segs);
+    }
+    let segments = clamp_vad_segments(compat_segs, duration_sec);
+
+    let resp = VadPosteriorsResponse {
+        ok: true,
+        hop_ms: track.hop_ms,
+        num_frames: track.num_frames,
+        duration_sec,
+        p_vad_b64: base64_encode(&track.p_vad),
+        p_obstruent_b64: base64_encode(&track.p_obstruent),
+        p_stop_cl_b64: base64_encode(&track.p_stop_cl),
+        raw_segments,
+        segments,
+        global_noise_floor_db: global_profile.noise_floor_db,
+        model_tag: model.header.model_tag.clone(),
+    };
+    serde_json::to_string(&resp).unwrap_or_else(|e| error_json(e.to_string()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -457,7 +761,7 @@ fn run_align_split_seg_v2(
                 samples_origin_sec,
                 req.start_sec,
                 req.end_sec,
-                seg2_singleton(),
+                seg2_active().as_ref(),
             );
             if prof.num_frames > 0 {
                 Some(base64_encode(&prof.encode_tgap()))
@@ -529,9 +833,9 @@ fn run_align_split_seg_v2(
         pinned_cuts: &[],
     };
 
-    let model = seg2_singleton();
+    let model = seg2_active();
     let (out, profile_opt) =
-        align_split_with_profile_seg_v2(&input, model, req.include_acoustic_profile);
+        align_split_with_profile_seg_v2(&input, model.as_ref(), req.include_acoustic_profile);
     let used_neural = !out.fallback_to_equal;
     let fallback_reason = if out.fallback_to_equal {
         Some("seg_v2_fallback_equal".to_string())
@@ -594,7 +898,7 @@ pub fn extract_acoustic_profile_seg_v2_from_pcm(
         origin,
         start_sec,
         end_sec,
-        seg2_singleton(),
+        seg2_active().as_ref(),
     );
     if prof.num_frames == 0 {
         return None;
@@ -745,14 +1049,14 @@ pub fn snap_boundary_seg_v2_from_pcm_json(
         0.08
     };
 
-    let model = seg2_singleton();
+    let model = seg2_active();
     let res = snap_boundary_to_acoustic_edge_seg_v2(
         samples,
         sample_rate,
         origin,
         req.target_time_sec,
         max_snap,
-        model,
+        model.as_ref(),
     );
 
     let within_bounds = res.found
@@ -1510,5 +1814,54 @@ mod tests {
         let frame_out = denoise_stream_process_48k(h, &[0.0f32; 480]).expect("stream frame");
         assert_eq!(frame_out.len(), 480);
         denoise_stream_destroy_48k(h);
+    }
+
+    #[test]
+    fn streaming_long_wav_vad_matches_full_pcm_segments() {
+        // 42 s (> 36 s streaming threshold) @ 16 kHz exercises 2 chunks (30 s + 12 s) with 2 s overlap.
+        let sr = 16_000u32;
+        let dur_s = 42.0f64;
+        let n = (sr as usize) * 42;
+        let mut pcm = vec![0.0f32; n];
+        // Two speech bursts: [5.0, 8.0] (chunk 1) and [33.0, 36.0] (chunk 2)
+        for (i, slot) in pcm.iter_mut().enumerate() {
+            let t = (i as f64) / (sr as f64);
+            let in_burst = (5.0..=8.0).contains(&t) || (33.0..=36.0).contains(&t);
+            if in_burst {
+                *slot = (0.35 * (TAU * 180.0 * t).sin()
+                    + 0.20 * (TAU * 360.0 * t).sin()
+                    + 0.10 * (TAU * 720.0 * t).sin()) as f32;
+            }
+        }
+
+        let mut b16 = Vec::with_capacity(pcm.len() * 2);
+        for &s in &pcm {
+            let val = (s * 32767.0).round().clamp(-32768.0, 32767.0) as i16;
+            b16.extend_from_slice(&val.to_le_bytes());
+        }
+        let wav_path = temp_wav_path("streaming_long_vad_42s");
+        write_wav_bytes(&wav_path, 1, 1, sr, 16, &b16, false);
+
+        let full_json = detect_speech_vad_v2_from_pcm_json(&pcm, sr, "{}");
+        let stream_json = detect_speech_vad_v2_from_wav_json(wav_path.to_str().unwrap(), "{}");
+        let post_json = extract_vad_posteriors_v2_from_wav_json(wav_path.to_str().unwrap(), "{}");
+        let _ = fs::remove_file(&wav_path);
+
+        let fv: serde_json::Value = serde_json::from_str(&full_json).unwrap();
+        let sv: serde_json::Value = serde_json::from_str(&stream_json).unwrap();
+        let pv: serde_json::Value = serde_json::from_str(&post_json).unwrap();
+        assert_eq!(fv["ok"], true);
+        assert_eq!(sv["ok"], true);
+        assert_eq!(pv["ok"], true);
+
+        let f_segs = fv["segments"].as_array().unwrap();
+        let s_segs = sv["segments"].as_array().unwrap();
+        assert_eq!(f_segs.len(), s_segs.len(), "segment count mismatch: full={f_segs:?} stream={s_segs:?}");
+        for (a, b) in f_segs.iter().zip(s_segs.iter()) {
+            let ds = (a["startSec"].as_f64().unwrap() - b["startSec"].as_f64().unwrap()).abs();
+            let de = (a["endSec"].as_f64().unwrap() - b["endSec"].as_f64().unwrap()).abs();
+            assert!(ds < 0.05 && de < 0.05, "boundary drift: full={a:?} stream={b:?}");
+        }
+        assert_eq!(pv["numFrames"].as_u64().unwrap() as usize, (dur_s * 100.0).round() as usize);
     }
 }

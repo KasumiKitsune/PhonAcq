@@ -43,7 +43,17 @@ function Resolve-AndroidNdkHome {
     foreach ($sdk in $sdkCandidates) {
         $ndkRoot = Join-Path $sdk "ndk"
         if (Test-Path $ndkRoot) {
-            $dirs = Get-ChildItem -Path $ndkRoot -Directory | Sort-Object Name -Descending
+            $dirs = Get-ChildItem -Path $ndkRoot -Directory | Sort-Object -Property @(
+                @{ Expression = {
+                    $parsed = $null
+                    if ([version]::TryParse(($_.Name -replace '[^0-9.].*$', ''), [ref]$parsed)) {
+                        $parsed
+                    } else {
+                        [version]"0.0"
+                    }
+                }; Descending = $true },
+                @{ Expression = { $_.Name }; Descending = $true }
+            )
             if ($dirs.Count -gt 0) {
                 return $dirs[0].FullName
             }
@@ -69,8 +79,7 @@ function Test-ElfAlignment {
             Select-Object -ExpandProperty FullName -First 1
     }
     if (-not $readelf) {
-        Write-Warning "llvm-readelf.exe not found; skipping PT_LOAD alignment check for $SoPath"
-        return
+        throw "llvm-readelf.exe not found in PATH or under $ResolvedNdkHome\toolchains\llvm\prebuilt; cannot verify PT_LOAD alignment for $SoPath"
     }
 
     $output = & $readelf -lW $SoPath
@@ -133,17 +142,27 @@ if ($Android) {
     $prevNdkHome = $env:ANDROID_NDK_HOME
     $prevNdkRoot = $env:ANDROID_NDK_ROOT
     $prevRustflags = $env:RUSTFLAGS
+    $prevAarch64Rustflags = $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS
+    $prevArmv7Rustflags = $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS
 
     $env:ANDROID_NDK_HOME = $resolvedNdk
     $env:ANDROID_NDK_ROOT = $resolvedNdk
     $pageFlag = "-C link-arg=-Wl,-z,max-page-size=16384"
-    $env:RUSTFLAGS = if ($prevRustflags) { "$prevRustflags $pageFlag" } else { $pageFlag }
+    $aarch64Parts = @($prevRustflags, $prevAarch64Rustflags, $pageFlag) | Where-Object { $_ -and $_.Trim() }
+    $armv7Parts = @($prevRustflags, $prevArmv7Rustflags) | Where-Object { $_ -and $_.Trim() }
+    # Apply 16KB page-size alignment strictly to aarch64-linux-android; clear global RUSTFLAGS
+    # (whose precedence would otherwise override target-specific rustflags or leak into 32-bit armeabi-v7a).
+    Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+    $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = ($aarch64Parts -join " ")
+    if ($armv7Parts.Count -gt 0) {
+        $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS = ($armv7Parts -join " ")
+    }
 
     $jniLibsDir = Join-Path $RepoRoot "app\src\main\jniLibs"
     New-Item -ItemType Directory -Force -Path $jniLibsDir | Out-Null
 
     Write-Host "Using ANDROID_NDK_HOME=$resolvedNdk"
-    Write-Host "Building Android libtg_jni.so (arm64-v8a, armeabi-v7a) with 16KB page-size alignment..."
+    Write-Host "Building Android libtg_jni.so (arm64-v8a with 16KB page-size alignment, armeabi-v7a)..."
     Push-Location $CrateDir
     try {
         & cargo ndk --platform $AndroidApiLevel -t arm64-v8a -t armeabi-v7a -o $jniLibsDir build --release
@@ -155,6 +174,8 @@ if ($Android) {
         $env:ANDROID_NDK_HOME = $prevNdkHome
         $env:ANDROID_NDK_ROOT = $prevNdkRoot
         $env:RUSTFLAGS = $prevRustflags
+        $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = $prevAarch64Rustflags
+        $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS = $prevArmv7Rustflags
     }
 
     # 64-bit arm64-v8a must satisfy Android 15 16KB page-size alignment (0x4000);

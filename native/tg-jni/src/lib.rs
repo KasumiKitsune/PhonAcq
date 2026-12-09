@@ -3,7 +3,7 @@ pub mod engine;
 pub mod wav;
 
 use jni::objects::{JClass, JFloatArray, JString};
-use jni::sys::{jbyteArray, jdouble, jfloatArray, jint, jlong, jstring};
+use jni::sys::{jboolean, jbyteArray, jdouble, jfloatArray, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -26,13 +26,42 @@ fn jfloat_array_to_vec(env: &JNIEnv, arr: &JFloatArray) -> Result<Vec<f32>, Stri
     if len <= 0 {
         return Ok(Vec::new());
     }
-    let mut out = vec![0.0f32; len as usize];
-    env.get_float_array_region(arr, 0, &mut out)
-        .map_err(|e| format!("JNI get_float_array_region failed: {e}"))?;
+    let n = usize::try_from(len)
+        .map_err(|_| format!("JNI float array length out of range: {len}"))?;
+    let mut out: Vec<f32> = Vec::new();
+    out.try_reserve_exact(n)
+        .map_err(|_| format!("JNI float array allocation failed for {n} elements"))?;
+
+    // Copy directly into uninitialized spare capacity via raw JNI GetFloatArrayRegion
+    // to eliminate a redundant zero-fill pass over large PCM arrays.
+    let raw_env = env.get_raw();
+    if raw_env.is_null() {
+        return Err("JNIEnv raw pointer is null".to_string());
+    }
+    unsafe {
+        let fns = *raw_env;
+        if fns.is_null() {
+            return Err("JNI function table pointer is null".to_string());
+        }
+        let get_region = (*fns)
+            .GetFloatArrayRegion
+            .ok_or_else(|| "JNI GetFloatArrayRegion unavailable".to_string())?;
+        get_region(raw_env, arr.as_raw(), 0, len, out.as_mut_ptr());
+    }
+    if env.exception_check().unwrap_or(true) {
+        return Err("JNI get_float_array_region failed: Java exception pending".to_string());
+    }
+    // SAFETY: GetFloatArrayRegion populated all `n` elements without raising a Java exception.
+    unsafe {
+        out.set_len(n);
+    }
     Ok(out)
 }
 
 fn return_json_string(env: &mut JNIEnv, json: String) -> jstring {
+    if env.exception_check().unwrap_or(true) {
+        return std::ptr::null_mut();
+    }
     match env.new_string(json) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -52,12 +81,18 @@ where
 }
 
 fn return_byte_array(env: &mut JNIEnv, bytes: Option<Vec<u8>>) -> jbyteArray {
-    match bytes {
-        Some(ref buf) if !buf.is_empty() => match env.byte_array_from_slice(buf) {
-            Ok(arr) => arr.into_raw(),
-            Err(_) => std::ptr::null_mut(),
-        },
-        _ => std::ptr::null_mut(),
+    if env.exception_check().unwrap_or(true) {
+        return std::ptr::null_mut();
+    }
+    let Some(ref buf) = bytes else {
+        return std::ptr::null_mut();
+    };
+    if buf.is_empty() || i32::try_from(buf.len()).is_err() {
+        return std::ptr::null_mut();
+    }
+    match env.byte_array_from_slice(buf) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 
@@ -73,19 +108,29 @@ where
     return_byte_array(env, bytes)
 }
 
-fn return_float_array(env: &mut JNIEnv, values: Option<Vec<f32>>) -> jfloatArray {
-    match values {
-        Some(ref buf) if !buf.is_empty() => match env.new_float_array(buf.len() as i32) {
-            Ok(arr) => {
-                if env.set_float_array_region(&arr, 0, buf).is_ok() {
-                    arr.into_raw()
-                } else {
-                    std::ptr::null_mut()
-                }
-            }
+fn return_float_slice(env: &mut JNIEnv, buf: &[f32]) -> jfloatArray {
+    if env.exception_check().unwrap_or(true) || buf.is_empty() {
+        return std::ptr::null_mut();
+    }
+    let Ok(n) = i32::try_from(buf.len()) else {
+        return std::ptr::null_mut();
+    };
+    match env.new_float_array(n) {
+        Ok(arr) => match env.set_float_array_region(&arr, 0, buf) {
+            Ok(()) => arr.into_raw(),
             Err(_) => std::ptr::null_mut(),
         },
-        _ => std::ptr::null_mut(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+fn return_float_array(env: &mut JNIEnv, values: Option<Vec<f32>>) -> jfloatArray {
+    if env.exception_check().unwrap_or(true) {
+        return std::ptr::null_mut();
+    }
+    match values {
+        Some(ref buf) => return_float_slice(env, buf),
+        None => std::ptr::null_mut(),
     }
 }
 
@@ -386,13 +431,71 @@ pub extern "system" fn Java_com_example_audio_TgAcousticJni_nativeDenoiseStreamP
     handle: jlong,
     frame480: JFloatArray<'local>,
 ) -> jfloatArray {
-    run_guarded_floats(&mut env, |env| {
-        if handle <= 0 {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if handle <= 0 || frame480.is_null() {
             return None;
         }
-        let frame = jfloat_array_to_vec(env, &frame480).ok()?;
-        engine::denoise_stream_process_48k(handle as i64, &frame)
-    })
+        let len = env.get_array_length(&frame480).ok()?;
+        if usize::try_from(len).ok()? != denoise::DENOISE_FRAME_SIZE {
+            return None;
+        }
+        let mut in_buf = [0.0f32; denoise::DENOISE_FRAME_SIZE];
+        env.get_float_array_region(&frame480, 0, &mut in_buf).ok()?;
+        let mut out_buf = [0.0f32; denoise::DENOISE_FRAME_SIZE];
+        if denoise::process_stream_frame_48k_into(handle as i64, &in_buf, &mut out_buf) {
+            Some(out_buf)
+        } else {
+            None
+        }
+    }));
+    match result {
+        Ok(Some(out_buf)) => return_float_slice(&mut env, &out_buf),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_audio_TgAcousticJni_nativeDenoiseStreamProcess48kInto<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    in_frame480: JFloatArray<'local>,
+    out_frame480: JFloatArray<'local>,
+) -> jboolean {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if handle <= 0 || in_frame480.is_null() || out_frame480.is_null() {
+            return false;
+        }
+        let Ok(in_len) = env.get_array_length(&in_frame480) else {
+            return false;
+        };
+        let Ok(out_len) = env.get_array_length(&out_frame480) else {
+            return false;
+        };
+        if usize::try_from(in_len).ok() != Some(denoise::DENOISE_FRAME_SIZE)
+            || usize::try_from(out_len).ok() != Some(denoise::DENOISE_FRAME_SIZE)
+        {
+            return false;
+        }
+        let mut in_buf = [0.0f32; denoise::DENOISE_FRAME_SIZE];
+        if env.get_float_array_region(&in_frame480, 0, &mut in_buf).is_err() {
+            return false;
+        }
+        let mut out_buf = [0.0f32; denoise::DENOISE_FRAME_SIZE];
+        if !denoise::process_stream_frame_48k_into(handle as i64, &in_buf, &mut out_buf) {
+            return false;
+        }
+        if env.exception_check().unwrap_or(true) {
+            return false;
+        }
+        env.set_float_array_region(&out_frame480, 0, &out_buf).is_ok()
+    }));
+    match result {
+        Ok(true) => JNI_TRUE,
+        _ => JNI_FALSE,
+    }
 }
 
 #[no_mangle]
