@@ -376,7 +376,7 @@ class BatchImportTransactionTest {
     @Test
     fun `benchmark 1000 recordings batch transaction vs unbatched per-row writes on Android Room`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val dbDir = File(app.cacheDir, "room_bench_${System.nanoTime()}").apply { mkdirs() }
+        val dbDir = File(System.getProperty("java.io.tmpdir"), "pa_rb_${System.nanoTime()}").apply { mkdirs() }
         val baselineDbFile = File(dbDir, "baseline.db")
         val batchedDbFile = File(dbDir, "batched.db")
         val baselineDb = Room.databaseBuilder(app, AppDatabase::class.java, baselineDbFile.absolutePath)
