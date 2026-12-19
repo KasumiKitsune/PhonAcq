@@ -114,6 +114,12 @@
       --accent-amber: #D97706;
       --accent-amber-tint: #FEF3C7;
 
+      /* 统一双色键盘焦点环（WCAG 2.2 SC 2.4.7 & SC 1.4.11） */
+      --focus-ring-color: #1D4ED8;
+      --focus-ring-halo: #FFFFFF;
+      --focus-ring-width: 2px;
+      --focus-ring-offset: 2px;
+
       /* 字体规范 */
       --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
       --font-sans: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
@@ -160,6 +166,18 @@
       background: none;
       border: none;
       cursor: pointer;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible,
+    [tabindex]:not([tabindex="-1"]):focus-visible,
+    [role="button"]:focus-visible,
+    [role="slider"]:focus-visible,
+    .wf-btn:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo);
     }
 
     img, svg {
@@ -227,7 +245,7 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 2px 0;
+      padding: 2px 4px;
     }
 
     .ruler-station-btn {
@@ -235,7 +253,8 @@
       font-size: 11px;
       color: var(--ink-muted);
       text-align: left;
-      padding: 4px 0 4px 10px;
+      padding: 4px 4px 4px 6px;
+      border-radius: 3px;
       transition: color 0.2s ease;
     }
 
@@ -664,7 +683,7 @@
       border-radius: 2px;
       background-color: var(--bg-paper);
       color: var(--ink-secondary);
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .tone-preset-btn:hover,
@@ -739,8 +758,10 @@
     }
 
     .dl-card-btn:focus-visible {
-      outline: 2px solid var(--brand-cyan);
-      outline-offset: 2px;
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo), 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, background-color 0.22s ease;
     }
 
     .dl-card-top {
@@ -840,6 +861,12 @@
       background: linear-gradient(145deg, #1D4ED8 0%, #1E40AF 100%);
       border-color: #1E40AF;
       box-shadow: 0 14px 28px -8px rgba(29, 78, 216, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    .dl-card-btn.is-primary-os:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo), 0 10px 24px -8px rgba(29, 78, 216, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
     }
 
     .dl-card-btn.is-primary-os .dl-os-icon {
@@ -1046,6 +1073,10 @@
       user-select: none;
     }
 
+    .phone-frame:has(.phone-screen:focus-visible) {
+      border-color: var(--focus-ring-color);
+    }
+
     .phone-screen {
       position: relative;
       width: 100%;
@@ -1056,6 +1087,15 @@
       background-color: var(--bg-paper);
       --split: 50%;
       touch-action: pan-y;
+    }
+
+    .phone-screen:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow:
+        0 0 0 var(--focus-ring-width) var(--focus-ring-halo),
+        inset 0 0 0 2px var(--focus-ring-halo),
+        inset 0 0 0 4px var(--focus-ring-color);
     }
 
     .compare-layer {
@@ -1130,9 +1170,14 @@
     }
 
     .compare-divider:hover .compare-handle,
-    .compare-divider.is-dragging .compare-handle {
+    .compare-divider.is-dragging .compare-handle,
+    .phone-screen:focus-visible .compare-handle {
       background-color: var(--brand-cyan);
       color: #FFFFFF;
+    }
+
+    .phone-screen:focus-visible .compare-handle {
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo), 0 0 0 calc(var(--focus-ring-width) * 2) var(--focus-ring-color);
     }
 
     .compare-caption-bar {
@@ -1243,7 +1288,7 @@
       background-color: var(--bg-card);
       color: var(--ink-secondary);
       border-radius: 2px;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .stage-tab-btn.is-active {
@@ -1529,7 +1574,7 @@
       background-color: var(--bg-card);
       border-radius: 3px;
       color: var(--ink-secondary);
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .take-pill.is-picked {
@@ -1558,8 +1603,9 @@
     }
 
     .wf-btn:focus-visible {
-      outline: 2px solid var(--brand-cyan);
-      outline-offset: 2px;
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      filter: drop-shadow(0 0 1.5px var(--focus-ring-halo));
     }
 
     /* 场景 0：隐去汉字开关 + 双指缩放 */
@@ -1785,13 +1831,21 @@
       align-items: flex-start;
       justify-content: space-between;
       gap: 10px;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .archive-row:hover,
     .archive-row.is-active {
       background-color: var(--bg-card);
       border-color: var(--brand-cyan);
+    }
+
+    .archive-row:focus-visible {
+      position: relative;
+      z-index: 2;
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo);
     }
 
     .archive-row-main {
@@ -2098,7 +2152,7 @@
       background-color: var(--bg-card);
       color: var(--ink-secondary);
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       white-space: nowrap;
     }
 
@@ -2322,6 +2376,22 @@
       .slot-schematic.is-wf1-syncing .js-wf1-sync-ring,
       .slot-schematic.is-wf1-syncing .js-wf1-sync-dot {
         animation: none !important;
+      }
+    }
+
+    @media (forced-colors: active) {
+      a:focus-visible,
+      button:focus-visible,
+      summary:focus-visible,
+      [tabindex]:not([tabindex="-1"]):focus-visible,
+      [role="button"]:focus-visible,
+      [role="slider"]:focus-visible,
+      .wf-btn:focus-visible,
+      .phone-screen:focus-visible,
+      .dl-card-btn:focus-visible,
+      .archive-row:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
       }
     }
   </style>
