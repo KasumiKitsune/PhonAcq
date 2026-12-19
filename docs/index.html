@@ -1192,6 +1192,7 @@
     }
 
     .mode-detail-body {
+      display: block;
       font-size: 14px;
       color: var(--ink-secondary);
       line-height: 1.75;
@@ -2339,7 +2340,7 @@
       <div class="ruler-ticks" id="ruler-ticks" aria-hidden="true"></div>
 
       <div class="ruler-stations">
-        <button type="button" class="ruler-station-btn is-active" data-target="#sec-01">01</button>
+        <button type="button" class="ruler-station-btn is-active" data-target="#sec-01" aria-current="location">01</button>
         <button type="button" class="ruler-station-btn" data-target="#sec-02">02</button>
         <button type="button" class="ruler-station-btn" data-target="#sec-03">03</button>
         <button type="button" class="ruler-station-btn" data-target="#sec-04">04</button>
@@ -2448,14 +2449,14 @@
             </p>
 
             <!-- 纯线条「声波与五度声调」微互动插画 -->
-            <div class="tone-wave-card" aria-label="声波柱与五度标调互动标尺">
+            <div class="tone-wave-card" role="group" aria-label="声波柱与五度标调互动标尺">
               <div class="tone-wave-head">
                 <span>声波响应与五度标调格（划过声波柱或点选调值）</span>
                 <div class="tone-preset-group" role="group" aria-label="五度调值示例">
-                  <button type="button" class="tone-preset-btn is-active" data-tone="214">214</button>
-                  <button type="button" class="tone-preset-btn" data-tone="55">55</button>
-                  <button type="button" class="tone-preset-btn" data-tone="35">35</button>
-                  <button type="button" class="tone-preset-btn" data-tone="51">51</button>
+                  <button type="button" class="tone-preset-btn is-active" data-tone="214" aria-pressed="true">214</button>
+                  <button type="button" class="tone-preset-btn" data-tone="55" aria-pressed="false">55</button>
+                  <button type="button" class="tone-preset-btn" data-tone="35" aria-pressed="false">35</button>
+                  <button type="button" class="tone-preset-btn" data-tone="51" aria-pressed="false">51</button>
                 </div>
               </div>
               <svg class="tone-wave-svg" id="tone-wave-svg" viewBox="0 0 480 76" preserveAspectRatio="none">
@@ -2945,24 +2946,24 @@
             </p>
 
             <div class="mode-cards-stack">
-              <button type="button" class="mode-detail-card" data-split-target="82">
-                <div class="mode-detail-head">
-                  <h3 class="mode-detail-title">简洁模式</h3>
+              <button type="button" class="mode-detail-card" data-split-target="82" aria-pressed="false">
+                <span class="mode-detail-head">
+                  <span class="mode-detail-title">简洁模式</span>
                   <span class="mode-detail-tag">点按展开预览</span>
-                </div>
-                <p class="mode-detail-body">
+                </span>
+                <span class="mode-detail-body">
                   隐去复杂的图表与参数，只保留清晰的字词卡片、录音键（支持点按录、读完停顿自动翻页、按住录）与试听回放；导出时直接生成中文命名的文件夹与双页签 Excel 汇总表。
-                </p>
+                </span>
               </button>
 
-              <button type="button" class="mode-detail-card" data-split-target="18">
-                <div class="mode-detail-head">
-                  <h3 class="mode-detail-title">进阶模式</h3>
+              <button type="button" class="mode-detail-card" data-split-target="18" aria-pressed="false">
+                <span class="mode-detail-head">
+                  <span class="mode-detail-title">进阶模式</span>
                   <span class="mode-detail-tag">点按展开预览</span>
-                </div>
-                <p class="mode-detail-body">
+                </span>
+                <span class="mode-detail-body">
                   开放实时语图、单字声调走势参考、全表声调与元音格局速览、四栏国际音标快捷输入，以及在同一词条下现场派生「文白异读」词条等进阶能力。
-                </p>
+                </span>
               </button>
             </div>
           </div>
@@ -2990,17 +2991,17 @@
             <div class="workflow-stage-box">
               <div class="workflow-stage-bar">
                 <div class="stage-tabs" role="tablist" aria-label="田野场景切换">
-                  <button type="button" class="stage-tab-btn is-active" data-step-jump="0">01 看图引导</button>
-                  <button type="button" class="stage-tab-btn" data-step-jump="1">02 双机联动</button>
-                  <button type="button" class="stage-tab-btn" data-step-jump="2">03 多遍与异读</button>
-                  <button type="button" class="stage-tab-btn" data-step-jump="3">04 声调元音图</button>
+                  <button type="button" class="stage-tab-btn is-active" id="wf-tab-0" role="tab" aria-selected="true" aria-controls="wf-panel-0" tabindex="0" data-step-jump="0">01 看图引导</button>
+                  <button type="button" class="stage-tab-btn" id="wf-tab-1" role="tab" aria-selected="false" aria-controls="wf-panel-1" tabindex="-1" data-step-jump="1">02 双机联动</button>
+                  <button type="button" class="stage-tab-btn" id="wf-tab-2" role="tab" aria-selected="false" aria-controls="wf-panel-2" tabindex="-1" data-step-jump="2">03 多遍与异读</button>
+                  <button type="button" class="stage-tab-btn" id="wf-tab-3" role="tab" aria-selected="false" aria-controls="wf-panel-3" tabindex="-1" data-step-jump="3">04 声调元音图</button>
                 </div>
                 <span class="stage-label-mono" id="wf-stage-code">SCENE 01 / 04</span>
               </div>
 
               <div class="workflow-viewport">
                 <!-- 场景 1 画幅：01 看图引导（Material You 概念插画） -->
-                <div class="workflow-slide is-active" data-slide="0">
+                <div class="workflow-slide is-active" id="wf-panel-0" role="tabpanel" aria-labelledby="wf-tab-0" data-slide="0">
                   <div class="media-slot">
                     <img
                       src="images/feature-picture-card.png"
@@ -3536,7 +3537,7 @@
                 </div>
 
                 <!-- 场景 2 画幅：02 双机联动（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="1">
+                <div class="workflow-slide" id="wf-panel-1" role="tabpanel" aria-labelledby="wf-tab-1" data-slide="1">
                   <div class="media-slot">
                     <img
                       src="images/feature-wireless-pair.png"
@@ -3657,7 +3658,7 @@
                 </div>
 
                 <!-- 场景 3 画幅：03 多遍与异读（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="2">
+                <div class="workflow-slide" id="wf-panel-2" role="tabpanel" aria-labelledby="wf-tab-2" data-slide="2">
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
                       <defs>
@@ -3739,9 +3740,25 @@
                       <text x="512" y="61" text-anchor="end" font-size="10.5" fill="#64748B">历史自动留存</text>
 
                       <!-- 第 1 遍：可点击选中或试听 -->
-                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
+                      <g class="js-wf2-take" data-take="0">
+                        <g class="wf-btn js-wf2-select" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
+                          <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
+                          <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                            <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
+                            <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
+                            <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
+                            <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
+                            <line x1="408" y1="136" x2="408" y2="136.1" />
+                          </g>
+                          <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 1 遍录音">
+                          <rect x="305" y="104" width="32" height="32" rx="16" fill="transparent" />
                           <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -3749,25 +3766,34 @@
                             <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
-                        <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                          <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
-                          <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
-                          <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
-                          <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
-                          <line x1="408" y1="136" x2="408" y2="136.1" />
-                        </g>
-                        <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
                       </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
-                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
-                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
+                      <g class="js-wf2-take" data-take="1">
+                        <g class="wf-btn js-wf2-select" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
+                          <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
+                          <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
+                          <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
+                          <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
+                          <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
+                          <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
+                            <line x1="346" y1="228" x2="346" y2="228.1" />
+                            <line x1="354" y1="224" x2="354" y2="232" />
+                            <line x1="362" y1="219" x2="362" y2="237" />
+                            <line x1="370" y1="216" x2="370" y2="240" />
+                            <line x1="378" y1="220" x2="378" y2="236" />
+                            <line x1="386" y1="224" x2="386" y2="232" />
+                            <line x1="394" y1="217" x2="394" y2="239" />
+                            <line x1="402" y1="220" x2="402" y2="236" />
+                            <line x1="410" y1="223" x2="410" y2="233" />
+                            <line x1="418" y1="226" x2="418" y2="230" />
+                            <line x1="426" y1="228" x2="426" y2="228.1" />
+                          </g>
+                          <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 2 遍录音">
+                          <rect x="306" y="194" width="32" height="32" rx="16" fill="transparent" />
                           <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
                           <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -3775,31 +3801,33 @@
                             <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
-                        <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
-                        <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
-                        <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
-                        <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
-                        <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
-                          <line x1="346" y1="228" x2="346" y2="228.1" />
-                          <line x1="354" y1="224" x2="354" y2="232" />
-                          <line x1="362" y1="219" x2="362" y2="237" />
-                          <line x1="370" y1="216" x2="370" y2="240" />
-                          <line x1="378" y1="220" x2="378" y2="236" />
-                          <line x1="386" y1="224" x2="386" y2="232" />
-                          <line x1="394" y1="217" x2="394" y2="239" />
-                          <line x1="402" y1="220" x2="402" y2="236" />
-                          <line x1="410" y1="223" x2="410" y2="233" />
-                          <line x1="418" y1="226" x2="418" y2="230" />
-                          <line x1="426" y1="228" x2="426" y2="228.1" />
-                        </g>
-                        <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
                       </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
-                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
+                      <g class="js-wf2-take" data-take="2">
+                        <g class="wf-btn js-wf2-select" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
+                          <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
+                          <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="2">
+                            <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
+                              <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
+                              <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
+                            </g>
+                            <!-- 尾部琥珀色环境杂音示意柱 -->
+                            <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="396" y1="310" x2="396" y2="324" />
+                              <line x1="404" y1="313" x2="404" y2="321" />
+                            </g>
+                          </g>
+                          <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 3 遍录音">
+                          <rect x="305" y="285" width="32" height="32" rx="16" fill="transparent" />
                           <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -3807,31 +3835,13 @@
                             <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
-                        <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="2">
-                          <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
-                            <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
-                            <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
-                          </g>
-                          <!-- 尾部琥珀色环境杂音示意柱 -->
-                          <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="396" y1="310" x2="396" y2="324" />
-                            <line x1="404" y1="313" x2="404" y2="321" />
-                          </g>
-                        </g>
-                        <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
                       </g>
                     </svg>
                   </div>
                 </div>
 
                 <!-- 场景 4 画幅：04 声调元音图（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="3">
+                <div class="workflow-slide" id="wf-panel-3" role="tabpanel" aria-labelledby="wf-tab-3" data-slide="3">
                   <div class="media-slot">
                     <img
                       src="images/feature-macro-chart.png"
@@ -4613,7 +4623,7 @@
               </p>
 
               <!-- 双机无线联动「信号往返」可点击交互示意 -->
-              <div class="wireless-demo-box" aria-label="双机无线联动交互演示">
+              <div class="wireless-demo-box" role="group" aria-label="双机无线联动交互演示">
                 <div class="wireless-demo-top">
                   <span>局域网 / 手机热点自动发现直连示意</span>
                   <span id="wireless-ack-status">状态：已同步就绪</span>
@@ -4770,11 +4780,11 @@
                 同一个字长辈读了两三遍，不必担心后一遍覆盖前一遍。软件会自动保留历史遍数，随时点按试听对比，勾选最自然的一遍作为正式采用版本；遇到文读、白读并存的字词，可当场一键派生出紧邻的异读词条分开留存。
               </p>
 
-              <div class="multitake-mini" aria-label="多遍择优切换示例">
+              <div class="multitake-mini" role="group" aria-label="多遍择优切换示例">
                 <div class="take-pills" id="demo-take-pills">
-                  <button type="button" class="take-pill" data-take-msg="第 1 遍 (1.58s)：保留备查">第 1 遍</button>
-                  <button type="button" class="take-pill is-picked" data-take-msg="第 2 遍 (1.36s)：已设为正式导出版本">第 2 遍 · 采用</button>
-                  <button type="button" class="take-pill" data-take-msg="第 3 遍 (1.41s)：保留备查">第 3 遍</button>
+                  <button type="button" class="take-pill" data-take-msg="第 1 遍 (1.58s)：保留备查" aria-pressed="false">第 1 遍</button>
+                  <button type="button" class="take-pill is-picked" data-take-msg="第 2 遍 (1.36s)：已设为正式导出版本" aria-pressed="true">第 2 遍 · 采用</button>
+                  <button type="button" class="take-pill" data-take-msg="第 3 遍 (1.41s)：保留备查" aria-pressed="false">第 3 遍</button>
                 </div>
                 <span class="mono" id="demo-take-status" style="font-size: 11px; color: var(--ink-secondary);">第 2 遍 (1.36s)：已设为正式导出版本</span>
               </div>
@@ -4860,9 +4870,25 @@
                       <text x="512" y="61" text-anchor="end" font-size="10.5" fill="#64748B">历史自动留存</text>
 
                       <!-- 第 1 遍：可点击选中或试听 -->
-                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
+                      <g class="js-wf2-take" data-take="0">
+                        <g class="wf-btn js-wf2-select" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
+                          <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
+                          <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                            <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
+                            <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
+                            <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
+                            <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
+                            <line x1="408" y1="136" x2="408" y2="136.1" />
+                          </g>
+                          <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 1 遍录音">
+                          <rect x="305" y="104" width="32" height="32" rx="16" fill="transparent" />
                           <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -4870,25 +4896,34 @@
                             <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
-                        <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                          <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
-                          <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
-                          <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
-                          <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
-                          <line x1="408" y1="136" x2="408" y2="136.1" />
-                        </g>
-                        <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
                       </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
-                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
-                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
+                      <g class="js-wf2-take" data-take="1">
+                        <g class="wf-btn js-wf2-select" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
+                          <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
+                          <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
+                          <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
+                          <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
+                          <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
+                          <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
+                            <line x1="346" y1="228" x2="346" y2="228.1" />
+                            <line x1="354" y1="224" x2="354" y2="232" />
+                            <line x1="362" y1="219" x2="362" y2="237" />
+                            <line x1="370" y1="216" x2="370" y2="240" />
+                            <line x1="378" y1="220" x2="378" y2="236" />
+                            <line x1="386" y1="224" x2="386" y2="232" />
+                            <line x1="394" y1="217" x2="394" y2="239" />
+                            <line x1="402" y1="220" x2="402" y2="236" />
+                            <line x1="410" y1="223" x2="410" y2="233" />
+                            <line x1="418" y1="226" x2="418" y2="230" />
+                            <line x1="426" y1="228" x2="426" y2="228.1" />
+                          </g>
+                          <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 2 遍录音">
+                          <rect x="306" y="194" width="32" height="32" rx="16" fill="transparent" />
                           <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
                           <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -4896,31 +4931,33 @@
                             <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
-                        <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
-                        <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
-                        <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
-                        <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
-                        <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
-                          <line x1="346" y1="228" x2="346" y2="228.1" />
-                          <line x1="354" y1="224" x2="354" y2="232" />
-                          <line x1="362" y1="219" x2="362" y2="237" />
-                          <line x1="370" y1="216" x2="370" y2="240" />
-                          <line x1="378" y1="220" x2="378" y2="236" />
-                          <line x1="386" y1="224" x2="386" y2="232" />
-                          <line x1="394" y1="217" x2="394" y2="239" />
-                          <line x1="402" y1="220" x2="402" y2="236" />
-                          <line x1="410" y1="223" x2="410" y2="233" />
-                          <line x1="418" y1="226" x2="418" y2="230" />
-                          <line x1="426" y1="228" x2="426" y2="228.1" />
-                        </g>
-                        <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
                       </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
-                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
+                      <g class="js-wf2-take" data-take="2">
+                        <g class="wf-btn js-wf2-select" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
+                          <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
+                          <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="2">
+                            <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
+                              <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
+                              <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
+                            </g>
+                            <!-- 尾部琥珀色环境杂音示意柱 -->
+                            <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="396" y1="310" x2="396" y2="324" />
+                              <line x1="404" y1="313" x2="404" y2="321" />
+                            </g>
+                          </g>
+                          <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 3 遍录音">
+                          <rect x="305" y="285" width="32" height="32" rx="16" fill="transparent" />
                           <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -4928,24 +4965,6 @@
                             <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
-                        <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="2">
-                          <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
-                            <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
-                            <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
-                          </g>
-                          <!-- 尾部琥珀色环境杂音示意柱 -->
-                          <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="396" y1="310" x2="396" y2="324" />
-                            <line x1="404" y1="313" x2="404" y2="321" />
-                          </g>
-                        </g>
-                        <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
                       </g>
                     </svg>
                 </div>
@@ -5193,7 +5212,7 @@
 
         <!-- 导出成果「档案目录点选预览」交互区 -->
         <div class="export-explorer">
-          <div class="archive-tree-col" role="listbox" aria-label="归档文件夹目录预览">
+          <div class="archive-tree-col">
             <div class="archive-root-head">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
@@ -5201,11 +5220,11 @@
               <span>方言调查标准归档包.zip</span>
             </div>
 
-            <div class="archive-list">
-              <button type="button" class="archive-row is-active" data-export-key="xlsx">
+            <div class="archive-list" role="listbox" aria-label="归档文件夹目录预览">
+              <button type="button" class="archive-row is-active" role="option" aria-selected="true" tabindex="0" data-export-key="xlsx">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
                     <span>字表与发音人记音汇总表.xlsx</span>
                   </span>
                   <span class="archive-brief">原生双页签表格，国际音标与生僻字零乱码</span>
@@ -5213,10 +5232,10 @@
                 <span class="archive-ext-badge">.xlsx</span>
               </button>
 
-              <button type="button" class="archive-row" data-export-key="wav">
+              <button type="button" class="archive-row" role="option" aria-selected="false" tabindex="-1" data-export-key="wav">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
                     <span>audio/老男_0042_日头.wav</span>
                   </span>
                   <span class="archive-brief">按自定义规则批量命名的无损单字词音频</span>
@@ -5224,10 +5243,10 @@
                 <span class="archive-ext-badge">.wav</span>
               </button>
 
-              <button type="button" class="archive-row" data-export-key="praat">
+              <button type="button" class="archive-row" role="option" aria-selected="false" tabindex="-1" data-export-key="praat">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                     <span>同名 .TextGrid 与 .Collection 集合</span>
                   </span>
                   <span class="archive-brief">拖入 Praat 一次性成对载入全部声音与标注</span>
@@ -5235,10 +5254,10 @@
                 <span class="archive-ext-badge">.Collection</span>
               </button>
 
-              <button type="button" class="archive-row" data-export-key="teproj">
+              <button type="button" class="archive-row" role="option" aria-selected="false" tabindex="-1" data-export-key="teproj">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                     <span>声学批量精修工程包.teproj</span>
                   </span>
                   <span class="archive-brief">预置分组与起止边界，直通下游提取声学参数</span>
@@ -5328,7 +5347,7 @@
 
         <!-- 同作者配套工具链闭环 -->
         <div class="toolchain-block">
-          <div class="pipeline-bar" aria-label="语音学工具链闭环">
+          <div class="pipeline-bar" role="region" aria-label="语音学工具链闭环">
             <span class="pipeline-node current">
               <span class="eyebrow-dot"></span>
               <span>现场采录：PhonAcq</span>
@@ -5564,6 +5583,100 @@
         fallbackVersion: 'v2.0.5',
         latestReleasePage: 'https://github.com/KasumiKitsune/PhonAcq/releases/latest'
       };
+
+      /* ------------------------------------------------------------------------
+         0A. 共享 ARIA 组件状态辅助函数（roving tabindex / 组态同步）
+         ------------------------------------------------------------------------ */
+      function initRovingWidget(config) {
+        const items = Array.from((config && config.items) || []);
+        if (!items.length) {
+          return {
+            setActive: function () {},
+            getActiveIndex: function () { return 0; }
+          };
+        }
+        const orientation = (config && config.orientation) || 'horizontal';
+        const activeClass = config && 'activeClass' in config ? config.activeClass : 'is-active';
+        const onSelect = config && config.onSelect;
+        let activeIdx = config && typeof config.initialIndex === 'number' ? config.initialIndex : 0;
+
+        function setActive(index, opts) {
+          const len = items.length;
+          const nextIdx = ((index % len) + len) % len;
+          activeIdx = nextIdx;
+          const shouldFocus = Boolean(opts && opts.focus);
+          items.forEach(function (item, idx) {
+            const isActive = idx === nextIdx;
+            if (activeClass) {
+              item.classList.toggle(activeClass, isActive);
+            }
+            item.setAttribute('aria-selected', String(isActive));
+            item.setAttribute('tabindex', isActive ? '0' : '-1');
+          });
+          if (shouldFocus && items[nextIdx]) {
+            items[nextIdx].focus();
+          }
+          return nextIdx;
+        }
+
+        setActive(activeIdx, { focus: false });
+
+        items.forEach(function (item, idx) {
+          item.addEventListener('keydown', function (e) {
+            let targetIdx = null;
+            const isHorizontal = orientation === 'horizontal' || orientation === 'both';
+            const isVertical = orientation === 'vertical' || orientation === 'both';
+
+            if ((isHorizontal && e.key === 'ArrowRight') || (isVertical && e.key === 'ArrowDown')) {
+              targetIdx = (idx + 1) % items.length;
+            } else if ((isHorizontal && e.key === 'ArrowLeft') || (isVertical && e.key === 'ArrowUp')) {
+              targetIdx = (idx - 1 + items.length) % items.length;
+            } else if (e.key === 'Home') {
+              targetIdx = 0;
+            } else if (e.key === 'End') {
+              targetIdx = items.length - 1;
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setActive(idx, { focus: true });
+              if (typeof onSelect === 'function') {
+                onSelect(idx, items[idx], { fromKeyboard: true });
+              }
+              return;
+            }
+
+            if (targetIdx !== null) {
+              e.preventDefault();
+              setActive(targetIdx, { focus: true });
+              if (typeof onSelect === 'function') {
+                onSelect(targetIdx, items[targetIdx], { fromKeyboard: true });
+              }
+            }
+          });
+        });
+
+        return {
+          setActive: setActive,
+          getActiveIndex: function () { return activeIdx; }
+        };
+      }
+
+      function syncGroupState(elements, activeMatch, attrName, activeValue, activeClass) {
+        const list = Array.from(elements || []);
+        const isFn = typeof activeMatch === 'function';
+        list.forEach(function (el, idx) {
+          const isActive = isFn ? Boolean(activeMatch(el, idx)) : el === activeMatch;
+          if (activeClass) {
+            el.classList.toggle(activeClass, isActive);
+          }
+          if (attrName === 'aria-pressed') {
+            el.setAttribute('aria-pressed', isActive ? (activeValue || 'true') : 'false');
+          } else if (isActive) {
+            el.setAttribute(attrName, activeValue || 'true');
+          } else {
+            el.removeAttribute(attrName);
+          }
+        });
+      }
 
       /* ------------------------------------------------------------------------
          0. 检查已缓存图片状态 + 移动端菜单切换 + macOS 说明跳转自动展开
@@ -5819,12 +5932,12 @@
           if (rulerIdxEl) rulerIdxEl.textContent = idxLabel;
 
           const activeId = activeSec.id;
-          stationBtns.forEach(function (btn) {
-            btn.classList.toggle('is-active', btn.getAttribute('data-target') === '#' + activeId);
-          });
-          navLinks.forEach(function (link) {
-            link.classList.toggle('is-active', link.getAttribute('data-sec') === activeId);
-          });
+          syncGroupState(stationBtns, function (btn) {
+            return btn.getAttribute('data-target') === '#' + activeId;
+          }, 'aria-current', 'location', 'is-active');
+          syncGroupState(navLinks, function (link) {
+            return link.getAttribute('data-sec') === activeId;
+          }, 'aria-current', 'location', 'is-active');
         }
       }
 
@@ -5970,8 +6083,7 @@
 
       tonePresetBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          tonePresetBtns.forEach(function (b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
+          syncGroupState(tonePresetBtns, btn, 'aria-pressed', 'true', 'is-active');
           drawToneContour(btn.getAttribute('data-tone'));
         });
       });
@@ -6043,8 +6155,7 @@
       modeCards.forEach(function (card) {
         card.addEventListener('click', function () {
           const target = Number(card.getAttribute('data-split-target') || 50);
-          modeCards.forEach(function (c) { c.classList.remove('is-focused'); });
-          card.classList.add('is-focused');
+          syncGroupState(modeCards, card, 'aria-pressed', 'true', 'is-focused');
 
           const start = currentSplit;
           const startTime = performance.now();
@@ -6070,6 +6181,16 @@
       const wfStageCode = document.getElementById('wf-stage-code');
       let currentWfStep = 0;
 
+      const wfTabsRoving = initRovingWidget({
+        items: wfTabs,
+        orientation: 'horizontal',
+        activeClass: 'is-active',
+        initialIndex: 0,
+        onSelect: function (idx) {
+          activateWorkflowStep(idx);
+        }
+      });
+
       function activateWorkflowStep(stepIdx) {
         if (stepIdx === currentWfStep) return;
         currentWfStep = stepIdx;
@@ -6083,9 +6204,7 @@
           slide.classList.toggle('is-visited', idx < stepIdx);
         });
 
-        wfTabs.forEach(function (tab, idx) {
-          tab.classList.toggle('is-active', idx === stepIdx);
-        });
+        wfTabsRoving.setActive(stepIdx, { focus: false });
 
         wfSegs.forEach(function (seg, idx) {
           seg.classList.toggle('is-done', idx < stepIdx);
@@ -6397,6 +6516,7 @@
           const idx = Number(btn.getAttribute('data-take'));
           const isPlaying = idx === wf2PlayingTake;
           const isPicked = idx === wf2PickedTake;
+          btn.setAttribute('aria-pressed', String(isPlaying));
           const bg = btn.querySelector('.js-wf2-play-bg');
           const tri = btn.querySelector('.js-wf2-play-tri');
           const pause = btn.querySelector('.js-wf2-pause-bars');
@@ -6443,7 +6563,10 @@
         document.querySelectorAll('#sec-04 .js-wf2-take').forEach(function (card) {
           const idx = Number(card.getAttribute('data-take'));
           const isPicked = idx === takeIdx;
-          card.setAttribute('aria-pressed', String(isPicked));
+          const selectBtn = card.querySelector('.js-wf2-select');
+          if (selectBtn) {
+            selectBtn.setAttribute('aria-pressed', String(isPicked));
+          }
 
           const bg = card.querySelector('.js-wf2-take-bg');
           const title = card.querySelector('.js-wf2-take-title');
@@ -6477,9 +6600,11 @@
         });
         syncWf2PlayUI();
 
+        syncGroupState(takePills, function (_, idx) {
+          return idx === takeIdx;
+        }, 'aria-pressed', 'true', 'is-picked');
         takePills.forEach(function (pill, idx) {
           const isPicked = idx === takeIdx;
-          pill.classList.toggle('is-picked', isPicked);
           pill.textContent = '第 ' + (idx + 1) + ' 遍' + (isPicked ? ' · 采用' : '');
         });
         if (takeStatus && TAKE_META[takeIdx]) {
@@ -6667,9 +6792,9 @@
           toggleWf2Play(Number(wf2PlayBtn.getAttribute('data-take')));
           return true;
         }
-        const wf2TakeCard = target.closest('.js-wf2-take');
-        if (wf2TakeCard) {
-          selectWf2Take(Number(wf2TakeCard.getAttribute('data-take')));
+        const wf2TakeSelect = target.closest('.js-wf2-select');
+        if (wf2TakeSelect) {
+          selectWf2Take(Number(wf2TakeSelect.getAttribute('data-take')));
           return true;
         }
         if (target.closest('.js-wf2-derive-btn') || target.closest('.js-wf2-folded-hint')) {
@@ -6778,28 +6903,40 @@
         }
       };
 
-      const archiveRows = document.querySelectorAll('.archive-row[data-export-key]');
+      const archiveRows = Array.from(document.querySelectorAll('.archive-row[data-export-key]'));
       const exportSaveTag = document.getElementById('export-save-tag');
       const exportTitle = document.getElementById('export-preview-title');
       const exportDesc = document.getElementById('export-preview-desc');
 
-      function selectExportItem(row) {
+      const archiveRoving = initRovingWidget({
+        items: archiveRows,
+        orientation: 'vertical',
+        activeClass: 'is-active',
+        initialIndex: 0,
+        onSelect: function (idx, row) {
+          selectExportItem(row, idx);
+        }
+      });
+
+      function selectExportItem(row, idx) {
         const key = row.getAttribute('data-export-key');
         const info = EXPORT_INFO[key];
         if (!info) return;
 
-        archiveRows.forEach(function (r) { r.classList.remove('is-active'); });
-        row.classList.add('is-active');
+        const rowIdx = typeof idx === 'number' ? idx : archiveRows.indexOf(row);
+        if (rowIdx >= 0) {
+          archiveRoving.setActive(rowIdx, { focus: false });
+        }
 
         if (exportSaveTag) exportSaveTag.textContent = info.tag;
         if (exportTitle) exportTitle.textContent = info.title;
         if (exportDesc) exportDesc.textContent = info.desc;
       }
 
-      archiveRows.forEach(function (row) {
-        row.addEventListener('mouseenter', function () { selectExportItem(row); });
-        row.addEventListener('click', function () { selectExportItem(row); });
-        row.addEventListener('focus', function () { selectExportItem(row); });
+      archiveRows.forEach(function (row, idx) {
+        row.addEventListener('click', function () {
+          selectExportItem(row, idx);
+        });
       });
     })();
   </script>
