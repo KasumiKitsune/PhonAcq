@@ -3,14 +3,8 @@ package com.example.ui.components
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -115,10 +109,10 @@ fun ActiveMicEdgeGlowOverlay(
                 glowAlpha.snapTo(0f)
             } else {
                 glowAlpha.snapTo(0f)
-                glowAlpha.animateTo(1f, animationSpec = tween(360, easing = FastOutSlowInEasing))
+                glowAlpha.animateTo(1f, animationSpec = StudioMotion.pageInTween())
                 delay(3000L)
                 showEdgeGlow = false
-                glowAlpha.animateTo(0f, animationSpec = tween(900, easing = FastOutSlowInEasing))
+                glowAlpha.animateTo(0f, animationSpec = StudioMotion.pageOutTween())
             }
             isOverlayMounted = false
         } else {
@@ -131,7 +125,7 @@ fun ActiveMicEdgeGlowOverlay(
                 ).show()
             }
             if (isOverlayMounted && !eInkCrispMode && glowAlpha.value > 0.01f) {
-                glowAlpha.animateTo(0f, animationSpec = tween(300, easing = FastOutSlowInEasing))
+                glowAlpha.animateTo(0f, animationSpec = StudioMotion.pageOutTween())
             } else {
                 glowAlpha.snapTo(0f)
             }
@@ -211,8 +205,8 @@ fun ActiveMicEdgeGlowOverlay(
 
             AnimatedVisibility(
                 visible = showEdgeGlow,
-                enter = fadeIn(tween(200)),
-                exit = fadeOut(tween(300)),
+                enter = StudioMotion.overlayFadeEnter,
+                exit = StudioMotion.overlayFadeExit,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -255,10 +249,7 @@ private fun rememberActiveMicEdgeBreathState(): State<Float> {
     return pulseTransition.animateFloat(
         initialValue = 0.72f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(880, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 880),
         label = "ActiveMicEdgeBreath"
     )
 }

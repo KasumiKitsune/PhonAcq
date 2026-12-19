@@ -3,8 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -1252,7 +1250,7 @@ internal fun MacroStudioActionButton(
             isPrimary -> if (isHovered) lerp(cs.primary, cs.onPrimary, 0.10f) else cs.primary
             else -> if (isHovered) lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.42f) else cs.surfaceContainerHigh
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "MacroStudioActionBtnBg"
     )
     val contentColor by animateColorAsState(
@@ -1262,7 +1260,7 @@ internal fun MacroStudioActionButton(
             isHovered -> cs.onPrimaryContainer
             else -> cs.onSurface
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "MacroStudioActionBtnFg"
     )
     val borderColor by animateColorAsState(
@@ -1272,7 +1270,7 @@ internal fun MacroStudioActionButton(
             isHovered -> cs.primary.copy(alpha = 0.45f)
             else -> cs.outlineVariant.copy(alpha = 0.55f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "MacroStudioActionBtnBorder"
     )
     val scale by animateFloatAsState(
@@ -1282,7 +1280,7 @@ internal fun MacroStudioActionButton(
             isHovered && isDesktop -> 1.012f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 640f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "MacroStudioActionBtnScale"
     )
 
@@ -1372,7 +1370,7 @@ internal fun MacroSegmentedItem(
             isHovered -> lerp(trackBg, cs.primaryContainer, 0.55f)
             else -> trackBg.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "MacroSegItemBg"
     )
     val fgColor by animateColorAsState(
@@ -1381,12 +1379,12 @@ internal fun MacroSegmentedItem(
             isHovered -> cs.primary
             else -> cs.onSurfaceVariant
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "MacroSegItemFg"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 650f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "MacroSegItemScale"
     )
 
@@ -1620,7 +1618,7 @@ private fun MacroAnalysisProgressIndicator(
             val targetFraction = (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
             val animatedFraction by animateFloatAsState(
                 targetValue = targetFraction,
-                animationSpec = tween(160),
+                animationSpec = StudioMotion.shortInTween(),
                 label = "macroProgressFraction"
             )
             LinearProgressIndicator(

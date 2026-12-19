@@ -2,15 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -268,7 +261,7 @@ fun StudioFilterChip(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.42f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioFilterChipBg"
     )
 
@@ -279,7 +272,7 @@ fun StudioFilterChip(
             isHovered -> accentColor.copy(alpha = 0.65f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.75f)
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioFilterChipBorder"
     )
 
@@ -290,7 +283,7 @@ fun StudioFilterChip(
             isHovered -> accentColor
             else -> colorScheme.onSurfaceVariant
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioFilterChipText"
     )
 
@@ -302,7 +295,7 @@ fun StudioFilterChip(
     }
     val chipScale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioFilterChipScale"
     )
 
@@ -346,8 +339,8 @@ fun StudioFilterChip(
                 } else {
                     AnimatedVisibility(
                         visible = selected && showCheckmark,
-                        enter = expandHorizontally(tween(160)) + fadeIn(tween(150)),
-                        exit = shrinkHorizontally(tween(140)) + fadeOut(tween(120))
+                        enter = StudioMotion.chipCheckmarkEnter,
+                        exit = StudioMotion.chipCheckmarkExit
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -410,9 +403,9 @@ fun StudioSwitch(
     val animatedFraction by animateFloatAsState(
         targetValue = if (isDragging) dragFraction else if (checked) 1f else 0f,
         animationSpec = if (isDragging) {
-            spring(dampingRatio = 1f, stiffness = 3200f)
+            StudioMotion.dragTrackSpring(stiffness = 3200f)
         } else {
-            spring(dampingRatio = 0.72f, stiffness = 520f)
+            StudioMotion.tactileSpring()
         },
         label = "StudioSwitchFraction"
     )
@@ -423,12 +416,12 @@ fun StudioSwitch(
     val thumbRestSize = lerpDp(16.dp, 22.dp, progress)
     val thumbWidth by animateDpAsState(
         targetValue = if ((isPressed || isDragging) && enabled) 26.dp else thumbRestSize,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 680f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioSwitchThumbWidth"
     )
     val thumbHeight by animateDpAsState(
         targetValue = if ((isPressed || isDragging) && enabled) 22.dp else thumbRestSize,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 680f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioSwitchThumbHeight"
     )
 
@@ -612,7 +605,7 @@ fun StudioSwitchRow(
             isHovered -> lerp(baseBg, colorScheme.primaryContainer, 0.35f)
             else -> baseBg
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioSwitchRowBg"
     )
     val rowBorder by animateColorAsState(
@@ -623,12 +616,12 @@ fun StudioSwitchRow(
             elevatedSurface -> colorScheme.outlineVariant.copy(alpha = 0.65f)
             else -> colorScheme.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioSwitchRowBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.99f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioSwitchRowScale"
     )
 
@@ -748,7 +741,7 @@ fun StudioRadioRow(
             isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.28f)
             else -> colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioRadioRowBg"
     )
     val borderColor by animateColorAsState(
@@ -757,17 +750,17 @@ fun StudioRadioRow(
             isHovered -> colorScheme.primary.copy(alpha = 0.32f)
             else -> colorScheme.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioRadioRowBorder"
     )
     val dotScale by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioRadioDotScale"
     )
     val rowScale by animateFloatAsState(
         targetValue = if (isPressed) 0.988f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioRadioRowScale"
     )
 
@@ -863,17 +856,17 @@ fun StudioCheckbox(
             checked -> colorScheme.primary
             else -> colorScheme.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioStandaloneCheckBoxBg"
     )
     val checkScale by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 580f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioStandaloneCheckScale"
     )
     val boxScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioStandaloneCheckPressScale"
     )
 
@@ -965,12 +958,12 @@ fun StudioCheckboxRow(
             isHovered -> hoverBaseTint
             else -> hoverBaseTint.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioCheckRowBg"
     )
     val rowScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.988f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioCheckRowScale"
     )
 
@@ -1058,9 +1051,9 @@ fun StudioSegmentedControl(
     val animatedIndexState = animateFloatAsState(
         targetValue = if (isDragging) dragIndexFloat else selectedIndex.toFloat(),
         animationSpec = if (isDragging) {
-            spring(dampingRatio = 1f, stiffness = 2800f)
+            StudioMotion.dragTrackSpring(stiffness = 2800f)
         } else {
-            spring(dampingRatio = 0.84f, stiffness = 520f)
+            StudioMotion.listItemSpring()
         },
         label = "SegmentedThumbIndex"
     )
@@ -1229,7 +1222,7 @@ fun Modifier.studioTactile(
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioTactileScale"
     )
     return this

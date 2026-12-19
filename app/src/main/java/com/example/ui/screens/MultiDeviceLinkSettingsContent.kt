@@ -5,15 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -301,8 +297,8 @@ fun MultiDeviceLinkCategoryContent(
 
         AnimatedVisibility(
             visible = effectiveShuffleEnabled,
-            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
         ) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -460,8 +456,8 @@ fun MultiDeviceLinkCategoryContent(
 
         AnimatedVisibility(
             visible = showMorePromptDetails,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -836,7 +832,7 @@ fun PromptVisualPresetGrid(
                             isHovered -> lerp(cs.surfaceContainerLowest, cs.primaryContainer, 0.22f)
                             else -> cs.surfaceContainerLowest
                         },
-                        animationSpec = tween(160),
+                        animationSpec = StudioMotion.shortInTween(),
                         label = "PresetCardBg"
                     )
                     val presetBorder by animateColorAsState(
@@ -845,7 +841,7 @@ fun PromptVisualPresetGrid(
                             isHovered -> cs.primary.copy(alpha = 0.55f)
                             else -> cs.outlineVariant.copy(alpha = 0.5f)
                         },
-                        animationSpec = tween(160),
+                        animationSpec = StudioMotion.shortInTween(),
                         label = "PresetCardBorder"
                     )
 
@@ -917,8 +913,8 @@ fun PromptVisualPresetGrid(
                                 )
                                 AnimatedVisibility(
                                     visible = isSelected,
-                                    enter = scaleIn(tween(150)) + fadeIn(tween(130)),
-                                    exit = scaleOut(tween(120)) + fadeOut(tween(100))
+                                    enter = scaleIn(StudioMotion.shortInTween()) + fadeIn(StudioMotion.shortInTween()),
+                                    exit = scaleOut(StudioMotion.shortOutTween()) + fadeOut(StudioMotion.shortOutTween())
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,

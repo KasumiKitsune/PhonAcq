@@ -5,9 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import com.example.ui.components.AdaptiveModalSurface
 import com.example.ui.components.AnimatedDialogVisibility
 import com.example.ui.components.DesktopAdaptiveState
@@ -55,7 +53,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -933,8 +930,8 @@ fun ProjectListScreen(
 
         AnimatedVisibility(
             visible = isGlobalDropHovering,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(140)),
+            enter = StudioMotion.shortFadeEnter,
+            exit = StudioMotion.shortFadeExit,
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -1028,7 +1025,7 @@ fun ProjectItemCard(
     val isCardPressed by cardHoverSrc.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
         targetValue = if (isCardPressed) 0.972f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "projectCardPressScale_${project.id}"
     )
     val cardBgColor by animateColorAsState(
@@ -1045,7 +1042,7 @@ fun ProjectItemCard(
             )
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(130),
+        animationSpec = StudioMotion.microTween(),
         label = "projectCardBg_${project.id}"
     )
     val cardBorderColor by animateColorAsState(
@@ -1054,12 +1051,12 @@ fun ProjectItemCard(
             isCardHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         },
-        animationSpec = tween(130),
+        animationSpec = StudioMotion.microTween(),
         label = "projectCardBorder_${project.id}"
     )
     val animatedProgress by animateFloatAsState(
         targetValue = displayProgress,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.8f),
         label = "projectCardProgress_${project.id}"
     )
 

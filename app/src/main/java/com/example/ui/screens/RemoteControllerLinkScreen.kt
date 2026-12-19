@@ -9,16 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -348,8 +340,8 @@ fun RemoteControllerLinkScreen(
                 // Sleek floating status banner with smooth expand/collapse animation
                 AnimatedVisibility(
                     visible = statusBanner != null,
-                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                    enter = StudioMotion.verticalPanelEnter,
+                    exit = StudioMotion.verticalPanelExit
                 ) {
                     val bannerText = statusBanner.orEmpty()
                     Surface(
@@ -398,8 +390,8 @@ fun RemoteControllerLinkScreen(
 
                 AnimatedVisibility(
                     visible = !isConnected && !isHostingWaiting,
-                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                    enter = StudioMotion.verticalPanelEnter,
+                    exit = StudioMotion.verticalPanelExit
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -1059,7 +1051,7 @@ private fun ControllerCenterStageCard(
                         } else {
                             cs.surfaceContainerHigh.copy(alpha = 0.72f)
                         },
-                        animationSpec = tween(140),
+                        animationSpec = StudioMotion.microTween(),
                         label = "HeaderProjPillBg"
                     )
                     Surface(
@@ -1114,7 +1106,7 @@ private fun ControllerCenterStageCard(
                         } else {
                             cs.surfaceContainerHigh.copy(alpha = 0.72f)
                         },
-                        animationSpec = tween(140),
+                        animationSpec = StudioMotion.microTween(),
                         label = "HeaderSpkPillBg"
                     )
                     Surface(
@@ -1319,8 +1311,7 @@ private fun ControllerCenterStageCard(
                         targetState = currentWord,
                         transitionSpec = {
                             val dir = if (targetState.seqPos >= initialState.seqPos) 1 else -1
-                            (fadeIn(tween(170)) + slideInVertically(tween(190, easing = FastOutSlowInEasing)) { h -> dir * (h / 8) }) togetherWith
-                                (fadeOut(tween(110)) + slideOutVertically(tween(130)) { h -> -dir * (h / 10) })
+                            StudioMotion.pageSlideVertical(direction = dir, enterDivisor = 8, exitDivisor = 10)
                         },
                         label = "ControllerWordTransition"
                     ) { word ->
@@ -1406,7 +1397,7 @@ private fun ControllerCenterStageCard(
                                                     isTempRemarkHovered -> lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.35f)
                                                     else -> cs.surfaceContainerHigh
                                                 },
-                                                animationSpec = tween(140),
+                                                animationSpec = StudioMotion.microTween(),
                                                 label = "TempRemarkPillBg"
                                             )
                                             Surface(
@@ -1460,7 +1451,7 @@ private fun ControllerCenterStageCard(
                                                 isHideTextHovered -> lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.35f)
                                                 else -> cs.surfaceContainerHigh
                                             },
-                                            animationSpec = tween(140),
+                                            animationSpec = StudioMotion.microTween(),
                                             label = "HideTextPillBg"
                                         )
                                         Surface(
@@ -1512,7 +1503,7 @@ private fun ControllerCenterStageCard(
                                                     isTempTextHovered -> lerp(cs.surfaceContainerHigh, cs.secondaryContainer, 0.40f)
                                                     else -> cs.surfaceContainerHigh
                                                 },
-                                                animationSpec = tween(140),
+                                                animationSpec = StudioMotion.microTween(),
                                                 label = "TempTextPillBg"
                                             )
                                             Surface(
@@ -1728,7 +1719,7 @@ private fun ControllerCenterStageCard(
                             isHoldAdvHovered -> lerp(cs.surfaceContainerHighest, cs.primaryContainer, 0.32f)
                             else -> cs.surfaceContainerHighest
                         },
-                        animationSpec = tween(140),
+                        animationSpec = StudioMotion.microTween(),
                         label = "HoldAdvPillBg"
                     )
                     Surface(
@@ -1779,7 +1770,7 @@ private fun ControllerCenterStageCard(
                             isPttHovered -> lerp(cs.surfaceContainerHighest, cs.primaryContainer, 0.32f)
                             else -> cs.surfaceContainerHighest
                         },
-                        animationSpec = tween(140),
+                        animationSpec = StudioMotion.microTween(),
                         label = "PttPillBg"
                     )
                     Surface(
@@ -2007,7 +1998,7 @@ private fun ControllerProjectSpeakerDialog(
                                         isTabHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.28f)
                                         else -> cs.surfaceContainerLow
                                     },
-                                    animationSpec = tween(160),
+                                    animationSpec = StudioMotion.shortInTween(),
                                     label = "PickerTabBg"
                                 )
                                 Surface(
@@ -2119,8 +2110,8 @@ private fun ControllerProjectSpeakerDialog(
 
                             AnimatedVisibility(
                                 visible = showCreateSpeakerForm,
-                                enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                                exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
+                                enter = StudioMotion.verticalPanelEnter,
+                                exit = StudioMotion.verticalPanelExit
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
@@ -2237,7 +2228,7 @@ private fun RemoteProjectOptionItem(
             isHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.25f)
             else -> cs.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RemoteProjItemBg"
     )
     val borderColor by animateColorAsState(
@@ -2246,7 +2237,7 @@ private fun RemoteProjectOptionItem(
             isHovered -> cs.primary.copy(alpha = 0.48f)
             else -> cs.outlineVariant.copy(alpha = 0.45f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RemoteProjItemBorder"
     )
     Surface(
@@ -2319,7 +2310,7 @@ private fun RemoteSpeakerOptionItem(
             isHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.25f)
             else -> cs.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RemoteSpkItemBg"
     )
     val borderColor by animateColorAsState(
@@ -2328,7 +2319,7 @@ private fun RemoteSpeakerOptionItem(
             isHovered -> cs.primary.copy(alpha = 0.48f)
             else -> cs.outlineVariant.copy(alpha = 0.45f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RemoteSpkItemBorder"
     )
     Surface(
@@ -2530,7 +2521,7 @@ private fun ControllerMeterProgressBar(
     val levelFraction = ((dbfs + 60f) / 60f).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
         targetValue = if (isRecording) levelFraction else 0.02f,
-        animationSpec = tween(durationMillis = 65),
+        animationSpec = StudioMotion.linearProgressTween(65),
         label = "ControllerMeterProgress"
     )
     LinearProgressIndicator(
@@ -2902,7 +2893,7 @@ private fun ControllerWordListPane(
                             isRowHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.28f)
                             else -> cs.surfaceContainerLow
                         },
-                        animationSpec = tween(130),
+                        animationSpec = StudioMotion.microTween(),
                         label = "WordPaneRowBg"
                     )
                     Surface(

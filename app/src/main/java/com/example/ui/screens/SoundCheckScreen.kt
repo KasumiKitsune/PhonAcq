@@ -15,9 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1394,10 +1392,7 @@ private fun LiveZoneMeterSection(
         SideEffect { prevTargetHolder[0] = rawNormProgress }
         val smoothNormProgress by animateFloatAsState(
             targetValue = rawNormProgress,
-            animationSpec = tween(
-                durationMillis = if (isRising) 40 else 160,
-                easing = FastOutSlowInEasing
-            ),
+            animationSpec = if (isRising) StudioMotion.meterAttackTween() else StudioMotion.shortInTween(),
             label = "soundCheckLiveDbBar"
         )
         LinearProgressIndicator(

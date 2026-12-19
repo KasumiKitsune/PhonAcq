@@ -4,13 +4,19 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.InfiniteRepeatableSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -18,8 +24,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
@@ -91,11 +102,85 @@ object StudioMotion {
         visibilityThreshold = visibilityThreshold
     )
 
+    fun <T> pressSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = 0.65f,
+        stiffness = 640f,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    fun <T> dragTrackSpring(
+        stiffness: Float = 3000f,
+        visibilityThreshold: T? = null
+    ): SpringSpec<T> = spring(
+        dampingRatio = 1f,
+        stiffness = stiffness,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    fun <T> gentleSpring(
+        dampingRatio: Float = 0.80f,
+        visibilityThreshold: T? = null
+    ): SpringSpec<T> = spring(
+        dampingRatio = dampingRatio,
+        stiffness = Spring.StiffnessMediumLow,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    fun <T> settleSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium,
+        visibilityThreshold = visibilityThreshold
+    )
+
     fun <T> listItemSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = 0.88f,
         stiffness = 480f,
         visibilityThreshold = visibilityThreshold
     )
+
+    fun <T> meterAttackTween(): TweenSpec<T> = tween(
+        durationMillis = 40,
+        easing = FastOutSlowInEasing
+    )
+
+    fun <T> linearProgressTween(durationMillis: Int = 55): TweenSpec<T> = tween(
+        durationMillis = durationMillis.coerceIn(1, MICRO_MS),
+        easing = LinearEasing
+    )
+
+    fun <T> loopingSpec(
+        durationMillis: Int,
+        easing: Easing = FastOutSlowInEasing,
+        repeatMode: RepeatMode = RepeatMode.Reverse
+    ): InfiniteRepeatableSpec<T> = infiniteRepeatable(
+        animation = tween(durationMillis = durationMillis, easing = easing),
+        repeatMode = repeatMode
+    )
+
+    val shortFadeEnter: EnterTransition
+        get() = fadeIn(shortInTween())
+
+    val shortFadeExit: ExitTransition
+        get() = fadeOut(shortOutTween())
+
+    val overlayFadeEnter: EnterTransition
+        get() = fadeIn(mediumInTween())
+
+    val overlayFadeExit: ExitTransition
+        get() = fadeOut(mediumOutTween())
+
+    fun shortFadeContent(): ContentTransform =
+        fadeIn(shortInTween()) togetherWith fadeOut(shortOutTween())
+
+    fun mediumFadeContent(): ContentTransform =
+        fadeIn(mediumInTween()) togetherWith fadeOut(mediumOutTween())
+
+    fun pageFadeContent(): ContentTransform =
+        fadeIn(pageInTween()) togetherWith fadeOut(pageOutTween())
+
+    fun iconMorphContent(initialScale: Float = 0.60f): ContentTransform =
+        (scaleIn(pressSpring(), initialScale = initialScale) + fadeIn(microTween())) togetherWith
+            (scaleOut(shortOutTween(), targetScale = initialScale) + fadeOut(shortOutTween()))
 
     fun subtleFadeScale(): ContentTransform =
         (fadeIn(shortInTween()) + scaleIn(shortInTween(), initialScale = 0.985f)) togetherWith
@@ -104,6 +189,36 @@ object StudioMotion {
     fun pageFadeScale(): ContentTransform =
         (fadeIn(pageInTween()) + scaleIn(pageInTween(), initialScale = 0.985f)) togetherWith
             fadeOut(pageOutTween())
+
+    fun pageSlideHorizontal(movingRight: Boolean): ContentTransform {
+        val enter = slideInHorizontally(pageInTween()) { width ->
+            if (movingRight) width / 5 else -width / 5
+        } + fadeIn(mediumInTween())
+        val exit = slideOutHorizontally(pageOutTween()) { width ->
+            if (movingRight) -width / 6 else width / 6
+        } + fadeOut(pageOutTween())
+        return (enter togetherWith exit).apply {
+            targetContentZIndex = 1f
+        }
+    }
+
+    fun pageSlideVertical(
+        direction: Int,
+        enterDivisor: Int = 18,
+        exitDivisor: Int = 24
+    ): ContentTransform {
+        val enter = fadeIn(mediumInTween()) +
+            slideInVertically(pageInTween()) { fullH -> direction * (fullH / enterDivisor) }
+        val exit = fadeOut(shortOutTween()) +
+            slideOutVertically(pageOutTween()) { fullH -> -direction * (fullH / exitDivisor) }
+        return enter togetherWith exit
+    }
+
+    val chipCheckmarkEnter: EnterTransition
+        get() = expandHorizontally(shortInTween()) + fadeIn(shortInTween())
+
+    val chipCheckmarkExit: ExitTransition
+        get() = shrinkHorizontally(shortOutTween()) + fadeOut(shortOutTween())
 
     val verticalPanelEnter: EnterTransition
         get() = expandVertically(

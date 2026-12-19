@@ -3,8 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -922,7 +920,7 @@ private fun MacroRhymeGroupChip(
             isHovered -> lerp(cs.surface, accentColor, 0.08f)
             else -> cs.surface
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RhymeChipBg"
     )
     val borderCol by animateColorAsState(
@@ -931,7 +929,7 @@ private fun MacroRhymeGroupChip(
             isHovered -> accentColor.copy(alpha = 0.65f)
             else -> cs.outlineVariant.copy(alpha = 0.55f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RhymeChipBorder"
     )
     val scale by animateFloatAsState(
@@ -940,7 +938,7 @@ private fun MacroRhymeGroupChip(
             isHovered && isDesktop -> 1.015f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 640f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "RhymeChipScale"
     )
 

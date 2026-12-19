@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -182,7 +182,7 @@ internal fun StagedImportFileRow(
         } else {
             cs.surfaceContainerLow
         },
-        animationSpec = tween(120),
+        animationSpec = StudioMotion.microTween(),
         label = "StagedFileRowBg"
     )
 
@@ -589,7 +589,7 @@ private fun SingleArchivePreviewCard(
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(180))
+            .animateContentSize(animationSpec = StudioMotion.shortInTween())
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 1. Clean Header Section (project identity, format badge, metrics, speakers)
@@ -1095,7 +1095,7 @@ private fun ArchiveWordPreviewItemRow(
         } else {
             cs.surfaceContainerLow.copy(alpha = 0.72f)
         },
-        animationSpec = tween(120),
+        animationSpec = StudioMotion.microTween(),
         label = "ArchiveWordRowBg"
     )
 
@@ -1226,7 +1226,7 @@ internal fun WordlistOnlyPreviewCard(
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(180))
+            .animateContentSize(animationSpec = StudioMotion.shortInTween())
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1412,7 +1412,7 @@ internal fun AudioPairingPreviewRow(
         } else {
             cs.surface
         },
-        animationSpec = tween(120),
+        animationSpec = StudioMotion.microTween(),
         label = "AudioPairingRowBg"
     )
 

@@ -2,9 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -147,7 +145,7 @@ fun ZoomableWordImage(
             launch {
                 scaleAnim.animateTo(
                     targetValue = targetScale,
-                    animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = StudioMotion.gentleSpring(dampingRatio = dampingRatio)
                 ) {
                     scaleState.floatValue = value
                 }
@@ -155,7 +153,7 @@ fun ZoomableWordImage(
             launch {
                 offsetAnim.animateTo(
                     targetValue = targetOffset,
-                    animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = StudioMotion.gentleSpring(dampingRatio = dampingRatio)
                 ) {
                     offsetState.value = value
                 }

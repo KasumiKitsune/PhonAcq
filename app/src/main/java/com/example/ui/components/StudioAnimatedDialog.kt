@@ -1,13 +1,7 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -70,7 +64,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
-private const val DIALOG_EXIT_DURATION_MS = 148
+private const val DIALOG_EXIT_DURATION_MS = StudioMotion.MEDIUM_OUT_MS
 
 val LocalStudioDialogVisible = compositionLocalOf { true }
 private val LocalInsideStudioModal = compositionLocalOf { false }
@@ -205,9 +199,9 @@ private fun DesktopModalLayer(
     val scrimAlpha by animateFloatAsState(
         targetValue = if (isVisibleTarget) maxScrimAlpha else 0f,
         animationSpec = if (isVisibleTarget) {
-            tween(durationMillis = 180, easing = LinearOutSlowInEasing)
+            StudioMotion.shortInTween()
         } else {
-            tween(durationMillis = DIALOG_EXIT_DURATION_MS, easing = FastOutLinearInEasing)
+            StudioMotion.mediumOutTween()
         },
         label = "DesktopModalScrimAlpha"
     )
@@ -219,9 +213,9 @@ private fun DesktopModalLayer(
             else -> 0.92f
         },
         animationSpec = if (!entry.isExiting) {
-            spring(dampingRatio = 0.80f, stiffness = 430f)
+            StudioMotion.gentleSpring(dampingRatio = 0.80f)
         } else {
-            tween(durationMillis = DIALOG_EXIT_DURATION_MS, easing = FastOutLinearInEasing)
+            StudioMotion.mediumOutTween()
         },
         label = "DesktopModalCardScale"
     )
@@ -229,9 +223,9 @@ private fun DesktopModalLayer(
     val cardAlpha by animateFloatAsState(
         targetValue = if (isVisibleTarget) 1f else 0f,
         animationSpec = if (isVisibleTarget) {
-            tween(durationMillis = 175, easing = FastOutSlowInEasing)
+            StudioMotion.shortInTween()
         } else {
-            tween(durationMillis = DIALOG_EXIT_DURATION_MS - 10, easing = FastOutLinearInEasing)
+            StudioMotion.shortOutTween()
         },
         label = "DesktopModalCardAlpha"
     )
@@ -246,9 +240,9 @@ private fun DesktopModalLayer(
             else -> enterOffsetPx
         },
         animationSpec = if (!entry.isExiting) {
-            tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            StudioMotion.mediumInTween()
         } else {
-            tween(durationMillis = DIALOG_EXIT_DURATION_MS, easing = FastOutLinearInEasing)
+            StudioMotion.mediumOutTween()
         },
         label = "DesktopModalCardTranslateY"
     )
@@ -577,18 +571,15 @@ fun StudioAlertDialog(
                 else -> 0.92f
             },
             animationSpec = if (visible) {
-                spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow)
+                StudioMotion.gentleSpring(dampingRatio = 0.80f)
             } else {
-                tween(durationMillis = DIALOG_EXIT_DURATION_MS, easing = FastOutLinearInEasing)
+                StudioMotion.mediumOutTween()
             },
             label = "AndroidAlertScale"
         )
         val alpha by animateFloatAsState(
             targetValue = if (showTarget) 1f else 0f,
-            animationSpec = tween(
-                durationMillis = if (visible) 175 else DIALOG_EXIT_DURATION_MS,
-                easing = if (visible) FastOutSlowInEasing else FastOutLinearInEasing
-            ),
+            animationSpec = if (visible) StudioMotion.shortInTween() else StudioMotion.mediumOutTween(),
             label = "AndroidAlertAlpha"
         )
         val androidMaxHeight = (windowMetrics.heightDp * 0.88f).coerceAtLeast(220.dp)
@@ -664,21 +655,15 @@ fun StudioDialogEnterAnimation(
             else -> 0.90f
         },
         animationSpec = if (isVisible) {
-            spring(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMediumLow
-            )
+            StudioMotion.gentleSpring(dampingRatio = 0.78f)
         } else {
-            tween(durationMillis = DIALOG_EXIT_DURATION_MS, easing = FastOutLinearInEasing)
+            StudioMotion.mediumOutTween()
         },
         label = "StudioDialogScale"
     )
     val alpha by animateFloatAsState(
         targetValue = if (showTarget) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (isVisible) 185 else DIALOG_EXIT_DURATION_MS,
-            easing = if (isVisible) FastOutSlowInEasing else FastOutLinearInEasing
-        ),
+        animationSpec = if (isVisible) StudioMotion.mediumInTween() else StudioMotion.mediumOutTween(),
         label = "StudioDialogAlpha"
     )
     val density = LocalDensity.current
@@ -690,10 +675,7 @@ fun StudioDialogEnterAnimation(
             entered -> 0f
             else -> liftPx
         },
-        animationSpec = tween(
-            durationMillis = if (isVisible) 210 else DIALOG_EXIT_DURATION_MS,
-            easing = if (isVisible) FastOutSlowInEasing else FastOutLinearInEasing
-        ),
+        animationSpec = if (isVisible) StudioMotion.pageInTween() else StudioMotion.mediumOutTween(),
         label = "StudioDialogLift"
     )
 

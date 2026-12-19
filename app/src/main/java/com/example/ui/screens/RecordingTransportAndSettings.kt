@@ -4,23 +4,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -533,8 +522,8 @@ internal fun DbfsVuMeterBar(
         }
     }
     val dampedLevel = remember { Animatable(0f) }
-    val attackSpec = remember { tween<Float>(durationMillis = 40, easing = FastOutSlowInEasing) }
-    val releaseSpec = remember { tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing) }
+    val attackSpec = remember { StudioMotion.meterAttackTween<Float>() }
+    val releaseSpec = remember { StudioMotion.shortInTween<Float>() }
 
     // Hardware-inspired asymmetric VU meter damping: crisp 40ms attack, smooth 160ms release
     LaunchedEffect(Unit) {
@@ -670,19 +659,13 @@ internal fun RecordingPulseRing(buttonSize: androidx.compose.ui.unit.Dp = 76.dp)
     val pulseScaleState = infiniteTransition.animateFloat(
         initialValue = 1.0f,
         targetValue = 1.24f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
         label = "pulseScale"
     )
     val pulseAlphaState = infiniteTransition.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
         label = "pulseAlpha"
     )
     Box(
@@ -749,7 +732,7 @@ internal fun RecordingTransportBar(
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isRecording,
                     enter = fadeIn(StudioMotion.shortInTween()),
-                    exit = fadeOut(StudioMotion.mediumOutTween())
+                    exit = fadeOut(StudioMotion.shortOutTween())
                 ) {
                     RecordingPulseRing(buttonSize = micBtnSize)
                 }
@@ -758,22 +741,22 @@ internal fun RecordingTransportBar(
 
                 val buttonColor by animateColorAsState(
                     targetValue = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = StudioMotion.gentleSpring(),
                     label = "recBtnColor"
                 )
                 val iconColor by animateColorAsState(
                     targetValue = if (isRecording) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = StudioMotion.gentleSpring(),
                     label = "recIconColor"
                 )
                 val buttonScale by animateFloatAsState(
                     targetValue = if (isButtonPressed) 0.91f else 1f,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 680f),
+                    animationSpec = StudioMotion.pressSpring(),
                     label = "recBtnScale"
                 )
                 val cornerPercent by animateIntAsState(
                     targetValue = if (isRecording) 34 else 50,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.72f),
                     label = "recBtnCorner"
                 )
 
@@ -865,8 +848,7 @@ internal fun RecordingTransportBar(
                         AnimatedContent(
                             targetState = isRecording,
                             transitionSpec = {
-                                (scaleIn(spring(dampingRatio = 0.68f, stiffness = 550f), initialScale = 0.65f) + fadeIn(tween(120))) togetherWith
-                                    (scaleOut(tween(100), targetScale = 0.65f) + fadeOut(tween(90)))
+                                StudioMotion.iconMorphContent(initialScale = 0.65f)
                             },
                             label = "RecMicStopIconMorph"
                         ) { rec ->
@@ -1497,8 +1479,8 @@ internal fun RecordingSettingsSheetContent(
                     // Contextual sub-control for Hold-to-Record
                     AnimatedVisibility(
                         visible = isPushToTalk,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                        enter = StudioMotion.verticalPanelEnter,
+                        exit = StudioMotion.verticalPanelExit
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1516,8 +1498,8 @@ internal fun RecordingSettingsSheetContent(
                     // Contextual sub-controls for Auto-Flip VAD (Advanced mode only)
                     AnimatedVisibility(
                         visible = !isSimpleMode && isAutoNext && !isPushToTalk,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                        enter = StudioMotion.verticalPanelEnter,
+                        exit = StudioMotion.verticalPanelExit
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1665,8 +1647,8 @@ internal fun RecordingSettingsSheetContent(
                         )
                         AnimatedVisibility(
                             visible = isShuffleEnabled,
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                            enter = StudioMotion.verticalPanelEnter,
+                            exit = StudioMotion.verticalPanelExit
                         ) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1736,8 +1718,8 @@ internal fun RecordingSettingsSheetContent(
 
                         AnimatedVisibility(
                             visible = showAdvancedQualitySection,
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                            enter = StudioMotion.verticalPanelEnter,
+                            exit = StudioMotion.verticalPanelExit
                         ) {
                             Column(
                                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),

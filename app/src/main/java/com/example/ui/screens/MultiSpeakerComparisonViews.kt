@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -168,7 +167,7 @@ fun MacroActiveSpeakerSwitcherStrip(
                         isHovered -> lerp(cs.surface, accent, 0.08f)
                         else -> cs.surface
                     },
-                    animationSpec = tween(140),
+                    animationSpec = StudioMotion.microTween(),
                     label = "MacroSpeakerChipBg"
                 )
                 Surface(

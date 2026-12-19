@@ -3,19 +3,12 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -255,7 +248,7 @@ fun WirelessLinkPairingDialog(
                     AnimatedContent(
                         targetState = isHostingWaiting,
                         transitionSpec = {
-                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
+                            StudioMotion.shortFadeContent()
                         },
                         label = "PairingWaitingStateTransition",
                         modifier = Modifier.weight(1f, fill = false)
@@ -382,10 +375,7 @@ fun WirelessLinkPairingDialog(
                                     val scanAlpha by scanTransition.animateFloat(
                                         initialValue = 0.35f,
                                         targetValue = 1f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(850, easing = FastOutSlowInEasing),
-                                            repeatMode = RepeatMode.Reverse
-                                        ),
+                                        animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
                                         label = "PeerScanDotAlpha"
                                     )
                                     Surface(
@@ -498,19 +488,13 @@ fun WirelessLinkPairingDialog(
                                 val pulseScale by pulseTransition.animateFloat(
                                     initialValue = 0.85f,
                                     targetValue = 1.25f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(900, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
+                                    animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
                                     label = "WaitingPeerDotScale"
                                 )
                                 val pulseAlpha by pulseTransition.animateFloat(
                                     initialValue = 0.45f,
                                     targetValue = 1f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(900, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
+                                    animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
                                     label = "WaitingPeerDotAlpha"
                                 )
                                 Surface(
@@ -804,7 +788,7 @@ private fun DiscoveredPeerOneTapCard(
             cs.primaryContainer,
             if (isHovered) 0.48f else 0.34f
         ),
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "DiscoveredPeerOneTapBg"
     )
     Surface(
@@ -903,7 +887,7 @@ private fun RoleOptionCard(
             isHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.22f)
             else -> cs.surfaceContainerLow
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "RoleCardBg"
     )
     val borderColor by animateColorAsState(
@@ -912,7 +896,7 @@ private fun RoleOptionCard(
             isHovered -> cs.primary.copy(alpha = 0.48f)
             else -> cs.outlineVariant.copy(alpha = 0.45f)
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "RoleCardBorder"
     )
     Surface(
@@ -969,8 +953,8 @@ private fun RoleOptionCard(
             }
             AnimatedVisibility(
                 visible = selected,
-                enter = scaleIn(tween(150)) + fadeIn(tween(130)),
-                exit = scaleOut(tween(120)) + fadeOut(tween(100))
+                enter = scaleIn(StudioMotion.shortInTween()) + fadeIn(StudioMotion.shortInTween()),
+                exit = scaleOut(StudioMotion.shortOutTween()) + fadeOut(StudioMotion.shortOutTween())
             ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
