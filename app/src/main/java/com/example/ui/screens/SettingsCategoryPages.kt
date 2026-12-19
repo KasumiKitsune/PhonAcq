@@ -380,7 +380,11 @@ internal fun RecordingControlCategoryContent(
             }
         }
 
-        AnimatedVisibility(visible = !isSimpleMode || showFineSwitchDetails) {
+        AnimatedVisibility(
+            visible = !isSimpleMode || showFineSwitchDetails,
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsSwitchRow(
                     title = S.settings.autoNextTitle,
@@ -392,8 +396,8 @@ internal fun RecordingControlCategoryContent(
         if (!isSimpleMode) {
             AnimatedVisibility(
                 visible = isAutoNext && !isPushToTalk,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     modifier = Modifier
@@ -458,7 +462,11 @@ internal fun RecordingControlCategoryContent(
             onCheckedChange = { viewModel.setAutoAdvanceOnHoldRelease(it) }
         )
 
-        if (!isSimpleMode && autoAdvanceOnHoldRelease) {
+        AnimatedVisibility(
+            visible = !isSimpleMode && autoAdvanceOnHoldRelease,
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
+        ) {
             SettingsSwitchRow(
                 title = S.settings.holdOnQualityTitle,
                 subtitle = S.settings.holdOnQualitySub,
@@ -586,8 +594,8 @@ internal fun RecordingControlCategoryContent(
 
             AnimatedVisibility(
                 visible = volumeKeyControlEnabled,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 val volOptions = listOf(
                     "RECORD_NEXT" to S.settings.volumeModeRecordNext,
@@ -695,8 +703,8 @@ internal fun DisplayPromptCategoryContent(
 
             AnimatedVisibility(
                 visible = carrierSentenceEnabled,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -742,8 +750,8 @@ internal fun DisplayPromptCategoryContent(
 
             AnimatedVisibility(
                 visible = isShuffleEnabled,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

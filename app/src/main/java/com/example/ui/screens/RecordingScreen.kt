@@ -504,39 +504,48 @@ fun RecordingScreen(
                                         }
                                     }
                                 }
-                                if (!participantCleanMode) {
-                                    IconButton(
-                                        onClick = onViewArchive,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("view_archive_button")
+                                AnimatedVisibility(
+                                    visible = !participantCleanMode,
+                                    enter = StudioMotion.horizontalPaneEnterFromEnd(),
+                                    exit = StudioMotion.horizontalPaneExitToEnd()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.LibraryMusic,
-                                            contentDescription = S.recording.openArchiveDesc,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
-                                                onToggleQuickSettingsSidebar()
-                                            } else {
-                                                showSettingsSheet = true
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("vad_settings_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Tune,
-                                            contentDescription = S.recording.openQuickSettingsDesc,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        IconButton(
+                                            onClick = onViewArchive,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .testTag("view_archive_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.LibraryMusic,
+                                                contentDescription = S.recording.openArchiveDesc,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
+                                                    onToggleQuickSettingsSidebar()
+                                                } else {
+                                                    showSettingsSheet = true
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .testTag("vad_settings_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Tune,
+                                                contentDescription = S.recording.openQuickSettingsDesc,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -741,45 +750,51 @@ fun RecordingScreen(
                                 }
                             }
 
-                            if (!participantCleanMode) {
-                                if (onOpenWirelessLink != null) {
+                            AnimatedVisibility(
+                                visible = !participantCleanMode,
+                                enter = StudioMotion.horizontalPaneEnterFromEnd(),
+                                exit = StudioMotion.horizontalPaneExitToEnd()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (onOpenWirelessLink != null) {
+                                        IconButton(
+                                            onClick = onOpenWirelessLink,
+                                            modifier = Modifier
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .testTag("recording_wireless_link_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Devices,
+                                                contentDescription = S.nav.wirelessLink
+                                            )
+                                        }
+                                    }
                                     IconButton(
-                                        onClick = onOpenWirelessLink,
+                                        onClick = onViewArchive,
                                         modifier = Modifier
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("recording_wireless_link_button")
+                                            .testTag("view_archive_button")
                                     ) {
                                         Icon(
-                                            Icons.Default.Devices,
-                                            contentDescription = S.nav.wirelessLink
+                                            Icons.Default.LibraryMusic,
+                                            contentDescription = S.recording.openArchiveDesc,
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                }
-                                IconButton(
-                                    onClick = onViewArchive,
-                                    modifier = Modifier
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .testTag("view_archive_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.LibraryMusic,
-                                        contentDescription = S.recording.openArchiveDesc,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
-                                            onToggleQuickSettingsSidebar()
-                                        } else {
-                                            showSettingsSheet = true
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .testTag("vad_settings_button")
-                                ) {
-                                    Icon(Icons.Default.Tune, contentDescription = S.recording.openQuickSettingsDesc)
+                                    IconButton(
+                                        onClick = {
+                                            if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
+                                                onToggleQuickSettingsSidebar()
+                                            } else {
+                                                showSettingsSheet = true
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .testTag("vad_settings_button")
+                                    ) {
+                                        Icon(Icons.Default.Tune, contentDescription = S.recording.openQuickSettingsDesc)
+                                    }
                                 }
                             }
                         },

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -70,6 +71,7 @@ import com.example.textgrid.ui.TextGridMiniStrip
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
+import com.example.ui.components.StudioMotion
 import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.rememberStudioInteraction
@@ -1428,7 +1430,11 @@ private fun ExportDetailedOptionsCard(
                 "ADV_2" -> false // teproj uses PhonTracer 4-tier schema
                 else -> optPraatTextGrid
             }
-            if (isTgRelevant) {
+            AnimatedVisibility(
+                visible = isTgRelevant,
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
+            ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = colorScheme.secondaryContainer.copy(alpha = 0.45f),
@@ -1481,7 +1487,7 @@ private fun ExportDetailedOptionsCard(
 
             AnimatedContent(
                 targetState = modeKey,
-                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = { StudioMotion.subtleFadeScale() },
                 label = "ExportOptionsAnimatedSwitch"
             ) { key ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

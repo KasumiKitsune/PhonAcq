@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
@@ -66,9 +67,11 @@ import com.example.link.*
 import com.example.ui.components.ActiveMicEdgeGlowOverlay
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.MicEndpointStatusBadge
+import com.example.ui.components.StudioMotion
 import com.example.ui.components.ZoomableWordImage
 import com.example.ui.components.studioTactile
-import com.example.utils.rememberWordImageBitmap
+import com.example.utils.WordImageLoadState
+import com.example.utils.rememberWordImageLoadState
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -621,13 +624,12 @@ fun PromptDisplayLinkScreen(
                                         wireless.resolveRemoteWordImageFile(snapshot.projectId, wordItem)
                                     }
                                 }
-                                val wordBitmap by rememberWordImageBitmap(
+                                val wordImageState by rememberWordImageLoadState(
                                     file = wordImgFile,
                                     maxEdgePx = 1280,
                                     extraKey = imageCacheVersion
                                 )
-                                val bmp = wordBitmap
-                                val hasImage = bmp != null
+                                val loadedBitmap = (wordImageState as? WordImageLoadState.Loaded)?.bitmap
                                 val isImageUnavailable = remember(
                                     snapshot.projectId,
                                     wordItem.imageToken,
@@ -635,9 +637,17 @@ fun PromptDisplayLinkScreen(
                                 ) {
                                     wireless.isRemoteWordImageUnavailable(snapshot.projectId, wordItem.imageToken)
                                 }
+                                val isSyncingRemoteImage =
+                                    wordItem.imageToken.isNotBlank() &&
+                                        !isImageUnavailable &&
+                                        wordImageState is WordImageLoadState.None
+                                val reserveImageSlot =
+                                    wordImageState is WordImageLoadState.Loading ||
+                                        wordImageState is WordImageLoadState.Loaded ||
+                                        isSyncingRemoteImage
                                 // Safety fallback: never hide text if this word has no loaded image
-                                val hideTextForImage = hasImage && isTextHiddenByPolicy
-                                val effectiveWordFontSp = if (hasImage) {
+                                val hideTextForImage = loadedBitmap != null && isTextHiddenByPolicy
+                                val effectiveWordFontSp = if (reserveImageSlot) {
                                     wordFontSp.coerceAtMost(56f)
                                 } else {
                                     wordFontSp
@@ -647,7 +657,7 @@ fun PromptDisplayLinkScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
-                                    if (bmp != null) {
+                                    if (reserveImageSlot) {
                                         Surface(
                                             shape = RoundedCornerShape(18.dp),
                                             color = colors.screenBg.copy(alpha = 0.55f),
@@ -660,22 +670,45 @@ fun PromptDisplayLinkScreen(
                                                 )
                                                 .testTag("prompt_word_image_box")
                                         ) {
-                                            ZoomableWordImage(
-                                                bitmap = bmp,
-                                                contentDescription = wordItem.text,
-                                                resetKey = "${snapshot.projectId}_${wordItem.wordId}_${wordItem.imageToken}_$imageCacheVersion",
-                                                cornerRadius = 12.dp,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(8.dp)
-                                            )
+                                            Crossfade(
+                                                targetState = loadedBitmap,
+                                                animationSpec = StudioMotion.shortInTween(),
+                                                label = "PromptDisplayImageCrossfade"
+                                            ) { bmp ->
+                                                if (bmp != null) {
+                                                    ZoomableWordImage(
+                                                        bitmap = bmp,
+                                                        contentDescription = wordItem.text,
+                                                        resetKey = "${snapshot.projectId}_${wordItem.wordId}_${wordItem.imageToken}_$imageCacheVersion",
+                                                        cornerRadius = 12.dp,
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(8.dp)
+                                                    )
+                                                } else {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = colors.secondaryText.copy(alpha = 0.08f),
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            if (isSyncingRemoteImage) {
+                                                                Text(
+                                                                    text = S.wireless.syncingWordImageHint,
+                                                                    fontSize = 13.sp,
+                                                                    color = colors.secondaryText
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
-                                    } else if (wordItem.imageToken.isNotBlank() && !isImageUnavailable) {
-                                        Text(
-                                            text = S.wireless.syncingWordImageHint,
-                                            fontSize = 13.sp,
-                                            color = colors.secondaryText
-                                        )
                                     }
 
                                     // Optional Carrier Sentence
