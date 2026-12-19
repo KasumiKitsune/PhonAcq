@@ -1203,6 +1203,7 @@ object AcousticAnalyzer {
         val candStr: DoubleArray,
         val candRawR: DoubleArray,
         val candSubharm: DoubleArray,
+        val candLag: IntArray,
         val candCnt: IntArray,
         val neuralF0Triggered: Boolean = false,
         val usedAuxDenoiseForF0: Boolean = false
@@ -1373,7 +1374,8 @@ object AcousticAnalyzer {
         pcm: FloatArray,
         sampleRate: Int,
         normGender: String,
-        pitchRange: Pair<Float, Float>?
+        pitchRange: Pair<Float, Float>?,
+        computeSubharmonicRatio: Boolean = true
     ): BoersmaPitchTrack {
         val sr = sampleRate.coerceAtLeast(8000)
         val hopSize = (sr * 0.010).roundToInt().coerceAtLeast(64)
@@ -1405,6 +1407,7 @@ object AcousticAnalyzer {
                 candStr = DoubleArray(0),
                 candRawR = DoubleArray(0),
                 candSubharm = DoubleArray(0),
+                candLag = IntArray(0),
                 candCnt = IntArray(0)
             )
         }
@@ -1515,7 +1518,8 @@ object AcousticAnalyzer {
         val candFreq = DoubleArray(totalFrames * candStride)
         val candStr = DoubleArray(totalFrames * candStride) { -1e9 }
         val candRawR = DoubleArray(totalFrames * candStride)
-        val candSubharm = DoubleArray(totalFrames * candStride)
+        val candSubharm = DoubleArray(totalFrames * candStride) { -1.0 }
+        val candLag = IntArray(totalFrames * candStride)
         val candCnt = IntArray(totalFrames) { 1 }
         val frameZcrHz = FloatArray(totalFrames) { -1f }
         val frameRawBestAcf = FloatArray(totalFrames)
@@ -1618,17 +1622,11 @@ object AcousticAnalyzer {
             }
             frameRawBestAcf[f] = bestPhysicalR.toFloat().coerceIn(0f, 1f)
 
-            val frameCenter = off + frameSize / 2
             for (k in 0 until foundCount) {
                 candStr[baseIdx + k + 1] = topStr[k]
                 candFreq[baseIdx + k + 1] = topFreq[k]
                 candRawR[baseIdx + k + 1] = topRawR[k]
-                candSubharm[baseIdx + k + 1] = computeWideWindowSubharmonicRatio(
-                    pcm = pcm,
-                    frameCenter = frameCenter,
-                    lag = topLag[k],
-                    sampleRate = sr
-                )
+                candLag[baseIdx + k + 1] = topLag[k]
             }
             candCnt[f] = 1 + foundCount
         }
@@ -1663,7 +1661,16 @@ object AcousticAnalyzer {
                 frameMaxAcf[f] = rawR
                 frameConfidence[f] = rawR
                 framePitchSource[f] = PITCH_SRC_DSP
-                frameSubharmonicRatio[f] = candSubharm[idx].toFloat()
+                if (computeSubharmonicRatio) {
+                    val sub = computeWideWindowSubharmonicRatio(
+                        pcm = pcm,
+                        frameCenter = f * hopSize + frameSize / 2,
+                        lag = candLag[idx],
+                        sampleRate = sr
+                    )
+                    candSubharm[idx] = sub
+                    frameSubharmonicRatio[f] = sub.toFloat()
+                }
                 frameIsVoicedSeq[f] = true
                 if (frameRmsArr[f] > maxVoicedFrameRms) maxVoicedFrameRms = frameRmsArr[f]
             } else {
@@ -1716,6 +1723,7 @@ object AcousticAnalyzer {
             candStr = candStr,
             candRawR = candRawR,
             candSubharm = candSubharm,
+            candLag = candLag,
             candCnt = candCnt
         )
     }
@@ -1989,7 +1997,7 @@ object AcousticAnalyzer {
      * Avoids Hann-window `rw[lag] > 0.15` truncation (~0.52*N / 96 Hz) so low-F0 creak and diplophonic
      * subharmonics down to ~55 Hz remain visible.
      */
-    private fun computeWideWindowSubharmonicRatio(
+    internal fun computeWideWindowSubharmonicRatio(
         pcm: FloatArray,
         frameCenter: Int,
         lag: Int,
@@ -2121,6 +2129,7 @@ object AcousticAnalyzer {
         val candStr = rawTrack.candStr.copyOf()
         val candRawR = rawTrack.candRawR.copyOf()
         val candSubharm = rawTrack.candSubharm.copyOf()
+        val candLag = rawTrack.candLag.copyOf()
         val candCnt = rawTrack.candCnt.copyOf()
         val candSource = ByteArray(totalFrames * candStride) { PITCH_SRC_UV }
         val candConf = FloatArray(totalFrames * candStride)
@@ -2206,6 +2215,7 @@ object AcousticAnalyzer {
             candStr[base + slot] = str
             candRawR[base + slot] = rawR
             candSubharm[base + slot] = sub
+            candLag[base + slot] = 0
             candSource[base + slot] = src
             candConf[base + slot] = conf
             candFromAux[base + slot] = fromAux
@@ -2373,7 +2383,19 @@ object AcousticAnalyzer {
                 if (!candFromAux[idx] && (src == PITCH_SRC_DSP || src == PITCH_SRC_DSP_NN)) {
                     // Genuine raw-PCM Boersma candidate selected: keep its exact raw physical ACF/subharm
                     fusedMaxAcf[f] = candRawR[idx].toFloat()
-                    fusedSubharm[f] = candSubharm[idx].toFloat()
+                    val sub = if (candSubharm[idx] >= 0.0) {
+                        candSubharm[idx]
+                    } else {
+                        val computed = computeWideWindowSubharmonicRatio(
+                            pcm = rawPcm,
+                            frameCenter = f * rawTrack.hopSize + rawTrack.frameSize / 2,
+                            lag = candLag[idx],
+                            sampleRate = sampleRate
+                        )
+                        candSubharm[idx] = computed
+                        computed
+                    }
+                    fusedSubharm[f] = sub.toFloat()
                 }
                 if (candFromAux[idx]) {
                     auxUsedCount++
@@ -2458,6 +2480,7 @@ object AcousticAnalyzer {
             candStr = candStr,
             candRawR = candRawR,
             candSubharm = candSubharm,
+            candLag = candLag,
             candCnt = candCnt,
             neuralF0Triggered = alignedNeural != null,
             usedAuxDenoiseForF0 = auxUsedCount > 0
@@ -2513,7 +2536,8 @@ object AcousticAnalyzer {
                     pcm = auxDenoised.samples,
                     sampleRate = sampleRate,
                     normGender = normGender,
-                    pitchRange = pitchRange
+                    pitchRange = pitchRange,
+                    computeSubharmonicRatio = false
                 )
                 if (allowExtremeLowSnrVadFallback && isSmartEngineActive(engineMode)) {
                     val auxVad = runCatching {
@@ -2934,7 +2958,8 @@ object AcousticAnalyzer {
             pcm = pcm,
             sampleRate = sampleRate,
             normGender = normGender,
-            pitchRange = null
+            pitchRange = null,
+            computeSubharmonicRatio = false
         )
         val voicedCount = pitchTrack.voicedPitchList.size
         if (voicedCount < 3) {
