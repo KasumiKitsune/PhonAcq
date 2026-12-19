@@ -103,16 +103,25 @@
       --bg-subtle: #F1F5F9;
       --border-line: #CBD5E1;
       --border-strong: #94A3B8;
+      --border-control: #768499;
       --ink-primary: #0F172A;
       --ink-secondary: #475569;
-      --ink-muted: #64748B;
+      --ink-muted: #526074;
       --brand-cyan: #1D4ED8;
       --brand-cyan-hover: #1E40AF;
       --brand-cyan-tint: #DBEAFE;
       --accent-teal: #0F766E;
       --accent-teal-tint: #CCFBF1;
-      --accent-amber: #D97706;
+      --accent-amber: #B45309;
+      --accent-amber-text: #92400E;
       --accent-amber-tint: #FEF3C7;
+      --svg-track-off: #64748B;
+
+      /* 统一双色键盘焦点环（WCAG 2.2 SC 2.4.7 & SC 1.4.11） */
+      --focus-ring-color: #1D4ED8;
+      --focus-ring-halo: #FFFFFF;
+      --focus-ring-width: 2px;
+      --focus-ring-offset: 2px;
 
       /* 字体规范 */
       --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
@@ -123,6 +132,8 @@
       --nav-h: 64px;
       --ruler-w: 56px;
       --container-max: 1200px;
+      --target-min: 24px;
+      --target-gap: 8px;
     }
 
     *, *::before, *::after {
@@ -162,6 +173,18 @@
       cursor: pointer;
     }
 
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible,
+    [tabindex]:not([tabindex="-1"]):focus-visible,
+    [role="button"]:focus-visible,
+    [role="slider"]:focus-visible,
+    .wf-btn:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo);
+    }
+
     img, svg {
       display: block;
       max-width: 100%;
@@ -173,6 +196,32 @@
 
     .serif {
       font-family: var(--font-serif);
+    }
+
+    /* 跳转至主要内容（键盘聚焦可见） */
+    .skip-link {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 100;
+      padding: 10px 16px;
+      background-color: var(--ink-primary);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.25;
+      border-radius: 4px;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.25);
+      transform: translateY(-200%);
+      transition: transform 0.15s ease;
+    }
+
+    .skip-link:focus,
+    .skip-link:focus-visible {
+      transform: translateY(0);
+      outline: 3px solid var(--brand-cyan);
+      outline-offset: 2px;
     }
 
     /* ==========================================================================
@@ -227,7 +276,7 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 2px 0;
+      padding: 2px 4px;
     }
 
     .ruler-station-btn {
@@ -235,7 +284,13 @@
       font-size: 11px;
       color: var(--ink-muted);
       text-align: left;
-      padding: 4px 0 4px 10px;
+      padding: 4px 4px 4px 6px;
+      border-radius: 3px;
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       transition: color 0.2s ease;
     }
 
@@ -284,7 +339,7 @@
 
     .ruler-readout strong {
       display: block;
-      color: var(--accent-amber);
+      color: var(--accent-amber-text);
       font-size: 11px;
       font-weight: 600;
     }
@@ -341,7 +396,7 @@
       font-weight: 500;
       color: var(--brand-cyan);
       background-color: var(--bg-subtle);
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       padding: 2px 7px;
       border-radius: 3px;
     }
@@ -382,7 +437,7 @@
       font-weight: 500;
       padding: 8px 15px;
       border-radius: 4px;
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       background-color: var(--bg-card);
       color: var(--ink-primary);
       transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
@@ -413,7 +468,7 @@
       height: 36px;
       align-items: center;
       justify-content: center;
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       border-radius: 4px;
       background-color: var(--bg-card);
     }
@@ -423,6 +478,10 @@
       background-color: var(--bg-card);
       border-bottom: 1px solid var(--border-line);
       padding: 14px 20px 18px;
+    }
+
+    .mobile-drawer[hidden] {
+      display: none;
     }
 
     .mobile-drawer.is-open {
@@ -441,6 +500,11 @@
        ========================================================================== */
     main {
       padding-top: var(--nav-h);
+      scroll-margin-top: var(--nav-h);
+    }
+
+    main:focus {
+      outline: none;
     }
 
     .section-wrap {
@@ -481,7 +545,7 @@
       font-family: var(--font-mono);
       font-size: 12px;
       color: var(--brand-cyan);
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       background-color: var(--bg-card);
       padding: 1px 6px;
       border-radius: 2px;
@@ -536,8 +600,24 @@
       visibility: hidden;
     }
 
+    .media-slot.no-image .slot-img {
+      display: none;
+    }
+
     .media-slot:not(.has-image) .slot-img {
       pointer-events: none;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
 
     .slot-schematic {
@@ -652,19 +732,25 @@
 
     .tone-preset-group {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      gap: var(--target-gap);
     }
 
     .tone-preset-btn {
       font-family: var(--font-mono);
       font-size: 11px;
       padding: 2px 6px;
-      border: 1px solid var(--border-line);
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border-control);
       border-radius: 2px;
       background-color: var(--bg-paper);
       color: var(--ink-secondary);
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .tone-preset-btn:hover,
@@ -724,7 +810,7 @@
       gap: 12px;
       padding: 14px 15px;
       border-radius: 12px;
-      border: 1px solid #E2E8F0;
+      border: 1px solid var(--border-control);
       background-color: var(--bg-card);
       color: var(--ink-primary);
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -739,8 +825,10 @@
     }
 
     .dl-card-btn:focus-visible {
-      outline: 2px solid var(--brand-cyan);
-      outline-offset: 2px;
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo), 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, background-color 0.22s ease;
     }
 
     .dl-card-top {
@@ -778,7 +866,7 @@
       border-radius: 999px;
       background-color: var(--bg-subtle);
       color: var(--ink-secondary);
-      border: 1px solid #E2E8F0;
+      border: 1px solid var(--border-control);
       transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ease;
     }
 
@@ -842,6 +930,12 @@
       box-shadow: 0 14px 28px -8px rgba(29, 78, 216, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
     }
 
+    .dl-card-btn.is-primary-os:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo), 0 10px 24px -8px rgba(29, 78, 216, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+
     .dl-card-btn.is-primary-os .dl-os-icon {
       background-color: rgba(255, 255, 255, 0.16);
       color: #FFFFFF;
@@ -877,7 +971,7 @@
     }
 
     .hero-helper-links a {
-      border-bottom: 1px solid var(--border-strong);
+      border-bottom: 1px solid var(--border-control);
       padding-bottom: 1px;
       transition: color 0.15s ease, border-color 0.15s ease;
     }
@@ -1046,6 +1140,10 @@
       user-select: none;
     }
 
+    .phone-frame:has(.phone-screen:focus-visible) {
+      border-color: var(--focus-ring-color);
+    }
+
     .phone-screen {
       position: relative;
       width: 100%;
@@ -1056,6 +1154,15 @@
       background-color: var(--bg-paper);
       --split: 50%;
       touch-action: pan-y;
+    }
+
+    .phone-screen:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow:
+        0 0 0 var(--focus-ring-width) var(--focus-ring-halo),
+        inset 0 0 0 2px var(--focus-ring-halo),
+        inset 0 0 0 4px var(--focus-ring-color);
     }
 
     .compare-layer {
@@ -1082,7 +1189,7 @@
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 3px;
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       pointer-events: none;
     }
 
@@ -1130,9 +1237,14 @@
     }
 
     .compare-divider:hover .compare-handle,
-    .compare-divider.is-dragging .compare-handle {
+    .compare-divider.is-dragging .compare-handle,
+    .phone-screen:focus-visible .compare-handle {
       background-color: var(--brand-cyan);
       color: #FFFFFF;
+    }
+
+    .phone-screen:focus-visible .compare-handle {
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo), 0 0 0 calc(var(--focus-ring-width) * 2) var(--focus-ring-color);
     }
 
     .compare-caption-bar {
@@ -1155,7 +1267,7 @@
 
     .mode-detail-card {
       background-color: var(--bg-card);
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       border-radius: 4px;
       padding: 22px;
       text-align: left;
@@ -1192,6 +1304,7 @@
     }
 
     .mode-detail-body {
+      display: block;
       font-size: 14px;
       color: var(--ink-secondary);
       line-height: 1.75;
@@ -1232,18 +1345,24 @@
 
     .stage-tabs {
       display: flex;
-      gap: 6px;
+      flex-wrap: wrap;
+      gap: var(--target-gap);
     }
 
     .stage-tab-btn {
       font-family: var(--font-mono);
       font-size: 11px;
       padding: 3px 8px;
-      border: 1px solid var(--border-line);
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border-control);
       background-color: var(--bg-card);
       color: var(--ink-secondary);
       border-radius: 2px;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .stage-tab-btn.is-active {
@@ -1273,7 +1392,8 @@
       width: 100%;
       height: 100%;
       clip-path: inset(100% 0 0 0);
-      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+      visibility: hidden;
+      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.46s;
       z-index: 1;
       background-color: var(--bg-card);
     }
@@ -1285,12 +1405,16 @@
 
     .workflow-slide:not(.is-active) {
       pointer-events: none;
+      visibility: hidden;
+      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.46s;
     }
 
     .workflow-slide.is-active {
       clip-path: inset(0 0 0 0);
       z-index: 3;
       pointer-events: auto;
+      visibility: visible;
+      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
     }
 
     .workflow-progress-ruler {
@@ -1525,11 +1649,11 @@
       font-family: var(--font-mono);
       font-size: 11.5px;
       padding: 4px 9px;
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       background-color: var(--bg-card);
       border-radius: 3px;
       color: var(--ink-secondary);
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .take-pill.is-picked {
@@ -1547,6 +1671,10 @@
       -webkit-tap-highlight-color: transparent;
     }
 
+    .wf-svg-muted {
+      fill: var(--ink-muted);
+    }
+
     .wf-btn {
       cursor: pointer;
       outline: none;
@@ -1558,8 +1686,9 @@
     }
 
     .wf-btn:focus-visible {
-      outline: 2px solid var(--brand-cyan);
-      outline-offset: 2px;
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      filter: drop-shadow(0 0 1.5px var(--focus-ring-halo));
     }
 
     /* 场景 0：隐去汉字开关 + 双指缩放 */
@@ -1668,24 +1797,30 @@
     }
 
     .js-wf2-derived-wrap {
-      transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      visibility: visible;
+      transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
     }
 
     .slot-schematic.is-wf2-derived-folded .js-wf2-derived-wrap {
       opacity: 0;
       transform: translateY(-8px);
       pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.26s;
     }
 
     .js-wf2-folded-hint {
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.26s ease;
+      visibility: hidden;
+      transition: opacity 0.26s ease, visibility 0s linear 0.26s;
     }
 
     .slot-schematic.is-wf2-derived-folded .js-wf2-folded-hint {
       opacity: 1;
       pointer-events: auto;
+      visibility: visible;
+      transition: opacity 0.26s ease, visibility 0s linear 0s;
     }
 
     /* 场景 3：叠合显隐 & 调类/元音高亮 */
@@ -1696,10 +1831,14 @@
     .js-wf3-legend-bg,
     .js-wf3-glide-bg,
     .js-wf3-link-bg,
-    .js-wf3-glide-layer,
-    .js-wf3-link-layer,
     .js-wf3-vowel-ellipse {
       transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease;
+    }
+
+    .js-wf3-glide-layer,
+    .js-wf3-link-layer {
+      visibility: visible;
+      transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease, visibility 0s linear 0s;
     }
 
     .slot-schematic.is-wf3-hide-a .js-wf3-speaker-a {
@@ -1715,11 +1854,15 @@
     .slot-schematic.is-wf3-hide-glide .js-wf3-glide-layer {
       opacity: 0;
       pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease, visibility 0s linear 0.26s;
     }
 
     .slot-schematic.is-wf3-hide-link .js-wf3-link-layer {
       opacity: 0;
       pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease, visibility 0s linear 0.26s;
     }
 
     .slot-schematic.has-wf3-tone-focus .js-wf3-tone:not(.is-focused) {
@@ -1785,13 +1928,21 @@
       align-items: flex-start;
       justify-content: space-between;
       gap: 10px;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .archive-row:hover,
     .archive-row.is-active {
       background-color: var(--bg-card);
       border-color: var(--brand-cyan);
+    }
+
+    .archive-row:focus-visible {
+      position: relative;
+      z-index: 2;
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+      box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-halo);
     }
 
     .archive-row-main {
@@ -1842,7 +1993,7 @@
       display: inline-block;
       font-family: var(--font-mono);
       font-size: 11px;
-      color: var(--accent-amber);
+      color: var(--accent-amber-text);
       background-color: var(--accent-amber-tint);
       border: 1px solid #FDE68A;
       padding: 2px 8px;
@@ -2031,6 +2182,14 @@
       border-color: var(--brand-cyan);
     }
 
+    .bottom-dl-title {
+      font-size: 19px;
+      font-weight: 700;
+      line-height: inherit;
+      color: var(--ink-primary);
+      margin: 0;
+    }
+
     .rec-pill {
       display: none;
       font-family: var(--font-mono);
@@ -2093,12 +2252,17 @@
       font-family: var(--font-mono);
       font-size: 11px;
       padding: 2px 7px;
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border-radius: 4px;
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       background-color: var(--bg-card);
       color: var(--ink-secondary);
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       white-space: nowrap;
     }
 
@@ -2113,10 +2277,16 @@
       color: var(--accent-teal);
     }
 
+    .dl-copy-code.is-copy-error {
+      border-color: #DC2626;
+      background-color: #FEF2F2;
+      color: #B91C1C;
+    }
+
     /* macOS 首次打开提示折叠栏 */
     .macos-details {
       background-color: var(--bg-card);
-      border: 1px solid var(--border-line);
+      border: 1px solid var(--border-control);
       border-radius: 4px;
     }
 
@@ -2313,56 +2483,47 @@
       .tone-curve-path,
       .workflow-slide,
       .pad-word,
+      .skip-link,
       .js-wf0-zoom-target,
       .js-wf0-word,
-      .js-wf2-derived-wrap {
+      .js-wf2-derived-wrap,
+      .js-wf2-folded-hint,
+      .js-wf3-glide-layer,
+      .js-wf3-link-layer {
         transition: none !important;
       }
       .slot-schematic.is-wf1-recording .js-wf1-mic-ring,
       .slot-schematic.is-wf1-syncing .js-wf1-sync-ring,
-      .slot-schematic.is-wf1-syncing .js-wf1-sync-dot {
+      .slot-schematic.is-wf1-syncing .js-wf1-sync-dot,
+      .wireless-signal-dot.is-sending {
         animation: none !important;
+      }
+    }
+
+    @media (forced-colors: active) {
+      a:focus-visible,
+      button:focus-visible,
+      summary:focus-visible,
+      [tabindex]:not([tabindex="-1"]):focus-visible,
+      [role="button"]:focus-visible,
+      [role="slider"]:focus-visible,
+      .wf-btn:focus-visible,
+      .phone-screen:focus-visible,
+      .dl-card-btn:focus-visible,
+      .archive-row:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
       }
     }
   </style>
 </head>
 <body>
-
-  <!-- 左侧贯穿全页「边缘声学标尺」 -->
-  <aside class="acoustic-edge-ruler" aria-label="章节声学刻度尺">
-    <div class="ruler-readout">
-      <strong id="ruler-current-idx">01 / 06</strong>
-      <span>SCALE</span>
-    </div>
-
-    <div class="ruler-track" id="ruler-track">
-      <div class="ruler-ticks" id="ruler-ticks" aria-hidden="true"></div>
-
-      <div class="ruler-stations">
-        <button type="button" class="ruler-station-btn is-active" data-target="#sec-01">01</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-02">02</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-03">03</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-04">04</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-05">05</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-06">06</button>
-      </div>
-
-      <div class="ruler-cursor" id="ruler-cursor" aria-hidden="true">
-        <span class="ruler-cursor-line"></span>
-        <span class="ruler-cursor-dot"></span>
-      </div>
-    </div>
-
-    <div class="ruler-readout">
-      <span id="ruler-scroll-pct">000%</span>
-      <span>PCM</span>
-    </div>
-  </aside>
+  <a href="#main-content" class="skip-link">跳至主要内容</a>
 
   <!-- 极简固定顶栏 -->
   <header class="site-header">
     <div class="header-inner">
-      <a href="#sec-01" class="brand-group" aria-label="PhonAcq 首页">
+      <a href="#sec-01" class="brand-group">
         <svg class="brand-logo" viewBox="0 0 108 108" fill="none" aria-hidden="true">
           <path d="M54 4.32C89.27 4.32 103.68 18.73 103.68 54C103.68 89.27 89.27 103.68 54 103.68C18.73 103.68 4.32 89.27 4.32 54C4.32 18.73 18.73 4.32 54 4.32Z" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.2" />
           <g transform="translate(14.15, 14.15) scale(0.074) translate(-1661, -699)">
@@ -2382,6 +2543,7 @@
         </svg>
         <span class="brand-name">PhonAcq</span>
         <span class="version-tag js-version-badge">v2.0.5</span>
+        <span class="sr-only"> 首页</span>
       </a>
 
       <nav class="site-nav" aria-label="主导航">
@@ -2400,8 +2562,8 @@
           <span>GitHub 版本与动态</span>
         </a>
         <a href="#sec-06" class="btn btn-primary">立即下载</a>
-        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="展开菜单" aria-expanded="false">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="展开菜单" aria-controls="mobile-drawer" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <line x1="4" y1="7" x2="20" y2="7" />
             <line x1="4" y1="12" x2="20" y2="12" />
             <line x1="4" y1="17" x2="20" y2="17" />
@@ -2410,19 +2572,19 @@
       </div>
     </div>
 
-    <div class="mobile-drawer" id="mobile-drawer">
-      <div class="mobile-drawer-links">
+    <div class="mobile-drawer" id="mobile-drawer" role="dialog" aria-modal="true" aria-label="移动导航菜单" hidden>
+      <nav class="mobile-drawer-links" aria-label="移动导航">
         <a href="#sec-02" class="nav-link">功能亮点</a>
         <a href="#sec-03" class="nav-link">双模式体验</a>
         <a href="#sec-04" class="nav-link">田野工作流</a>
         <a href="#sec-05" class="nav-link">配套工具</a>
         <a href="#sec-06" class="nav-link">下载安装</a>
-      </div>
+      </nav>
       <a href="https://github.com/KasumiKitsune/PhonAcq" target="_blank" rel="noopener" class="btn" style="width: 100%;">GitHub 版本与动态</a>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <!-- ========================================================================
          01 首屏
          ======================================================================== -->
@@ -2448,17 +2610,17 @@
             </p>
 
             <!-- 纯线条「声波与五度声调」微互动插画 -->
-            <div class="tone-wave-card" aria-label="声波柱与五度标调互动标尺">
+            <div class="tone-wave-card" role="group" aria-label="声波柱与五度标调互动标尺">
               <div class="tone-wave-head">
                 <span>声波响应与五度标调格（划过声波柱或点选调值）</span>
                 <div class="tone-preset-group" role="group" aria-label="五度调值示例">
-                  <button type="button" class="tone-preset-btn is-active" data-tone="214">214</button>
-                  <button type="button" class="tone-preset-btn" data-tone="55">55</button>
-                  <button type="button" class="tone-preset-btn" data-tone="35">35</button>
-                  <button type="button" class="tone-preset-btn" data-tone="51">51</button>
+                  <button type="button" class="tone-preset-btn is-active" data-tone="214" aria-pressed="true">214</button>
+                  <button type="button" class="tone-preset-btn" data-tone="55" aria-pressed="false">55</button>
+                  <button type="button" class="tone-preset-btn" data-tone="35" aria-pressed="false">35</button>
+                  <button type="button" class="tone-preset-btn" data-tone="51" aria-pressed="false">51</button>
                 </div>
               </div>
-              <svg class="tone-wave-svg" id="tone-wave-svg" viewBox="0 0 480 76" preserveAspectRatio="none">
+              <svg class="tone-wave-svg" id="tone-wave-svg" role="application" aria-roledescription="交互式声波与五度标调图" tabindex="0" aria-label="声波响应与五度标调图，当前调值 214，按回车拨动声波或左右方向键移动拨动位置" viewBox="0 0 480 76" preserveAspectRatio="none">
                 <!-- 左侧声波基准中轴线 -->
                 <line x1="6" y1="38" x2="258" y2="38" stroke="#CBD5E1" stroke-width="1" />
                 <!-- 动态弹性声波柱组（由脚本生成并驱动物理弹簧动画） -->
@@ -2468,7 +2630,7 @@
                 <line x1="274" y1="8" x2="274" y2="68" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="2 2" />
 
                 <!-- 右侧五度标调格（1 至 5 度横线 + 右侧标调竖杆） -->
-                <g font-family="JetBrains Mono, monospace" font-size="9" fill="#64748B">
+                <g aria-hidden="true" font-family="JetBrains Mono, monospace" font-size="9" fill="#64748B">
                   <line x1="296" y1="11" x2="452" y2="11" stroke="#CBD5E1" stroke-width="1" />
                   <text x="458" y="14">5</text>
                   <line x1="296" y1="24.5" x2="452" y2="24.5" stroke="#CBD5E1" stroke-width="1" />
@@ -2496,7 +2658,7 @@
             </div>
 
             <div class="dl-grid-hero">
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn is-primary-os js-dl-btn js-dl-win" data-os="win" aria-label="下载 Windows 安装包（.exe）">
+              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn is-primary-os js-dl-btn js-dl-win" data-os="win">
                 <div class="dl-card-top">
                   <span class="dl-os-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
@@ -2514,10 +2676,11 @@
                     </svg>
                   </div>
                   <span class="dl-os-sub">Win 10 / 11 · 64 位</span>
+                  <span class="sr-only"> 下载安装包</span>
                 </div>
               </a>
 
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/download/v2.0.5/PhonAcq-v2.0.5-macos-arm64.dmg" class="dl-card-btn js-dl-btn js-dl-mac" data-os="mac" aria-label="下载 macOS 安装包（.dmg）">
+              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/download/v2.0.5/PhonAcq-v2.0.5-macos-arm64.dmg" class="dl-card-btn js-dl-btn js-dl-mac" data-os="mac">
                 <div class="dl-card-top">
                   <span class="dl-os-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2534,10 +2697,11 @@
                     </svg>
                   </div>
                   <span class="dl-os-sub" id="hero-mac-sub">Apple M 系列芯片</span>
+                  <span class="sr-only"> 下载安装包</span>
                 </div>
               </a>
 
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn js-dl-btn js-dl-android" data-os="android" aria-label="下载 Android 安装包（.apk）">
+              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn js-dl-btn js-dl-android" data-os="android">
                 <div class="dl-card-top">
                   <span class="dl-os-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2554,6 +2718,7 @@
                     </svg>
                   </div>
                   <span class="dl-os-sub">Android 7.0+ 通用</span>
+                  <span class="sr-only"> 下载安装包</span>
                 </div>
               </a>
             </div>
@@ -2798,9 +2963,10 @@
                 role="slider"
                 tabindex="0"
                 aria-label="左右拖动对比简洁模式与进阶模式"
-                aria-valuemin="5"
-                aria-valuemax="95"
+                aria-valuemin="6"
+                aria-valuemax="94"
                 aria-valuenow="50"
+                aria-valuetext="简洁模式 50%，进阶模式 50%"
               >
                 <span class="compare-badge left">简洁模式</span>
                 <span class="compare-badge right">进阶模式</span>
@@ -2945,24 +3111,24 @@
             </p>
 
             <div class="mode-cards-stack">
-              <button type="button" class="mode-detail-card" data-split-target="82">
-                <div class="mode-detail-head">
-                  <h3 class="mode-detail-title">简洁模式</h3>
+              <button type="button" class="mode-detail-card" data-split-target="82" aria-pressed="false">
+                <span class="mode-detail-head">
+                  <span class="mode-detail-title">简洁模式</span>
                   <span class="mode-detail-tag">点按展开预览</span>
-                </div>
-                <p class="mode-detail-body">
+                </span>
+                <span class="mode-detail-body">
                   隐去复杂的图表与参数，只保留清晰的字词卡片、录音键（支持点按录、读完停顿自动翻页、按住录）与试听回放；导出时直接生成中文命名的文件夹与双页签 Excel 汇总表。
-                </p>
+                </span>
               </button>
 
-              <button type="button" class="mode-detail-card" data-split-target="18">
-                <div class="mode-detail-head">
-                  <h3 class="mode-detail-title">进阶模式</h3>
+              <button type="button" class="mode-detail-card" data-split-target="18" aria-pressed="false">
+                <span class="mode-detail-head">
+                  <span class="mode-detail-title">进阶模式</span>
                   <span class="mode-detail-tag">点按展开预览</span>
-                </div>
-                <p class="mode-detail-body">
+                </span>
+                <span class="mode-detail-body">
                   开放实时语图、单字声调走势参考、全表声调与元音格局速览、四栏国际音标快捷输入，以及在同一词条下现场派生「文白异读」词条等进阶能力。
-                </p>
+                </span>
               </button>
             </div>
           </div>
@@ -2990,17 +3156,17 @@
             <div class="workflow-stage-box">
               <div class="workflow-stage-bar">
                 <div class="stage-tabs" role="tablist" aria-label="田野场景切换">
-                  <button type="button" class="stage-tab-btn is-active" data-step-jump="0">01 看图引导</button>
-                  <button type="button" class="stage-tab-btn" data-step-jump="1">02 双机联动</button>
-                  <button type="button" class="stage-tab-btn" data-step-jump="2">03 多遍与异读</button>
-                  <button type="button" class="stage-tab-btn" data-step-jump="3">04 声调元音图</button>
+                  <button type="button" class="stage-tab-btn is-active" id="wf-tab-0" role="tab" aria-selected="true" aria-controls="wf-panel-0" tabindex="0" data-step-jump="0">01 看图引导</button>
+                  <button type="button" class="stage-tab-btn" id="wf-tab-1" role="tab" aria-selected="false" aria-controls="wf-panel-1" tabindex="-1" data-step-jump="1">02 双机联动</button>
+                  <button type="button" class="stage-tab-btn" id="wf-tab-2" role="tab" aria-selected="false" aria-controls="wf-panel-2" tabindex="-1" data-step-jump="2">03 多遍与异读</button>
+                  <button type="button" class="stage-tab-btn" id="wf-tab-3" role="tab" aria-selected="false" aria-controls="wf-panel-3" tabindex="-1" data-step-jump="3">04 声调元音图</button>
                 </div>
                 <span class="stage-label-mono" id="wf-stage-code">SCENE 01 / 04</span>
               </div>
 
               <div class="workflow-viewport">
                 <!-- 场景 1 画幅：01 看图引导（Material You 概念插画） -->
-                <div class="workflow-slide is-active" data-slide="0">
+                <div class="workflow-slide is-active" id="wf-panel-0" role="tabpanel" aria-labelledby="wf-tab-0" data-slide="0">
                   <div class="media-slot">
                     <img
                       src="images/feature-picture-card.png"
@@ -3011,6 +3177,7 @@
                     />
                     <div class="slot-schematic">
                       <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>看图发音「上图下字」引导界面交互示意图</title>
                       <defs>
                         <filter id="wf0-card-shadow" x="32" y="6" width="496" height="380" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.05" />
@@ -3020,6 +3187,7 @@
                         </clipPath>
                       </defs>
 
+                      <g role="img" aria-label="看图发音「上图下字」引导界面示意图：展示「回䵑」配图与纯净无字看读卡片">
                       <!-- Material You 柔和色调画布与氛围色晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="492" cy="56" r="76" fill="#DFEAFF" opacity="0.55" />
@@ -3033,12 +3201,13 @@
                       <path d="M95 52C98 47.5 106 47.5 109 52C106 56.5 98 56.5 95 52Z" stroke="#0D6E5B" stroke-width="1.6" stroke-linejoin="round" />
                       <circle cx="102" cy="52" r="2.2" fill="#0D6E5B" />
                       <text x="115" y="56" font-size="11.5" font-weight="600" fill="#0D6E5B">上图下字看读</text>
+                      </g>
 
-                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false" aria-label="切换隐去汉字状态">
+                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-capsule-bg" x="322" y="38" width="154" height="28" rx="14" fill="#DFEAFF" />
                         <text class="js-wf0-capsule-text" x="336" y="56" font-size="11" font-weight="600" fill="#1D4ED8">可一键隐去汉字</text>
                         <!-- M3 标志性带勾圆筒微开关（初始未开启隐去，点击滑向右并亮蓝打勾） -->
-                        <rect class="js-wf0-switch-track" x="442" y="44" width="26" height="16" rx="8" fill="#94A3B8" />
+                        <rect class="js-wf0-switch-track" x="442" y="44" width="26" height="16" rx="8" fill="var(--svg-track-off)" />
                         <circle class="js-wf0-switch-thumb" cx="450" cy="52" r="5.5" fill="#FFFFFF" />
                         <polyline class="js-wf0-switch-check" points="457.8,52 459.5,53.7 462.6,50.4" stroke="#1D4ED8" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
                       </g>
@@ -3514,7 +3683,7 @@
                       </g>
 
                       <!-- 右下角双指缩放微提示胶囊（独立于裁剪层，始终清晰可点） -->
-                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false" aria-label="切换画幅双指缩放演示">
+                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-zoom-pill-bg" x="354" y="218" width="110" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.92" stroke="#DCE6F5" />
                         <circle class="js-wf0-zoom-icon-circle" cx="369" cy="230" r="4.5" stroke="#1D4ED8" stroke-width="1.4" />
                         <line class="js-wf0-zoom-icon-handle" x1="372.5" y1="233.5" x2="376" y2="237" stroke="#1D4ED8" stroke-width="1.4" stroke-linecap="round" />
@@ -3536,7 +3705,7 @@
                 </div>
 
                 <!-- 场景 2 画幅：02 双机联动（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="1">
+                <div class="workflow-slide" id="wf-panel-1" role="tabpanel" aria-labelledby="wf-tab-1" data-slide="1" inert>
                   <div class="media-slot">
                     <img
                       src="images/feature-wireless-pair.png"
@@ -3547,12 +3716,14 @@
                     />
                     <div class="slot-schematic">
                       <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>双机无线联动遥控端与发音人宣纸看读牌交互示意图</title>
                       <defs>
                         <filter id="wf1-soft-shadow" x="12" y="8" width="536" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="双机无线联动示意图：左侧为调查人遥控与实时监听端，右侧为发音人宣纸看读牌，通过局域网六位码同步">
                       <!-- 背景画布与局域网同心波纹底纹 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="270" cy="212" r="64" stroke="#DCE6F5" stroke-width="1" stroke-dasharray="4 4" />
@@ -3608,6 +3779,7 @@
                         <line x1="194" y1="264" x2="194" y2="264.1" />
                         <line x1="203" y1="264" x2="203" y2="264.1" />
                       </g>
+                      </g>
 
                       <!-- 底部经典三圆钮遥控栏（左上一词 + 中麦克风 + 右下一词） -->
                       <g class="wf-btn js-wf1-prev" role="button" tabindex="0" aria-label="上一词">
@@ -3657,15 +3829,17 @@
                 </div>
 
                 <!-- 场景 3 画幅：03 多遍与异读（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="2">
+                <div class="workflow-slide" id="wf-panel-2" role="tabpanel" aria-labelledby="wf-tab-2" data-slide="2" inert>
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>多遍录音对比择优与文白异读派生交互示意图</title>
                       <defs>
                         <filter id="wf2-soft-shadow" x="8" y="8" width="544" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="多遍录音对比择优与文白异读派生示意图：左侧展示「日头」白读与文读紧邻派生，右侧展示三遍录音历史对比择优">
                       <!-- Material You 柔和画布与氛围光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="68" cy="56" r="68" fill="#D3F8EA" opacity="0.45" />
@@ -3678,9 +3852,10 @@
                       <rect x="46" y="44" width="114" height="26" rx="13" fill="#DFEAFF" />
                       <path d="M58 52V62M58 57C61 57 62 54 65 54M58 57C61 57 62 60 65 60" stroke="#1D4ED8" stroke-width="1.5" stroke-linecap="round" />
                       <text x="71" y="61" font-size="11" font-weight="600" fill="#1D4ED8">文白异读派生</text>
+                      </g>
 
                       <!-- 原词条卡片（#042 口语白读） -->
-                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false" aria-label="高亮选中 #042 口语白读">
+                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-variant-bg" x="46" y="84" width="200" height="102" rx="18" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2" />
                         <rect x="60" y="96" width="42" height="20" rx="10" fill="#D1FAE5" />
                         <text x="81" y="110" text-anchor="middle" font-size="10" font-weight="600" fill="#0D6E5B" font-family="JetBrains Mono, monospace">#042</text>
@@ -3695,7 +3870,7 @@
 
                       <!-- 中间紧邻派生连接线与可点击胶囊 -->
                       <line x1="146" y1="186" x2="146" y2="222" stroke="#93C5FD" stroke-width="1.8" stroke-dasharray="3 3" />
-                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true" aria-label="一键派生或折叠紧邻异读项">
+                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf2-derive-pill-bg" x="84" y="193" width="124" height="22" rx="11" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
                         <circle class="js-wf2-derive-icon-bg" cx="97" cy="204" r="6" fill="#DFEAFF" />
                         <path class="js-wf2-derive-icon" d="M94.5 204H99.5M97 201.5V206.5" stroke="#1D4ED8" stroke-width="1.3" stroke-linecap="round" />
@@ -3703,7 +3878,7 @@
                       </g>
 
                       <!-- 折叠时显示的占位提示 -->
-                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0" aria-label="重新展开派生文读项">
+                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0">
                         <rect x="46" y="226" width="200" height="72" rx="16" fill="#F8FAFC" stroke="#93C5FD" stroke-width="1.3" stroke-dasharray="5 4" />
                         <text x="146" y="257" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1D4ED8">点击恢复派生紧邻项</text>
                         <text x="146" y="277" text-anchor="middle" font-size="10" fill="#64748B">自动紧邻生成 #042-B（读书文读）</text>
@@ -3711,7 +3886,7 @@
 
                       <!-- 派生词条卡片（#042-B 字面文读） -->
                       <g class="js-wf2-derived-wrap">
-                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true" aria-label="高亮选中 #042-B 读书文读">
+                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true">
                           <rect class="js-wf2-variant-bg" x="46" y="222" width="200" height="116" rx="18" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.6" />
                           <rect x="60" y="236" width="54" height="20" rx="10" fill="#DBEAFE" />
                           <text x="87" y="250" text-anchor="middle" font-size="10" font-weight="600" fill="#1D4ED8" font-family="JetBrains Mono, monospace">#042-B</text>
@@ -3739,9 +3914,26 @@
                       <text x="512" y="61" text-anchor="end" font-size="10.5" fill="#64748B">历史自动留存</text>
 
                       <!-- 第 1 遍：可点击选中或试听 -->
-                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
+                      <g class="js-wf2-take" data-take="0">
+                        <g class="wf-btn js-wf2-select" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                          <rect x="346" y="84" width="168" height="72" rx="16" fill="transparent" pointer-events="all" />
+                          <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
+                          <text class="wf-svg-muted" x="386" y="110" font-size="10.5" font-family="JetBrains Mono, monospace">1.58s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                            <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
+                            <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
+                            <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
+                            <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
+                            <line x1="408" y1="136" x2="408" y2="136.1" />
+                          </g>
+                          <text class="wf-svg-muted" x="500" y="140" text-anchor="end" font-size="10">起音略轻</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 1 遍录音">
+                          <circle cx="321" cy="120" r="24" fill="transparent" pointer-events="all" />
                           <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -3749,25 +3941,35 @@
                             <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
-                        <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                          <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
-                          <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
-                          <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
-                          <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
-                          <line x1="408" y1="136" x2="408" y2="136.1" />
-                        </g>
-                        <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
                       </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
-                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
-                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
+                      <g class="js-wf2-take" data-take="1">
+                        <g class="wf-btn js-wf2-select" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" pointer-events="none" />
+                          <rect x="346" y="168" width="168" height="84" rx="18" fill="transparent" pointer-events="all" />
+                          <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
+                          <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
+                          <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
+                          <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
+                          <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
+                          <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
+                            <line x1="346" y1="228" x2="346" y2="228.1" />
+                            <line x1="354" y1="224" x2="354" y2="232" />
+                            <line x1="362" y1="219" x2="362" y2="237" />
+                            <line x1="370" y1="216" x2="370" y2="240" />
+                            <line x1="378" y1="220" x2="378" y2="236" />
+                            <line x1="386" y1="224" x2="386" y2="232" />
+                            <line x1="394" y1="217" x2="394" y2="239" />
+                            <line x1="402" y1="220" x2="402" y2="236" />
+                            <line x1="410" y1="223" x2="410" y2="233" />
+                            <line x1="418" y1="226" x2="418" y2="230" />
+                            <line x1="426" y1="228" x2="426" y2="228.1" />
+                          </g>
+                          <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 2 遍录音">
+                          <circle cx="322" cy="210" r="24" fill="transparent" pointer-events="all" />
                           <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
                           <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -3775,31 +3977,34 @@
                             <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
-                        <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
-                        <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
-                        <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
-                        <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
-                        <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
-                          <line x1="346" y1="228" x2="346" y2="228.1" />
-                          <line x1="354" y1="224" x2="354" y2="232" />
-                          <line x1="362" y1="219" x2="362" y2="237" />
-                          <line x1="370" y1="216" x2="370" y2="240" />
-                          <line x1="378" y1="220" x2="378" y2="236" />
-                          <line x1="386" y1="224" x2="386" y2="232" />
-                          <line x1="394" y1="217" x2="394" y2="239" />
-                          <line x1="402" y1="220" x2="402" y2="236" />
-                          <line x1="410" y1="223" x2="410" y2="233" />
-                          <line x1="418" y1="226" x2="418" y2="230" />
-                          <line x1="426" y1="228" x2="426" y2="228.1" />
-                        </g>
-                        <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
                       </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
-                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
+                      <g class="js-wf2-take" data-take="2">
+                        <g class="wf-btn js-wf2-select" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                          <rect x="346" y="264" width="168" height="74" rx="16" fill="transparent" pointer-events="all" />
+                          <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
+                          <text class="wf-svg-muted" x="386" y="291" font-size="10.5" font-family="JetBrains Mono, monospace">1.41s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="2">
+                            <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
+                              <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
+                              <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
+                            </g>
+                            <!-- 尾部琥珀色环境杂音示意柱 -->
+                            <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="396" y1="310" x2="396" y2="324" />
+                              <line x1="404" y1="313" x2="404" y2="321" />
+                            </g>
+                          </g>
+                          <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 3 遍录音">
+                          <circle cx="321" cy="301" r="24" fill="transparent" pointer-events="all" />
                           <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -3807,31 +4012,13 @@
                             <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
-                        <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="2">
-                          <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
-                            <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
-                            <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
-                          </g>
-                          <!-- 尾部琥珀色环境杂音示意柱 -->
-                          <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="396" y1="310" x2="396" y2="324" />
-                            <line x1="404" y1="313" x2="404" y2="321" />
-                          </g>
-                        </g>
-                        <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
                       </g>
                     </svg>
                   </div>
                 </div>
 
                 <!-- 场景 4 画幅：04 声调元音图（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="3">
+                <div class="workflow-slide" id="wf-panel-3" role="tabpanel" aria-labelledby="wf-tab-3" data-slide="3" inert>
                   <div class="media-slot">
                     <img
                       src="images/feature-macro-chart.png"
@@ -3842,6 +4029,7 @@
                     />
                     <div class="slot-schematic">
                       <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>全表五度声调走势图与元音格局动程交互示意图</title>
                       <defs>
                         <filter id="wf3-soft-shadow" x="8" y="6" width="544" height="374" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
@@ -3861,54 +4049,59 @@
                         </marker>
                       </defs>
 
+                      <g role="img" aria-label="全表五度声调走势与元音格局动程示意图：左侧展示阴平、阳平、去声五度曲线，右侧展示单元音聚类、复元音动程与双发音人叠合比对">
                       <!-- 背景与柔和双色光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="84" cy="332" r="76" fill="#DFEAFF" opacity="0.52" />
                       <circle cx="484" cy="68" r="72" fill="#D3F8EA" opacity="0.48" />
 
                       <!-- 顶部居中控制条：双发音人叠合 + 复元音动程 + 多音节虚线连线 -->
-                      <rect x="32" y="15" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      <rect x="32" y="13" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
 
-                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A 实线叠合图层">
-                        <rect class="js-wf3-legend-bg" x="38" y="20" width="106" height="24" rx="12" fill="#DFEAFF" />
-                        <circle class="js-wf3-legend-dot" cx="51" cy="32" r="3.4" fill="#1D4ED8" />
-                        <text class="js-wf3-legend-text" x="96" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
+                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A · 实线叠合图层">
+                        <rect x="38" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="38" y="18" width="106" height="24" rx="12" fill="#DFEAFF" />
+                        <circle class="js-wf3-legend-dot" cx="51" cy="30" r="3.4" fill="#1D4ED8" />
+                        <text class="js-wf3-legend-text" x="96" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
                       </g>
 
-                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B 叠合图层">
-                        <rect class="js-wf3-legend-bg" x="150" y="20" width="106" height="24" rx="12" fill="#D3F8EA" />
-                        <circle class="js-wf3-legend-dot" cx="163" cy="32" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
-                        <text class="js-wf3-legend-text" x="208" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
+                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B · 叠合图层">
+                        <rect x="150" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="150" y="18" width="106" height="24" rx="12" fill="#D3F8EA" />
+                        <circle class="js-wf3-legend-dot" cx="163" cy="30" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
+                        <text class="js-wf3-legend-text" x="208" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
                       </g>
 
-                      <line x1="264" y1="24" x2="264" y2="40" stroke="#E2E8F0" stroke-width="1.2" />
+                      <line x1="264" y1="22" x2="264" y2="38" stroke="#E2E8F0" stroke-width="1.2" />
 
                       <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换复元音动程箭头图层">
-                        <rect class="js-wf3-glide-bg" x="272" y="20" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
-                        <circle class="js-wf3-glide-ico" cx="285" cy="32" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
-                        <path class="js-wf3-glide-ico" d="M288 32H297M294.5 29.5L297.5 32L294.5 34.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-                        <text class="js-wf3-glide-text" x="342" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
+                        <rect x="272" y="6" width="118" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-glide-bg" x="272" y="18" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
+                        <circle class="js-wf3-glide-ico" cx="285" cy="30" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
+                        <path class="js-wf3-glide-ico" d="M288 30H297M294.5 27.5L297.5 30L294.5 32.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                        <text class="js-wf3-glide-text" x="342" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
                       </g>
 
                       <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换多音节虚线连线图层">
-                        <rect class="js-wf3-link-bg" x="396" y="20" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
-                        <line class="js-wf3-link-ico" x1="408" y1="32" x2="421" y2="32" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
-                        <circle class="js-wf3-link-ico-dot" cx="422" cy="32" r="2.2" fill="#475569" />
-                        <text class="js-wf3-link-text" x="470" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
+                        <rect x="396" y="6" width="124" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-link-bg" x="396" y="18" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#475569" stroke-width="1" />
+                        <line class="js-wf3-link-ico" x1="408" y1="30" x2="421" y2="30" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
+                        <circle class="js-wf3-link-ico-dot" cx="422" cy="30" r="2.2" fill="#475569" />
+                        <text class="js-wf3-link-text" x="470" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
                       </g>
 
                       <!-- ==================== 左卡：全表五度声调走势速览 ==================== -->
-                      <rect x="26" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      <rect x="26" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
 
-                      <rect x="42" y="75" width="108" height="24" rx="12" fill="#DFEAFF" />
-                      <text x="96" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
-                      <text x="254" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">1–5 度折算</text>
+                      <rect x="42" y="77" width="108" height="24" rx="12" fill="#DFEAFF" />
+                      <text x="96" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
+                      <text class="wf-svg-muted" x="254" y="93" text-anchor="end" font-size="10" font-family="JetBrains Mono, monospace">1–5 度折算</text>
 
                       <!-- 内部柔色绘图画布 -->
                       <rect x="42" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
 
                       <!-- 五度坐标网格与右侧基准竖标 -->
-                      <g font-family="JetBrains Mono, monospace" font-size="9.5" fill="#94A3B8">
+                      <g class="wf-svg-muted" font-family="JetBrains Mono, monospace" font-size="9.5">
                         <text x="50" y="137">5</text><line x1="64" y1="134" x2="242" y2="134" stroke="#E2E8F0" />
                         <text x="50" y="173">4</text><line x1="64" y1="170" x2="242" y2="170" stroke="#EEF2F6" />
                         <text x="50" y="209">3</text><line x1="64" y1="206" x2="242" y2="206" stroke="#EEF2F6" />
@@ -3919,7 +4112,7 @@
 
                       <!-- 阴平 [55] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yinping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阴平 55 曲线">
-                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 139 C 122 137, 182 137, 232 139" stroke="#1D4ED8" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.45" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="#1D4ED8" stroke-width="2.4" stroke-linecap="round" />
@@ -3928,14 +4121,15 @@
                             <circle cx="180" cy="132" r="2.8" /><circle cx="232" cy="134" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="100" width="66" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="113" width="50" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8" />
                         <text x="209" y="124" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1D4ED8">阴平 55</text>
                       </g>
 
                       <!-- 阳平 [24] 主线 + 柔色面积 + 发音人B叠合虚线 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yangping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阳平 24 曲线">
-                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area)" />
-                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area)" pointer-events="none" />
+                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 250 C 124 238, 180 205, 232 177" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.62" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="#0D9488" stroke-width="2.4" stroke-linecap="round" />
@@ -3944,13 +4138,14 @@
                             <circle cx="180" cy="193" r="2.8" /><circle cx="232" cy="166" r="2.8" />
                           </g>
                         </g>
-                        <rect x="184" y="147" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
-                        <text x="209" y="158" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
+                        <rect x="176" y="148" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="184" y="154" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
+                        <text x="209" y="165" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
                       </g>
 
                       <!-- 去声 [51] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="qusheng" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看去声 51 曲线">
-                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" />
                           <g fill="#D97706">
@@ -3958,6 +4153,7 @@
                             <circle cx="180" cy="237" r="2.8" /><circle cx="232" cy="274" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="274" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="284" width="50" height="16" rx="8" fill="#FEF3C7" stroke="#FDE68A" stroke-width="0.8" />
                         <text x="209" y="295" text-anchor="middle" font-size="9.5" font-weight="600" fill="#B45309">去声 51</text>
                       </g>
@@ -3965,19 +4161,19 @@
                       <text class="js-wf3-tone-note" x="149" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击调类曲线聚焦查看 · 轮廓汇总</text>
 
                       <!-- ==================== 右卡：元音格局与复元音动程图 ==================== -->
-                      <rect x="288" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      <rect x="288" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
 
-                      <rect x="304" y="75" width="118" height="24" rx="12" fill="#D3F8EA" />
-                      <text x="363" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
-                      <text x="516" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
+                      <rect x="304" y="77" width="118" height="24" rx="12" fill="#D3F8EA" />
+                      <text x="363" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
+                      <text class="wf-svg-muted" x="516" y="93" text-anchor="end" font-size="10" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
 
                       <!-- 内部柔色声学空间画布 -->
                       <rect x="304" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
 
                       <!-- 声学空间角标提示（与实机图一致） -->
-                      <text x="313" y="121" font-size="8.5" fill="#94A3B8">前·高 [i]</text>
-                      <text x="509" y="121" text-anchor="end" font-size="8.5" fill="#94A3B8">后·高 [u]</text>
-                      <text x="427" y="302" text-anchor="middle" font-size="8.5" fill="#94A3B8">央·低 [a]</text>
+                      <text class="wf-svg-muted" x="313" y="121" font-size="8.5">前·高 [i]</text>
+                      <text class="wf-svg-muted" x="509" y="121" text-anchor="end" font-size="8.5">后·高 [u]</text>
+                      <text class="wf-svg-muted" x="427" y="302" text-anchor="middle" font-size="8.5">央·低 [a]</text>
 
                       <!-- 标准语音学元音四边形（极简虚线外框） -->
                       <polygon points="324,134 498,134 474,282 396,282" fill="#FFFFFF" fill-opacity="0.78" stroke="#CBD5E1" stroke-width="1.15" stroke-dasharray="3 3" stroke-linejoin="round" />
@@ -3986,17 +4182,39 @@
                       <line x1="372" y1="234" x2="482" y2="234" stroke="#EEF2F6" />
 
                       <!-- 多音节虚线连线示例（后半高 -> 前高，柔和弧线不交叉） -->
-                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="查看多音节虚线连线示例">
-                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="12" />
+                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="音节₁⇢₂ 多音节虚线连线示例">
+                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path d="M 476 174 Q 414 156, 353 151" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#wf3-arrow-dash)" />
                         <circle cx="476" cy="174" r="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" />
+                        <rect x="382" y="128" width="64" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="387" y="143" width="54" height="15" rx="7.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.9" />
                         <text x="414" y="153.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">音节₁⇢₂</text>
                       </g>
 
+                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
+                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
+                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue)" />
+                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
+                        <rect x="334" y="203" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
+                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
+                      </g>
+
+                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
+                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange)" />
+                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
+                        <rect x="459" y="208" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
+                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
+                      </g>
+
                       <!-- /i/ 单元音 1σ 聚类椭圆与双发音人对比点 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="i" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 i">
-                        <circle cx="336" cy="146" r="22" fill="transparent" />
+                        <circle cx="336" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="336" cy="146" rx="15" ry="9.5" transform="rotate(-12 336 146)" fill="#1D4ED8" opacity="0.12" stroke="#1D4ED8" stroke-opacity="0.34" />
                         <circle class="js-wf3-speaker-a" cx="333" cy="145" r="3.8" fill="#1D4ED8" />
                         <circle class="js-wf3-speaker-b" cx="341" cy="148" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
@@ -4005,7 +4223,7 @@
 
                       <!-- /u/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="u" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 u">
-                        <circle cx="484" cy="146" r="22" fill="transparent" />
+                        <circle cx="484" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="484" cy="146" rx="15" ry="9.5" transform="rotate(10 484 146)" fill="#0D9488" opacity="0.13" stroke="#0D9488" stroke-opacity="0.36" />
                         <circle class="js-wf3-speaker-a" cx="486" cy="145" r="3.8" fill="#0D9488" />
                         <circle class="js-wf3-speaker-b" cx="479" cy="148" r="3" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5" />
@@ -4014,30 +4232,11 @@
 
                       <!-- /a/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="a" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 a">
-                        <circle cx="426" cy="272" r="22" fill="transparent" />
+                        <circle cx="426" cy="272" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="426" cy="272" rx="17" ry="9.5" fill="#F59E0B" opacity="0.16" stroke="#D97706" stroke-opacity="0.38" />
                         <circle class="js-wf3-speaker-a" cx="423" cy="272" r="3.8" fill="#D97706" />
                         <circle class="js-wf3-speaker-b" cx="431" cy="270" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
                         <text x="403" y="276" font-size="12" font-weight="700" fill="#0F172A" font-family="JetBrains Mono, monospace">a</text>
-                      </g>
-
-                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
-                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
-                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue)" />
-                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
-                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
-                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
-                      </g>
-
-                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
-                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange)" />
-                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
-                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
-                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
                       </g>
 
                       <text class="js-wf3-vowel-note" x="411" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击元音或动程轨迹聚焦查看</text>
@@ -4075,6 +4274,7 @@
                   <img src="images/feature-picture-card.png" alt="看图发音引导界面" class="slot-img" onload="this.parentElement.classList.add('has-image')" onerror="this.parentElement.classList.add('no-image')" />
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>看图发音「上图下字」引导界面交互示意图</title>
                       <defs>
                         <filter id="wf0-card-shadow-m" x="32" y="6" width="496" height="380" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.05" />
@@ -4084,6 +4284,7 @@
                         </clipPath>
                       </defs>
 
+                      <g role="img" aria-label="看图发音「上图下字」引导界面示意图：展示「回䵑」配图与纯净无字看读卡片">
                       <!-- Material You 柔和色调画布与氛围色晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="492" cy="56" r="76" fill="#DFEAFF" opacity="0.55" />
@@ -4097,12 +4298,13 @@
                       <path d="M95 52C98 47.5 106 47.5 109 52C106 56.5 98 56.5 95 52Z" stroke="#0D6E5B" stroke-width="1.6" stroke-linejoin="round" />
                       <circle cx="102" cy="52" r="2.2" fill="#0D6E5B" />
                       <text x="115" y="56" font-size="11.5" font-weight="600" fill="#0D6E5B">上图下字看读</text>
+                      </g>
 
-                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false" aria-label="切换隐去汉字状态">
+                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-capsule-bg" x="322" y="38" width="154" height="28" rx="14" fill="#DFEAFF" />
                         <text class="js-wf0-capsule-text" x="336" y="56" font-size="11" font-weight="600" fill="#1D4ED8">可一键隐去汉字</text>
                         <!-- M3 标志性带勾圆筒微开关（初始未开启隐去，点击滑向右并亮蓝打勾） -->
-                        <rect class="js-wf0-switch-track" x="442" y="44" width="26" height="16" rx="8" fill="#94A3B8" />
+                        <rect class="js-wf0-switch-track" x="442" y="44" width="26" height="16" rx="8" fill="var(--svg-track-off)" />
                         <circle class="js-wf0-switch-thumb" cx="450" cy="52" r="5.5" fill="#FFFFFF" />
                         <polyline class="js-wf0-switch-check" points="457.8,52 459.5,53.7 462.6,50.4" stroke="#1D4ED8" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
                       </g>
@@ -4578,7 +4780,7 @@
                       </g>
 
                       <!-- 右下角双指缩放微提示胶囊（独立于裁剪层，始终清晰可点） -->
-                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false" aria-label="切换画幅双指缩放演示">
+                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-zoom-pill-bg" x="354" y="218" width="110" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.92" stroke="#DCE6F5" />
                         <circle class="js-wf0-zoom-icon-circle" cx="369" cy="230" r="4.5" stroke="#1D4ED8" stroke-width="1.4" />
                         <line class="js-wf0-zoom-icon-handle" x1="372.5" y1="233.5" x2="376" y2="237" stroke="#1D4ED8" stroke-width="1.4" stroke-linecap="round" />
@@ -4613,7 +4815,7 @@
               </p>
 
               <!-- 双机无线联动「信号往返」可点击交互示意 -->
-              <div class="wireless-demo-box" aria-label="双机无线联动交互演示">
+              <div class="wireless-demo-box" role="group" aria-label="双机无线联动交互演示">
                 <div class="wireless-demo-top">
                   <span>局域网 / 手机热点自动发现直连示意</span>
                   <span id="wireless-ack-status">状态：已同步就绪</span>
@@ -4648,12 +4850,14 @@
                   <img src="images/feature-wireless-pair.png" alt="双机无线联动遥控与看读端界面" class="slot-img" onload="this.parentElement.classList.add('has-image')" onerror="this.parentElement.classList.add('no-image')" />
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>双机无线联动遥控端与发音人宣纸看读牌交互示意图</title>
                       <defs>
                         <filter id="wf1-soft-shadow-m" x="12" y="8" width="536" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="双机无线联动示意图：左侧为调查人遥控与实时监听端，右侧为发音人宣纸看读牌，通过局域网六位码同步">
                       <!-- 背景画布与局域网同心波纹底纹 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="270" cy="212" r="64" stroke="#DCE6F5" stroke-width="1" stroke-dasharray="4 4" />
@@ -4708,6 +4912,7 @@
                         <line x1="185" y1="264" x2="185" y2="264.1" />
                         <line x1="194" y1="264" x2="194" y2="264.1" />
                         <line x1="203" y1="264" x2="203" y2="264.1" />
+                      </g>
                       </g>
 
                       <!-- 底部经典三圆钮遥控栏（左上一词 + 中麦克风 + 右下一词） -->
@@ -4770,23 +4975,25 @@
                 同一个字长辈读了两三遍，不必担心后一遍覆盖前一遍。软件会自动保留历史遍数，随时点按试听对比，勾选最自然的一遍作为正式采用版本；遇到文读、白读并存的字词，可当场一键派生出紧邻的异读词条分开留存。
               </p>
 
-              <div class="multitake-mini" aria-label="多遍择优切换示例">
+              <div class="multitake-mini" role="group" aria-label="多遍择优切换示例">
                 <div class="take-pills" id="demo-take-pills">
-                  <button type="button" class="take-pill" data-take-msg="第 1 遍 (1.58s)：保留备查">第 1 遍</button>
-                  <button type="button" class="take-pill is-picked" data-take-msg="第 2 遍 (1.36s)：已设为正式导出版本">第 2 遍 · 采用</button>
-                  <button type="button" class="take-pill" data-take-msg="第 3 遍 (1.41s)：保留备查">第 3 遍</button>
+                  <button type="button" class="take-pill" data-take-msg="第 1 遍 (1.58s)：保留备查" aria-pressed="false">第 1 遍</button>
+                  <button type="button" class="take-pill is-picked" data-take-msg="第 2 遍 (1.36s)：已设为正式导出版本" aria-pressed="true">第 2 遍 · 采用</button>
+                  <button type="button" class="take-pill" data-take-msg="第 3 遍 (1.41s)：保留备查" aria-pressed="false">第 3 遍</button>
                 </div>
                 <span class="mono" id="demo-take-status" style="font-size: 11px; color: var(--ink-secondary);">第 2 遍 (1.36s)：已设为正式导出版本</span>
               </div>
               <div class="wf-mobile-inline-media">
                 <div class="slot-schematic">
                   <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>多遍录音对比择优与文白异读派生交互示意图</title>
                       <defs>
                         <filter id="wf2-soft-shadow-m" x="8" y="8" width="544" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="多遍录音对比择优与文白异读派生示意图：左侧展示「日头」白读与文读紧邻派生，右侧展示三遍录音历史对比择优">
                       <!-- Material You 柔和画布与氛围光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="68" cy="56" r="68" fill="#D3F8EA" opacity="0.45" />
@@ -4799,9 +5006,10 @@
                       <rect x="46" y="44" width="114" height="26" rx="13" fill="#DFEAFF" />
                       <path d="M58 52V62M58 57C61 57 62 54 65 54M58 57C61 57 62 60 65 60" stroke="#1D4ED8" stroke-width="1.5" stroke-linecap="round" />
                       <text x="71" y="61" font-size="11" font-weight="600" fill="#1D4ED8">文白异读派生</text>
+                      </g>
 
                       <!-- 原词条卡片（#042 口语白读） -->
-                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false" aria-label="高亮选中 #042 口语白读">
+                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-variant-bg" x="46" y="84" width="200" height="102" rx="18" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2" />
                         <rect x="60" y="96" width="42" height="20" rx="10" fill="#D1FAE5" />
                         <text x="81" y="110" text-anchor="middle" font-size="10" font-weight="600" fill="#0D6E5B" font-family="JetBrains Mono, monospace">#042</text>
@@ -4816,7 +5024,7 @@
 
                       <!-- 中间紧邻派生连接线与可点击胶囊 -->
                       <line x1="146" y1="186" x2="146" y2="222" stroke="#93C5FD" stroke-width="1.8" stroke-dasharray="3 3" />
-                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true" aria-label="一键派生或折叠紧邻异读项">
+                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf2-derive-pill-bg" x="84" y="193" width="124" height="22" rx="11" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
                         <circle class="js-wf2-derive-icon-bg" cx="97" cy="204" r="6" fill="#DFEAFF" />
                         <path class="js-wf2-derive-icon" d="M94.5 204H99.5M97 201.5V206.5" stroke="#1D4ED8" stroke-width="1.3" stroke-linecap="round" />
@@ -4824,7 +5032,7 @@
                       </g>
 
                       <!-- 折叠时显示的占位提示 -->
-                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0" aria-label="重新展开派生文读项">
+                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0">
                         <rect x="46" y="226" width="200" height="72" rx="16" fill="#F8FAFC" stroke="#93C5FD" stroke-width="1.3" stroke-dasharray="5 4" />
                         <text x="146" y="257" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1D4ED8">点击恢复派生紧邻项</text>
                         <text x="146" y="277" text-anchor="middle" font-size="10" fill="#64748B">自动紧邻生成 #042-B（读书文读）</text>
@@ -4832,7 +5040,7 @@
 
                       <!-- 派生词条卡片（#042-B 字面文读） -->
                       <g class="js-wf2-derived-wrap">
-                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true" aria-label="高亮选中 #042-B 读书文读">
+                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true">
                           <rect class="js-wf2-variant-bg" x="46" y="222" width="200" height="116" rx="18" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.6" />
                           <rect x="60" y="236" width="54" height="20" rx="10" fill="#DBEAFE" />
                           <text x="87" y="250" text-anchor="middle" font-size="10" font-weight="600" fill="#1D4ED8" font-family="JetBrains Mono, monospace">#042-B</text>
@@ -4860,9 +5068,26 @@
                       <text x="512" y="61" text-anchor="end" font-size="10.5" fill="#64748B">历史自动留存</text>
 
                       <!-- 第 1 遍：可点击选中或试听 -->
-                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
+                      <g class="js-wf2-take" data-take="0">
+                        <g class="wf-btn js-wf2-select" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                          <rect x="346" y="84" width="168" height="72" rx="16" fill="transparent" pointer-events="all" />
+                          <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
+                          <text class="wf-svg-muted" x="386" y="110" font-size="10.5" font-family="JetBrains Mono, monospace">1.58s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                            <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
+                            <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
+                            <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
+                            <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
+                            <line x1="408" y1="136" x2="408" y2="136.1" />
+                          </g>
+                          <text class="wf-svg-muted" x="500" y="140" text-anchor="end" font-size="10">起音略轻</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 1 遍录音">
+                          <circle cx="321" cy="120" r="24" fill="transparent" pointer-events="all" />
                           <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -4870,25 +5095,35 @@
                             <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
-                        <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,106 445.2,108.2 449,104" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="110" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="0" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                          <line x1="344" y1="136" x2="344" y2="136.1" /><line x1="352" y1="136" x2="352" y2="136.1" />
-                          <line x1="360" y1="134" x2="360" y2="138" /><line x1="368" y1="132" x2="368" y2="140" />
-                          <line x1="376" y1="133" x2="376" y2="139" /><line x1="384" y1="131" x2="384" y2="141" />
-                          <line x1="392" y1="134" x2="392" y2="138" /><line x1="400" y1="135" x2="400" y2="137" />
-                          <line x1="408" y1="136" x2="408" y2="136.1" />
-                        </g>
-                        <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
                       </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
-                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
-                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
+                      <g class="js-wf2-take" data-take="1">
+                        <g class="wf-btn js-wf2-select" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" pointer-events="none" />
+                          <rect x="346" y="168" width="168" height="84" rx="18" fill="transparent" pointer-events="all" />
+                          <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
+                          <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
+                          <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
+                          <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
+                          <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
+                          <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
+                            <line x1="346" y1="228" x2="346" y2="228.1" />
+                            <line x1="354" y1="224" x2="354" y2="232" />
+                            <line x1="362" y1="219" x2="362" y2="237" />
+                            <line x1="370" y1="216" x2="370" y2="240" />
+                            <line x1="378" y1="220" x2="378" y2="236" />
+                            <line x1="386" y1="224" x2="386" y2="232" />
+                            <line x1="394" y1="217" x2="394" y2="239" />
+                            <line x1="402" y1="220" x2="402" y2="236" />
+                            <line x1="410" y1="223" x2="410" y2="233" />
+                            <line x1="418" y1="226" x2="418" y2="230" />
+                            <line x1="426" y1="228" x2="426" y2="228.1" />
+                          </g>
+                          <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 2 遍录音">
+                          <circle cx="322" cy="210" r="24" fill="transparent" pointer-events="all" />
                           <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
                           <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -4896,31 +5131,34 @@
                             <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
-                        <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
-                        <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
-                        <polyline class="js-wf2-badge-check" points="443,192 445.2,194.2 449,190" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="1" />
-                        <text class="js-wf2-badge-text" x="475" y="196" text-anchor="middle" font-size="10.5" font-weight="600" fill="#FFFFFF">已采用</text>
-                        <g class="js-wf2-wave" data-take="1" stroke="#0D7A68" stroke-width="2.8" stroke-linecap="round">
-                          <line x1="346" y1="228" x2="346" y2="228.1" />
-                          <line x1="354" y1="224" x2="354" y2="232" />
-                          <line x1="362" y1="219" x2="362" y2="237" />
-                          <line x1="370" y1="216" x2="370" y2="240" />
-                          <line x1="378" y1="220" x2="378" y2="236" />
-                          <line x1="386" y1="224" x2="386" y2="232" />
-                          <line x1="394" y1="217" x2="394" y2="239" />
-                          <line x1="402" y1="220" x2="402" y2="236" />
-                          <line x1="410" y1="223" x2="410" y2="233" />
-                          <line x1="418" y1="226" x2="418" y2="230" />
-                          <line x1="426" y1="228" x2="426" y2="228.1" />
-                        </g>
-                        <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
                       </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
-                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
+                      <g class="js-wf2-take" data-take="2">
+                        <g class="wf-btn js-wf2-select" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
+                          <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                          <rect x="346" y="264" width="168" height="74" rx="16" fill="transparent" pointer-events="all" />
+                          <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
+                          <text class="wf-svg-muted" x="386" y="291" font-size="10.5" font-family="JetBrains Mono, monospace">1.41s</text>
+                          <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
+                          <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
+                          <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
+                          <g class="js-wf2-wave" data-take="2">
+                            <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
+                              <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
+                              <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
+                            </g>
+                            <!-- 尾部琥珀色环境杂音示意柱 -->
+                            <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
+                              <line x1="396" y1="310" x2="396" y2="324" />
+                              <line x1="404" y1="313" x2="404" y2="321" />
+                            </g>
+                          </g>
+                          <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
+                        </g>
+                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="试听第 3 遍录音">
+                          <circle cx="321" cy="301" r="24" fill="transparent" pointer-events="all" />
                           <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
                           <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
                           <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
@@ -4928,24 +5166,6 @@
                             <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
                           </g>
                         </g>
-                        <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
-                        <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
-                        <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
-                        <polyline class="js-wf2-badge-check" points="443,287 445.2,289.2 449,285" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="0" />
-                        <text class="js-wf2-badge-text" x="473" y="291" text-anchor="middle" font-size="10" fill="#64748B">保留备查</text>
-                        <g class="js-wf2-wave" data-take="2">
-                          <g stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="344" y1="315" x2="344" y2="319" /><line x1="352" y1="311" x2="352" y2="323" />
-                            <line x1="360" y1="310" x2="360" y2="324" /><line x1="368" y1="313" x2="368" y2="321" />
-                            <line x1="376" y1="315" x2="376" y2="319" /><line x1="384" y1="317" x2="384" y2="317.1" />
-                          </g>
-                          <!-- 尾部琥珀色环境杂音示意柱 -->
-                          <g stroke="#F59E0B" stroke-width="2.4" stroke-linecap="round">
-                            <line x1="396" y1="310" x2="396" y2="324" />
-                            <line x1="404" y1="313" x2="404" y2="321" />
-                          </g>
-                        </g>
-                        <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
                       </g>
                     </svg>
                 </div>
@@ -4968,6 +5188,7 @@
                   <img src="images/feature-macro-chart.png" alt="声调走势与元音分布图" class="slot-img" onload="this.parentElement.classList.add('has-image')" onerror="this.parentElement.classList.add('no-image')" />
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>全表五度声调走势图与元音格局动程交互示意图</title>
                       <defs>
                         <filter id="wf3-soft-shadow-m" x="8" y="6" width="544" height="374" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
@@ -4987,54 +5208,59 @@
                         </marker>
                       </defs>
 
+                      <g role="img" aria-label="全表五度声调走势与元音格局动程示意图：左侧展示阴平、阳平、去声五度曲线，右侧展示单元音聚类、复元音动程与双发音人叠合比对">
                       <!-- 背景与柔和双色光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="84" cy="332" r="76" fill="#DFEAFF" opacity="0.52" />
                       <circle cx="484" cy="68" r="72" fill="#D3F8EA" opacity="0.48" />
 
                       <!-- 顶部居中控制条：双发音人叠合 + 复元音动程 + 多音节虚线连线 -->
-                      <rect x="32" y="15" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      <rect x="32" y="13" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
 
-                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A 实线叠合图层">
-                        <rect class="js-wf3-legend-bg" x="38" y="20" width="106" height="24" rx="12" fill="#DFEAFF" />
-                        <circle class="js-wf3-legend-dot" cx="51" cy="32" r="3.4" fill="#1D4ED8" />
-                        <text class="js-wf3-legend-text" x="96" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
+                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A · 实线叠合图层">
+                        <rect x="38" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="38" y="18" width="106" height="24" rx="12" fill="#DFEAFF" />
+                        <circle class="js-wf3-legend-dot" cx="51" cy="30" r="3.4" fill="#1D4ED8" />
+                        <text class="js-wf3-legend-text" x="96" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
                       </g>
 
-                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B 叠合图层">
-                        <rect class="js-wf3-legend-bg" x="150" y="20" width="106" height="24" rx="12" fill="#D3F8EA" />
-                        <circle class="js-wf3-legend-dot" cx="163" cy="32" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
-                        <text class="js-wf3-legend-text" x="208" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
+                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B · 叠合图层">
+                        <rect x="150" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="150" y="18" width="106" height="24" rx="12" fill="#D3F8EA" />
+                        <circle class="js-wf3-legend-dot" cx="163" cy="30" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
+                        <text class="js-wf3-legend-text" x="208" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
                       </g>
 
-                      <line x1="264" y1="24" x2="264" y2="40" stroke="#E2E8F0" stroke-width="1.2" />
+                      <line x1="264" y1="22" x2="264" y2="38" stroke="#E2E8F0" stroke-width="1.2" />
 
                       <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换复元音动程箭头图层">
-                        <rect class="js-wf3-glide-bg" x="272" y="20" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
-                        <circle class="js-wf3-glide-ico" cx="285" cy="32" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
-                        <path class="js-wf3-glide-ico" d="M288 32H297M294.5 29.5L297.5 32L294.5 34.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-                        <text class="js-wf3-glide-text" x="342" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
+                        <rect x="272" y="6" width="118" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-glide-bg" x="272" y="18" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
+                        <circle class="js-wf3-glide-ico" cx="285" cy="30" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
+                        <path class="js-wf3-glide-ico" d="M288 30H297M294.5 27.5L297.5 30L294.5 32.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                        <text class="js-wf3-glide-text" x="342" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
                       </g>
 
                       <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换多音节虚线连线图层">
-                        <rect class="js-wf3-link-bg" x="396" y="20" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
-                        <line class="js-wf3-link-ico" x1="408" y1="32" x2="421" y2="32" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
-                        <circle class="js-wf3-link-ico-dot" cx="422" cy="32" r="2.2" fill="#475569" />
-                        <text class="js-wf3-link-text" x="470" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
+                        <rect x="396" y="6" width="124" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-link-bg" x="396" y="18" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#475569" stroke-width="1" />
+                        <line class="js-wf3-link-ico" x1="408" y1="30" x2="421" y2="30" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
+                        <circle class="js-wf3-link-ico-dot" cx="422" cy="30" r="2.2" fill="#475569" />
+                        <text class="js-wf3-link-text" x="470" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
                       </g>
 
                       <!-- ==================== 左卡：全表五度声调走势速览 ==================== -->
-                      <rect x="26" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      <rect x="26" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
 
-                      <rect x="42" y="75" width="108" height="24" rx="12" fill="#DFEAFF" />
-                      <text x="96" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
-                      <text x="254" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">1–5 度折算</text>
+                      <rect x="42" y="77" width="108" height="24" rx="12" fill="#DFEAFF" />
+                      <text x="96" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
+                      <text class="wf-svg-muted" x="254" y="93" text-anchor="end" font-size="10" font-family="JetBrains Mono, monospace">1–5 度折算</text>
 
                       <!-- 内部柔色绘图画布 -->
                       <rect x="42" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
 
                       <!-- 五度坐标网格与右侧基准竖标 -->
-                      <g font-family="JetBrains Mono, monospace" font-size="9.5" fill="#94A3B8">
+                      <g class="wf-svg-muted" font-family="JetBrains Mono, monospace" font-size="9.5">
                         <text x="50" y="137">5</text><line x1="64" y1="134" x2="242" y2="134" stroke="#E2E8F0" />
                         <text x="50" y="173">4</text><line x1="64" y1="170" x2="242" y2="170" stroke="#EEF2F6" />
                         <text x="50" y="209">3</text><line x1="64" y1="206" x2="242" y2="206" stroke="#EEF2F6" />
@@ -5045,7 +5271,7 @@
 
                       <!-- 阴平 [55] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yinping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阴平 55 曲线">
-                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 139 C 122 137, 182 137, 232 139" stroke="#1D4ED8" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.45" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="#1D4ED8" stroke-width="2.4" stroke-linecap="round" />
@@ -5054,14 +5280,15 @@
                             <circle cx="180" cy="132" r="2.8" /><circle cx="232" cy="134" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="100" width="66" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="113" width="50" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8" />
                         <text x="209" y="124" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1D4ED8">阴平 55</text>
                       </g>
 
                       <!-- 阳平 [24] 主线 + 柔色面积 + 发音人B叠合虚线 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yangping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阳平 24 曲线">
-                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area-m)" />
-                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area-m)" pointer-events="none" />
+                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 250 C 124 238, 180 205, 232 177" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.62" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="#0D9488" stroke-width="2.4" stroke-linecap="round" />
@@ -5070,13 +5297,14 @@
                             <circle cx="180" cy="193" r="2.8" /><circle cx="232" cy="166" r="2.8" />
                           </g>
                         </g>
-                        <rect x="184" y="147" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
-                        <text x="209" y="158" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
+                        <rect x="176" y="148" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="184" y="154" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
+                        <text x="209" y="165" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
                       </g>
 
                       <!-- 去声 [51] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="qusheng" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看去声 51 曲线">
-                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" />
                           <g fill="#D97706">
@@ -5084,6 +5312,7 @@
                             <circle cx="180" cy="237" r="2.8" /><circle cx="232" cy="274" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="274" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="284" width="50" height="16" rx="8" fill="#FEF3C7" stroke="#FDE68A" stroke-width="0.8" />
                         <text x="209" y="295" text-anchor="middle" font-size="9.5" font-weight="600" fill="#B45309">去声 51</text>
                       </g>
@@ -5091,19 +5320,19 @@
                       <text class="js-wf3-tone-note" x="149" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击调类曲线聚焦查看 · 轮廓汇总</text>
 
                       <!-- ==================== 右卡：元音格局与复元音动程图 ==================== -->
-                      <rect x="288" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      <rect x="288" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
 
-                      <rect x="304" y="75" width="118" height="24" rx="12" fill="#D3F8EA" />
-                      <text x="363" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
-                      <text x="516" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
+                      <rect x="304" y="77" width="118" height="24" rx="12" fill="#D3F8EA" />
+                      <text x="363" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
+                      <text class="wf-svg-muted" x="516" y="93" text-anchor="end" font-size="10" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
 
                       <!-- 内部柔色声学空间画布 -->
                       <rect x="304" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
 
                       <!-- 声学空间角标提示（与实机图一致） -->
-                      <text x="313" y="121" font-size="8.5" fill="#94A3B8">前·高 [i]</text>
-                      <text x="509" y="121" text-anchor="end" font-size="8.5" fill="#94A3B8">后·高 [u]</text>
-                      <text x="427" y="302" text-anchor="middle" font-size="8.5" fill="#94A3B8">央·低 [a]</text>
+                      <text class="wf-svg-muted" x="313" y="121" font-size="8.5">前·高 [i]</text>
+                      <text class="wf-svg-muted" x="509" y="121" text-anchor="end" font-size="8.5">后·高 [u]</text>
+                      <text class="wf-svg-muted" x="427" y="302" text-anchor="middle" font-size="8.5">央·低 [a]</text>
 
                       <!-- 标准语音学元音四边形（极简虚线外框） -->
                       <polygon points="324,134 498,134 474,282 396,282" fill="#FFFFFF" fill-opacity="0.78" stroke="#CBD5E1" stroke-width="1.15" stroke-dasharray="3 3" stroke-linejoin="round" />
@@ -5112,17 +5341,39 @@
                       <line x1="372" y1="234" x2="482" y2="234" stroke="#EEF2F6" />
 
                       <!-- 多音节虚线连线示例（后半高 -> 前高，柔和弧线不交叉） -->
-                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="查看多音节虚线连线示例">
-                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="12" />
+                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="音节₁⇢₂ 多音节虚线连线示例">
+                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path d="M 476 174 Q 414 156, 353 151" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#wf3-arrow-dash-m)" />
                         <circle cx="476" cy="174" r="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" />
+                        <rect x="382" y="128" width="64" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="387" y="143" width="54" height="15" rx="7.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.9" />
                         <text x="414" y="153.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">音节₁⇢₂</text>
                       </g>
 
+                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
+                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
+                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue-m)" />
+                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
+                        <rect x="334" y="203" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
+                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
+                      </g>
+
+                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
+                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange-m)" />
+                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
+                        <rect x="459" y="208" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
+                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
+                      </g>
+
                       <!-- /i/ 单元音 1σ 聚类椭圆与双发音人对比点 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="i" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 i">
-                        <circle cx="336" cy="146" r="22" fill="transparent" />
+                        <circle cx="336" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="336" cy="146" rx="15" ry="9.5" transform="rotate(-12 336 146)" fill="#1D4ED8" opacity="0.12" stroke="#1D4ED8" stroke-opacity="0.34" />
                         <circle class="js-wf3-speaker-a" cx="333" cy="145" r="3.8" fill="#1D4ED8" />
                         <circle class="js-wf3-speaker-b" cx="341" cy="148" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
@@ -5131,7 +5382,7 @@
 
                       <!-- /u/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="u" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 u">
-                        <circle cx="484" cy="146" r="22" fill="transparent" />
+                        <circle cx="484" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="484" cy="146" rx="15" ry="9.5" transform="rotate(10 484 146)" fill="#0D9488" opacity="0.13" stroke="#0D9488" stroke-opacity="0.36" />
                         <circle class="js-wf3-speaker-a" cx="486" cy="145" r="3.8" fill="#0D9488" />
                         <circle class="js-wf3-speaker-b" cx="479" cy="148" r="3" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5" />
@@ -5140,30 +5391,11 @@
 
                       <!-- /a/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="a" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 a">
-                        <circle cx="426" cy="272" r="22" fill="transparent" />
+                        <circle cx="426" cy="272" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="426" cy="272" rx="17" ry="9.5" fill="#F59E0B" opacity="0.16" stroke="#D97706" stroke-opacity="0.38" />
                         <circle class="js-wf3-speaker-a" cx="423" cy="272" r="3.8" fill="#D97706" />
                         <circle class="js-wf3-speaker-b" cx="431" cy="270" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
                         <text x="403" y="276" font-size="12" font-weight="700" fill="#0F172A" font-family="JetBrains Mono, monospace">a</text>
-                      </g>
-
-                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
-                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
-                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue-m)" />
-                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
-                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
-                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
-                      </g>
-
-                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
-                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange-m)" />
-                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
-                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
-                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
                       </g>
 
                       <text class="js-wf3-vowel-note" x="411" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击元音或动程轨迹聚焦查看</text>
@@ -5193,7 +5425,7 @@
 
         <!-- 导出成果「档案目录点选预览」交互区 -->
         <div class="export-explorer">
-          <div class="archive-tree-col" role="listbox" aria-label="归档文件夹目录预览">
+          <div class="archive-tree-col">
             <div class="archive-root-head">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
@@ -5201,11 +5433,11 @@
               <span>方言调查标准归档包.zip</span>
             </div>
 
-            <div class="archive-list">
-              <button type="button" class="archive-row is-active" data-export-key="xlsx">
+            <div class="archive-list" role="listbox" aria-label="归档文件夹目录预览">
+              <button type="button" class="archive-row is-active" role="option" aria-selected="true" tabindex="0" data-export-key="xlsx">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
                     <span>字表与发音人记音汇总表.xlsx</span>
                   </span>
                   <span class="archive-brief">原生双页签表格，国际音标与生僻字零乱码</span>
@@ -5213,10 +5445,10 @@
                 <span class="archive-ext-badge">.xlsx</span>
               </button>
 
-              <button type="button" class="archive-row" data-export-key="wav">
+              <button type="button" class="archive-row" role="option" aria-selected="false" tabindex="-1" data-export-key="wav">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
                     <span>audio/老男_0042_日头.wav</span>
                   </span>
                   <span class="archive-brief">按自定义规则批量命名的无损单字词音频</span>
@@ -5224,10 +5456,10 @@
                 <span class="archive-ext-badge">.wav</span>
               </button>
 
-              <button type="button" class="archive-row" data-export-key="praat">
+              <button type="button" class="archive-row" role="option" aria-selected="false" tabindex="-1" data-export-key="praat">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                     <span>同名 .TextGrid 与 .Collection 集合</span>
                   </span>
                   <span class="archive-brief">拖入 Praat 一次性成对载入全部声音与标注</span>
@@ -5235,10 +5467,10 @@
                 <span class="archive-ext-badge">.Collection</span>
               </button>
 
-              <button type="button" class="archive-row" data-export-key="teproj">
+              <button type="button" class="archive-row" role="option" aria-selected="false" tabindex="-1" data-export-key="teproj">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                     <span>声学批量精修工程包.teproj</span>
                   </span>
                   <span class="archive-brief">预置分组与起止边界，直通下游提取声学参数</span>
@@ -5268,7 +5500,7 @@
                   onerror="this.parentElement.classList.add('no-image')"
                 />
                 <div class="slot-schematic">
-                  <svg viewBox="0 0 520 280" width="100%" height="100%" fill="none" font-family="Noto Sans SC, sans-serif">
+                  <svg viewBox="0 0 520 280" width="100%" height="100%" fill="none" font-family="Noto Sans SC, sans-serif" role="img" aria-label="归档汇总表（.xlsx）字段对齐与音频命名导出示意图">
                     <rect width="520" height="280" fill="#FFFFFF" />
                     <rect x="0" y="0" width="520" height="32" fill="#F1F5F9" />
                     <line x1="0" y1="32" x2="520" y2="32" stroke="#CBD5E1" />
@@ -5328,7 +5560,7 @@
 
         <!-- 同作者配套工具链闭环 -->
         <div class="toolchain-block">
-          <div class="pipeline-bar" aria-label="语音学工具链闭环">
+          <div class="pipeline-bar" role="region" aria-label="语音学工具链闭环">
             <span class="pipeline-node current">
               <span class="eyebrow-dot"></span>
               <span>现场采录：PhonAcq</span>
@@ -5353,7 +5585,7 @@
               </div>
               <div class="companion-links">
                 <a href="https://kasumikitsune.github.io/tgrid/" target="_blank" rel="noopener">打开 T·Grid 在线版 →</a>
-                <a href="https://kasumikitsune.github.io/tgrid/guide.html" target="_blank" rel="noopener">使用指南 →</a>
+                <a href="https://kasumikitsune.github.io/tgrid/guide.html" target="_blank" rel="noopener">使用指南<span class="sr-only">（T·Grid）</span> →</a>
               </div>
             </article>
 
@@ -5385,8 +5617,8 @@
                 </p>
               </div>
               <div class="companion-links">
-                <a href="https://kasumikitsune.github.io/praat-simplified-chinese/" target="_blank" rel="noopener">项目主页与下载 →</a>
-                <a href="https://github.com/KasumiKitsune/praat-simplified-chinese" target="_blank" rel="noopener">GitHub 页面 →</a>
+                <a href="https://kasumikitsune.github.io/praat-simplified-chinese/" target="_blank" rel="noopener">项目主页与下载<span class="sr-only">（Praat 汉化版）</span> →</a>
+                <a href="https://github.com/KasumiKitsune/praat-simplified-chinese" target="_blank" rel="noopener">GitHub 页面<span class="sr-only">（Praat 汉化版）</span> →</a>
               </div>
             </article>
           </div>
@@ -5413,15 +5645,15 @@
 
           <div class="privacy-badges">
             <div class="privacy-badge-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span>免注册登录，装好打开即可开始采录</span>
             </div>
             <div class="privacy-badge-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span>深山乡村无网络信号，照常双机互联与分析</span>
             </div>
             <div class="privacy-badge-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span>导出通用 WAV / Excel / TextGrid，方便长期保存</span>
             </div>
           </div>
@@ -5432,7 +5664,7 @@
           <div class="bottom-dl-card is-recommended js-bottom-card" data-os="win">
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <strong class="serif" style="font-size: 19px;">Windows 桌面版</strong>
+                <h3 class="serif bottom-dl-title">Windows 桌面版</h3>
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
@@ -5450,9 +5682,9 @@
               </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iDemf4gfjfdi" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云下载 →</span>
+                  <span>蓝奏云下载<span class="sr-only">（Windows 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="c0uo" data-default-label="密码 c0uo" title="点击复制提取密码">密码 c0uo</button>
+                <button type="button" class="dl-copy-code" data-copy-code="c0uo" data-default-label="密码 c0uo" title="点击复制提取密码"><span class="dl-copy-label">密码 c0uo</span><span class="sr-only">，复制 Windows 版蓝奏云提取密码</span></button>
               </div>
             </div>
           </div>
@@ -5460,7 +5692,7 @@
           <div class="bottom-dl-card js-bottom-card" data-os="mac">
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <strong class="serif" style="font-size: 19px;">macOS 桌面版</strong>
+                <h3 class="serif bottom-dl-title">macOS 桌面版</h3>
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
@@ -5478,15 +5710,15 @@
               </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/itGeE4gfj3xg" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云 (M 芯片) →</span>
+                  <span>蓝奏云 (M 芯片)<span class="sr-only">（macOS 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="3cip" data-default-label="密码 3cip" title="点击复制提取密码">密码 3cip</button>
+                <button type="button" class="dl-copy-code" data-copy-code="3cip" data-default-label="密码 3cip" title="点击复制提取密码"><span class="dl-copy-label">密码 3cip</span><span class="sr-only">，复制 macOS M 芯片版蓝奏云提取密码</span></button>
               </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iPyMq4gfja5a" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云 (Intel) →</span>
+                  <span>蓝奏云 (Intel)<span class="sr-only">（macOS 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="eakf" data-default-label="密码 eakf" title="点击复制提取密码">密码 eakf</button>
+                <button type="button" class="dl-copy-code" data-copy-code="eakf" data-default-label="密码 eakf" title="点击复制提取密码"><span class="dl-copy-label">密码 eakf</span><span class="sr-only">，复制 macOS Intel 芯片版蓝奏云提取密码</span></button>
               </div>
             </div>
           </div>
@@ -5494,7 +5726,7 @@
           <div class="bottom-dl-card js-bottom-card" data-os="android">
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <strong class="serif" style="font-size: 19px;">Android 移动版</strong>
+                <h3 class="serif bottom-dl-title">Android 移动版</h3>
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
@@ -5507,9 +5739,9 @@
               </a>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iUopG4gfiywf" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云下载 →</span>
+                  <span>蓝奏云下载<span class="sr-only">（Android 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="1s6w" data-default-label="密码 1s6w" title="点击复制提取密码">密码 1s6w</button>
+                <button type="button" class="dl-copy-code" data-copy-code="1s6w" data-default-label="密码 1s6w" title="点击复制提取密码"><span class="dl-copy-label">密码 1s6w</span><span class="sr-only">，复制 Android 版蓝奏云提取密码</span></button>
               </div>
             </div>
           </div>
@@ -5530,6 +5762,37 @@
       </div>
     </section>
   </main>
+
+  <!-- 左侧贯穿全页「边缘声学标尺」 -->
+  <aside class="acoustic-edge-ruler" aria-label="章节声学刻度尺">
+    <div class="ruler-readout">
+      <strong id="ruler-current-idx">01 / 06</strong>
+      <span>SCALE</span>
+    </div>
+
+    <div class="ruler-track" id="ruler-track">
+      <div class="ruler-ticks" id="ruler-ticks" aria-hidden="true"></div>
+
+      <div class="ruler-stations">
+        <button type="button" class="ruler-station-btn is-active" data-target="#sec-01" aria-label="跳转到 01 首屏" aria-current="location">01</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-02" aria-label="跳转到 02 功能亮点">02</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-03" aria-label="跳转到 03 双模式体验">03</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-04" aria-label="跳转到 04 田野工作流">04</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-05" aria-label="跳转到 05 配套工具">05</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-06" aria-label="跳转到 06 下载安装">06</button>
+      </div>
+
+      <div class="ruler-cursor" id="ruler-cursor" aria-hidden="true">
+        <span class="ruler-cursor-line"></span>
+        <span class="ruler-cursor-dot"></span>
+      </div>
+    </div>
+
+    <div class="ruler-readout">
+      <span id="ruler-scroll-pct">000%</span>
+      <span>PCM</span>
+    </div>
+  </aside>
 
   <!-- 页脚 -->
   <footer class="site-footer">
@@ -5552,6 +5815,10 @@
     </div>
   </footer>
 
+  <!-- 屏幕阅读器状态播报区域（视觉隐藏，保持常驻 DOM） -->
+  <div id="sr-status-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="sr-alert-announcer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+
   <!-- ==========================================================================
        内联交互脚本（零外部依赖）
        ========================================================================== -->
@@ -5559,11 +5826,151 @@
     (function () {
       'use strict';
 
+      const srStatusAnnouncer = document.getElementById('sr-status-announcer');
+      const srAlertAnnouncer = document.getElementById('sr-alert-announcer');
+      let srStatusTimer = null;
+      let srAlertTimer = null;
+
+      function announceStatus(message, level) {
+        if (!message) return;
+        const isAlert = level === 'assertive' || level === 'alert';
+        const target = isAlert ? srAlertAnnouncer : srStatusAnnouncer;
+        if (!target) return;
+
+        if (isAlert) {
+          clearTimeout(srAlertTimer);
+        } else {
+          clearTimeout(srStatusTimer);
+        }
+
+        target.textContent = '';
+        const timerId = setTimeout(function () {
+          target.textContent = String(message);
+        }, 50);
+
+        if (isAlert) {
+          srAlertTimer = timerId;
+        } else {
+          srStatusTimer = timerId;
+        }
+      }
+
       const CONFIG = {
         repo: 'KasumiKitsune/PhonAcq',
         fallbackVersion: 'v2.0.5',
         latestReleasePage: 'https://github.com/KasumiKitsune/PhonAcq/releases/latest'
       };
+
+      const reducedMotionQuery = window.matchMedia
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+      function prefersReducedMotion() {
+        return !!(reducedMotionQuery && reducedMotionQuery.matches);
+      }
+
+      function onReducedMotionChange(handler) {
+        if (!reducedMotionQuery) return;
+        if (typeof reducedMotionQuery.addEventListener === 'function') {
+          reducedMotionQuery.addEventListener('change', handler);
+        } else if (typeof reducedMotionQuery.addListener === 'function') {
+          reducedMotionQuery.addListener(handler);
+        }
+      }
+
+      /* ------------------------------------------------------------------------
+         0A. 共享 ARIA 组件状态辅助函数（roving tabindex / 组态同步）
+         ------------------------------------------------------------------------ */
+      function initRovingWidget(config) {
+        const items = Array.from((config && config.items) || []);
+        if (!items.length) {
+          return {
+            setActive: function () {},
+            getActiveIndex: function () { return 0; }
+          };
+        }
+        const orientation = (config && config.orientation) || 'horizontal';
+        const activeClass = config && 'activeClass' in config ? config.activeClass : 'is-active';
+        const onSelect = config && config.onSelect;
+        let activeIdx = config && typeof config.initialIndex === 'number' ? config.initialIndex : 0;
+
+        function setActive(index, opts) {
+          const len = items.length;
+          const nextIdx = ((index % len) + len) % len;
+          activeIdx = nextIdx;
+          const shouldFocus = Boolean(opts && opts.focus);
+          items.forEach(function (item, idx) {
+            const isActive = idx === nextIdx;
+            if (activeClass) {
+              item.classList.toggle(activeClass, isActive);
+            }
+            item.setAttribute('aria-selected', String(isActive));
+            item.setAttribute('tabindex', isActive ? '0' : '-1');
+          });
+          if (shouldFocus && items[nextIdx]) {
+            items[nextIdx].focus();
+          }
+          return nextIdx;
+        }
+
+        setActive(activeIdx, { focus: false });
+
+        items.forEach(function (item, idx) {
+          item.addEventListener('keydown', function (e) {
+            let targetIdx = null;
+            const isHorizontal = orientation === 'horizontal' || orientation === 'both';
+            const isVertical = orientation === 'vertical' || orientation === 'both';
+
+            if ((isHorizontal && e.key === 'ArrowRight') || (isVertical && e.key === 'ArrowDown')) {
+              targetIdx = (idx + 1) % items.length;
+            } else if ((isHorizontal && e.key === 'ArrowLeft') || (isVertical && e.key === 'ArrowUp')) {
+              targetIdx = (idx - 1 + items.length) % items.length;
+            } else if (e.key === 'Home') {
+              targetIdx = 0;
+            } else if (e.key === 'End') {
+              targetIdx = items.length - 1;
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setActive(idx, { focus: true });
+              if (typeof onSelect === 'function') {
+                onSelect(idx, items[idx], { fromKeyboard: true });
+              }
+              return;
+            }
+
+            if (targetIdx !== null) {
+              e.preventDefault();
+              setActive(targetIdx, { focus: true });
+              if (typeof onSelect === 'function') {
+                onSelect(targetIdx, items[targetIdx], { fromKeyboard: true });
+              }
+            }
+          });
+        });
+
+        return {
+          setActive: setActive,
+          getActiveIndex: function () { return activeIdx; }
+        };
+      }
+
+      function syncGroupState(elements, activeMatch, attrName, activeValue, activeClass) {
+        const list = Array.from(elements || []);
+        const isFn = typeof activeMatch === 'function';
+        list.forEach(function (el, idx) {
+          const isActive = isFn ? Boolean(activeMatch(el, idx)) : el === activeMatch;
+          if (activeClass) {
+            el.classList.toggle(activeClass, isActive);
+          }
+          if (attrName === 'aria-pressed') {
+            el.setAttribute('aria-pressed', isActive ? (activeValue || 'true') : 'false');
+          } else if (isActive) {
+            el.setAttribute(attrName, activeValue || 'true');
+          } else {
+            el.removeAttribute(attrName);
+          }
+        });
+      }
 
       /* ------------------------------------------------------------------------
          0. 检查已缓存图片状态 + 移动端菜单切换 + macOS 说明跳转自动展开
@@ -5578,18 +5985,171 @@
         }
       });
 
+      function focusSectionHeading(sectionEl) {
+        if (!sectionEl) return;
+        const heading = sectionEl.querySelector('h1, h2') || sectionEl;
+        if (!heading.hasAttribute('tabindex')) {
+          heading.setAttribute('tabindex', '-1');
+        }
+        heading.focus({ preventScroll: true });
+      }
+
+      function manageModalDrawer(options) {
+        const trigger = options.trigger;
+        const drawer = options.drawer;
+        const inertTargets = options.inertTargets || [];
+        const desktopQuery = options.desktopMediaQuery || '(min-width: 921px)';
+        if (!trigger || !drawer) return null;
+
+        const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+        let isOpen = false;
+
+        function getFocusableElements() {
+          return Array.from(drawer.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            return !el.hasAttribute('disabled') && !el.hidden && el.offsetParent !== null;
+          });
+        }
+
+        function setBackgroundInert(state) {
+          inertTargets.forEach(function (el) {
+            if (el) el.inert = state;
+          });
+        }
+
+        function openDrawer() {
+          if (isOpen) return;
+          isOpen = true;
+          drawer.hidden = false;
+          drawer.classList.add('is-open');
+          trigger.setAttribute('aria-expanded', 'true');
+          setBackgroundInert(true);
+
+          const focusables = getFocusableElements();
+          if (focusables.length > 0) {
+            focusables[0].focus();
+          } else {
+            drawer.setAttribute('tabindex', '-1');
+            drawer.focus();
+          }
+        }
+
+        function closeDrawer(opts) {
+          if (!isOpen) return;
+          const restoreFocus = !opts || opts.restoreFocus !== false;
+          isOpen = false;
+          drawer.classList.remove('is-open');
+          drawer.hidden = true;
+          trigger.setAttribute('aria-expanded', 'false');
+          setBackgroundInert(false);
+
+          if (restoreFocus && trigger.offsetParent !== null) {
+            trigger.focus();
+          }
+        }
+
+        trigger.addEventListener('click', function () {
+          if (isOpen) {
+            closeDrawer({ restoreFocus: true });
+          } else {
+            openDrawer();
+          }
+        });
+
+        document.addEventListener('keydown', function (e) {
+          if (!isOpen) return;
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeDrawer({ restoreFocus: true });
+            return;
+          }
+          if (e.key === 'Tab') {
+            const focusables = getFocusableElements();
+            if (focusables.length === 0) {
+              e.preventDefault();
+              return;
+            }
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+              if (document.activeElement === first || !drawer.contains(document.activeElement)) {
+                e.preventDefault();
+                last.focus();
+              }
+            } else {
+              if (document.activeElement === last || !drawer.contains(document.activeElement)) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          }
+        });
+
+        document.addEventListener('click', function (e) {
+          if (!isOpen) return;
+          if (!drawer.contains(e.target) && !trigger.contains(e.target)) {
+            closeDrawer({ restoreFocus: true });
+          }
+        });
+
+        drawer.querySelectorAll('a').forEach(function (link) {
+          link.addEventListener('click', function (e) {
+            const href = link.getAttribute('href') || '';
+            if (href.startsWith('#') && href.length > 1) {
+              const target = document.querySelector(href);
+              if (target) {
+                e.preventDefault();
+                closeDrawer({ restoreFocus: false });
+                target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+                if (window.history && window.history.replaceState) {
+                  window.history.replaceState(null, '', href);
+                }
+                focusSectionHeading(target);
+              } else {
+                closeDrawer({ restoreFocus: true });
+              }
+            } else {
+              closeDrawer({ restoreFocus: true });
+            }
+          });
+        });
+
+        const mql = window.matchMedia(desktopQuery);
+        function handleDesktopMediaChange(e) {
+          if (e.matches && isOpen) {
+            closeDrawer({ restoreFocus: false });
+          }
+        }
+        if (mql.addEventListener) {
+          mql.addEventListener('change', handleDesktopMediaChange);
+        } else if (mql.addListener) {
+          mql.addListener(handleDesktopMediaChange);
+        }
+        window.addEventListener('resize', function () {
+          if (isOpen && mql.matches) {
+            closeDrawer({ restoreFocus: false });
+          }
+        });
+
+        return {
+          open: openDrawer,
+          close: closeDrawer,
+          isOpen: function () { return isOpen; }
+        };
+      }
+
       const mobileMenuBtn = document.getElementById('mobile-menu-btn');
       const mobileDrawer = document.getElementById('mobile-drawer');
       if (mobileMenuBtn && mobileDrawer) {
-        mobileMenuBtn.addEventListener('click', function () {
-          const open = mobileDrawer.classList.toggle('is-open');
-          mobileMenuBtn.setAttribute('aria-expanded', String(open));
-        });
-        mobileDrawer.querySelectorAll('a').forEach(function (link) {
-          link.addEventListener('click', function () {
-            mobileDrawer.classList.remove('is-open');
-            mobileMenuBtn.setAttribute('aria-expanded', 'false');
-          });
+        manageModalDrawer({
+          trigger: mobileMenuBtn,
+          drawer: mobileDrawer,
+          inertTargets: [
+            document.querySelector('.skip-link'),
+            document.querySelector('main'),
+            document.querySelector('aside.acoustic-edge-ruler'),
+            document.querySelector('footer')
+          ],
+          desktopMediaQuery: '(min-width: 921px)'
         });
       }
 
@@ -5603,19 +6163,77 @@
 
       document.querySelectorAll('.dl-copy-code').forEach(function (btn) {
         let timerId = null;
-        btn.addEventListener('click', function () {
-          const code = btn.getAttribute('data-copy-code') || '';
-          const fallback = btn.getAttribute('data-default-label') || code;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(code).catch(function () {});
+        const labelEl = btn.querySelector('.dl-copy-label') || btn;
+
+        function legacyCopyText(text) {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.top = '-9999px';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand && document.execCommand('copy');
+            document.body.removeChild(ta);
+            return Boolean(ok);
+          } catch (err) {
+            return false;
           }
-          btn.textContent = '已复制 ' + code;
-          btn.classList.add('is-copied');
+        }
+
+        function scheduleReset() {
           clearTimeout(timerId);
           timerId = setTimeout(function () {
-            btn.textContent = fallback;
-            btn.classList.remove('is-copied');
+            const fallback = btn.getAttribute('data-default-label') || btn.getAttribute('data-copy-code') || '';
+            labelEl.textContent = fallback;
+            btn.classList.remove('is-copied', 'is-copy-error');
           }, 1600);
+        }
+
+        function showCopySuccess(code) {
+          btn.classList.remove('is-copy-error');
+          btn.classList.add('is-copied');
+          labelEl.textContent = '已复制 ' + code;
+          announceStatus('已复制提取密码 ' + code, 'polite');
+          scheduleReset();
+        }
+
+        function showCopyError(code) {
+          btn.classList.remove('is-copied');
+          btn.classList.add('is-copy-error');
+          labelEl.textContent = '复制失败 ' + code;
+          announceStatus('复制失败，请手动复制提取密码 ' + code, 'assertive');
+          scheduleReset();
+        }
+
+        btn.addEventListener('click', function () {
+          const code = btn.getAttribute('data-copy-code') || '';
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              Promise.resolve(navigator.clipboard.writeText(code)).then(
+                function () { showCopySuccess(code); },
+                function () {
+                  if (legacyCopyText(code)) {
+                    showCopySuccess(code);
+                  } else {
+                    showCopyError(code);
+                  }
+                }
+              );
+            } catch (err) {
+              if (legacyCopyText(code)) {
+                showCopySuccess(code);
+              } else {
+                showCopyError(code);
+              }
+            }
+          } else if (legacyCopyText(code)) {
+            showCopySuccess(code);
+          } else {
+            showCopyError(code);
+          }
         });
       });
 
@@ -5790,16 +6408,31 @@
       stationBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
           const target = document.querySelector(btn.getAttribute('data-target'));
-          if (target) target.scrollIntoView({ behavior: 'smooth' });
+          if (!target) return;
+          target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+          focusSectionHeading(target);
         });
       });
 
       let targetRatio = 0;
       let currentRatio = 0;
+      let rulerRaf = 0;
+
+      function applyRulerCursorPosition(ratio) {
+        if (rulerTrack && rulerCursor) {
+          const h = rulerTrack.clientHeight;
+          rulerCursor.style.transform = 'translateY(' + (ratio * h).toFixed(2) + 'px)';
+        }
+      }
 
       function updateScrollMetrics() {
         const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
         targetRatio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+
+        if (prefersReducedMotion()) {
+          currentRatio = targetRatio;
+          applyRulerCursorPosition(currentRatio);
+        }
 
         if (rulerPctEl) {
           const pct = Math.round(targetRatio * 100);
@@ -5819,28 +6452,47 @@
           if (rulerIdxEl) rulerIdxEl.textContent = idxLabel;
 
           const activeId = activeSec.id;
-          stationBtns.forEach(function (btn) {
-            btn.classList.toggle('is-active', btn.getAttribute('data-target') === '#' + activeId);
-          });
-          navLinks.forEach(function (link) {
-            link.classList.toggle('is-active', link.getAttribute('data-sec') === activeId);
-          });
+          syncGroupState(stationBtns, function (btn) {
+            return btn.getAttribute('data-target') === '#' + activeId;
+          }, 'aria-current', 'location', 'is-active');
+          syncGroupState(navLinks, function (link) {
+            return link.getAttribute('data-sec') === activeId;
+          }, 'aria-current', 'location', 'is-active');
         }
       }
 
       function animateRulerCursor() {
-        currentRatio += (targetRatio - currentRatio) * 0.16;
-        if (rulerTrack && rulerCursor) {
-          const h = rulerTrack.clientHeight;
-          rulerCursor.style.transform = 'translateY(' + (currentRatio * h).toFixed(2) + 'px)';
+        if (prefersReducedMotion()) {
+          rulerRaf = 0;
+          currentRatio = targetRatio;
+          applyRulerCursorPosition(currentRatio);
+          return;
         }
-        requestAnimationFrame(animateRulerCursor);
+        currentRatio += (targetRatio - currentRatio) * 0.16;
+        applyRulerCursorPosition(currentRatio);
+        rulerRaf = requestAnimationFrame(animateRulerCursor);
       }
 
       window.addEventListener('scroll', updateScrollMetrics, { passive: true });
       window.addEventListener('resize', updateScrollMetrics);
       updateScrollMetrics();
-      requestAnimationFrame(animateRulerCursor);
+      if (prefersReducedMotion()) {
+        currentRatio = targetRatio;
+        applyRulerCursorPosition(currentRatio);
+      } else {
+        rulerRaf = requestAnimationFrame(animateRulerCursor);
+      }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          cancelAnimationFrame(rulerRaf);
+          rulerRaf = 0;
+          currentRatio = targetRatio;
+          applyRulerCursorPosition(currentRatio);
+        } else if (!rulerRaf) {
+          rulerRaf = requestAnimationFrame(animateRulerCursor);
+        }
+      });
 
       /* ------------------------------------------------------------------------
          3. 首屏「声波柱物理琴弦起伏 + 五度标调曲线一笔绘出」
@@ -5887,7 +6539,27 @@
       }
 
       let springRunning = false;
+      let springRaf = 0;
+      let waveKeyboardIndex = Math.floor(BAR_COUNT / 2);
+
+      function resetWaveBarsToRest() {
+        cancelAnimationFrame(springRaf);
+        springRaf = 0;
+        springRunning = false;
+        for (let i = 0; i < barsState.length; i++) {
+          const b = barsState[i];
+          b.offset = 0;
+          b.vel = 0;
+          b.el.setAttribute('y1', String(38 - b.rest));
+          b.el.setAttribute('y2', String(38 + b.rest));
+        }
+      }
+
       function stepWaveSprings() {
+        if (prefersReducedMotion()) {
+          resetWaveBarsToRest();
+          return;
+        }
         let active = false;
         for (let i = 0; i < barsState.length; i++) {
           const b = barsState[i];
@@ -5908,13 +6580,15 @@
         }
 
         if (active) {
-          requestAnimationFrame(stepWaveSprings);
+          springRaf = requestAnimationFrame(stepWaveSprings);
         } else {
           springRunning = false;
+          springRaf = 0;
         }
       }
 
       function pluckAtSvgX(svgX, strength) {
+        if (prefersReducedMotion()) return;
         for (let i = 0; i < barsState.length; i++) {
           const dist = Math.abs(barsState[i].x - svgX);
           if (dist < 42) {
@@ -5924,21 +6598,29 @@
         }
         if (!springRunning) {
           springRunning = true;
-          requestAnimationFrame(stepWaveSprings);
+          springRaf = requestAnimationFrame(stepWaveSprings);
         }
       }
 
       function triggerRippleWave() {
+        if (prefersReducedMotion()) return;
         barsState.forEach(function (b, idx) {
           setTimeout(function () {
+            if (prefersReducedMotion()) return;
             b.vel += 4.2;
             if (!springRunning) {
               springRunning = true;
-              requestAnimationFrame(stepWaveSprings);
+              springRaf = requestAnimationFrame(stepWaveSprings);
             }
           }, idx * 18);
         });
       }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          resetWaveBarsToRest();
+        }
+      });
 
       if (waveSvg) {
         waveSvg.addEventListener('pointermove', function (e) {
@@ -5949,6 +6631,26 @@
             pluckAtSvgX(svgX, 3.6);
           }
         });
+
+        waveSvg.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            triggerRippleWave();
+            announceStatus(prefersReducedMotion() ? '已处于减弱动态效果模式，已跳过声波涟漪动画' : '已触发声波涟漪反馈', 'polite');
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (!barsState.length) return;
+            waveKeyboardIndex = (waveKeyboardIndex + 2) % barsState.length;
+            pluckAtSvgX(barsState[waveKeyboardIndex].x, 4.2);
+            announceStatus('声波拨动位置：第 ' + (waveKeyboardIndex + 1) + ' / ' + barsState.length + ' 柱' + (prefersReducedMotion() ? '（减弱动态效果模式）' : ''), 'polite');
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (!barsState.length) return;
+            waveKeyboardIndex = (waveKeyboardIndex - 2 + barsState.length) % barsState.length;
+            pluckAtSvgX(barsState[waveKeyboardIndex].x, 4.2);
+            announceStatus('声波拨动位置：第 ' + (waveKeyboardIndex + 1) + ' / ' + barsState.length + ' 柱' + (prefersReducedMotion() ? '（减弱动态效果模式）' : ''), 'polite');
+          }
+        });
       }
 
       function drawToneContour(toneKey) {
@@ -5957,21 +6659,27 @@
         toneCurvePath.classList.remove('is-drawn');
         toneCurvePath.setAttribute('d', cfg.d);
         toneCurveEnd.setAttribute('cy', String(cfg.endY));
+        if (waveSvg) {
+          waveSvg.setAttribute('aria-label', '声波响应与五度标调图，当前调值 ' + toneKey + '，按回车拨动声波或左右方向键移动拨动位置');
+        }
         void toneCurvePath.getBoundingClientRect();
         toneCurvePath.classList.add('is-drawn');
         triggerRippleWave();
       }
 
       // 页面载入时一笔画出默认五度曲线
-      setTimeout(function () {
+      if (prefersReducedMotion()) {
         if (toneCurvePath) toneCurvePath.classList.add('is-drawn');
-        triggerRippleWave();
-      }, 180);
+      } else {
+        setTimeout(function () {
+          if (toneCurvePath) toneCurvePath.classList.add('is-drawn');
+          triggerRippleWave();
+        }, 180);
+      }
 
       tonePresetBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          tonePresetBtns.forEach(function (b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
+          syncGroupState(tonePresetBtns, btn, 'aria-pressed', 'true', 'is-active');
           drawToneContour(btn.getAttribute('data-tone'));
         });
       });
@@ -5986,16 +6694,19 @@
 
       let currentSplit = 50;
       let isDraggingCompare = false;
+      let splitRaf = 0;
 
       function setCompareSplit(pct) {
         currentSplit = Math.min(94, Math.max(6, pct));
+        const leftVal = Math.round(currentSplit);
+        const rightVal = 100 - leftVal;
         if (compareScreen) {
           compareScreen.style.setProperty('--split', currentSplit.toFixed(1) + '%');
-          compareScreen.setAttribute('aria-valuenow', String(Math.round(currentSplit)));
+          compareScreen.setAttribute('aria-valuenow', String(leftVal));
+          compareScreen.setAttribute('aria-valuetext', '简洁模式 ' + leftVal + '%，进阶模式 ' + rightVal + '%');
         }
         if (compareReadout) {
-          const leftVal = Math.round(currentSplit);
-          compareReadout.textContent = leftVal + ' : ' + (100 - leftVal);
+          compareReadout.textContent = leftVal + ' : ' + rightVal;
         }
       }
 
@@ -6030,12 +6741,24 @@
         compareScreen.addEventListener('pointercancel', stopDrag);
 
         compareScreen.addEventListener('keydown', function (e) {
-          if (e.key === 'ArrowLeft') {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
             e.preventDefault();
             setCompareSplit(currentSplit - 5);
-          } else if (e.key === 'ArrowRight') {
+          } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
             e.preventDefault();
             setCompareSplit(currentSplit + 5);
+          } else if (e.key === 'PageDown') {
+            e.preventDefault();
+            setCompareSplit(currentSplit - 10);
+          } else if (e.key === 'PageUp') {
+            e.preventDefault();
+            setCompareSplit(currentSplit + 10);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            setCompareSplit(6);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            setCompareSplit(94);
           }
         });
       }
@@ -6043,20 +6766,36 @@
       modeCards.forEach(function (card) {
         card.addEventListener('click', function () {
           const target = Number(card.getAttribute('data-split-target') || 50);
-          modeCards.forEach(function (c) { c.classList.remove('is-focused'); });
-          card.classList.add('is-focused');
+          syncGroupState(modeCards, card, 'aria-pressed', 'true', 'is-focused');
+
+          cancelAnimationFrame(splitRaf);
+          splitRaf = 0;
+
+          if (prefersReducedMotion()) {
+            setCompareSplit(target);
+            return;
+          }
 
           const start = currentSplit;
           const startTime = performance.now();
           const duration = 360;
 
           function animateSplit(now) {
+            if (prefersReducedMotion()) {
+              splitRaf = 0;
+              setCompareSplit(target);
+              return;
+            }
             const t = Math.min(1, (now - startTime) / duration);
             const eased = 1 - Math.pow(1 - t, 3);
             setCompareSplit(start + (target - start) * eased);
-            if (t < 1) requestAnimationFrame(animateSplit);
+            if (t < 1) {
+              splitRaf = requestAnimationFrame(animateSplit);
+            } else {
+              splitRaf = 0;
+            }
           }
-          requestAnimationFrame(animateSplit);
+          splitRaf = requestAnimationFrame(animateSplit);
         });
       });
 
@@ -6070,6 +6809,59 @@
       const wfStageCode = document.getElementById('wf-stage-code');
       let currentWfStep = 0;
 
+      function setSubtreeInteractive(container, isInteractive, fallbackFocusEl) {
+        if (!container) return;
+        const parentSlide = container.classList && container.classList.contains('workflow-slide')
+          ? null
+          : (typeof container.closest === 'function' ? container.closest('.workflow-slide') : null);
+        const effectiveInteractive = Boolean(isInteractive) && (!parentSlide || parentSlide.classList.contains('is-active'));
+
+        const activeEl = document.activeElement;
+        if (!effectiveInteractive && activeEl && (activeEl === container || container.contains(activeEl))) {
+          const fallback = fallbackFocusEl || wfTabs[currentWfStep];
+          if (fallback && typeof fallback.focus === 'function') {
+            fallback.focus({ preventScroll: true });
+          } else if (typeof activeEl.blur === 'function') {
+            activeEl.blur();
+          }
+        }
+
+        if (container instanceof HTMLElement) {
+          container.inert = !effectiveInteractive;
+        }
+        if (effectiveInteractive) {
+          container.removeAttribute('aria-hidden');
+        } else {
+          container.setAttribute('aria-hidden', 'true');
+        }
+
+        const targets = [];
+        if (typeof container.matches === 'function' && container.matches('.wf-btn')) {
+          targets.push(container);
+        }
+        container.querySelectorAll('.wf-btn').forEach(function (btn) {
+          targets.push(btn);
+        });
+        targets.forEach(function (btn) {
+          btn.setAttribute('tabindex', effectiveInteractive ? '0' : '-1');
+          if (effectiveInteractive) {
+            btn.removeAttribute('aria-hidden');
+          } else {
+            btn.setAttribute('aria-hidden', 'true');
+          }
+        });
+      }
+
+      const wfTabsRoving = initRovingWidget({
+        items: wfTabs,
+        orientation: 'horizontal',
+        activeClass: 'is-active',
+        initialIndex: 0,
+        onSelect: function (idx) {
+          activateWorkflowStep(idx);
+        }
+      });
+
       function activateWorkflowStep(stepIdx) {
         if (stepIdx === currentWfStep) return;
         currentWfStep = stepIdx;
@@ -6078,14 +6870,21 @@
           card.classList.toggle('is-active', idx === stepIdx);
         });
 
+        wfTabsRoving.setActive(stepIdx, { focus: false });
+
         wfSlides.forEach(function (slide, idx) {
-          slide.classList.toggle('is-active', idx === stepIdx);
+          const isActive = idx === stepIdx;
+          slide.classList.toggle('is-active', isActive);
           slide.classList.toggle('is-visited', idx < stepIdx);
+          setSubtreeInteractive(slide, isActive);
         });
 
-        wfTabs.forEach(function (tab, idx) {
-          tab.classList.toggle('is-active', idx === stepIdx);
-        });
+        if (stepIdx === 2 && typeof syncWf2VariantUI === 'function') {
+          syncWf2VariantUI();
+        }
+        if (stepIdx === 3 && typeof syncWf3UI === 'function') {
+          syncWf3UI();
+        }
 
         wfSegs.forEach(function (seg, idx) {
           seg.classList.toggle('is-done', idx < stepIdx);
@@ -6122,7 +6921,7 @@
         tab.addEventListener('click', function () {
           const idx = Number(tab.getAttribute('data-step-jump') || 0);
           if (wfStepCards[idx]) {
-            wfStepCards[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            wfStepCards[idx].scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
           }
           activateWorkflowStep(idx);
         });
@@ -6168,7 +6967,7 @@
             el.textContent = wf0TextHidden ? '已隐去汉字' : '可一键隐去汉字';
           });
           sc.querySelectorAll('.js-wf0-switch-track').forEach(function (el) {
-            el.setAttribute('fill', wf0TextHidden ? '#1D4ED8' : '#94A3B8');
+            el.setAttribute('fill', wf0TextHidden ? 'var(--brand-cyan)' : 'var(--svg-track-off)');
           });
           sc.querySelectorAll('.js-wf0-switch-thumb').forEach(function (el) {
             el.setAttribute('cx', wf0TextHidden ? '460' : '450');
@@ -6223,7 +7022,10 @@
       });
 
       function stepWf1Wave(now) {
-        if (!wf1Recording) return;
+        if (!wf1Recording || prefersReducedMotion()) {
+          wf1WaveRaf = 0;
+          return;
+        }
         const t = now * 0.0085;
         document.querySelectorAll('#sec-04 .js-wf1-wave').forEach(function (group) {
           const lines = group.querySelectorAll('line');
@@ -6263,23 +7065,44 @@
 
         if (wf1Recording) {
           cancelAnimationFrame(wf1WaveRaf);
-          wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
-          if (wirelessAckEl) {
-            const curWord = wirelessCurrentIdx === null ? '日头' : wirelessWords[wirelessCurrentIdx].word;
-            wirelessAckEl.textContent = '状态：正在采录「' + curWord + '」（实时监听中）';
+          wf1WaveRaf = 0;
+          if (!prefersReducedMotion()) {
+            wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
           }
+          const curWord = wirelessCurrentIdx === null ? '日头' : wirelessWords[wirelessCurrentIdx].word;
+          const recMsg = '状态：正在采录「' + curWord + '」（实时监听中）';
+          if (wirelessAckEl) {
+            wirelessAckEl.textContent = recMsg;
+          }
+          announceStatus(recMsg, 'polite');
         } else {
           cancelAnimationFrame(wf1WaveRaf);
+          wf1WaveRaf = 0;
           wf1WaveRest.forEach(function (item) {
             item.el.setAttribute('y1', item.y1);
             item.el.setAttribute('y2', item.y2);
           });
+          const curWord = wirelessCurrentIdx === null ? '太阳' : wirelessWords[wirelessCurrentIdx].word;
+          const readyMsg = '状态：双端已同步就绪（当前「' + curWord + '」）';
           if (wirelessAckEl) {
-            const curWord = wirelessCurrentIdx === null ? '太阳' : wirelessWords[wirelessCurrentIdx].word;
-            wirelessAckEl.textContent = '状态：双端已同步就绪（当前「' + curWord + '」）';
+            wirelessAckEl.textContent = readyMsg;
           }
+          announceStatus(readyMsg, 'polite');
         }
       }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          cancelAnimationFrame(wf1WaveRaf);
+          wf1WaveRaf = 0;
+          wf1WaveRest.forEach(function (item) {
+            item.el.setAttribute('y1', item.y1);
+            item.el.setAttribute('y2', item.y2);
+          });
+        } else if (wf1Recording && !wf1WaveRaf) {
+          wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
+        }
+      });
 
       function triggerWf1SyncBridge() {
         const schematics = document.querySelectorAll('#sec-04 [data-slide="1"] .slot-schematic, #sec-04 [data-step="1"] .wf-mobile-inline-media .slot-schematic');
@@ -6303,9 +7126,11 @@
 
         triggerWf1SyncBridge();
 
+        const pendingMsg = '状态：局域网指令发送中...';
         if (wirelessAckEl) {
-          wirelessAckEl.textContent = '状态：局域网指令发送中...';
+          wirelessAckEl.textContent = pendingMsg;
         }
+        announceStatus(pendingMsg, 'polite');
 
         setTimeout(function () {
           if (remoteWordEl) {
@@ -6323,11 +7148,13 @@
           document.querySelectorAll('.js-sync-svg-ipa').forEach(function (el) { el.textContent = '随手记音：' + item.ipa; });
           document.querySelectorAll('.js-sync-svg-gloss').forEach(function (el) { el.textContent = item.gloss; });
 
+          const syncedMsg = wf1Recording
+            ? '状态：双端已同步翻至「' + item.word + '」（录音中）'
+            : '状态：双端已同步翻至「' + item.word + '」';
           if (wirelessAckEl) {
-            wirelessAckEl.textContent = wf1Recording
-              ? '状态：双端已同步翻至「' + item.word + '」（录音中）'
-              : '状态：双端已同步翻至「' + item.word + '」';
+            wirelessAckEl.textContent = syncedMsg;
           }
+          announceStatus(syncedMsg, 'polite');
           if (wirelessNextBtn) {
             wirelessNextBtn.textContent = '下一词：' + nextItem.word;
           }
@@ -6397,6 +7224,7 @@
           const idx = Number(btn.getAttribute('data-take'));
           const isPlaying = idx === wf2PlayingTake;
           const isPicked = idx === wf2PickedTake;
+          btn.setAttribute('aria-pressed', String(isPlaying));
           const bg = btn.querySelector('.js-wf2-play-bg');
           const tri = btn.querySelector('.js-wf2-play-tri');
           const pause = btn.querySelector('.js-wf2-pause-bars');
@@ -6414,7 +7242,10 @@
       }
 
       function stepWf2Play(now) {
-        if (wf2PlayingTake < 0) return;
+        if (wf2PlayingTake < 0 || prefersReducedMotion()) {
+          wf2PlayRaf = 0;
+          return;
+        }
         const t = now * 0.012;
         const items = wf2WaveCache[wf2PlayingTake] || [];
         items.forEach(function (item, idx) {
@@ -6434,16 +7265,36 @@
         stopWf2Playback();
         wf2PlayingTake = takeIdx;
         syncWf2PlayUI();
-        wf2PlayRaf = requestAnimationFrame(stepWf2Play);
+        if (!prefersReducedMotion()) {
+          wf2PlayRaf = requestAnimationFrame(stepWf2Play);
+        }
         wf2PlayTimer = setTimeout(stopWf2Playback, 1450);
       }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          cancelAnimationFrame(wf2PlayRaf);
+          wf2PlayRaf = 0;
+          wf2WaveCache.forEach(function (items) {
+            items.forEach(function (item) {
+              item.el.setAttribute('y1', item.y1Str);
+              item.el.setAttribute('y2', item.y2Str);
+            });
+          });
+        } else if (wf2PlayingTake >= 0 && !wf2PlayRaf) {
+          wf2PlayRaf = requestAnimationFrame(stepWf2Play);
+        }
+      });
 
       function selectWf2Take(takeIdx) {
         wf2PickedTake = takeIdx;
         document.querySelectorAll('#sec-04 .js-wf2-take').forEach(function (card) {
           const idx = Number(card.getAttribute('data-take'));
           const isPicked = idx === takeIdx;
-          card.setAttribute('aria-pressed', String(isPicked));
+          const selectBtn = card.querySelector('.js-wf2-select');
+          if (selectBtn) {
+            selectBtn.setAttribute('aria-pressed', String(isPicked));
+          }
 
           const bg = card.querySelector('.js-wf2-take-bg');
           const title = card.querySelector('.js-wf2-take-title');
@@ -6477,13 +7328,18 @@
         });
         syncWf2PlayUI();
 
+        syncGroupState(takePills, function (_, idx) {
+          return idx === takeIdx;
+        }, 'aria-pressed', 'true', 'is-picked');
         takePills.forEach(function (pill, idx) {
           const isPicked = idx === takeIdx;
-          pill.classList.toggle('is-picked', isPicked);
           pill.textContent = '第 ' + (idx + 1) + ' 遍' + (isPicked ? ' · 采用' : '');
         });
-        if (takeStatus && TAKE_META[takeIdx]) {
-          takeStatus.textContent = TAKE_META[takeIdx].msg;
+        if (TAKE_META[takeIdx]) {
+          if (takeStatus) {
+            takeStatus.textContent = TAKE_META[takeIdx].msg;
+          }
+          announceStatus(TAKE_META[takeIdx].msg, 'polite');
         }
       }
 
@@ -6497,6 +7353,13 @@
         const schematics = document.querySelectorAll('#sec-04 [data-slide="2"] .slot-schematic, #sec-04 [data-step="2"] .wf-mobile-inline-media .slot-schematic');
         schematics.forEach(function (sc) {
           sc.classList.toggle('is-wf2-derived-folded', wf2DerivedFolded);
+          const deriveBtn = sc.querySelector('.js-wf2-derive-btn');
+          sc.querySelectorAll('.js-wf2-derived-wrap').forEach(function (wrap) {
+            setSubtreeInteractive(wrap, !wf2DerivedFolded, deriveBtn);
+          });
+          sc.querySelectorAll('.js-wf2-folded-hint').forEach(function (hint) {
+            setSubtreeInteractive(hint, wf2DerivedFolded, deriveBtn);
+          });
           sc.querySelectorAll('.js-wf2-derive-btn').forEach(function (btn) {
             btn.setAttribute('aria-pressed', String(!wf2DerivedFolded));
           });
@@ -6550,8 +7413,15 @@
         link: '多音节连线 · 虚线刻画双音节词前后核过渡'
       };
 
+      const WF3_DEFAULT_TONE_NOTE = '点击调类曲线聚焦查看 · 轮廓汇总';
+      const WF3_DEFAULT_VOWEL_NOTE = '点击元音或动程轨迹聚焦查看';
+      let wf3LastToneNote = WF3_DEFAULT_TONE_NOTE;
+      let wf3LastVowelNote = WF3_DEFAULT_VOWEL_NOTE;
+
       function syncWf3UI() {
         const schematics = document.querySelectorAll('#sec-04 [data-slide="3"] .slot-schematic, #sec-04 [data-step="3"] .wf-mobile-inline-media .slot-schematic');
+        const nextToneNote = wf3FocusedTone ? WF3_TONE_NOTES[wf3FocusedTone] : WF3_DEFAULT_TONE_NOTE;
+        const nextVowelNote = wf3FocusedVowel ? WF3_VOWEL_NOTES[wf3FocusedVowel] : WF3_DEFAULT_VOWEL_NOTE;
         schematics.forEach(function (sc) {
           sc.classList.toggle('is-wf3-hide-a', !wf3ShowA);
           sc.classList.toggle('is-wf3-hide-b', !wf3ShowB);
@@ -6560,14 +7430,23 @@
           sc.classList.toggle('has-wf3-tone-focus', Boolean(wf3FocusedTone));
           sc.classList.toggle('has-wf3-vowel-focus', Boolean(wf3FocusedVowel));
 
+          const glideBtn = sc.querySelector('.js-wf3-glide-btn');
+          sc.querySelectorAll('.js-wf3-glide-layer').forEach(function (layer) {
+            setSubtreeInteractive(layer, wf3ShowGlide, glideBtn);
+          });
+          const linkBtn = sc.querySelector('.js-wf3-link-btn');
+          sc.querySelectorAll('.js-wf3-link-layer').forEach(function (layer) {
+            setSubtreeInteractive(layer, wf3ShowLink, linkBtn);
+          });
+
           sc.querySelectorAll('.js-wf3-legend-a').forEach(function (btn) {
             btn.setAttribute('aria-pressed', String(wf3ShowA));
             const bg = btn.querySelector('.js-wf3-legend-bg');
             const dot = btn.querySelector('.js-wf3-legend-dot');
             const txt = btn.querySelector('.js-wf3-legend-text');
             if (bg) bg.setAttribute('fill', wf3ShowA ? '#DFEAFF' : '#F1F5F9');
-            if (dot) dot.setAttribute('fill', wf3ShowA ? '#1D4ED8' : '#94A3B8');
-            if (txt) txt.setAttribute('fill', wf3ShowA ? '#1D4ED8' : '#94A3B8');
+            if (dot) dot.setAttribute('fill', wf3ShowA ? '#1D4ED8' : 'var(--ink-muted)');
+            if (txt) txt.setAttribute('fill', wf3ShowA ? '#1D4ED8' : 'var(--ink-muted)');
           });
 
           sc.querySelectorAll('.js-wf3-legend-b').forEach(function (btn) {
@@ -6576,8 +7455,8 @@
             const dot = btn.querySelector('.js-wf3-legend-dot');
             const txt = btn.querySelector('.js-wf3-legend-text');
             if (bg) bg.setAttribute('fill', wf3ShowB ? '#D3F8EA' : '#F1F5F9');
-            if (dot) dot.setAttribute('stroke', wf3ShowB ? '#0D9488' : '#94A3B8');
-            if (txt) txt.setAttribute('fill', wf3ShowB ? '#0D6E5B' : '#94A3B8');
+            if (dot) dot.setAttribute('stroke', wf3ShowB ? '#0D9488' : 'var(--ink-muted)');
+            if (txt) txt.setAttribute('fill', wf3ShowB ? '#0D6E5B' : 'var(--ink-muted)');
           });
 
           sc.querySelectorAll('.js-wf3-glide-btn').forEach(function (btn) {
@@ -6586,12 +7465,12 @@
             const txt = btn.querySelector('.js-wf3-glide-text');
             if (bg) {
               bg.setAttribute('fill', wf3ShowGlide ? '#FFF7ED' : '#F8FAFC');
-              bg.setAttribute('stroke', wf3ShowGlide ? '#FED7AA' : '#E2E8F0');
+              bg.setAttribute('stroke', wf3ShowGlide ? '#FED7AA' : 'var(--border-control)');
             }
             btn.querySelectorAll('.js-wf3-glide-ico').forEach(function (ico) {
-              ico.setAttribute('stroke', wf3ShowGlide ? '#EA580C' : '#94A3B8');
+              ico.setAttribute('stroke', wf3ShowGlide ? '#EA580C' : 'var(--ink-muted)');
             });
-            if (txt) txt.setAttribute('fill', wf3ShowGlide ? '#C2410C' : '#94A3B8');
+            if (txt) txt.setAttribute('fill', wf3ShowGlide ? '#C2410C' : 'var(--ink-muted)');
           });
 
           sc.querySelectorAll('.js-wf3-link-btn').forEach(function (btn) {
@@ -6602,11 +7481,11 @@
             const txt = btn.querySelector('.js-wf3-link-text');
             if (bg) {
               bg.setAttribute('fill', wf3ShowLink ? '#F1F5F9' : '#F8FAFC');
-              bg.setAttribute('stroke', wf3ShowLink ? '#CBD5E1' : '#E2E8F0');
+              bg.setAttribute('stroke', wf3ShowLink ? '#475569' : 'var(--border-control)');
             }
-            if (line) line.setAttribute('stroke', wf3ShowLink ? '#475569' : '#94A3B8');
-            if (dot) dot.setAttribute('fill', wf3ShowLink ? '#475569' : '#94A3B8');
-            if (txt) txt.setAttribute('fill', wf3ShowLink ? '#334155' : '#94A3B8');
+            if (line) line.setAttribute('stroke', wf3ShowLink ? '#475569' : 'var(--ink-muted)');
+            if (dot) dot.setAttribute('fill', wf3ShowLink ? '#475569' : 'var(--ink-muted)');
+            if (txt) txt.setAttribute('fill', wf3ShowLink ? '#334155' : 'var(--ink-muted)');
           });
 
           sc.querySelectorAll('.js-wf3-tone').forEach(function (el) {
@@ -6622,13 +7501,28 @@
           });
 
           sc.querySelectorAll('.js-wf3-tone-note').forEach(function (el) {
-            el.textContent = wf3FocusedTone ? WF3_TONE_NOTES[wf3FocusedTone] : '点击调类曲线聚焦查看 · 轮廓汇总';
+            el.textContent = nextToneNote;
           });
           sc.querySelectorAll('.js-wf3-vowel-note').forEach(function (el) {
-            el.textContent = wf3FocusedVowel ? WF3_VOWEL_NOTES[wf3FocusedVowel] : '点击元音或动程轨迹聚焦查看';
+            el.textContent = nextVowelNote;
           });
         });
+
+        if (nextToneNote !== wf3LastToneNote) {
+          wf3LastToneNote = nextToneNote;
+          announceStatus(nextToneNote, 'polite');
+        }
+        if (nextVowelNote !== wf3LastVowelNote) {
+          wf3LastVowelNote = nextVowelNote;
+          announceStatus(nextVowelNote, 'polite');
+        }
       }
+
+      wfSlides.forEach(function (slide, idx) {
+        setSubtreeInteractive(slide, idx === currentWfStep);
+      });
+      syncWf2VariantUI();
+      syncWf3UI();
 
       // 统一事件委托处理 #sec-04 所有 SVG 图面交互（点击 + 键盘 Enter/Space）
       const sec04El = document.getElementById('sec-04');
@@ -6667,9 +7561,9 @@
           toggleWf2Play(Number(wf2PlayBtn.getAttribute('data-take')));
           return true;
         }
-        const wf2TakeCard = target.closest('.js-wf2-take');
-        if (wf2TakeCard) {
-          selectWf2Take(Number(wf2TakeCard.getAttribute('data-take')));
+        const wf2TakeSelect = target.closest('.js-wf2-select');
+        if (wf2TakeSelect) {
+          selectWf2Take(Number(wf2TakeSelect.getAttribute('data-take')));
           return true;
         }
         if (target.closest('.js-wf2-derive-btn') || target.closest('.js-wf2-folded-hint')) {
@@ -6778,28 +7672,44 @@
         }
       };
 
-      const archiveRows = document.querySelectorAll('.archive-row[data-export-key]');
+      const archiveRows = Array.from(document.querySelectorAll('.archive-row[data-export-key]'));
       const exportSaveTag = document.getElementById('export-save-tag');
       const exportTitle = document.getElementById('export-preview-title');
       const exportDesc = document.getElementById('export-preview-desc');
 
-      function selectExportItem(row) {
+      const archiveRoving = initRovingWidget({
+        items: archiveRows,
+        orientation: 'vertical',
+        activeClass: 'is-active',
+        initialIndex: 0,
+        onSelect: function (idx, row) {
+          selectExportItem(row, idx, true);
+        }
+      });
+
+      function selectExportItem(row, idx, shouldAnnounce) {
         const key = row.getAttribute('data-export-key');
         const info = EXPORT_INFO[key];
         if (!info) return;
 
-        archiveRows.forEach(function (r) { r.classList.remove('is-active'); });
-        row.classList.add('is-active');
+        const rowIdx = typeof idx === 'number' ? idx : archiveRows.indexOf(row);
+        if (rowIdx >= 0) {
+          archiveRoving.setActive(rowIdx, { focus: false });
+        }
 
         if (exportSaveTag) exportSaveTag.textContent = info.tag;
         if (exportTitle) exportTitle.textContent = info.title;
         if (exportDesc) exportDesc.textContent = info.desc;
+
+        if (shouldAnnounce) {
+          announceStatus(info.title + '：' + info.tag, 'polite');
+        }
       }
 
-      archiveRows.forEach(function (row) {
-        row.addEventListener('mouseenter', function () { selectExportItem(row); });
-        row.addEventListener('click', function () { selectExportItem(row); });
-        row.addEventListener('focus', function () { selectExportItem(row); });
+      archiveRows.forEach(function (row, idx) {
+        row.addEventListener('click', function () {
+          selectExportItem(row, idx, true);
+        });
       });
     })();
   </script>
