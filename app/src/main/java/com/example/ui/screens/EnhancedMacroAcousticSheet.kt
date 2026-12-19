@@ -166,17 +166,34 @@ fun ProjectAcousticSummarySheet(
         }
     }
 
-    val multiSpeakerPairsState by produceState<List<Pair<Speaker, List<Word>>>>(
+    val recordedSpeakerCountsState by produceState<List<Pair<Speaker, Int>>>(
         initialValue = emptyList(),
         keys = arrayOf(
             effectiveProjectId,
             viewModel,
             recordedWordsSignature,
+            takesRefreshTrigger
+        )
+    ) {
+        if (viewModel == null) {
+            value = emptyList()
+        } else {
+            value = viewModel.getProjectRecordedSpeakerCounts(effectiveProjectId)
+        }
+    }
+
+    val multiSpeakerPairsState by produceState<List<Pair<Speaker, List<Word>>>>(
+        initialValue = emptyList(),
+        keys = arrayOf(
+            effectiveProjectId,
+            viewModel,
+            isMultiSpeakerCompareMode,
+            recordedWordsSignature,
             takesRefreshTrigger,
             pitchCalibrationVersion
         )
     ) {
-        if (viewModel == null) {
+        if (viewModel == null || !isMultiSpeakerCompareMode) {
             value = emptyList()
         } else {
             delay(90)
@@ -245,6 +262,23 @@ fun ProjectAcousticSummarySheet(
     var clusterSourceMode by remember(speakerReportState?.hasCustomWordGroups) {
         mutableStateOf(0)
     }
+    var speakerSwitchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val onSwitchActiveSheetSpeaker: (Speaker) -> Unit = { newSpk ->
+        if (newSpk.id != activeSheetSpeaker?.id && viewModel != null) {
+            speakerSwitchJob?.cancel()
+            speakerSwitchJob = scope.launch {
+                val loadedWords = viewModel.getWordsForSpeakerSync(effectiveProjectId, newSpk.id)
+                activeSheetSpeaker = newSpk
+                activeSheetWords = loadedWords
+                viewModel.selectSpeaker(newSpk)
+            }
+        }
+    }
+
+    val isDesktop = DesktopAdaptiveState.isDesktopPlatform
+    val multiReport = multiSpeakerReportState
+    val recordedSpeakerCount = multiReport?.speakerReports?.size
+        ?: maxOf(recordedSpeakerCountsState.size, multiSpeakerPairsState.size)
 
     val exportMacroZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
@@ -255,12 +289,22 @@ fun ProjectAcousticSummarySheet(
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     try {
-                        val effectiveMultiReport = multiSpeakerReportState ?: if (multiSpeakerPairsState.size >= 2) {
-                            CorpusPhonologyAnalyzer.buildMultiSpeakerComparisonReport(
-                                context = context,
-                                projectId = effectiveProjectId,
-                                speakerWordPairs = multiSpeakerPairsState
-                            )
+                        val effectiveMultiReport = multiSpeakerReportState ?: if (recordedSpeakerCount >= 2 && viewModel != null) {
+                            val exportPairs = if (multiSpeakerPairsState.size >= 2) {
+                                multiSpeakerPairsState
+                            } else {
+                                viewModel.getProjectMultiSpeakerWordPairs(effectiveProjectId)
+                                    .filter { (_, wList) -> wList.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() } }
+                            }
+                            if (exportPairs.size >= 2) {
+                                CorpusPhonologyAnalyzer.buildMultiSpeakerComparisonReport(
+                                    context = context,
+                                    projectId = effectiveProjectId,
+                                    speakerWordPairs = exportPairs
+                                )
+                            } else {
+                                null
+                            }
                         } else {
                             null
                         }
@@ -288,9 +332,6 @@ fun ProjectAcousticSummarySheet(
         }
     }
 
-    val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val multiReport = multiSpeakerReportState
-    val recordedSpeakerCount = multiReport?.speakerReports?.size ?: multiSpeakerPairsState.size
     val canExportReport = speakerReportState != null && (
         speakerReportState!!.analyzedCount > 0 || (multiSpeakerReportState?.speakerReports?.isNotEmpty() == true)
     )
@@ -298,7 +339,7 @@ fun ProjectAcousticSummarySheet(
     val triggerExportReport: () -> Unit = {
         val safeProj = projectName.ifBlank { "项目" }.replace("\\s+".toRegex(), "_")
         val safeSpk = (activeSheetSpeaker?.name ?: S.common.defaultLabel).replace("\\s+".toRegex(), "_")
-        val zipName = if (isMultiSpeakerCompareMode && (multiSpeakerPairsState.size >= 2)) {
+        val zipName = if (isMultiSpeakerCompareMode && recordedSpeakerCount >= 2) {
             "${safeProj}_多发音人声学对比报告.zip"
         } else {
             "${safeProj}_${safeSpk}_声学格局报告.zip"
@@ -504,7 +545,7 @@ fun ProjectAcousticSummarySheet(
 
                                     // Secondary Sub-Toolbar for narrower wide windows or multi-speaker active switcher
                                     val showModeRowBelow = recordedSpeakerCount >= 2 && !isInlineModeBar
-                                    val showSpeakerStrip = !isMultiSpeakerCompareMode && multiSpeakerPairsState.size >= 2
+                                    val showSpeakerStrip = !isMultiSpeakerCompareMode && recordedSpeakerCountsState.size >= 2
                                     if (showModeRowBelow || showSpeakerStrip) {
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                                         Row(
@@ -538,13 +579,9 @@ fun ProjectAcousticSummarySheet(
                                             }
                                             if (showSpeakerStrip) {
                                                 MacroActiveSpeakerSwitcherStrip(
-                                                    speakerPairs = multiSpeakerPairsState,
+                                                    speakerCounts = recordedSpeakerCountsState,
                                                     selectedSpeakerId = activeSheetSpeaker?.id,
-                                                    onSelectSpeaker = { newSpk, newWords ->
-                                                        activeSheetSpeaker = newSpk
-                                                        activeSheetWords = newWords
-                                                        viewModel?.selectSpeaker(newSpk)
-                                                    },
+                                                    onSelectSpeaker = onSwitchActiveSheetSpeaker,
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             }
@@ -703,15 +740,11 @@ fun ProjectAcousticSummarySheet(
                                                     }
                                                 }
                                             }
-                                            if (!isMultiSpeakerCompareMode && multiSpeakerPairsState.size >= 2) {
+                                            if (!isMultiSpeakerCompareMode && recordedSpeakerCountsState.size >= 2) {
                                                 MacroActiveSpeakerSwitcherStrip(
-                                                    speakerPairs = multiSpeakerPairsState,
+                                                    speakerCounts = recordedSpeakerCountsState,
                                                     selectedSpeakerId = activeSheetSpeaker?.id,
-                                                    onSelectSpeaker = { newSpk, newWords ->
-                                                        activeSheetSpeaker = newSpk
-                                                        activeSheetWords = newWords
-                                                        viewModel?.selectSpeaker(newSpk)
-                                                    }
+                                                    onSelectSpeaker = onSwitchActiveSheetSpeaker
                                                 )
                                             }
                                         }
@@ -1074,16 +1107,12 @@ fun ProjectAcousticSummarySheet(
                         }
                     }
                 }
-                if (!isMultiSpeakerCompareMode && multiSpeakerPairsState.size >= 2) {
+                if (!isMultiSpeakerCompareMode && recordedSpeakerCountsState.size >= 2) {
                     Spacer(modifier = Modifier.height(8.dp))
                     MacroActiveSpeakerSwitcherStrip(
-                        speakerPairs = multiSpeakerPairsState,
+                        speakerCounts = recordedSpeakerCountsState,
                         selectedSpeakerId = activeSheetSpeaker?.id,
-                        onSelectSpeaker = { newSpk, newWords ->
-                            activeSheetSpeaker = newSpk
-                            activeSheetWords = newWords
-                            viewModel?.selectSpeaker(newSpk)
-                        },
+                        onSelectSpeaker = onSwitchActiveSheetSpeaker,
                         modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
