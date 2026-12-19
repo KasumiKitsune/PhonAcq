@@ -1413,6 +1413,7 @@ internal fun AppearanceCategoryContent(
     val themeMode by viewModel.themeMode.collectAsState()
     val themePaletteId by viewModel.themePaletteId.collectAsState()
     val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
+    val motionPreference by viewModel.motionPreference.collectAsState()
     val systemDark = isSystemInDarkTheme()
     val previewDark = when (themeMode) {
         "LIGHT" -> false
@@ -1489,6 +1490,44 @@ internal fun AppearanceCategoryContent(
                 checked = dynamicColor,
                 onCheckedChange = { viewModel.setDynamicColorEnabled(it) }
             )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = S.settings.motionPreferenceTitle,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = S.settings.motionPreferenceSubtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val motionOptions = listOf(
+                    Triple(com.example.ui.components.MotionPreference.SYSTEM, S.settings.motionOptSystem, "motion_pref_system"),
+                    Triple(com.example.ui.components.MotionPreference.REDUCED, S.settings.motionOptReduced, "motion_pref_reduced"),
+                    Triple(com.example.ui.components.MotionPreference.FULL, S.settings.motionOptFull, "motion_pref_full")
+                )
+                motionOptions.forEach { (pref, label, tag) ->
+                    StudioFilterChip(
+                        selected = motionPreference == pref,
+                        onClick = { viewModel.setMotionPreference(pref) },
+                        labelText = label,
+                        modifier = Modifier.testTag(tag)
+                    )
+                }
+            }
         }
     }
 }

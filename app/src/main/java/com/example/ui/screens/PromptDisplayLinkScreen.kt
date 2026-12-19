@@ -567,6 +567,7 @@ fun PromptDisplayLinkScreen(
                         showHalo = showHalo,
                         haloColor = colors.accent,
                         shape = cardShape,
+                        staticHalo = policy.visualPreset == PromptVisualPreset.INK_EBOOK,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                     Surface(
@@ -1077,15 +1078,34 @@ private fun PromptExitControlButton(
 }
 
 @Composable
-private fun PromptBreathingHaloContainer(
+internal fun PromptBreathingHaloContainer(
     showHalo: Boolean,
     haloColor: Color,
     shape: RoundedCornerShape,
+    staticHalo: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     if (!showHalo) {
         Box(modifier = modifier) { content() }
+        return
+    }
+    val useStaticHalo = staticHalo || com.example.ui.components.LocalReducedMotion.current
+    if (useStaticHalo) {
+        Box(
+            modifier = modifier.drawWithContent {
+                drawContent()
+                val strokePx = 4.dp.toPx()
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(
+                    outline = outline,
+                    color = haloColor.copy(alpha = 0.85f),
+                    style = Stroke(width = strokePx)
+                )
+            }
+        ) {
+            content()
+        }
         return
     }
     val transition = rememberInfiniteTransition(label = "PromptBreathingHalo")

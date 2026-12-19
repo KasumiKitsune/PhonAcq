@@ -378,16 +378,22 @@ fun WirelessLinkPairingDialog(
 
                                 // Subtle auto-scan indicator when no peer has appeared yet
                                 if (discoveredPeers.isEmpty()) {
-                                    val scanTransition = rememberInfiniteTransition(label = "PeerScanPulse")
-                                    val scanAlpha by scanTransition.animateFloat(
-                                        initialValue = 0.35f,
-                                        targetValue = 1f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(850, easing = FastOutSlowInEasing),
-                                            repeatMode = RepeatMode.Reverse
-                                        ),
-                                        label = "PeerScanDotAlpha"
-                                    )
+                                    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                                    val scanAlpha = if (reducedMotion) {
+                                        0.85f
+                                    } else {
+                                        val scanTransition = rememberInfiniteTransition(label = "PeerScanPulse")
+                                        val animatedAlpha by scanTransition.animateFloat(
+                                            initialValue = 0.35f,
+                                            targetValue = 1f,
+                                            animationSpec = infiniteRepeatable(
+                                                animation = tween(850, easing = FastOutSlowInEasing),
+                                                repeatMode = RepeatMode.Reverse
+                                            ),
+                                            label = "PeerScanDotAlpha"
+                                        )
+                                        animatedAlpha
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -494,25 +500,35 @@ fun WirelessLinkPairingDialog(
                                 }
                             } else {
                                 // Calm, zero-PIN waiting card
-                                val pulseTransition = rememberInfiniteTransition(label = "WaitingPeerPulse")
-                                val pulseScale by pulseTransition.animateFloat(
-                                    initialValue = 0.85f,
-                                    targetValue = 1.25f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(900, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
-                                    label = "WaitingPeerDotScale"
-                                )
-                                val pulseAlpha by pulseTransition.animateFloat(
-                                    initialValue = 0.45f,
-                                    targetValue = 1f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(900, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
-                                    label = "WaitingPeerDotAlpha"
-                                )
+                                val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                                val pulseScale: Float
+                                val pulseAlpha: Float
+                                if (reducedMotion) {
+                                    pulseScale = 1f
+                                    pulseAlpha = 0.90f
+                                } else {
+                                    val pulseTransition = rememberInfiniteTransition(label = "WaitingPeerPulse")
+                                    val animatedScale by pulseTransition.animateFloat(
+                                        initialValue = 0.85f,
+                                        targetValue = 1.25f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(900, easing = FastOutSlowInEasing),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "WaitingPeerDotScale"
+                                    )
+                                    val animatedAlpha by pulseTransition.animateFloat(
+                                        initialValue = 0.45f,
+                                        targetValue = 1f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(900, easing = FastOutSlowInEasing),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "WaitingPeerDotAlpha"
+                                    )
+                                    pulseScale = animatedScale
+                                    pulseAlpha = animatedAlpha
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(20.dp),
                                     color = lerp(

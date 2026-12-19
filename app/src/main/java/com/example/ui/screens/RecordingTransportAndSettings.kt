@@ -666,6 +666,19 @@ fun SymmetricalAudioWaveform(
 
 @Composable
 internal fun RecordingPulseRing(buttonSize: androidx.compose.ui.unit.Dp = 76.dp) {
+    if (com.example.ui.components.LocalReducedMotion.current) {
+        Box(
+            modifier = Modifier
+                .size(buttonSize)
+                .graphicsLayer {
+                    scaleX = 1.14f
+                    scaleY = 1.14f
+                    alpha = 0.28f
+                }
+                .background(MaterialTheme.colorScheme.error, CircleShape)
+        )
+        return
+    }
     val infiniteTransition = rememberInfiniteTransition(label = "recordPulse")
     val pulseScaleState = infiniteTransition.animateFloat(
         initialValue = 1.0f,

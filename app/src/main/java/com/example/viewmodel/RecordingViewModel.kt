@@ -340,6 +340,13 @@ class RecordingViewModel(
     )
     val dynamicColorEnabled = _dynamicColorEnabled.asStateFlow()
 
+    private val _motionPreference = MutableStateFlow(
+        com.example.ui.components.MotionPreference.normalize(
+            sharedPrefs.getString("motion_preference", com.example.ui.components.MotionPreference.SYSTEM)
+        )
+    )
+    val motionPreference = _motionPreference.asStateFlow()
+
     private val _isSimpleMode = MutableStateFlow(
         sharedPrefs.getBoolean("is_simple_mode", false)
     )
@@ -399,6 +406,12 @@ class RecordingViewModel(
     fun setDynamicColorEnabled(enabled: Boolean) {
         _dynamicColorEnabled.value = enabled
         sharedPrefs.edit().putBoolean("dynamic_color", enabled).apply()
+    }
+
+    fun setMotionPreference(preference: String) {
+        val normalized = com.example.ui.components.MotionPreference.normalize(preference)
+        _motionPreference.value = normalized
+        sharedPrefs.edit().putString("motion_preference", normalized).apply()
     }
 
     fun setVolumeKeyAction(action: String) {

@@ -448,16 +448,22 @@ fun SettingsScreen(
                                 .testTag("settings_desktop_detail_pane"),
                             contentAlignment = Alignment.TopCenter
                         ) {
+                            val detailReducedMotion = com.example.ui.components.LocalReducedMotion.current
                             AnimatedContent(
                                 targetState = desktopSelectedCategory,
                                 transitionSpec = {
-                                    val forward = targetState.ordinal >= initialState.ordinal
-                                    (androidx.compose.animation.slideInVertically(StudioMotion.mediumInTween()) { fullH ->
-                                        if (forward) fullH / 18 else -fullH / 18
-                                    } + fadeIn(StudioMotion.shortInTween())) togetherWith
-                                        (androidx.compose.animation.slideOutVertically(StudioMotion.mediumOutTween()) { fullH ->
-                                            if (forward) -fullH / 22 else fullH / 22
-                                        } + fadeOut(StudioMotion.shortOutTween()))
+                                    if (detailReducedMotion) {
+                                        androidx.compose.animation.EnterTransition.None togetherWith
+                                            androidx.compose.animation.ExitTransition.None
+                                    } else {
+                                        val forward = targetState.ordinal >= initialState.ordinal
+                                        (androidx.compose.animation.slideInVertically(StudioMotion.mediumInTween(false)) { fullH ->
+                                            if (forward) fullH / 18 else -fullH / 18
+                                        } + fadeIn(StudioMotion.shortInTween(false))) togetherWith
+                                            (androidx.compose.animation.slideOutVertically(StudioMotion.mediumOutTween(false)) { fullH ->
+                                                if (forward) -fullH / 22 else fullH / 22
+                                            } + fadeOut(StudioMotion.shortOutTween(false)))
+                                    }
                                 },
                                 label = "DesktopSettingsDetailSwitch",
                                 modifier = Modifier.fillMaxSize()

@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
       val themeMode by viewModel.themeMode.collectAsState()
       val themePaletteId by viewModel.themePaletteId.collectAsState()
       val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
+      val motionPreference by viewModel.motionPreference.collectAsState()
       val systemInDark = isSystemInDarkTheme()
       val useDarkTheme = when (themeMode) {
         "LIGHT" -> false
@@ -73,7 +74,8 @@ class MainActivity : ComponentActivity() {
       MyApplicationTheme(
         darkTheme = useDarkTheme,
         dynamicColor = dynamicColor,
-        themePaletteId = themePaletteId
+        themePaletteId = themePaletteId,
+        motionPreference = motionPreference
       ) {
         var micPermissionGranted by remember {
           mutableStateOf(

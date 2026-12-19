@@ -168,9 +168,10 @@ private fun StudioHorizontalStripShell(
             }
         }
 
+    val reducedMotion = LocalReducedMotion.current
     val desktopPointerModifier = if (isDesktop && hasOverflow) {
         Modifier
-            .pointerInput(scrollableState, hasOverflow, wheelStepPx) {
+            .pointerInput(scrollableState, hasOverflow, wheelStepPx, reducedMotion) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -183,7 +184,7 @@ private fun StudioHorizontalStripShell(
                                 val deltaPx = (scrollY * wheelStepPx).coerceIn(-maxWheelDeltaPx, maxWheelDeltaPx)
                                 activeScrollJob?.cancel()
                                 activeScrollJob = coroutineScope.launch {
-                                    scrollableState.animateScrollBy(deltaPx, StudioMotion.shortInTween())
+                                    scrollableState.animateScrollBy(deltaPx, StudioMotion.shortInTween(reducedMotion))
                                 }
                             }
                         }
@@ -258,6 +259,7 @@ private fun StudioHorizontalStripShell(
         )
 
         if (isDesktop) {
+            val reducedMotion = LocalReducedMotion.current
             androidx.compose.animation.AnimatedVisibility(
                 visible = isHovered && canScrollBackward,
                 enter = fadeIn(StudioMotion.shortInTween()),
@@ -271,7 +273,7 @@ private fun StudioHorizontalStripShell(
                     onClick = {
                         activeScrollJob?.cancel()
                         activeScrollJob = coroutineScope.launch {
-                            scrollableState.animateScrollBy(-stepPx, StudioMotion.mediumInTween())
+                            scrollableState.animateScrollBy(-stepPx, StudioMotion.mediumInTween(reducedMotion))
                         }
                     }
                 )
@@ -290,7 +292,7 @@ private fun StudioHorizontalStripShell(
                     onClick = {
                         activeScrollJob?.cancel()
                         activeScrollJob = coroutineScope.launch {
-                            scrollableState.animateScrollBy(stepPx, StudioMotion.mediumInTween())
+                            scrollableState.animateScrollBy(stepPx, StudioMotion.mediumInTween(reducedMotion))
                         }
                     }
                 )
