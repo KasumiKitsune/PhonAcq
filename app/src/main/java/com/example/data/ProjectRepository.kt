@@ -704,6 +704,31 @@ class ProjectRepository(private val database: AppDatabase) {
         speakerRecordingDao.insertRecording(rec)
     }
 
+    suspend fun saveSpeakerRecordingsAndNotesBatch(
+        recordings: List<SpeakerRecording>,
+        notes: List<SpeakerWordNote> = emptyList()
+    ) {
+        val cleanedNotes = notes.mapNotNull { note ->
+            val clean = note.note.trim()
+            if (clean.isEmpty()) {
+                null
+            } else if (clean == note.note) {
+                note
+            } else {
+                note.copy(note = clean)
+            }
+        }
+        if (recordings.isEmpty() && cleanedNotes.isEmpty()) return
+        database.withTransaction {
+            if (recordings.isNotEmpty()) {
+                speakerRecordingDao.insertRecordings(recordings)
+            }
+            if (cleanedNotes.isNotEmpty()) {
+                speakerWordNoteDao.upsertNotes(cleanedNotes)
+            }
+        }
+    }
+
     suspend fun deleteSpeakerRecording(wordId: Long, speakerId: Long) {
         speakerRecordingDao.deleteRecording(wordId, speakerId)
     }

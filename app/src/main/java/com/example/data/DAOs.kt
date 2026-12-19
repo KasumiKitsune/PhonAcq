@@ -193,6 +193,9 @@ interface SpeakerRecordingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecording(recording: SpeakerRecording): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecordings(recordings: List<SpeakerRecording>)
+
     @Query("DELETE FROM speaker_recordings WHERE wordId = :wordId AND speakerId = :speakerId")
     suspend fun deleteRecording(wordId: Long, speakerId: Long)
 
@@ -244,6 +247,9 @@ interface SpeakerWordNoteDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNote(note: SpeakerWordNote): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotes(notes: List<SpeakerWordNote>)
 
     @Query("DELETE FROM speaker_word_notes WHERE wordId = :wordId AND speakerId = :speakerId")
     suspend fun deleteNote(wordId: Long, speakerId: Long)
