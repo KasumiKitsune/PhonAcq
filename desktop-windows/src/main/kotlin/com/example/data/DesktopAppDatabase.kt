@@ -1027,6 +1027,25 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             list
         }
 
+        override suspend fun getRecordingsForProject(projectId: Long): List<SpeakerRecording> = withDbAccess {
+            val list = ArrayList<SpeakerRecording>()
+            connection.prepareStatement(
+                """
+                SELECT r.id, r.wordId, r.speakerId, r.recordingFile, r.recordedAt,
+                       r.durationMs, r.qualityStatus, r.avgRms, r.peakAmplitude
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE w.projectId = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readRec(rs))
+                }
+            }
+            list
+        }
+
         override suspend fun insertRecording(recording: SpeakerRecording): Long {
             val id = withDbAccess {
                 if (recording.id > 0L) {
