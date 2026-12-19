@@ -57,9 +57,13 @@ import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.ResponsiveContentContainer
+import com.example.ui.components.StudioActionPill
+import com.example.ui.components.StudioActionPillStyle
 import com.example.ui.components.StudioAdaptiveSheet
 import com.example.ui.components.StudioHorizontalScrollStrip
 import com.example.ui.components.StudioMotion
+import com.example.ui.components.StudioSegmentedControl
+import com.example.ui.components.consumeDialogCardTaps
 import com.example.ui.components.shouldUseStudioAdaptiveDialog
 import com.example.utils.MacroReportExporter
 import com.example.viewmodel.RecordingViewModel
@@ -471,26 +475,23 @@ private fun ProjectAcousticSummarySheetContent(
                                         // Center: Segmented Mode Switcher when wide enough & >=2 speakers
                                         if (recordedSpeakerCount >= 2 && isInlineModeBar) {
                                             Spacer(Modifier.width(16.dp))
-                                            MacroSegmentedTrack {
-                                                MacroSegmentedItem(
-                                                    selected = !isMultiSpeakerCompareMode,
-                                                    onClick = { isMultiSpeakerCompareMode = false },
-                                                    label = S.acoustics.tabCurrentSpeakerPhonology,
-                                                    leadingIcon = {
-                                                        Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                    },
-                                                    modifier = Modifier.testTag("macro_tab_single_speaker")
-                                                )
-                                                MacroSegmentedItem(
-                                                    selected = isMultiSpeakerCompareMode,
-                                                    onClick = { isMultiSpeakerCompareMode = true },
-                                                    label = S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount),
-                                                    leadingIcon = {
-                                                        Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    },
-                                                    modifier = Modifier.testTag("macro_tab_multi_speaker_lobanov")
-                                                )
-                                            }
+                                            StudioSegmentedControl(
+                                                options = listOf(
+                                                    S.acoustics.tabCurrentSpeakerPhonology,
+                                                    S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount)
+                                                ),
+                                                selectedIndex = if (isMultiSpeakerCompareMode) 1 else 0,
+                                                onOptionSelected = { idx -> isMultiSpeakerCompareMode = idx == 1 },
+                                                optionLeadingIcons = listOf(
+                                                    { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                                    { Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                ),
+                                                optionTestTags = listOf(
+                                                    "macro_tab_single_speaker",
+                                                    "macro_tab_multi_speaker_lobanov"
+                                                ),
+                                                fillMaxWidth = false
+                                            )
                                         }
 
                                         Spacer(Modifier.width(16.dp))
@@ -501,10 +502,10 @@ private fun ProjectAcousticSummarySheetContent(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             if (canExportReport) {
-                                                MacroStudioActionButton(
+                                                StudioActionPill(
                                                     onClick = triggerExportReport,
                                                     enabled = !isExportingReport,
-                                                    isPrimary = true,
+                                                    style = StudioActionPillStyle.Primary,
                                                     modifier = Modifier.testTag("export_macro_report_button")
                                                 ) {
                                                     if (isExportingReport) {
@@ -537,9 +538,9 @@ private fun ProjectAcousticSummarySheetContent(
                                                 }
                                             }
 
-                                            MacroStudioActionButton(
+                                            StudioActionPill(
                                                 onClick = onRequestClose,
-                                                isPrimary = false,
+                                                style = StudioActionPillStyle.Tonal,
                                                 modifier = Modifier.testTag("close_macro_report_button")
                                             ) {
                                                 Icon(
@@ -576,26 +577,23 @@ private fun ProjectAcousticSummarySheetContent(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             if (showModeRowBelow) {
-                                                MacroSegmentedTrack {
-                                                    MacroSegmentedItem(
-                                                        selected = !isMultiSpeakerCompareMode,
-                                                        onClick = { isMultiSpeakerCompareMode = false },
-                                                        label = S.acoustics.tabCurrentSpeakerPhonology,
-                                                        leadingIcon = {
-                                                            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                        },
-                                                        modifier = Modifier.testTag("macro_tab_single_speaker")
-                                                    )
-                                                    MacroSegmentedItem(
-                                                        selected = isMultiSpeakerCompareMode,
-                                                        onClick = { isMultiSpeakerCompareMode = true },
-                                                        label = S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount),
-                                                        leadingIcon = {
-                                                            Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                        },
-                                                        modifier = Modifier.testTag("macro_tab_multi_speaker_lobanov")
-                                                    )
-                                                }
+                                                StudioSegmentedControl(
+                                                    options = listOf(
+                                                        S.acoustics.tabCurrentSpeakerPhonology,
+                                                        S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount)
+                                                    ),
+                                                    selectedIndex = if (isMultiSpeakerCompareMode) 1 else 0,
+                                                    onOptionSelected = { idx -> isMultiSpeakerCompareMode = idx == 1 },
+                                                    optionLeadingIcons = listOf(
+                                                        { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                                        { Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                    ),
+                                                    optionTestTags = listOf(
+                                                        "macro_tab_single_speaker",
+                                                        "macro_tab_multi_speaker_lobanov"
+                                                    ),
+                                                    fillMaxWidth = false
+                                                )
                                             }
                                             if (showSpeakerStrip) {
                                                 MacroActiveSpeakerSwitcherStrip(
@@ -687,9 +685,9 @@ private fun ProjectAcousticSummarySheetContent(
                                                 }
                                             }
                                             if (isDesktop && !isVeryNarrow) {
-                                                MacroStudioActionButton(
+                                                StudioActionPill(
                                                     onClick = onRequestClose,
-                                                    isPrimary = false,
+                                                    style = StudioActionPillStyle.Tonal,
                                                     modifier = Modifier.testTag("close_macro_report_button")
                                                 ) {
                                                     Icon(
@@ -736,28 +734,24 @@ private fun ProjectAcousticSummarySheetContent(
                                                         .fillMaxWidth()
                                                         .horizontalScroll(desktopModeScroll)
                                                 ) {
-                                                    MacroSegmentedTrack {
-                                                        MacroSegmentedItem(
-                                                            selected = !isMultiSpeakerCompareMode,
-                                                            onClick = { isMultiSpeakerCompareMode = false },
-                                                            label = S.acoustics.tabCurrentSpeakerPhonology,
-                                                            leadingIcon = {
-                                                                Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                            },
-                                                            compact = true,
-                                                            modifier = Modifier.testTag("macro_tab_single_speaker")
-                                                        )
-                                                        MacroSegmentedItem(
-                                                            selected = isMultiSpeakerCompareMode,
-                                                            onClick = { isMultiSpeakerCompareMode = true },
-                                                            label = S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount),
-                                                            leadingIcon = {
-                                                                Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                            },
-                                                            compact = true,
-                                                            modifier = Modifier.testTag("macro_tab_multi_speaker_lobanov")
-                                                        )
-                                                    }
+                                                    StudioSegmentedControl(
+                                                        options = listOf(
+                                                            S.acoustics.tabCurrentSpeakerPhonology,
+                                                            S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount)
+                                                        ),
+                                                        selectedIndex = if (isMultiSpeakerCompareMode) 1 else 0,
+                                                        onOptionSelected = { idx -> isMultiSpeakerCompareMode = idx == 1 },
+                                                        optionLeadingIcons = listOf(
+                                                            { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                                            { Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                        ),
+                                                        optionTestTags = listOf(
+                                                            "macro_tab_single_speaker",
+                                                            "macro_tab_multi_speaker_lobanov"
+                                                        ),
+                                                        compact = true,
+                                                        fillMaxWidth = false
+                                                    )
                                                 }
                                             }
                                             if (!isMultiSpeakerCompareMode && recordedSpeakerCountsState.size >= 2) {
@@ -1096,22 +1090,23 @@ private fun ProjectAcousticSummarySheetContent(
                             .horizontalScroll(mobileModeScroll)
                             .padding(horizontal = 20.dp)
                     ) {
-                        MacroSegmentedTrack {
-                            MacroSegmentedItem(
-                                selected = !isMultiSpeakerCompareMode,
-                                onClick = { isMultiSpeakerCompareMode = false },
-                                label = S.acoustics.tabCurrentSpeakerPhonology,
-                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                                modifier = Modifier.testTag("macro_tab_single_speaker")
-                            )
-                            MacroSegmentedItem(
-                                selected = isMultiSpeakerCompareMode,
-                                onClick = { isMultiSpeakerCompareMode = true },
-                                label = S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount),
-                                leadingIcon = { Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                modifier = Modifier.testTag("macro_tab_multi_speaker_lobanov")
-                            )
-                        }
+                        StudioSegmentedControl(
+                            options = listOf(
+                                S.acoustics.tabCurrentSpeakerPhonology,
+                                S.acoustics.tabMultiSpeakerNormalized.withArgs("count" to recordedSpeakerCount)
+                            ),
+                            selectedIndex = if (isMultiSpeakerCompareMode) 1 else 0,
+                            onOptionSelected = { idx -> isMultiSpeakerCompareMode = idx == 1 },
+                            optionLeadingIcons = listOf(
+                                { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                { Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            ),
+                            optionTestTags = listOf(
+                                "macro_tab_single_speaker",
+                                "macro_tab_multi_speaker_lobanov"
+                            ),
+                            fillMaxWidth = false
+                        )
                     }
                 }
                 if (!isMultiSpeakerCompareMode && recordedSpeakerCountsState.size >= 2) {
@@ -1264,213 +1259,6 @@ private fun MacroMetaBadge(
 }
 
 /**
- * Tactile Material You studio button with zero gray hover flash (`indication = null` + `lerp` animated colors)
- * and zero Skia shadow ring artifacts.
- */
-@Composable
-internal fun MacroStudioActionButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    isPrimary: Boolean = false,
-    content: @Composable RowScope.() -> Unit
-) {
-    val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered = if (isDesktop && enabled) interactionSource.collectIsHoveredAsState().value else false
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cs = MaterialTheme.colorScheme
-
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> lerp(cs.surface, cs.surfaceContainerHigh, 0.55f)
-            isPrimary -> if (isHovered) lerp(cs.primary, cs.onPrimary, 0.10f) else cs.primary
-            else -> if (isHovered) lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.42f) else cs.surfaceContainerHigh
-        },
-        animationSpec = StudioMotion.microTween(),
-        label = "MacroStudioActionBtnBg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> cs.onSurfaceVariant.copy(alpha = 0.45f)
-            isPrimary -> cs.onPrimary
-            isHovered -> cs.onPrimaryContainer
-            else -> cs.onSurface
-        },
-        animationSpec = StudioMotion.microTween(),
-        label = "MacroStudioActionBtnFg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> cs.outlineVariant.copy(alpha = 0.25f)
-            isPrimary -> cs.primary
-            isHovered -> cs.primary.copy(alpha = 0.45f)
-            else -> cs.outlineVariant.copy(alpha = 0.55f)
-        },
-        animationSpec = StudioMotion.microTween(),
-        label = "MacroStudioActionBtnBorder"
-    )
-    val scale by animateFloatAsState(
-        targetValue = when {
-            !enabled -> 1f
-            isPressed -> 0.96f
-            isHovered && isDesktop -> 1.012f
-            else -> 1f
-        },
-        animationSpec = StudioMotion.tactileSpring(),
-        label = "MacroStudioActionBtnScale"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-        modifier = modifier
-            .defaultMinSize(minHeight = 36.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(11.dp))
-            .then(
-                if (enabled) {
-                    Modifier
-                        .hoverable(interactionSource)
-                        .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = onClick
-                        )
-                } else {
-                    Modifier
-                }
-            )
-    ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
-            Row(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                content = content
-            )
-        }
-    }
-}
-
-/**
- * Material You Segmented Track container (flat tonal hierarchy, zero gradients).
- */
-@Composable
-internal fun MacroSegmentedTrack(
-    modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHighest, 0.72f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            content = content
-        )
-    }
-}
-
-@Composable
-internal fun MacroSegmentedItem(
-    selected: Boolean,
-    onClick: () -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-    leadingIcon: (@Composable () -> Unit)? = null
-) {
-    val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered = if (isDesktop) interactionSource.collectIsHoveredAsState().value else false
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cs = MaterialTheme.colorScheme
-
-    val trackBg = lerp(cs.surface, cs.surfaceContainerHighest, 0.72f)
-    val itemBg by animateColorAsState(
-        targetValue = when {
-            selected -> cs.primary
-            isHovered -> lerp(trackBg, cs.primaryContainer, 0.55f)
-            else -> trackBg.copy(alpha = 0f)
-        },
-        animationSpec = StudioMotion.microTween(),
-        label = "MacroSegItemBg"
-    )
-    val fgColor by animateColorAsState(
-        targetValue = when {
-            selected -> cs.onPrimary
-            isHovered -> cs.primary
-            else -> cs.onSurfaceVariant
-        },
-        animationSpec = StudioMotion.microTween(),
-        label = "MacroSegItemFg"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = StudioMotion.tactileSpring(),
-        label = "MacroSegItemScale"
-    )
-
-    val corner = RoundedCornerShape(8.dp)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .defaultMinSize(minHeight = if (compact) 28.dp else 32.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(corner)
-            .background(itemBg, corner)
-            .hoverable(interactionSource)
-            .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(
-                horizontal = if (compact) 10.dp else 12.dp,
-                vertical = if (compact) 4.5.dp else 6.dp
-            )
-    ) {
-        CompositionLocalProvider(LocalContentColor provides fgColor) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (leadingIcon != null) {
-                    leadingIcon()
-                }
-                Text(
-                    text = label,
-                    fontSize = if (compact) 11.5.sp else 12.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = fgColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-}
-
-/**
  * Clean Material You tonal surface container for manual vowel-glide override bars across
  * macro, multi-speaker, and single-word acoustic screens (replaces washed-out mint tint).
  */
@@ -1614,23 +1402,24 @@ internal fun VowelTypeManualOverrideRow(
             Box(
                 modifier = Modifier.horizontalScroll(glideOverrideScroll)
             ) {
-                MacroSegmentedTrack {
-                    options.forEach { (typeVal, label) ->
-                        val selected = currentOverride == typeVal
-                        MacroSegmentedItem(
-                            selected = selected,
-                            onClick = { onSelectOverride(typeVal) },
-                            label = label,
-                            compact = true,
-                            leadingIcon = {
-                                PhoneticGlideGlyph(
-                                    glideType = typeVal,
-                                    tint = LocalContentColor.current
-                                )
-                            }
-                        )
-                    }
-                }
+                val selectedOverrideIdx = options.indexOfFirst { it.first == currentOverride }.coerceAtLeast(0)
+                StudioSegmentedControl(
+                    options = options.map { it.second },
+                    selectedIndex = selectedOverrideIdx,
+                    onOptionSelected = { idx ->
+                        options.getOrNull(idx)?.let { (typeVal, _) -> onSelectOverride(typeVal) }
+                    },
+                    optionLeadingIcons = options.map { (typeVal, _) ->
+                        {
+                            PhoneticGlideGlyph(
+                                glideType = typeVal,
+                                tint = LocalContentColor.current
+                            )
+                        }
+                    },
+                    compact = true,
+                    fillMaxWidth = false
+                )
             }
         }
     }

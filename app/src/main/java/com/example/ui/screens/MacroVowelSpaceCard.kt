@@ -59,8 +59,11 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.StudioActionPill
+import com.example.ui.components.StudioActionPillStyle
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioMotion
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
 import kotlin.math.PI
@@ -226,20 +229,16 @@ internal fun EnhancedMacroVowelSpaceCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                MacroSegmentedTrack {
-                    MacroSegmentedItem(
-                        selected = useBarkScale,
-                        onClick = { useBarkScale = true },
-                        label = if (isDesktopExpanded) "Bark 感知" else "Bark",
-                        compact = true
-                    )
-                    MacroSegmentedItem(
-                        selected = !useBarkScale,
-                        onClick = { useBarkScale = false },
-                        label = if (isDesktopExpanded) "Hz 物理" else "Hz",
-                        compact = true
-                    )
-                }
+                StudioSegmentedControl(
+                    options = listOf(
+                        if (isDesktopExpanded) "Bark 感知" else "Bark",
+                        if (isDesktopExpanded) "Hz 物理" else "Hz"
+                    ),
+                    selectedIndex = if (useBarkScale) 0 else 1,
+                    onOptionSelected = { idx -> useBarkScale = idx == 0 },
+                    compact = true,
+                    fillMaxWidth = false
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -260,28 +259,19 @@ internal fun EnhancedMacroVowelSpaceCard(
                             .testTag("vowel_toggle_ellipse_mode")
                     )
                 }
-                MacroSegmentedTrack(modifier = Modifier.align(Alignment.CenterVertically)) {
-                    MacroSegmentedItem(
-                        selected = glideFilter == 0,
-                        onClick = { glideFilter = 0 },
-                        label = S.acoustics.chipAllTokens.withArgs("count" to allTokens.size),
-                        compact = true
-                    )
-                    MacroSegmentedItem(
-                        selected = glideFilter == 1,
-                        onClick = { glideFilter = 1 },
-                        label = S.acoustics.chipMonophthongs.withArgs("count" to monoCount),
-                        compact = true,
-                        modifier = Modifier.testTag("vowel_filter_monophthong")
-                    )
-                    MacroSegmentedItem(
-                        selected = glideFilter == 2,
-                        onClick = { glideFilter = 2 },
-                        label = S.acoustics.chipDiphthongs.withArgs("count" to glideCount),
-                        compact = true,
-                        modifier = Modifier.testTag("vowel_filter_diphthong")
-                    )
-                }
+                StudioSegmentedControl(
+                    options = listOf(
+                        S.acoustics.chipAllTokens.withArgs("count" to allTokens.size),
+                        S.acoustics.chipMonophthongs.withArgs("count" to monoCount),
+                        S.acoustics.chipDiphthongs.withArgs("count" to glideCount)
+                    ),
+                    selectedIndex = glideFilter.coerceIn(0, 2),
+                    onOptionSelected = { idx -> glideFilter = idx },
+                    optionTestTags = listOf(null, "vowel_filter_monophthong", "vowel_filter_diphthong"),
+                    compact = true,
+                    fillMaxWidth = false,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
                 if (polysyllabicWordCount > 0) {
                     StudioFilterChip(
                         selected = showPolysyllableLinks,
@@ -785,9 +775,9 @@ internal fun EnhancedMacroVowelSpaceCard(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                MacroStudioActionButton(
+                                StudioActionPill(
                                     onClick = { onPlayWord(displaySel.word) },
-                                    isPrimary = isPlaying
+                                    style = if (isPlaying) StudioActionPillStyle.Primary else StudioActionPillStyle.Tonal
                                 ) {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
