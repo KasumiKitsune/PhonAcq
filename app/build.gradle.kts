@@ -29,11 +29,11 @@ android {
         val patch = nums.getOrElse(2) { 0 }.coerceIn(0, 99)
         (major * 10000 + minor * 100 + patch).coerceAtLeast(2)
       } else {
-        20005
+        20006
       }
-    } ?: 20005
+    } ?: 20006
     versionCode = computedVersionCode
-    versionName = rawPropVersion ?: "2.0.5"
+    versionName = rawPropVersion ?: "2.0.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
