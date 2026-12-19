@@ -469,7 +469,8 @@ object AcousticAnalyzer {
         pitchRange: Pair<Float, Float>? = null,
         segmentLabels: List<String> = emptyList(),
         speakerMedianVoicedMs: Int = -1,
-        engineMode: AcousticEngineMode = defaultEngineMode
+        engineMode: AcousticEngineMode = defaultEngineMode,
+        deferFlush: Boolean = false
     ): AnalysisResult? {
         if (!file.exists() || file.length() <= 44L) return null
         val normGender = speakerGender?.trim() ?: ""
@@ -1163,7 +1164,7 @@ object AcousticAnalyzer {
         )
 
         analysisCache[key] = result
-        AcousticFeatureDiskCache.putAnalysis(file, diskKey, result)
+        AcousticFeatureDiskCache.putAnalysis(file, diskKey, result, deferFlush = deferFlush)
         return result
     }
 

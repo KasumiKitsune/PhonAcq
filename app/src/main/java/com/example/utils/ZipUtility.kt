@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.audio.AcousticAlignPlatformBridge
 import com.example.audio.AcousticAnalyzer
 import com.example.audio.AcousticEngineMode
+import com.example.audio.AcousticFeatureDiskCache
 import com.example.audio.CorpusPhonologyAnalyzer
 import com.example.audio.SmartSplitPriors
 import com.example.audio.SpeechQualityEvaluator
@@ -452,6 +453,7 @@ object ZipUtility {
                     emptyMap()
                 }
 
+            try {
             for ((speaker, words) in speakerWordPairs) {
                 val speakerId = speaker?.id ?: 1L
                 val speakerCode = String.format(Locale.US, "SPK%02d", speakerId)
@@ -537,7 +539,8 @@ object ZipUtility {
                             pitchRange = effectivePitchRange,
                             segmentLabels = parts,
                             speakerMedianVoicedMs = medianVoicedMs,
-                            engineMode = effectiveTgConfig.acousticEngineMode
+                            engineMode = effectiveTgConfig.acousticEngineMode,
+                            deferFlush = true
                         )
                     } else {
                         null
@@ -731,6 +734,11 @@ object ZipUtility {
                     }
                 }
             }
+            } finally {
+                if (shouldRunAnalysis) {
+                    AcousticFeatureDiskCache.flushProject(projectDir)
+                }
+            }
 
             // Always write PhonTracer-compliant `project.json` at the root of the archive
             val teprojJsonObj = buildPhonTracerProjectJson(
@@ -912,6 +920,7 @@ object ZipUtility {
             val summaryRows = mutableListOf<List<Any?>>()
 
             val audioRootFolder = S.zip.simpleAudioFolder
+            try {
             for ((speaker, words) in speakerWordPairs) {
                 val speakerId = speaker?.id ?: 1L
                 val speakerCode = String.format(Locale.US, "SPK%02d", speakerId)
@@ -954,7 +963,8 @@ object ZipUtility {
                             segmentCount = segCount,
                             pitchRange = pitchRange,
                             segmentLabels = parts,
-                            engineMode = options.textGridConfig.acousticEngineMode
+                            engineMode = options.textGridConfig.acousticEngineMode,
+                            deferFlush = true
                         )
                         val tgContent = buildPraatTextGrid(
                             word = word,
@@ -986,6 +996,11 @@ object ZipUtility {
                         )
                     )
                     csvRowCount++
+                }
+            }
+            } finally {
+                if (options.includePraatTextGrid) {
+                    AcousticFeatureDiskCache.flushProject(projectDir)
                 }
             }
 
