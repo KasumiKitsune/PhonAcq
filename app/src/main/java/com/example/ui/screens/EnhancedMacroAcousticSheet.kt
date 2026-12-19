@@ -57,6 +57,7 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.LocalAppWindowMetrics
 import com.example.ui.components.PlatformVerticalScrollbar
@@ -1229,7 +1230,7 @@ private fun MacroMetaBadge(
 }
 
 /**
- * Tactile Material You studio button with zero gray hover flash (`indication = null` + `lerp` animated colors)
+ * Tactile Material You studio button with zero gray hover flash (`studioClickable` + `lerp` animated colors)
  * and zero Skia shadow ring artifacts.
  */
 @Composable
@@ -1304,9 +1305,9 @@ internal fun MacroStudioActionButton(
                     Modifier
                         .hoverable(interactionSource)
                         .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
+                        .studioClickable(
+                            shape = RoundedCornerShape(11.dp),
                             interactionSource = interactionSource,
-                            indication = null,
                             onClick = onClick
                         )
                 } else {
@@ -1403,9 +1404,9 @@ internal fun MacroSegmentedItem(
             .background(itemBg, corner)
             .hoverable(interactionSource)
             .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
+            .studioClickable(
+                shape = corner,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .padding(

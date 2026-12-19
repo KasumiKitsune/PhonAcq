@@ -69,6 +69,7 @@ import androidx.core.content.ContextCompat
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.studioClickable
 import com.example.link.ActiveMicOwner
 import com.example.link.LinkRole
 import com.example.link.RemoteProjectSummary
@@ -1070,9 +1071,9 @@ private fun ControllerCenterStageCard(
                             .studioTactile(projPillInteraction, pressScale = 0.96f)
                             .clip(RoundedCornerShape(10.dp))
                             .hoverable(projPillInteraction)
-                            .clickable(
+                            .studioClickable(
+                                shape = RoundedCornerShape(10.dp),
                                 interactionSource = projPillInteraction,
-                                indication = null,
                                 onClick = onOpenProjectSwitcher
                             )
                             .testTag("controller_header_project_button")
@@ -1124,9 +1125,9 @@ private fun ControllerCenterStageCard(
                             .studioTactile(spkPillInteraction, pressScale = 0.96f)
                             .clip(RoundedCornerShape(10.dp))
                             .hoverable(spkPillInteraction)
-                            .clickable(
+                            .studioClickable(
+                                shape = RoundedCornerShape(10.dp),
                                 interactionSource = spkPillInteraction,
-                                indication = null,
                                 onClick = onOpenSpeakerSwitcher
                             )
                             .testTag("controller_header_speaker_button")
@@ -1420,9 +1421,9 @@ private fun ControllerCenterStageCard(
                                                     .studioTactile(tempRemarkInteraction, pressScale = 0.95f)
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .hoverable(tempRemarkInteraction)
-                                                    .clickable(
+                                                    .studioClickable(
+                                                        shape = RoundedCornerShape(999.dp),
                                                         interactionSource = tempRemarkInteraction,
-                                                        indication = null,
                                                         onClick = onToggleTempRemark
                                                     )
                                                     .testTag("controller_temp_reveal_remark_button")
@@ -1474,9 +1475,9 @@ private fun ControllerCenterStageCard(
                                                 .studioTactile(hideTextInteraction, pressScale = 0.95f)
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .hoverable(hideTextInteraction)
-                                                .clickable(
+                                                .studioClickable(
+                                                    shape = RoundedCornerShape(999.dp),
                                                     interactionSource = hideTextInteraction,
-                                                    indication = null,
                                                     onClick = onToggleGlobalHideWordText
                                                 )
                                                 .testTag("controller_toggle_word_text_button")
@@ -1526,9 +1527,9 @@ private fun ControllerCenterStageCard(
                                                     .studioTactile(tempTextInteraction, pressScale = 0.95f)
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .hoverable(tempTextInteraction)
-                                                    .clickable(
+                                                    .studioClickable(
+                                                        shape = RoundedCornerShape(999.dp),
                                                         interactionSource = tempTextInteraction,
-                                                        indication = null,
                                                         onClick = onToggleTempWordText
                                                     )
                                                     .testTag("controller_temp_toggle_word_text_button")
@@ -1742,9 +1743,9 @@ private fun ControllerCenterStageCard(
                             .studioTactile(holdAdvInteraction, pressScale = 0.95f)
                             .clip(RoundedCornerShape(999.dp))
                             .hoverable(holdAdvInteraction)
-                            .clickable(
+                            .studioClickable(
+                                shape = RoundedCornerShape(999.dp),
                                 interactionSource = holdAdvInteraction,
-                                indication = null,
                                 onClick = onToggleAutoAdvanceHold
                             )
                             .testTag("controller_hold_auto_advance_chip")
@@ -1793,9 +1794,9 @@ private fun ControllerCenterStageCard(
                             .studioTactile(pttInteraction, pressScale = 0.95f)
                             .clip(RoundedCornerShape(999.dp))
                             .hoverable(pttInteraction)
-                            .clickable(
+                            .studioClickable(
+                                shape = RoundedCornerShape(999.dp),
                                 interactionSource = pttInteraction,
-                                indication = null,
                                 onClick = onToggleStrictPushToTalk
                             )
                             .testTag("controller_ptt_mode_chip")
@@ -2019,9 +2020,9 @@ private fun ControllerProjectSpeakerDialog(
                                         .studioTactile(tabInteraction, pressScale = 0.975f)
                                         .clip(RoundedCornerShape(10.dp))
                                         .hoverable(tabInteraction)
-                                        .clickable(
-                                            interactionSource = tabInteraction,
-                                            indication = null
+                                        .studioClickable(
+                                            shape = RoundedCornerShape(10.dp),
+                                            interactionSource = tabInteraction
                                         ) { selectedTab = idx }
                                         .testTag(if (idx == 0) "controller_picker_tab_projects" else "controller_picker_tab_speakers")
                                 ) {
@@ -2261,9 +2262,9 @@ private fun RemoteProjectOptionItem(
             .studioTactile(interactionSource, pressScale = 0.985f)
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(14.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag("controller_project_option_${proj.id}")
@@ -2343,9 +2344,9 @@ private fun RemoteSpeakerOptionItem(
             .studioTactile(interactionSource, pressScale = 0.985f)
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(14.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag("controller_speaker_option_${spk.id}")
@@ -2834,9 +2835,9 @@ private fun ControllerWordListPane(
                         modifier = Modifier
                             .studioTactile(shuffleInteraction, pressScale = 0.95f)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(
+                            .studioClickable(
+                                shape = RoundedCornerShape(10.dp),
                                 interactionSource = shuffleInteraction,
-                                indication = null,
                                 onClick = onToggleShuffle
                             )
                             .testTag("controller_wordlist_shuffle_button")
@@ -2913,9 +2914,9 @@ private fun ControllerWordListPane(
                             .studioTactile(rowInteraction, pressScale = 0.98f)
                             .clip(RoundedCornerShape(12.dp))
                             .hoverable(rowInteraction)
-                            .clickable(
-                                interactionSource = rowInteraction,
-                                indication = null
+                            .studioClickable(
+                                shape = RoundedCornerShape(12.dp),
+                                interactionSource = rowInteraction
                             ) { onSelectSeqPos(item.seqPos) }
                     ) {
                         Row(

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.AnimatedDialogVisibility
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.LocalAppWindowMetrics
@@ -1291,9 +1292,9 @@ fun ProjectItemCard(
                             .clip(RoundedCornerShape(10.dp))
                             .hoverable(addSpkSrc)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
-                                interactionSource = addSpkSrc,
-                                indication = null
+                            .studioClickable(
+                                shape = RoundedCornerShape(10.dp),
+                                interactionSource = addSpkSrc
                             ) { onManageGroupSpeakers() }
                     ) {
                         Row(
@@ -1365,9 +1366,9 @@ fun ProjectItemCard(
                                     .clip(RoundedCornerShape(10.dp))
                                     .hoverable(chipSrc)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(
-                                        interactionSource = chipSrc,
-                                        indication = null
+                                    .studioClickable(
+                                        shape = RoundedCornerShape(10.dp),
+                                        interactionSource = chipSrc
                                     ) { onSpeakerChipClick(spkInfo.speaker) }
                             ) {
                                 Row(
@@ -1444,9 +1445,9 @@ fun ProjectItemCard(
                                         .clip(RoundedCornerShape(10.dp))
                                         .hoverable(moreSrc)
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(
-                                            interactionSource = moreSrc,
-                                            indication = null
+                                        .studioClickable(
+                                            shape = RoundedCornerShape(10.dp),
+                                            interactionSource = moreSrc
                                         ) { showAllSpeakersPopover = true }
                                         .testTag("project_more_speakers_${project.id}")
                                 ) {
@@ -1549,9 +1550,9 @@ fun ProjectItemCard(
                                                     .clip(RoundedCornerShape(9.dp))
                                                     .hoverable(rowSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable(
-                                                        interactionSource = rowSrc,
-                                                        indication = null
+                                                    .studioClickable(
+                                                        shape = RoundedCornerShape(9.dp),
+                                                        interactionSource = rowSrc
                                                     ) {
                                                         showAllSpeakersPopover = false
                                                         onSpeakerChipClick(spkInfo.speaker)
@@ -1643,9 +1644,9 @@ fun ProjectItemCard(
                                             .clip(RoundedCornerShape(9.dp))
                                             .hoverable(mgrRowSrc)
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(
-                                                interactionSource = mgrRowSrc,
-                                                indication = null
+                                            .studioClickable(
+                                                shape = RoundedCornerShape(9.dp),
+                                                interactionSource = mgrRowSrc
                                             ) {
                                                 showAllSpeakersPopover = false
                                                 onManageGroupSpeakers()
@@ -2637,7 +2638,7 @@ private fun SpeakerCardIconAction(
             .hoverable(src)
             .studioTactile(src, pressScale = 0.92f)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(9.dp), interactionSource = src, onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2692,7 +2693,7 @@ private fun SpeakerPitchMiniPill(
             .clip(RoundedCornerShape(8.dp))
             .hoverable(src, enabled = enabled)
             .studioTactile(src, enabled = enabled, pressScale = 0.96f)
-            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(8.dp), interactionSource = src, enabled = enabled, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2842,9 +2843,9 @@ internal fun ProjectAssignedSpeakersActionRow(
             .clip(RoundedCornerShape(12.dp))
             .hoverable(rowSrc)
             .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(12.dp),
                 interactionSource = rowSrc,
-                indication = null,
                 onClick = onClick
             )
             .testTag("project_assigned_speakers_action_row")

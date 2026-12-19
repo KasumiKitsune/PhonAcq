@@ -880,9 +880,9 @@ private fun TextGridPresetCard(
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(14.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag("tg_preset_${preset.id.lowercase()}")

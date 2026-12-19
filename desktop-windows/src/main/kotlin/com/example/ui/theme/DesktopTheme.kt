@@ -14,24 +14,42 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.StudioMotion
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+
+/**
+ * Resolves the fallback [PhonAcqShapes] token for Desktop controls that rely on [LocalIndication]
+ * without specifying an explicit shape via `Modifier.studioClickable`.
+ *
+ * Square icon tiles up to `52.dp` map to [PhonAcqShapes.small] (rounded-square `8.dp`) rather than
+ * a circle, avoiding circular hover/focus artifacts on square tiles.
+ */
+internal fun resolveDesktopFallbackShape(minDimensionPx: Float, density: Density): Shape {
+    val extraSmallThresholdPx = with(density) { 28.dp.toPx() }
+    val smallThresholdPx = with(density) { 56.dp.toPx() }
+    return when {
+        minDimensionPx <= extraSmallThresholdPx -> PhonAcqShapes.extraSmall
+        minDimensionPx <= smallThresholdPx -> PhonAcqShapes.small
+        else -> PhonAcqShapes.medium
+    }
+}
 
 /**
  * Custom desktop hover/press/focus indication:
- * - Clean primary-tinted fill clipped to the component's own shape (no mismatched hardcoded outer border)
+ * - Clean primary-tinted fill aligned with [PhonAcqShapes]
  * - Crisp `2.dp` keyboard focus ring (`primary.copy(alpha = 0.72f)`) for accessible Tab navigation
  */
 private class StudioDesktopIndication(
@@ -64,8 +82,10 @@ private class StudioDesktopIndicationNode(
             val activeHovers = mutableSetOf<HoverInteraction.Enter>()
             val activePresses = mutableSetOf<PressInteraction.Press>()
             val activeFocuses = mutableSetOf<FocusInteraction.Focus>()
+            var fillJob: Job? = null
+            var focusJob: Job? = null
 
-            interactionSource.interactions.collectLatest { interaction ->
+            interactionSource.interactions.collect { interaction ->
                 when (interaction) {
                     is HoverInteraction.Enter -> activeHovers.add(interaction)
                     is HoverInteraction.Exit -> activeHovers.remove(interaction.enter)
@@ -84,10 +104,12 @@ private class StudioDesktopIndicationNode(
                 }
                 val targetFocus = if (activeFocuses.isNotEmpty()) 1f else 0f
 
-                launch {
+                fillJob?.cancel()
+                fillJob = launch {
                     animatedAlpha.animateTo(targetFill, tween(durationMillis = StudioMotion.MICRO_MS))
                 }
-                launch {
+                focusJob?.cancel()
+                focusJob = launch {
                     animatedFocusAlpha.animateTo(targetFocus, tween(durationMillis = StudioMotion.MICRO_MS))
                 }
             }
@@ -96,50 +118,39 @@ private class StudioDesktopIndicationNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
+        if (size.width <= 0f || size.height <= 0f) return
+
         val alpha = animatedAlpha.value
         val focusAlpha = animatedFocusAlpha.value
-        val minDim = size.minDimension
-        val isCircularTarget = minDim <= 52.dp.toPx() && abs(size.width - size.height) <= 8.dp.toPx()
+        val fallbackShape = resolveDesktopFallbackShape(size.minDimension, this)
 
         if (alpha > 0.003f) {
-            if (isCircularTarget) {
-                drawCircle(
-                    color = tintColor.copy(alpha = alpha),
-                    radius = minDim / 2f,
-                    center = Offset(size.width / 2f, size.height / 2f)
-                )
-            } else {
-                drawRect(
-                    color = tintColor.copy(alpha = alpha),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, size.height)
-                )
-            }
+            val fillOutline = fallbackShape.createOutline(size, layoutDirection, this)
+            drawOutline(
+                outline = fillOutline,
+                color = tintColor.copy(alpha = alpha)
+            )
         }
 
         if (focusAlpha > 0.01f) {
             val strokePx = 2.dp.toPx()
             val inset = strokePx / 2f
-            val ringColor = tintColor.copy(alpha = 0.72f * focusAlpha)
-            if (isCircularTarget) {
-                drawCircle(
-                    color = ringColor,
-                    radius = (minDim / 2f - inset).coerceAtLeast(1f),
-                    center = Offset(size.width / 2f, size.height / 2f),
-                    style = Stroke(width = strokePx)
+            val insetWidth = (size.width - strokePx).coerceAtLeast(0f)
+            val insetHeight = (size.height - strokePx).coerceAtLeast(0f)
+            if (insetWidth > 0f && insetHeight > 0f) {
+                val focusOutline = fallbackShape.createOutline(
+                    size = Size(insetWidth, insetHeight),
+                    layoutDirection = layoutDirection,
+                    density = this
                 )
-            } else {
-                val r = 8.dp.toPx().coerceAtMost(minDim / 2f)
-                drawRoundRect(
-                    color = ringColor,
-                    topLeft = Offset(inset, inset),
-                    size = Size(
-                        (size.width - strokePx).coerceAtLeast(0f),
-                        (size.height - strokePx).coerceAtLeast(0f)
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = strokePx)
-                )
+                val ringColor = tintColor.copy(alpha = 0.72f * focusAlpha)
+                translate(left = inset, top = inset) {
+                    drawOutline(
+                        outline = focusOutline,
+                        color = ringColor,
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
         }
     }

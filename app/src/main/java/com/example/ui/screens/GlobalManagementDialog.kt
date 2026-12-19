@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.components.StudioCheckbox
+import com.example.ui.components.studioCombinedClickable
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1514,9 +1515,9 @@ private fun ProjectStorageExpandableCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
+                    .studioCombinedClickable(
+                        shape = if (expanded) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else cardShape,
                         interactionSource = headerInteractionSource,
-                        indication = null,
                         onClick = {
                             if (isSelectionMode) {
                                 onSelectedChange(!isSelected)

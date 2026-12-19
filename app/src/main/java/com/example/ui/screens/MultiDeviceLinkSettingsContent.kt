@@ -62,6 +62,7 @@ import com.example.link.PromptVisualPreset
 import com.example.link.WirelessSessionCapsuleSummary
 import com.example.link.WirelessStorageMode
 import com.example.ui.components.StudioFilterChip
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioRadioRow
 import com.example.ui.components.studioTactile
 import com.example.viewmodel.RecordingViewModel
@@ -861,9 +862,9 @@ fun PromptVisualPresetGrid(
                             .studioTactile(presetInteraction, pressScale = 0.975f, hoverScale = 1.015f)
                             .clip(RoundedCornerShape(16.dp))
                             .hoverable(presetInteraction)
-                            .clickable(
-                                interactionSource = presetInteraction,
-                                indication = null
+                            .studioClickable(
+                                shape = RoundedCornerShape(16.dp),
+                                interactionSource = presetInteraction
                             ) { onSelectPreset(preset) }
                             .testTag("preset_card_${preset.name}")
                     ) {

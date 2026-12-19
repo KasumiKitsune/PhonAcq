@@ -68,6 +68,7 @@ import com.example.textgrid.model.TextGridVisualConfig
 import com.example.textgrid.ops.TextGridOps
 import com.example.textgrid.ui.TextGridMiniStrip
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
 import com.example.ui.components.predictiveBackLayer
@@ -913,9 +914,9 @@ private fun ExportFormatCard(
             .clip(RoundedCornerShape(16.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(16.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {
@@ -1154,9 +1155,9 @@ private fun ScopeChoiceTile(
             .clip(RoundedCornerShape(12.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(12.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {
@@ -1891,9 +1892,9 @@ private fun ExportOptionItemCard(
             .clip(RoundedCornerShape(13.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(13.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = spec.onToggle
             )
     } else {

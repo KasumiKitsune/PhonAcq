@@ -64,6 +64,7 @@ import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.link.*
 import com.example.ui.components.ActiveMicEdgeGlowOverlay
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.MicEndpointStatusBadge
 import com.example.ui.components.ZoomableWordImage
@@ -265,9 +266,9 @@ fun PromptDisplayLinkScreen(
                             .studioTactile(toggleTextInteraction, pressScale = 0.96f)
                             .clip(RoundedCornerShape(999.dp))
                             .hoverable(toggleTextInteraction)
-                            .clickable(
-                                interactionSource = toggleTextInteraction,
-                                indication = null
+                            .studioClickable(
+                                shape = RoundedCornerShape(999.dp),
+                                interactionSource = toggleTextInteraction
                             ) {
                                 wireless.updatePromptPolicy { p ->
                                     val currentlyHidden = p.hideTextWhenImagePresent xor p.toggleTextTemporaryForCurrentWord

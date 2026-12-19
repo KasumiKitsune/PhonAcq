@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.studioClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ZoomIn
@@ -182,7 +183,7 @@ internal fun EncyclopediaDynamicDiagramCard(
                     .background(cs.surfaceContainerLowest)
                     .hoverable(hoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = hoverSrc, indication = null) {
+                    .studioClickable(shape = RoundedCornerShape(12.dp), interactionSource = hoverSrc) {
                         showZoomLightbox = true
                     }
             ) {

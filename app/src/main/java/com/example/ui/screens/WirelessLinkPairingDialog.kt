@@ -60,6 +60,7 @@ import com.example.link.LinkRole
 import com.example.link.WirelessLinkTransport
 import com.example.link.WirelessStorageMode
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioDialogEnterAnimation
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioModalDialog
@@ -816,9 +817,9 @@ private fun DiscoveredPeerOneTapCard(
             .studioTactile(peerInteraction, enabled = enabled && !isConnecting, pressScale = 0.985f)
             .clip(RoundedCornerShape(16.dp))
             .hoverable(peerInteraction)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(16.dp),
                 interactionSource = peerInteraction,
-                indication = null,
                 enabled = enabled && !isConnecting,
                 onClick = onConnect
             )
@@ -927,9 +928,9 @@ private fun RoleOptionCard(
             .studioTactile(interactionSource, pressScale = 0.985f)
             .clip(RoundedCornerShape(16.dp))
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(16.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag(tag)

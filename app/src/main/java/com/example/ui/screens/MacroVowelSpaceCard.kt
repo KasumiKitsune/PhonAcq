@@ -61,6 +61,7 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioMotion
 import com.example.ui.theme.LocalPhonAcqExtendedColors
@@ -958,9 +959,9 @@ private fun MacroRhymeGroupChip(
             .clip(RoundedCornerShape(10.dp))
             .hoverable(interactionSource)
             .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(10.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {

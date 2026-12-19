@@ -324,9 +324,9 @@ fun StudioFilterChip(
                     Modifier
                         .hoverable(interactionSource)
                         .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
+                        .studioClickable(
+                            shape = RoundedCornerShape(10.dp),
                             interactionSource = interactionSource,
-                            indication = null,
                             onClick = onClick
                         )
                 } else {
@@ -650,9 +650,9 @@ fun StudioSwitchRow(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = RoundedCornerShape(12.dp),
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -786,9 +786,9 @@ fun StudioRadioRow(
             .clip(RoundedCornerShape(10.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(10.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {
@@ -890,9 +890,9 @@ fun StudioCheckbox(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = RoundedCornerShape(8.dp),
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -991,9 +991,9 @@ fun StudioCheckboxRow(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = RoundedCornerShape(10.dp),
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -1147,9 +1147,9 @@ fun StudioSegmentedControl(
                             .clip(RoundedCornerShape(11.dp))
                             .hoverable(hoverSrc)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
-                                interactionSource = hoverSrc,
-                                indication = null
+                            .studioClickable(
+                                shape = RoundedCornerShape(11.dp),
+                                interactionSource = hoverSrc
                             ) {
                                 if (idx != selectedIndex) onOptionSelected(idx)
                             }

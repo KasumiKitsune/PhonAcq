@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
 import com.example.ui.components.ResponsiveContentContainer
@@ -666,7 +667,7 @@ private fun VolumeFilterChip(
             .clip(RoundedCornerShape(10.dp))
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(10.dp), interactionSource = hoverSrc, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp),

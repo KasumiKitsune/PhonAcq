@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import com.example.i18n.S
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.StudioModalDialog
@@ -434,9 +435,9 @@ fun RecordingTipsDialog(
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .hoverable(hoverSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable(
-                                                        interactionSource = hoverSrc,
-                                                        indication = null
+                                                    .studioClickable(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        interactionSource = hoverSrc
                                                     ) {
                                                         scope.launch {
                                                             pagerState.animateScrollToPage(idx)

@@ -85,6 +85,7 @@ import com.example.data.parseAssignedSpeakerIds
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.StudioCheckbox
@@ -624,9 +625,9 @@ fun ProjectSpeakerRosterDialog(
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .hoverable(rowSrc)
                                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                .clickable(
-                                                    interactionSource = rowSrc,
-                                                    indication = null
+                                                .studioClickable(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    interactionSource = rowSrc
                                                 ) {
                                                     if (isLocked) {
                                                         Toast.makeText(
@@ -755,9 +756,9 @@ fun ProjectSpeakerRosterDialog(
                                                                 .clip(CircleShape)
                                                                 .hoverable(micSrc)
                                                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                                .clickable(
+                                                                .studioClickable(
+                                                                    shape = CircleShape,
                                                                     interactionSource = micSrc,
-                                                                    indication = null,
                                                                     enabled = !isSaving
                                                                 ) {
                                                                     isSaving = true
