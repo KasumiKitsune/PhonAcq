@@ -13,8 +13,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-private val TabularPlaceholderRegex = Regex("""\{([a-zA-Z0-9_]+)\}""")
-
 /**
  * Monospace span style with OpenType tabular numerals (`tnum`) for live numeric readouts.
  * Using [FontFamily.Monospace] guarantees fixed digit advance widths even when the bundled
@@ -49,21 +47,46 @@ fun buildTabularNumericText(
     if (numericArgs.isEmpty() || !template.contains('{')) {
         return AnnotatedString(template)
     }
-    val argMap = HashMap<String, String>(numericArgs.size)
-    for ((key, value) in numericArgs) {
-        argMap[key] = value
-    }
     return buildAnnotatedString {
         var cursor = 0
-        for (match in TabularPlaceholderRegex.findAll(template)) {
-            val replacement = argMap[match.groupValues[1]] ?: continue
-            if (match.range.first > cursor) {
-                append(template.substring(cursor, match.range.first))
+        var i = 0
+        while (i < template.length) {
+            val open = template.indexOf('{', i)
+            if (open < 0) break
+            var pos = open + 1
+            var validKey = pos < template.length
+            while (pos < template.length && template[pos] != '}') {
+                val ch = template[pos]
+                if (!((ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '_')) {
+                    validKey = false
+                    break
+                }
+                pos++
             }
-            withStyle(TabularNumericSpanStyle) {
-                append(replacement)
+            if (!validKey || pos >= template.length || pos == open + 1) {
+                i = if (pos > open + 1) pos else open + 1
+                continue
             }
-            cursor = match.range.last + 1
+            val key = template.substring(open + 1, pos)
+            var replacement: String? = null
+            for (pair in numericArgs) {
+                if (pair.first == key) {
+                    replacement = pair.second
+                    break
+                }
+            }
+            if (replacement != null) {
+                if (open > cursor) {
+                    append(template.substring(cursor, open))
+                }
+                withStyle(TabularNumericSpanStyle) {
+                    append(replacement)
+                }
+                cursor = pos + 1
+                i = pos + 1
+            } else {
+                i = pos + 1
+            }
         }
         if (cursor < template.length) {
             append(template.substring(cursor))
