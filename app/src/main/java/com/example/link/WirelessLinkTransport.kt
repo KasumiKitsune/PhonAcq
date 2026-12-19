@@ -20,6 +20,7 @@ import java.io.FileOutputStream
 import java.net.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
@@ -52,8 +53,7 @@ class WirelessLinkTransport(
     private val onReverseJoinInvited: ((inviterIp: String, inviterPort: Int) -> Unit)? = null,
     private val onReverseJoinInvitedWithPin: ((inviterIp: String, inviterPort: Int, inviterPin: String) -> Unit)? = null,
     private val canAcceptReverseInvite: (() -> Boolean)? = null,
-    // TODO(LINK-SEC-01): Flip default to true once WirelessLinkPairingDialog displays pairingPin & collects PIN input.
-    @Volatile var requirePinAuth: Boolean = false,
+    @Volatile var requirePinAuth: Boolean = true,
     private val onBinaryFileReceived: ((meta: JSONObject, tempFile: File, crcValid: Boolean) -> Unit)? = null,
     private val incomingTempDir: File? = null,
     private val onLocalRoleAssigned: ((LinkRole) -> Unit)? = null
@@ -74,6 +74,8 @@ class WirelessLinkTransport(
         private const val HOST_ACCEPT_HANDSHAKE_TIMEOUT_MS = 3_000
         private const val MAX_CONCURRENT_HOST_HANDSHAKES = 4
         private const val HANDSHAKE_MAX_FRAME_BYTES = 65_536
+        internal const val MAX_CONSECUTIVE_PIN_FAILURES = 5
+        internal const val PIN_LOCKOUT_DURATION_MS = 30_000L
         internal const val UDP_AUDIO_HEADER_BYTES = 9
         internal const val UDP_AUDIO_MAX_PACKET_BYTES = 1400
         internal const val UDP_AUDIO_MAX_SINGLE_PACKET_SAMPLES = 640
@@ -295,6 +297,22 @@ class WirelessLinkTransport(
     @Volatile
     private var localRole: LinkRole = LinkRole.STANDALONE
 
+    private val pinAuthLock = Any()
+    private var consecutivePinFailures: Int = 0
+    private var pinLockoutUntilMs: Long = 0L
+
+    @Volatile
+    internal var pinLockoutDurationMs: Long = PIN_LOCKOUT_DURATION_MS
+
+    @Volatile
+    internal var clockMillisProvider: () -> Long = { monotonicMillis() }
+
+    internal enum class PinAttemptResult {
+        ACCEPTED,
+        REJECTED,
+        LOCKED_OUT
+    }
+
     private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
 
     private class OutboundBinaryTransfer(
@@ -478,7 +496,8 @@ class WirelessLinkTransport(
         val hostGen = sessionGen.get()
         localDeviceName = deviceName
         localRole = role
-        expectedPin = pin
+        expectedPin = pin.trim()
+        resetPinFailures()
 
         val srv = try {
             bindReusableServerSocket(preferredPort)
@@ -587,13 +606,64 @@ class WirelessLinkTransport(
         return listeningPort
     }
 
-    private fun isPinValid(submittedPin: String): Boolean {
-        val expected = expectedPin
-        if (expected.isEmpty()) return true
-        if (requirePinAuth) return submittedPin == expected
-        // Zero-PIN 1-tap compatibility while WirelessLinkPairingDialog omits PIN UI:
-        // still strictly reject any non-empty mismatched PIN.
-        return submittedPin.isEmpty() || submittedPin == expected
+    private fun resetPinFailures() {
+        synchronized(pinAuthLock) {
+            consecutivePinFailures = 0
+            pinLockoutUntilMs = 0L
+        }
+    }
+
+    internal fun isPinAuthLockedOut(nowMs: Long = clockMillisProvider()): Boolean {
+        synchronized(pinAuthLock) {
+            if (pinLockoutUntilMs <= 0L) return false
+            if (nowMs < pinLockoutUntilMs) return true
+            pinLockoutUntilMs = 0L
+            consecutivePinFailures = 0
+            return false
+        }
+    }
+
+    internal fun evaluatePinAttempt(
+        submittedPin: String,
+        nowMs: Long = clockMillisProvider()
+    ): PinAttemptResult {
+        synchronized(pinAuthLock) {
+            if (pinLockoutUntilMs > 0L) {
+                if (nowMs < pinLockoutUntilMs) {
+                    return PinAttemptResult.LOCKED_OUT
+                }
+                pinLockoutUntilMs = 0L
+                consecutivePinFailures = 0
+            }
+            if (isPinValid(submittedPin)) {
+                consecutivePinFailures = 0
+                pinLockoutUntilMs = 0L
+                return PinAttemptResult.ACCEPTED
+            }
+            consecutivePinFailures++
+            if (consecutivePinFailures >= MAX_CONSECUTIVE_PIN_FAILURES) {
+                pinLockoutUntilMs = nowMs + pinLockoutDurationMs
+                return PinAttemptResult.LOCKED_OUT
+            }
+            return PinAttemptResult.REJECTED
+        }
+    }
+
+    internal fun isPinValid(submittedPin: String): Boolean {
+        val expected = expectedPin.trim()
+        val submitted = submittedPin.trim()
+        if (requirePinAuth) {
+            if (expected.isEmpty() || submitted.isEmpty()) return false
+            return MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                submitted.toByteArray(Charsets.UTF_8)
+            )
+        }
+        if (expected.isEmpty() || submitted.isEmpty()) return true
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            submitted.toByteArray(Charsets.UTF_8)
+        )
     }
 
     private fun sendHandshakeReject(dos: DataOutputStream, reason: String) {
@@ -639,9 +709,16 @@ class WirelessLinkTransport(
                     return false
                 }
                 val submittedPin = hello.optString("pin", "").trim()
-                if (!isPinValid(submittedPin)) {
-                    sendHandshakeReject(dos, S.wireless.pinMismatchReason)
-                    return false
+                when (evaluatePinAttempt(submittedPin)) {
+                    PinAttemptResult.ACCEPTED -> Unit
+                    PinAttemptResult.LOCKED_OUT -> {
+                        sendHandshakeReject(dos, S.wireless.pinLockedOutReason)
+                        return false
+                    }
+                    PinAttemptResult.REJECTED -> {
+                        sendHandshakeReject(dos, S.wireless.pinMismatchReason)
+                        return false
+                    }
                 }
                 val inviterPin = hello.optString("inviterPin", "").trim()
                 val ackBytes = JSONObject().apply {
@@ -661,9 +738,16 @@ class WirelessLinkTransport(
             if (msgType != "HELLO_AUTH") return false
 
             val submittedPin = hello.optString("pin", "").trim()
-            if (!isPinValid(submittedPin)) {
-                sendHandshakeReject(dos, S.wireless.pinMismatchReason)
-                return false
+            when (evaluatePinAttempt(submittedPin)) {
+                PinAttemptResult.ACCEPTED -> Unit
+                PinAttemptResult.LOCKED_OUT -> {
+                    sendHandshakeReject(dos, S.wireless.pinLockedOutReason)
+                    return false
+                }
+                PinAttemptResult.REJECTED -> {
+                    sendHandshakeReject(dos, S.wireless.pinMismatchReason)
+                    return false
+                }
             }
 
             if (sessionGen.get() != hostGen) return false
