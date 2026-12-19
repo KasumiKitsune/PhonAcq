@@ -87,8 +87,11 @@ import com.example.ui.components.studioTactile
 import com.example.utils.rememberWordImageBitmap
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -143,6 +146,8 @@ fun RemoteControllerLinkScreen(
     }
 
     var showHeadphoneGuardDialog by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    var earMonitorStartJob by remember { mutableStateOf<Job?>(null) }
     var showPolicyBottomSheet by remember { mutableStateOf(false) }
     var showWordDrawerSheet by remember { mutableStateOf(false) }
     // null = closed, 0 = 字表项目 tab, 1 = 发音人档案 tab
@@ -325,11 +330,21 @@ fun RemoteControllerLinkScreen(
                         wireless.setActiveMicOwner(next)
                     },
                     onToggleEarMonitor = {
-                        if (isMonitoring) {
+                        if (isMonitoring || earMonitorStartJob?.isActive == true) {
+                            earMonitorStartJob?.cancel()
+                            earMonitorStartJob = null
                             wireless.earMonitor.setMonitoringEnabled(false)
                         } else {
-                            val ok = wireless.earMonitor.setMonitoringEnabled(true, forceSpeakerOverride = false)
-                            if (!ok) showHeadphoneGuardDialog = true
+                            earMonitorStartJob?.cancel()
+                            earMonitorStartJob = coroutineScope.launch {
+                                val ok = wireless.earMonitor.setMonitoringEnabledAsync(
+                                    enabled = true,
+                                    forceSpeakerOverride = false
+                                )
+                                if (isActive && !ok) {
+                                    showHeadphoneGuardDialog = true
+                                }
+                            }
                         }
                     },
                     onToggleIntermission = { wireless.toggleIntermissionBreak() },
@@ -694,8 +709,14 @@ fun RemoteControllerLinkScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            wireless.earMonitor.setMonitoringEnabled(true, forceSpeakerOverride = true)
                             showHeadphoneGuardDialog = false
+                            earMonitorStartJob?.cancel()
+                            earMonitorStartJob = coroutineScope.launch {
+                                wireless.earMonitor.setMonitoringEnabledAsync(
+                                    enabled = true,
+                                    forceSpeakerOverride = true
+                                )
+                            }
                         }
                     ) {
                         Text(S.wireless.enableAnywayButton, maxLines = 1, softWrap = false)
