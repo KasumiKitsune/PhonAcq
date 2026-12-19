@@ -1522,7 +1522,7 @@ internal fun PromptStageLightboxCard(
                                         bitmap = bmp,
                                         contentDescription = word.text,
                                         resetKey = "${word.id}_${word.imagePath}",
-                                        cornerRadius = 12.dp,
+                                        shape = MaterialTheme.shapes.medium,
                                         onZoomActiveChanged = onImageZoomActiveChanged,
                                         modifier = Modifier
                                             .fillMaxSize()
