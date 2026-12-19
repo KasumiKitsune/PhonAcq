@@ -2619,7 +2619,10 @@ class WirelessLinkCoordinator(
         }
         when (purpose) {
             "RECORDED_TAKE_SYNC" -> {
-                if (!_isProjectHost.value) return
+                if (!_isProjectHost.value) {
+                    runCatching { tempFile.delete() }
+                    return
+                }
                 val projectId = meta.optLong("projectId", 0L)
                 val wordId = meta.optLong("wordId", 0L)
                 val speakerId = meta.optLong("speakerId", 0L)
@@ -2627,10 +2630,46 @@ class WirelessLinkCoordinator(
                 val remoteFileName = meta.optString("localFileName", "")
                 val fromHoldRelease = meta.optBoolean("fromHoldRelease", false)
                 val recordedByPromptSelfControl = meta.optBoolean("recordedByPromptSelfControl", false)
-                if (projectId <= 0L || wordId <= 0L) return
+                if (projectId <= 0L || wordId <= 0L) {
+                    runCatching { tempFile.delete() }
+                    return
+                }
+
+                val peerRole = connectedPeerRole
+                val peerAuthorizedToUpload =
+                    (peerRole == LinkRole.CONTROLLER || peerRole == LinkRole.PROMPT_DISPLAY) &&
+                        _activeMicOwner.value.isActiveOnRole(peerRole) &&
+                        (!recordedByPromptSelfControl || (peerRole == LinkRole.PROMPT_DISPLAY && _promptPolicy.value.allowPromptStartStopRecord))
+                if (!peerAuthorizedToUpload) {
+                    runCatching { tempFile.delete() }
+                    return
+                }
+
+                val preIngestSnapshot = currentAuthoritativeSnapshot()
+                if (preIngestSnapshot.projectId <= 0L || projectId != preIngestSnapshot.projectId) {
+                    runCatching { tempFile.delete() }
+                    return
+                }
+                if (preIngestSnapshot.words.none { it.wordId == wordId }) {
+                    runCatching { tempFile.delete() }
+                    return
+                }
+                val speakerInScope = speakerId == 0L || (
+                    speakerId > 0L && (
+                        speakerId == preIngestSnapshot.speakerId ||
+                            preIngestSnapshot.availableSpeakers.any { it.id == speakerId }
+                        )
+                    )
+                if (!speakerInScope) {
+                    runCatching { tempFile.delete() }
+                    return
+                }
 
                 val finalStatus = bridge.ingestRemoteRecordedWav(projectId, wordId, speakerId, tempFile)
                 runCatching { tempFile.delete() }
+                if (finalStatus.isBlank() || finalStatus == "跨项目词条不匹配") {
+                    return
+                }
 
                 transport.sendJson(
                     JSONObject().apply {
