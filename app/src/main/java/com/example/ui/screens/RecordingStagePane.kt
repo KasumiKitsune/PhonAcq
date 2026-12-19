@@ -14,7 +14,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -64,7 +63,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -131,6 +129,8 @@ import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -900,7 +900,7 @@ internal fun HandheldSessionToolbar(
                 modifier = pillMod
                     .clip(RoundedCornerShape(12.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onTriggerSpeakerDialog() }
+                    .studioClickable { onTriggerSpeakerDialog() }
                     .testTag("speaker_card_trigger")
             ) {
                 Row(
@@ -957,7 +957,7 @@ internal fun HandheldSessionToolbar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onJumpNextUnrecorded)
+                            .studioClickable(onClick = onJumpNextUnrecorded)
                             .testTag("jump_unrecorded_button")
                     ) {
                         Row(
@@ -988,7 +988,7 @@ internal fun HandheldSessionToolbar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onOpenArchive)
+                            .studioClickable(onClick = onOpenArchive)
                             .testTag("all_recorded_export_chip")
                     ) {
                         Row(
@@ -1020,7 +1020,7 @@ internal fun HandheldSessionToolbar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onJumpNextFlagged)
+                            .studioClickable(onClick = onJumpNextFlagged)
                             .testTag("jump_flagged_button")
                     ) {
                         Row(
@@ -1056,7 +1056,7 @@ internal fun HandheldSessionToolbar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onToggleOnlyPending)
+                            .studioClickable(onClick = onToggleOnlyPending)
                             .testTag("only_pending_filter_button")
                     ) {
                         Text(
@@ -1084,7 +1084,7 @@ internal fun HandheldSessionToolbar(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onShuffle)
+                        .studioClickable(onClick = onShuffle)
                         .testTag("shuffle_button")
                 ) {
                     Row(
@@ -1247,7 +1247,7 @@ internal fun WordStripChip(
             .clip(RoundedCornerShape(20.dp))
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
+            .studioClickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1574,7 +1574,7 @@ internal fun PromptStageLightboxCard(
                                             if (!participantCleanMode) {
                                                 Modifier
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable(onClick = onEditRemarkClick)
+                                                    .studioClickable(onClick = onEditRemarkClick)
                                             } else {
                                                 Modifier
                                             }
@@ -1621,7 +1621,7 @@ internal fun PromptStageLightboxCard(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(onClick = onEditRemarkClick)
+                                        .studioClickable(onClick = onEditRemarkClick)
                                         .then(
                                             if (!showRemarkPill) Modifier.testTag("active_word_remark")
                                             else Modifier.testTag("active_speaker_note")
@@ -1660,7 +1660,7 @@ internal fun PromptStageLightboxCard(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(onClick = onEditRemarkClick)
+                                        .studioClickable(onClick = onEditRemarkClick)
                                         .testTag("quick_add_remark_button")
                                 ) {
                                     Row(
@@ -1694,7 +1694,7 @@ internal fun PromptStageLightboxCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(onClick = onEditRemarkClick)
+                                .studioClickable(onClick = onEditRemarkClick)
                                 .testTag("quick_add_remark_button")
                         ) {
                             Row(
@@ -1746,7 +1746,7 @@ internal fun PromptStageLightboxCard(
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(if (isNarrowCardActions) 5.dp else 6.dp)) {
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = onToggleQualityFlag,
                                 modifier = Modifier
                                     .size(iconBtnSize)
@@ -1772,7 +1772,7 @@ internal fun PromptStageLightboxCard(
                                 )
                             }
                             if (showInspectAcoustics) {
-                                FilledTonalIconButton(
+                                StudioFilledTonalIconButton(
                                     onClick = onInspectAcoustics,
                                     modifier = Modifier
                                         .size(iconBtnSize)
@@ -1789,7 +1789,7 @@ internal fun PromptStageLightboxCard(
                                     )
                                 }
                             }
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = onShareClick,
                                 modifier = Modifier
                                     .size(iconBtnSize)
@@ -1805,7 +1805,7 @@ internal fun PromptStageLightboxCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = onDeleteClick,
                                 modifier = Modifier
                                     .size(iconBtnSize)
@@ -1888,7 +1888,7 @@ private fun AuditionPlayProgressButton(
                 .studioTactile(interactionSrc, pressScale = 0.96f)
                 .clip(CircleShape)
                 .hoverable(interactionSrc)
-                .clickable(
+                .studioClickable(
                     interactionSource = interactionSrc,
                     indication = null,
                     onClick = onClick
@@ -1967,7 +1967,7 @@ private fun AuditionPlayProgressButton(
                 .size(outerSize)
                 .studioTactile(interactionSrc, pressScale = 0.92f)
                 .clip(CircleShape)
-                .clickable(
+                .studioClickable(
                     interactionSource = interactionSrc,
                     indication = LocalIndication.current,
                     onClick = onClick
@@ -2073,7 +2073,7 @@ internal fun QualityStatusBadge(
                 if (isRecorded && onClick != null) {
                     Modifier
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onClick)
+                        .studioClickable(onClick = onClick)
                 } else {
                     Modifier
                 }

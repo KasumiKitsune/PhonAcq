@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +33,9 @@ import com.example.i18n.S
 import com.example.ui.components.StudioModalDialog
 import com.example.ui.components.consumeDialogCardTaps
 import com.example.ui.components.rememberStudioInteraction
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.studioClickable
 
 @Composable
 fun ModeSelectionOnboardingDialog(
@@ -259,7 +261,7 @@ private fun ModeOptionCard(
             .clip(RoundedCornerShape(22.dp))
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = hoverSrc,
                 indication = null,
                 onClick = onClick
@@ -378,7 +380,7 @@ private fun ModeOptionCard(
             Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
 
             if (isRecommended) {
-                Button(
+                StudioButton(
                     onClick = onClick,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -395,7 +397,7 @@ private fun ModeOptionCard(
                     )
                 }
             } else {
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onClick,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

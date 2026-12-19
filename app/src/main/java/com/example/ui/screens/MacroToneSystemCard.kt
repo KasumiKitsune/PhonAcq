@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +40,7 @@ import com.example.ui.components.studioRotateOn
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -336,7 +336,7 @@ internal fun EnhancedMacroToneSystemCard(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable {
+                            .studioClickable {
                                 expandedClusterId = if (expandedClusterId == cat.clusterId) null else cat.clusterId
                                 highlightedClusterId = if (highlightedClusterId == cat.clusterId) null else cat.clusterId
                             }
@@ -461,7 +461,7 @@ internal fun EnhancedMacroToneSystemCard(
                                                 ),
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { onPlayWord(m.word) }
+                                                    .studioClickable { onPlayWord(m.word) }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -554,7 +554,7 @@ internal fun EnhancedMacroToneSystemCard(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { expandedPolyKey = if (isExp) null else pat.patternKey }
+                                .studioClickable { expandedPolyKey = if (isExp) null else pat.patternKey }
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 Row(
@@ -716,7 +716,7 @@ internal fun EnhancedMacroToneSystemCard(
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(8.dp))
-                                                        .clickable { onPlayWord(m.word) }
+                                                        .studioClickable { onPlayWord(m.word) }
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),

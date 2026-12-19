@@ -11,7 +11,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,23 +55,18 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
@@ -146,6 +140,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private enum class PairingPreviewFilter {
     ALL,
@@ -507,7 +508,7 @@ fun SmartImportWorkspaceScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(
+                        StudioIconButton(
                             onClick = { if (!isExecutingImport) onBack() },
                             enabled = !isExecutingImport,
                             modifier = Modifier
@@ -540,7 +541,7 @@ fun SmartImportWorkspaceScreen(
                         }
                     },
                     actions = {
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = { showFormatGuideDialog = true },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -643,7 +644,7 @@ fun SmartImportWorkspaceScreen(
                                             modifier = Modifier.weight(1f).padding(end = 16.dp)
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            TextButton(
+                                            StudioTextButton(
                                                 onClick = onBack,
                                                 enabled = !isExecutingImport,
                                                 shape = RoundedCornerShape(12.dp),
@@ -653,7 +654,7 @@ fun SmartImportWorkspaceScreen(
                                             ) {
                                                 Text(S.common.back, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                             }
-                                            Button(
+                                            StudioButton(
                                                 onClick = { triggerImportExecution() },
                                                 enabled = canStartImport,
                                                 shape = RoundedCornerShape(12.dp),
@@ -687,7 +688,7 @@ fun SmartImportWorkspaceScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Button(
+                                    StudioButton(
                                         onClick = { triggerImportExecution() },
                                         enabled = canStartImport,
                                         shape = RoundedCornerShape(14.dp),
@@ -790,7 +791,7 @@ fun SmartImportWorkspaceScreen(
                                                 lineHeight = 19.sp,
                                                 color = cs.onSurfaceVariant.copy(alpha = 0.85f)
                                             )
-                                            TextButton(
+                                            StudioTextButton(
                                                 onClick = { showFormatGuideDialog = true },
                                                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
                                             ) {
@@ -1074,7 +1075,7 @@ fun SmartImportWorkspaceScreen(
 
                                 if (stagedItems.size > 6) {
                                     item(key = "mobile_staged_toggle") {
-                                        TextButton(
+                                        StudioTextButton(
                                             onClick = { mobileStagedExpanded = !mobileStagedExpanded },
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                                         ) {
@@ -1157,7 +1158,7 @@ fun SmartImportWorkspaceScreen(
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .clickable { mobilePairingsExpanded = !mobilePairingsExpanded }
+                                                .studioClickable { mobilePairingsExpanded = !mobilePairingsExpanded }
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
@@ -1203,7 +1204,7 @@ fun SmartImportWorkspaceScreen(
                                     }
                                     if (plan.audioPairings.size > 80) {
                                         item(key = "mobile_pairings_toggle") {
-                                            TextButton(
+                                            StudioTextButton(
                                                 onClick = { mobileShowAllPairings = !mobileShowAllPairings },
                                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                                             ) {
@@ -1351,7 +1352,7 @@ private fun SmartImportDropzoneBox(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onPickFiles,
                             enabled = enabled && !isScanning,
                             shape = RoundedCornerShape(12.dp),
@@ -1372,7 +1373,7 @@ private fun SmartImportDropzoneBox(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = onScanFolder,
                             enabled = enabled && !isScanning,
                             shape = RoundedCornerShape(12.dp),
@@ -1399,7 +1400,7 @@ private fun SmartImportDropzoneBox(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
                     ) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onPickFiles,
                             enabled = enabled && !isScanning,
                             shape = RoundedCornerShape(12.dp),
@@ -1421,7 +1422,7 @@ private fun SmartImportDropzoneBox(
                             )
                         }
 
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = onScanFolder,
                             enabled = enabled && !isScanning,
                             shape = RoundedCornerShape(12.dp),
@@ -1524,7 +1525,7 @@ private fun StagedCategorySummaryRow(
             }
         }
         if (onClearAll != null) {
-            TextButton(
+            StudioTextButton(
                 onClick = onClearAll,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
@@ -1646,7 +1647,7 @@ private fun TargetDestinationSection(
                                     .defaultMinSize(minHeight = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(enabled = enabled) { showProjectDropdown = true }
+                                    .studioClickable(enabled = enabled) { showProjectDropdown = true }
                                     .testTag("smart_import_merge_project_selector")
                             ) {
                                 Row(
@@ -1702,6 +1703,7 @@ private fun TargetDestinationSection(
                                                 fontWeight = if (p.id == selectedMergeProjectId) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
+                                        modifier = Modifier.desktopHandCursor(),
                                         onClick = {
                                             onSelectMergeProject(p.id)
                                             showProjectDropdown = false
@@ -1725,7 +1727,7 @@ private fun TargetDestinationSection(
                             .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(enabled = enabled) { showSpeakerDropdown = true }
+                            .studioClickable(enabled = enabled) { showSpeakerDropdown = true }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1780,6 +1782,7 @@ private fun TargetDestinationSection(
                                         fontWeight = if (spk.id == selectedSpeaker?.id) FontWeight.Bold else FontWeight.Normal
                                     )
                                 },
+                                modifier = Modifier.desktopHandCursor(),
                                 onClick = {
                                     onSelectSpeaker(spk)
                                     showSpeakerDropdown = false

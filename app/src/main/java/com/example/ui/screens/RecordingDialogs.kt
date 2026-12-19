@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,19 +37,13 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -92,6 +85,13 @@ import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 internal fun insertSymbolAtFieldCursor(tfv: TextFieldValue, rawSymbol: String): TextFieldValue {
     val cleanSym = if (rawSymbol.startsWith("◌") && rawSymbol.length > 1) {
@@ -184,7 +184,7 @@ internal fun QuickRemarkEditorDialog(
                     modifier = Modifier.weight(1f)
                 )
                 if (!isSimpleMode && onCustomizeItems != null) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onCustomizeItems,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
@@ -340,7 +340,7 @@ internal fun QuickRemarkEditorDialog(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (onDeriveVariant != null) {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = { showDeriveVariantPanel = !showDeriveVariantPanel },
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         modifier = Modifier.testTag("derive_variant_toggle_button")
@@ -350,7 +350,7 @@ internal fun QuickRemarkEditorDialog(
                                         Text(S.recording.deriveVariantButton, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                TextButton(
+                                StudioTextButton(
                                     onClick = { editingSharedPrompt = true },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
@@ -411,7 +411,7 @@ internal fun QuickRemarkEditorDialog(
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = {
                                             onDeriveVariant?.invoke(
                                                 variantSuffixInput.trim().ifBlank { "异读" },
@@ -431,7 +431,7 @@ internal fun QuickRemarkEditorDialog(
             }
         },
         confirmButton = {
-            Button(
+            StudioButton(
                 onClick = { onSave(speakerNoteField.text, wordRemarkText) },
                 modifier = Modifier.testTag("save_quick_remark_button")
             ) {
@@ -441,11 +441,11 @@ internal fun QuickRemarkEditorDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (speakerNoteField.text.isNotEmpty()) {
-                    TextButton(onClick = { speakerNoteField = TextFieldValue("") }) {
+                    StudioTextButton(onClick = { speakerNoteField = TextFieldValue("") }) {
                         Text(S.common.clear)
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                StudioTextButton(onClick = onDismiss) {
                     Text(S.common.cancel)
                 }
             }
@@ -573,7 +573,7 @@ internal fun MultiTakeSwitcherDialog(
                                 }
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilledTonalIconButton(
+                                    StudioFilledTonalIconButton(
                                         onClick = { onPlayTake(file, idx) },
                                         modifier = Modifier.size(36.dp)
                                     ) {
@@ -584,7 +584,7 @@ internal fun MultiTakeSwitcherDialog(
                                         )
                                     }
                                     if (onDeriveTakeAsVariant != null) {
-                                        OutlinedButton(
+                                        StudioOutlinedButton(
                                             onClick = { onDeriveTakeAsVariant(file) },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             modifier = Modifier.defaultMinSize(minHeight = 36.dp)
@@ -593,7 +593,7 @@ internal fun MultiTakeSwitcherDialog(
                                         }
                                     }
                                     if (!isCurrentActive) {
-                                        Button(
+                                        StudioButton(
                                             onClick = { onSelectTake(file) },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             modifier = Modifier.defaultMinSize(minHeight = 36.dp)
@@ -609,7 +609,7 @@ internal fun MultiTakeSwitcherDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            StudioTextButton(onClick = onDismiss) {
                 Text(S.common.close)
             }
         }
@@ -716,7 +716,7 @@ fun SpeakerSelectionAndManagementDialog(
                             }
                         }
                         if (!isCreatingNew && editingSpeaker == null) {
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     isCreatingNew = true
                                     name = ""
@@ -829,7 +829,7 @@ fun SpeakerSelectionAndManagementDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(
+                                StudioTextButton(
                                     onClick = {
                                         isCreatingNew = false
                                         editingSpeaker = null
@@ -838,7 +838,7 @@ fun SpeakerSelectionAndManagementDialog(
                                     Text(S.recording.backToListButton)
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         val age = ageText.toIntOrNull() ?: 25
                                         if (isCreatingNew && name.isNotBlank()) {
@@ -938,7 +938,7 @@ fun SpeakerSelectionAndManagementDialog(
                                         modifier = studioAnimateItem()
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(16.dp))
-                                            .clickable { onSelectSpeaker(speaker) }
+                                            .studioClickable { onSelectSpeaker(speaker) }
                                     ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1056,7 +1056,7 @@ fun SpeakerSelectionAndManagementDialog(
                                                         modifier = Modifier
                                                             .align(Alignment.CenterVertically)
                                                             .clip(RoundedCornerShape(6.dp))
-                                                            .clickable(enabled = estimatingSpeakerId != speaker.id) {
+                                                            .studioClickable(enabled = estimatingSpeakerId != speaker.id) {
                                                                 estimatingSpeakerId = speaker.id
                                                                 viewModel.estimatePitchRangeForSpeaker(speaker) { res ->
                                                                     estimatingSpeakerId = null
@@ -1102,7 +1102,7 @@ fun SpeakerSelectionAndManagementDialog(
                                                         modifier = Modifier
                                                             .align(Alignment.CenterVertically)
                                                             .clip(RoundedCornerShape(6.dp))
-                                                            .clickable { speakerForManualPitch = speaker }
+                                                            .studioClickable { speakerForManualPitch = speaker }
                                                             .testTag("manual_pitch_range_button_${speaker.id}")
                                                     ) {
                                                         Text(
@@ -1117,7 +1117,7 @@ fun SpeakerSelectionAndManagementDialog(
                                             }
                                         }
                                         Row {
-                                            IconButton(
+                                            StudioIconButton(
                                                 onClick = {
                                                     editingSpeaker = speaker
                                                     name = speaker.name
@@ -1131,7 +1131,7 @@ fun SpeakerSelectionAndManagementDialog(
                                                 Icon(Icons.Default.Edit, contentDescription = S.common.edit, modifier = Modifier.size(18.dp))
                                             }
                                             if (speakers.size > 1) {
-                                                IconButton(onClick = { speakerPendingDelete = speaker }) {
+                                                StudioIconButton(onClick = { speakerPendingDelete = speaker }) {
                                                     Icon(
                                                         Icons.Default.Delete,
                                                         contentDescription = S.common.delete,
@@ -1156,7 +1156,7 @@ fun SpeakerSelectionAndManagementDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            TextButton(onClick = onDismiss) {
+                            StudioTextButton(onClick = onDismiss) {
                                 Text(S.common.close, maxLines = 1, softWrap = false)
                             }
                         }
@@ -1177,7 +1177,7 @@ fun SpeakerSelectionAndManagementDialog(
                                 Text(S.recording.deleteSpeakerModalBody.withArgs("name" to pending.name))
                             },
                             confirmButton = {
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         onDeleteSpeaker(pending)
                                         speakerPendingDelete = null
@@ -1188,7 +1188,7 @@ fun SpeakerSelectionAndManagementDialog(
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { speakerPendingDelete = null }) {
+                                StudioTextButton(onClick = { speakerPendingDelete = null }) {
                                     Text(S.common.cancel, maxLines = 1, softWrap = false)
                                 }
                             }
@@ -1287,7 +1287,7 @@ internal fun ManualSpeakerPitchDialog(
             }
         },
         confirmButton = {
-            Button(
+            StudioButton(
                 onClick = {
                     val minHz = minText.toFloatOrNull()
                     val maxHz = maxText.toFloatOrNull()
@@ -1305,14 +1305,14 @@ internal fun ManualSpeakerPitchDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (currentRange != null) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onResetAuto,
                         modifier = Modifier.testTag("manual_pitch_reset_button")
                     ) {
                         Text(S.recording.manualPitchResetAutoBtn)
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                StudioTextButton(onClick = onDismiss) {
                     Text(S.common.cancel)
                 }
             }

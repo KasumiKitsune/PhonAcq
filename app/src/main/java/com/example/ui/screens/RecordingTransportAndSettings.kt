@@ -24,7 +24,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -72,17 +71,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -148,6 +143,12 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 @Composable
 internal fun LiveStudioMonitorSection(
@@ -270,7 +271,7 @@ internal fun LiveStudioMonitorSection(
                                     .studioAnimateSize()
                                     .clip(RoundedCornerShape(8.dp))
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(onClick = onOpenTakeSwitcher)
+                                    .studioClickable(onClick = onOpenTakeSwitcher)
                                     .testTag("multi_take_switcher_badge")
                             ) {
                                 Row(
@@ -727,7 +728,7 @@ internal fun RecordingTransportBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilledTonalIconButton(
+            StudioFilledTonalIconButton(
                 onClick = onPrev,
                 enabled = canGoPrev,
                 modifier = Modifier
@@ -881,7 +882,7 @@ internal fun RecordingTransportBar(
                 }
             }
 
-            FilledTonalIconButton(
+            StudioFilledTonalIconButton(
                 onClick = onNext,
                 enabled = canGoNext,
                 modifier = Modifier
@@ -950,7 +951,7 @@ internal fun TabletWordSidebar(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onTriggerSpeakerDialog() }
+                    .studioClickable { onTriggerSpeakerDialog() }
                     .testTag("speaker_card_trigger_tablet")
             ) {
                 Row(
@@ -1046,7 +1047,7 @@ internal fun TabletWordSidebar(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onShuffle,
                         modifier = Modifier
                             .size(34.dp)
@@ -1121,7 +1122,7 @@ internal fun TabletWordSidebar(
                                 .clip(RoundedCornerShape(10.dp))
                                 .hoverable(rowInteraction)
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(
+                                .studioClickable(
                                     interactionSource = rowInteraction,
                                     indication = null
                                 ) { onSelectWord(idx) }
@@ -1300,7 +1301,7 @@ fun RecordingQuickSettingsSidebarPane(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val pid = activeProject?.id
                         val sid = activeSpeaker?.id
@@ -1315,7 +1316,7 @@ fun RecordingQuickSettingsSidebarPane(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearAllConfirmDialog = false }) {
+                StudioTextButton(onClick = { showClearAllConfirmDialog = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -1395,7 +1396,7 @@ internal fun RecordingSettingsSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (isSidebarMode) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onClose,
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -1413,13 +1414,13 @@ internal fun RecordingSettingsSheetContent(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
+                StudioTextButton(
                     onClick = onOpenFullSettings,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(S.recording.moreSettingsButton, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
-                TextButton(
+                StudioTextButton(
                     onClick = onClose,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
@@ -1706,7 +1707,7 @@ internal fun RecordingSettingsSheetContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { showAdvancedQualitySection = !showAdvancedQualitySection }
+                                .studioClickable { showAdvancedQualitySection = !showAdvancedQualitySection }
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                                 .testTag("quick_settings_advanced_toggle"),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1775,7 +1776,7 @@ internal fun RecordingSettingsSheetContent(
 
                                 if (recordedCount > 0) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                                    OutlinedButton(
+                                    StudioOutlinedButton(
                                         onClick = onRequestClearAll,
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
@@ -1799,7 +1800,7 @@ internal fun RecordingSettingsSheetContent(
                 }
             }
 
-            Button(
+            StudioButton(
                 onClick = onClose,
                 modifier = Modifier.fillMaxWidth()
             ) {

@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
@@ -75,6 +74,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.*
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 internal fun cohortColor(palette: List<Color>, index: Int): Color =
     palette[index.mod(palette.size)]
@@ -188,7 +192,7 @@ fun MacroActiveSpeakerSwitcherStrip(
                         .clip(RoundedCornerShape(10.dp))
                         .hoverable(interactionSource)
                         .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
+                        .studioClickable(
                             interactionSource = interactionSource,
                             indication = null,
                             onClick = { onSelectSpeaker(spk, wList) }
@@ -592,7 +596,7 @@ private fun MultiSpeakerCohortControlCard(
                     )
                 }
                 if (selectedSpeakerIds.size < multiReport.speakerReports.size) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onSelectAllSpeakers,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(30.dp)
@@ -624,7 +628,7 @@ private fun MultiSpeakerCohortControlCard(
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onToggleSpeaker(spkRep.speakerId) }
+                            .studioClickable { onToggleSpeaker(spkRep.speakerId) }
                             .testTag("multi_speaker_toggle_${spkRep.speakerId}")
                     ) {
                         Row(
@@ -825,7 +829,7 @@ private fun MultiSpeakerDivergenceSummaryCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectWord(comp) }
+                                .studioClickable { onSelectWord(comp) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -883,7 +887,7 @@ private fun MultiSpeakerDivergenceSummaryCard(
                                     )
                                 }
 
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = { onSequentialPlayWord(comp) },
                                     contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
                                     modifier = Modifier.height(30.dp)
@@ -1374,7 +1378,7 @@ fun MultiSpeakerToneComparisonCard(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onFocusAndPlayWord(comp) }
+                                .studioClickable { onFocusAndPlayWord(comp) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1488,7 +1492,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             val next = (zoomScale / 1.3f).coerceAtLeast(1f)
                             zoomScale = next
@@ -1505,13 +1509,13 @@ fun MultiSpeakerVowelWorkbenchCard(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable {
+                            .studioClickable {
                                 zoomScale = 1f
                                 panOffset = Offset.Zero
                             }
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             val next = (zoomScale * 1.3f).coerceAtMost(4.0f)
                             zoomScale = next
@@ -2158,7 +2162,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = { onSequentialPlayWord(displayWordComp) },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.height(32.dp)
@@ -2175,7 +2179,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = { onFocusWordChange(null) },
                                         modifier = Modifier.size(28.dp)
                                     ) {
@@ -2237,7 +2241,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                                 )
                                             }
                                         }
-                                        FilledTonalIconButton(
+                                        StudioFilledTonalIconButton(
                                             onClick = { onPlayRealization(real) },
                                             modifier = Modifier.size(30.dp)
                                         ) {

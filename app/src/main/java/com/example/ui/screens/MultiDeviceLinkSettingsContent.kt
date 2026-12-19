@@ -17,7 +17,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -68,6 +67,12 @@ import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Settings detail page & reusable policy configurator for Multi-Device Wireless Collaboration ("无线互联").
@@ -177,7 +182,7 @@ fun MultiDeviceLinkCategoryContent(
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     val rescueInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = {
                             viewModel.rescueWirelessPendingToCapsule { count ->
                                 localCapsuleReloadTick++
@@ -447,7 +452,7 @@ fun MultiDeviceLinkCategoryContent(
             }
         )
 
-        TextButton(
+        StudioTextButton(
             onClick = { showMorePromptDetails = !showMorePromptDetails },
             modifier = Modifier.testTag("toggle_more_prompt_details_button")
         ) {
@@ -575,7 +580,7 @@ fun MultiDeviceLinkCategoryContent(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val dir = targetCap.capsuleDir
                         capsulePendingDelete = null
@@ -590,7 +595,7 @@ fun MultiDeviceLinkCategoryContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { capsulePendingDelete = null }) {
+                StudioTextButton(onClick = { capsulePendingDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -645,7 +650,7 @@ private fun WirelessCapsuleItemCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val exportInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onExportZip,
                     interactionSource = exportInteraction,
                     shape = RoundedCornerShape(10.dp),
@@ -659,7 +664,7 @@ private fun WirelessCapsuleItemCard(
                     Text(S.wireless.exportZipButton, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                 }
                 val importInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onImportAsProject,
                     interactionSource = importInteraction,
                     shape = RoundedCornerShape(10.dp),
@@ -673,7 +678,7 @@ private fun WirelessCapsuleItemCard(
                     Text(S.wireless.importToProjectButton, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                 }
                 val deleteInteraction = remember { MutableInteractionSource() }
-                IconButton(
+                StudioIconButton(
                     onClick = onDelete,
                     interactionSource = deleteInteraction,
                     modifier = Modifier
@@ -773,7 +778,7 @@ private fun LinkConnectionOverviewCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val openLinkInteraction = remember { MutableInteractionSource() }
-                Button(
+                StudioButton(
                     onClick = onOpenPairingDialog,
                     interactionSource = openLinkInteraction,
                     shape = RoundedCornerShape(14.dp),
@@ -794,7 +799,7 @@ private fun LinkConnectionOverviewCard(
                 }
                 if (isConnected || isWaiting) {
                     val disconnectInteraction = remember { MutableInteractionSource() }
-                    OutlinedButton(
+                    StudioOutlinedButton(
                         onClick = onDisconnect,
                         interactionSource = disconnectInteraction,
                         shape = RoundedCornerShape(14.dp),
@@ -861,7 +866,7 @@ fun PromptVisualPresetGrid(
                             .studioTactile(presetInteraction, pressScale = 0.975f, hoverScale = 1.015f)
                             .clip(RoundedCornerShape(16.dp))
                             .hoverable(presetInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = presetInteraction,
                                 indication = null
                             ) { onSelectPreset(preset) }

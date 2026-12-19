@@ -17,7 +17,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -107,6 +106,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 private val nextWordEditorLocalKeyId = AtomicLong(1L)
 
@@ -787,7 +792,7 @@ fun WordListEditorScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = { requestBack() },
                         modifier = Modifier.testTag("word_editor_back_button")
                     ) {
@@ -796,7 +801,7 @@ fun WordListEditorScreen(
                 },
                 actions = {
                     val isCompactTopBar = LocalAppWindowMetrics.current.widthDp < 460.dp
-                    TextButton(
+                    StudioTextButton(
                         onClick = { handleSave(openRecordingAfterSave = false) },
                         enabled = !isSaving,
                         contentPadding = PaddingValues(horizontal = if (isCompactTopBar) 8.dp else 10.dp, vertical = 6.dp),
@@ -807,7 +812,7 @@ fun WordListEditorScreen(
                         Text(S.common.save, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                     if (isCompactTopBar) {
-                        Button(
+                        StudioButton(
                             onClick = { handleSave(openRecordingAfterSave = true) },
                             enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
@@ -824,7 +829,7 @@ fun WordListEditorScreen(
                             )
                         }
                     } else {
-                        Button(
+                        StudioButton(
                             onClick = { handleSave(openRecordingAfterSave = true) },
                             enabled = !isSaving,
                             shape = RoundedCornerShape(12.dp),
@@ -927,7 +932,7 @@ fun WordListEditorScreen(
                                 .fillMaxWidth()
                                 .then(
                                     if (!alwaysExpanded) {
-                                        Modifier.clickable { showProjectInfoExpanded = !showProjectInfoExpanded }
+                                        Modifier.studioClickable { showProjectInfoExpanded = !showProjectInfoExpanded }
                                     } else {
                                         Modifier
                                     }
@@ -1099,7 +1104,7 @@ fun WordListEditorScreen(
                                             .clip(RoundedCornerShape(12.dp))
                                             .hoverable(picRowInteraction)
                                             .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                            .clickable(
+                                            .studioClickable(
                                                 interactionSource = picRowInteraction,
                                                 indication = null
                                             ) {
@@ -1317,7 +1322,7 @@ fun WordListEditorScreen(
                                             )
                                         }
                                         if (searchQuery.isNotEmpty()) {
-                                            IconButton(
+                                            StudioIconButton(
                                                 onClick = { searchQuery = "" },
                                                 modifier = Modifier.size(28.dp)
                                             ) {
@@ -1332,7 +1337,7 @@ fun WordListEditorScreen(
                                     }
                                 }
 
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         editingWordIndex = null
                                         wordDialogSessionSeq++
@@ -1398,7 +1403,7 @@ fun WordListEditorScreen(
                                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                                         )
                                         if (draftItems.size > 1) {
-                                            TextButton(
+                                            StudioTextButton(
                                                 onClick = {
                                                     val seen = mutableSetOf<String>()
                                                     val deduped = draftItems.filter { item ->
@@ -1425,7 +1430,7 @@ fun WordListEditorScreen(
                                             }
                                         }
                                         if (draftItems.isNotEmpty()) {
-                                            TextButton(
+                                            StudioTextButton(
                                                 onClick = { showClearConfirmDialog = true },
                                                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
@@ -1518,7 +1523,7 @@ fun WordListEditorScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Button(
+                                                    StudioButton(
                                                         onClick = { showTemplateDialog = true },
                                                         shape = RoundedCornerShape(12.dp),
                                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -1528,7 +1533,7 @@ fun WordListEditorScreen(
                                                         Spacer(modifier = Modifier.width(6.dp))
                                                         Text(S.wordEditor.chooseTemplateButton, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                                     }
-                                                    OutlinedButton(
+                                                    StudioOutlinedButton(
                                                         onClick = { handlePasteFromClipboard() },
                                                         shape = RoundedCornerShape(12.dp),
                                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -1547,7 +1552,7 @@ fun WordListEditorScreen(
                                                 ) {
                                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                         Spacer(modifier = Modifier.height(10.dp))
-                                                        FilledTonalButton(
+                                                        StudioFilledTonalButton(
                                                             onClick = {
                                                                 batchImagesPickerLauncher.launch(
                                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1987,7 +1992,7 @@ fun WordListEditorScreen(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
                                     )
                                 }
-                                TextButton(
+                                StudioTextButton(
                                     onClick = { showFormatHelpDialog = true },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
@@ -2003,7 +2008,7 @@ fun WordListEditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
@@ -2029,7 +2034,7 @@ fun WordListEditorScreen(
                                 Text(S.wordEditor.pasteTextButton, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
 
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = {
                                     val txtToCopy = if (rawTxtDirty) rawTxtContent else buildTxtFromCurrentDrafts()
                                     if (txtToCopy.isBlank()) {
@@ -2050,7 +2055,7 @@ fun WordListEditorScreen(
                             }
 
                             if (rawTxtDirty) {
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         syncTxtToDrafts(rawTxtContent)
                                         editTab = 0
@@ -2127,7 +2132,7 @@ fun WordListEditorScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = 8.dp)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     batchImagesPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -2158,7 +2163,7 @@ fun WordListEditorScreen(
                             .padding(top = 8.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = { showTemplateDialog = true },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -2179,7 +2184,7 @@ fun WordListEditorScreen(
                             )
                         }
 
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = { handlePasteFromClipboard() },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -2200,7 +2205,7 @@ fun WordListEditorScreen(
                             )
                         }
 
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = { txtFileLauncher.launch("*/*") },
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -2266,7 +2271,7 @@ fun WordListEditorScreen(
                                         enter = StudioMotion.verticalPanelEnter,
                                         exit = StudioMotion.verticalPanelExit
                                     ) {
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 batchImagesPickerLauncher.launch(
                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -2295,7 +2300,7 @@ fun WordListEditorScreen(
                                             )
                                         }
                                     }
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = { showTemplateDialog = true },
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
@@ -2307,7 +2312,7 @@ fun WordListEditorScreen(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(S.wordEditor.commonTemplatesButton, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = { handlePasteFromClipboard() },
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
@@ -2319,7 +2324,7 @@ fun WordListEditorScreen(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(S.wordEditor.pasteClipboardAsWordListButton, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
-                                    OutlinedButton(
+                                    StudioOutlinedButton(
                                         onClick = { txtFileLauncher.launch("*/*") },
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
@@ -2401,7 +2406,7 @@ fun WordListEditorScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable {
+                                .studioClickable {
                                     showTemplateDialog = false
                                     val parsed = viewModel.parseImportTextToParsedWords(tpl.rawContent)
                                     if (editTab == 1 && rawTxtDirty) {
@@ -2456,7 +2461,7 @@ fun WordListEditorScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showTemplateDialog = false }) {
+                StudioTextButton(onClick = { showTemplateDialog = false }) {
                     Text(S.common.close)
                 }
             }
@@ -2480,7 +2485,7 @@ fun WordListEditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = {
                             applyParsedWords(incoming, replace = true, templateMeta = meta)
                             pendingImportParsedWords = null
@@ -2495,7 +2500,7 @@ fun WordListEditorScreen(
                     ) {
                         Text(S.wordEditor.replaceCurrentListButton, maxLines = 1, softWrap = false)
                     }
-                    Button(
+                    StudioButton(
                         onClick = {
                             applyParsedWords(incoming, replace = false, templateMeta = meta)
                             pendingImportParsedWords = null
@@ -2513,7 +2518,7 @@ fun WordListEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(
+                StudioTextButton(
                     onClick = {
                         pendingImportParsedWords = null
                         pendingTemplateMeta = null
@@ -2655,7 +2660,7 @@ fun WordListEditorScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = { launchSinglePhotoPick { wordImagePath = it } },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                             shape = RoundedCornerShape(8.dp),
@@ -2666,7 +2671,7 @@ fun WordListEditorScreen(
                                             Text(S.wordEditor.pickImageShort, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                         }
                                         if (!DesktopAdaptiveState.isDesktopPlatform) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = { launchCameraPhotoCapture { wordImagePath = it } },
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                                 shape = RoundedCornerShape(8.dp),
@@ -2678,7 +2683,7 @@ fun WordListEditorScreen(
                                             }
                                         }
                                         if (wordImagePath.isNotBlank()) {
-                                            TextButton(
+                                            StudioTextButton(
                                                 onClick = { wordImagePath = "" },
                                                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
@@ -2695,7 +2700,7 @@ fun WordListEditorScreen(
                 }
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val cleanW = wordText.trim()
                         if (cleanW.isEmpty()) {
@@ -2735,7 +2740,7 @@ fun WordListEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddOrEditWordDialog = false }) {
+                StudioTextButton(onClick = { showAddOrEditWordDialog = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -2779,7 +2784,7 @@ fun WordListEditorScreen(
                                 .fillMaxWidth()
                                 .height(170.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable {
+                                .studioClickable {
                                     activeImageMenuRowKey = null
                                     previewImageTarget = rowItem.text to rowItem.imagePath
                                 }
@@ -2802,7 +2807,7 @@ fun WordListEditorScreen(
                         )
                     }
 
-                    Button(
+                    StudioButton(
                         onClick = {
                             val targetKey = rowItem.localKey
                             activeImageMenuRowKey = null
@@ -2828,7 +2833,7 @@ fun WordListEditorScreen(
                     }
 
                     if (!DesktopAdaptiveState.isDesktopPlatform) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = {
                                 val targetKey = rowItem.localKey
                                 activeImageMenuRowKey = null
@@ -2856,7 +2861,7 @@ fun WordListEditorScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = {
                                     activeImageMenuRowKey = null
                                     previewImageTarget = rowItem.text to rowItem.imagePath
@@ -2870,7 +2875,7 @@ fun WordListEditorScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(S.wordEditor.viewLargeImage, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = {
                                     val targetIdx = draftItems.indexOfFirst { it.localKey == rowItem.localKey }
                                     if (targetIdx in draftItems.indices) {
@@ -2895,7 +2900,7 @@ fun WordListEditorScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { activeImageMenuRowKey = null }) {
+                StudioTextButton(onClick = { activeImageMenuRowKey = null }) {
                     Text(S.common.close)
                 }
             }
@@ -2944,7 +2949,7 @@ fun WordListEditorScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { previewImageTarget = null }) {
+                StudioButton(onClick = { previewImageTarget = null }) {
                     Text(S.common.close)
                 }
             }
@@ -2984,7 +2989,7 @@ fun WordListEditorScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { showFormatHelpDialog = false }) {
+                StudioButton(onClick = { showFormatHelpDialog = false }) {
                     Text(S.common.gotIt)
                 }
             }
@@ -2998,7 +3003,7 @@ fun WordListEditorScreen(
             title = { Text(S.wordEditor.clearConfirmTitle, fontWeight = FontWeight.Bold) },
             text = { Text(S.wordEditor.clearConfirmBody) },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         draftItems.clear()
                         rawTxtContent = ""
@@ -3012,7 +3017,7 @@ fun WordListEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirmDialog = false }) {
+                StudioTextButton(onClick = { showClearConfirmDialog = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -3029,7 +3034,7 @@ fun WordListEditorScreen(
             title = { Text(S.wordEditor.discardChangesTitle, fontWeight = FontWeight.Bold) },
             text = { Text(S.wordEditor.discardChangesBody) },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val switchTarget = pendingSwitchTargetProject
                         showDiscardConfirmDialog = false
@@ -3046,7 +3051,7 @@ fun WordListEditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(
+                StudioTextButton(
                     onClick = {
                         showDiscardConfirmDialog = false
                         pendingSwitchTargetProject = null
@@ -3267,7 +3272,7 @@ private fun WordEditorDraftRow(
             .clip(RoundedCornerShape(13.dp))
             .hoverable(cardInteraction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = cardInteraction,
                 indication = null
             ) {
@@ -3338,7 +3343,7 @@ private fun WordEditorDraftRow(
                             .size(imgSize)
                             .clip(RoundedCornerShape(9.dp))
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onClickImageSlot(item.localKey) }
+                            .studioClickable { onClickImageSlot(item.localKey) }
                             .testTag("word_row_image_slot_$realIndex")
                     ) {
                         if (thumbBitmap != null) {
@@ -3443,7 +3448,7 @@ private fun WordEditorDraftRow(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!compactGridCard) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = { onMoveUp(realIndex) },
                         enabled = canMoveUp,
                         modifier = Modifier
@@ -3456,7 +3461,7 @@ private fun WordEditorDraftRow(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    IconButton(
+                    StudioIconButton(
                         onClick = { onMoveDown(realIndex) },
                         enabled = canMoveDown,
                         modifier = Modifier
@@ -3481,7 +3486,7 @@ private fun WordEditorDraftRow(
                     animationSpec = StudioMotion.microTween(),
                     label = "WordDelTint_${item.localKey}"
                 )
-                IconButton(
+                StudioIconButton(
                     onClick = { onDelete(realIndex) },
                     interactionSource = delInteraction,
                     modifier = Modifier

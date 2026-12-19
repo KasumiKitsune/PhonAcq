@@ -93,6 +93,9 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
 
 /**
  * 麦克风设备检测信息
@@ -624,7 +627,7 @@ fun SoundCheckScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("sound_check_back_button")
                     ) {
@@ -635,7 +638,7 @@ fun SoundCheckScreen(
                     }
                 },
                 actions = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             deviceRefreshTick++
                             if (audioInitError != null) {
@@ -874,7 +877,7 @@ fun SoundCheckScreen(
                                 onTogglePlayback = togglePlaybackAction
                             )
                             if (onGoToRecordingWorkspace != null) {
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         stopPlaybackIfNeeded()
                                         onGoToRecordingWorkspace()
@@ -983,7 +986,7 @@ fun SoundCheckScreen(
 
                     // 底部放心开录按钮
                     if (onGoToRecordingWorkspace != null) {
-                        Button(
+                        StudioButton(
                             onClick = {
                                 stopPlaybackIfNeeded()
                                 onGoToRecordingWorkspace()
@@ -1057,7 +1060,7 @@ private fun PermissionRequiredBanner(
                 color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f),
                 lineHeight = 19.sp
             )
-            Button(
+            StudioButton(
                 onClick = onRequestPermission,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
@@ -1111,7 +1114,7 @@ private fun AudioCaptureErrorBanner(
                     lineHeight = 19.sp
                 )
             }
-            Button(
+            StudioButton(
                 onClick = onRetry,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
@@ -1608,7 +1611,7 @@ private fun RealTimeMonitorCard(
                     )
                 }
 
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onStartAmbientCheck,
                     enabled = enabled && !isMeasuringAmbient,
                     shape = RoundedCornerShape(12.dp),
@@ -1782,7 +1785,7 @@ private fun TestRecordEarlyStopButton(
     val canFinishEarly by remember(elapsedSecProvider) {
         derivedStateOf { elapsedSecProvider() >= 1.2f }
     }
-    Button(
+    StudioButton(
         onClick = onStopTestRecordEarly,
         enabled = canFinishEarly,
         colors = ButtonDefaults.buttonColors(
@@ -1931,7 +1934,7 @@ private fun TestRecordAndPlaybackCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
+                    StudioButton(
                         onClick = onStartTestRecord,
                         enabled = hasPermission && !isAnalyzingTest,
                         shape = RoundedCornerShape(14.dp),
@@ -1951,7 +1954,7 @@ private fun TestRecordAndPlaybackCard(
                     }
 
                     if (testReport != null) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onTogglePlayback,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(

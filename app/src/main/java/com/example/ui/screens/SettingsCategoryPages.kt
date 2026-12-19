@@ -18,7 +18,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -77,6 +76,12 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 enum class SettingsMenuGroup {
     CORE_WORKFLOW,
@@ -358,7 +363,7 @@ internal fun RecordingControlCategoryContent(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { showFineSwitchDetails = !showFineSwitchDetails }
+                    .studioClickable { showFineSwitchDetails = !showFineSwitchDetails }
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -834,7 +839,7 @@ internal fun QuickNotesCategoryContent(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newToneInput.isNotBlank()) {
                         onAddToneSymbol(newToneInput)
@@ -893,7 +898,7 @@ internal fun QuickNotesCategoryContent(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newInitialInput.isNotBlank()) {
                         onAddIpaInitial(newInitialInput)
@@ -952,7 +957,7 @@ internal fun QuickNotesCategoryContent(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newFinalInput.isNotBlank()) {
                         onAddIpaFinal(newFinalInput)
@@ -1012,7 +1017,7 @@ internal fun QuickNotesCategoryContent(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newTagInput.isNotBlank()) {
                         onAddFieldTag(newTagInput)
@@ -1033,7 +1038,7 @@ internal fun QuickNotesCategoryContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            OutlinedButton(
+            StudioOutlinedButton(
                 onClick = {
                     onResetDefaults()
                     Toast.makeText(context, S.settings.restoredDefaultQuickNotesToast, Toast.LENGTH_SHORT).show()
@@ -1352,7 +1357,7 @@ internal fun ExportStorageCategoryContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = {
                         if (!isImportingBackupZip) {
                             onLaunchImportBackupZip()
@@ -1372,7 +1377,7 @@ internal fun ExportStorageCategoryContent(
                         Text(S.settings.importBackupZipButton, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = {
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) {
@@ -1391,7 +1396,7 @@ internal fun ExportStorageCategoryContent(
                     Text(S.settings.cleanCacheButton, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (!isSimpleMode) {
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onOpenRecordingsCleanup,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
@@ -1549,7 +1554,7 @@ private fun ThemePaletteSwatchCard(
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
@@ -1855,7 +1860,7 @@ private fun SettingsModeOptionCard(
             }
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
@@ -2127,7 +2132,7 @@ fun QuickNoteCustomizationScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("quick_note_editor_back_button")
                     ) {
@@ -2156,7 +2161,7 @@ fun QuickNoteCustomizationScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onResetDefaults,
                         modifier = Modifier.testTag("quick_note_reset_defaults_button")
                     ) {
@@ -2168,7 +2173,7 @@ fun QuickNoteCustomizationScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(S.settings.restoreDefaultItemsBtn, fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
+                    StudioButton(
                         onClick = onBack,
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
@@ -2267,7 +2272,7 @@ fun QuickNoteCustomizationScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newToneInput.isNotBlank()) {
                                         onAddToneSymbol(newToneInput)
@@ -2335,7 +2340,7 @@ fun QuickNoteCustomizationScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newInitialInput.isNotBlank()) {
                                         onAddIpaInitial(newInitialInput)
@@ -2403,7 +2408,7 @@ fun QuickNoteCustomizationScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newFinalInput.isNotBlank()) {
                                         onAddIpaFinal(newFinalInput)
@@ -2472,7 +2477,7 @@ fun QuickNoteCustomizationScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newTagInput.isNotBlank()) {
                                         onAddFieldTag(newTagInput)

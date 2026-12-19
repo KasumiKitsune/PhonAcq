@@ -23,7 +23,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -92,6 +91,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Investigator-facing 遥控端 (Remote Controller) fieldwork console in Material You style.
@@ -386,7 +391,7 @@ fun RemoteControllerLinkScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(
+                            StudioTextButton(
                                 onClick = { wireless.clearBanner() },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
@@ -437,7 +442,7 @@ fun RemoteControllerLinkScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         wireless.startHostingSession(
                                             hostRole = LinkRole.CONTROLLER,
@@ -455,7 +460,7 @@ fun RemoteControllerLinkScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("重新等待连接", maxLines = 1, softWrap = false)
                                 }
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = onExitSession,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.testTag("controller_disconnected_exit_button")
@@ -692,7 +697,7 @@ fun RemoteControllerLinkScreen(
                     Text(S.wireless.noHeadphonesBody)
                 },
                 confirmButton = {
-                    Button(
+                    StudioButton(
                         onClick = {
                             wireless.earMonitor.setMonitoringEnabled(true, forceSpeakerOverride = true)
                             showHeadphoneGuardDialog = false
@@ -702,7 +707,7 @@ fun RemoteControllerLinkScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showHeadphoneGuardDialog = false }) {
+                    StudioTextButton(onClick = { showHeadphoneGuardDialog = false }) {
                         Text(S.common.cancel, maxLines = 1, softWrap = false)
                     }
                 }
@@ -854,7 +859,7 @@ private fun ControllerTopBar(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (showWordDrawerAction) {
                         val listInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = onOpenWordDrawer,
                             interactionSource = listInteraction,
                             modifier = Modifier
@@ -866,7 +871,7 @@ private fun ControllerTopBar(
                         }
                     }
                     val policyInteraction = remember { MutableInteractionSource() }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenPolicySheet,
                         interactionSource = policyInteraction,
                         modifier = Modifier
@@ -877,7 +882,7 @@ private fun ControllerTopBar(
                         Icon(Icons.Default.Tune, contentDescription = S.wireless.promptSettingsDesc, modifier = Modifier.size(21.dp))
                     }
                     val disconnectInteraction = remember { MutableInteractionSource() }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onDisconnect,
                         interactionSource = disconnectInteraction,
                         modifier = Modifier
@@ -1070,7 +1075,7 @@ private fun ControllerCenterStageCard(
                             .studioTactile(projPillInteraction, pressScale = 0.96f)
                             .clip(RoundedCornerShape(10.dp))
                             .hoverable(projPillInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = projPillInteraction,
                                 indication = null,
                                 onClick = onOpenProjectSwitcher
@@ -1124,7 +1129,7 @@ private fun ControllerCenterStageCard(
                             .studioTactile(spkPillInteraction, pressScale = 0.96f)
                             .clip(RoundedCornerShape(10.dp))
                             .hoverable(spkPillInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = spkPillInteraction,
                                 indication = null,
                                 onClick = onOpenSpeakerSwitcher
@@ -1267,7 +1272,7 @@ private fun ControllerCenterStageCard(
                             )
                             if (snapshot.availableProjects.isNotEmpty()) {
                                 val pickProjInteraction = remember { MutableInteractionSource() }
-                                Button(
+                                StudioButton(
                                     onClick = onOpenProjectSwitcher,
                                     interactionSource = pickProjInteraction,
                                     shape = RoundedCornerShape(13.dp),
@@ -1304,7 +1309,7 @@ private fun ControllerCenterStageCard(
                                 fontWeight = FontWeight.Bold,
                                 color = cs.onSurface
                             )
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = onOpenProjectSwitcher,
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -1420,7 +1425,7 @@ private fun ControllerCenterStageCard(
                                                     .studioTactile(tempRemarkInteraction, pressScale = 0.95f)
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .hoverable(tempRemarkInteraction)
-                                                    .clickable(
+                                                    .studioClickable(
                                                         interactionSource = tempRemarkInteraction,
                                                         indication = null,
                                                         onClick = onToggleTempRemark
@@ -1474,7 +1479,7 @@ private fun ControllerCenterStageCard(
                                                 .studioTactile(hideTextInteraction, pressScale = 0.95f)
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .hoverable(hideTextInteraction)
-                                                .clickable(
+                                                .studioClickable(
                                                     interactionSource = hideTextInteraction,
                                                     indication = null,
                                                     onClick = onToggleGlobalHideWordText
@@ -1526,7 +1531,7 @@ private fun ControllerCenterStageCard(
                                                     .studioTactile(tempTextInteraction, pressScale = 0.95f)
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .hoverable(tempTextInteraction)
-                                                    .clickable(
+                                                    .studioClickable(
                                                         interactionSource = tempTextInteraction,
                                                         indication = null,
                                                         onClick = onToggleTempWordText
@@ -1622,7 +1627,7 @@ private fun ControllerCenterStageCard(
                 ) {
                     val canPrev = currentWord != null && snapshot.currentSeqPos > 0
                     val prevInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onPrev,
                         enabled = canPrev,
                         interactionSource = prevInteraction,
@@ -1671,7 +1676,7 @@ private fun ControllerCenterStageCard(
 
                     val canNext = currentWord != null && snapshot.currentSeqPos < snapshot.totalWords - 1
                     val nextInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onNext,
                         enabled = canNext,
                         interactionSource = nextInteraction,
@@ -1742,7 +1747,7 @@ private fun ControllerCenterStageCard(
                             .studioTactile(holdAdvInteraction, pressScale = 0.95f)
                             .clip(RoundedCornerShape(999.dp))
                             .hoverable(holdAdvInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = holdAdvInteraction,
                                 indication = null,
                                 onClick = onToggleAutoAdvanceHold
@@ -1793,7 +1798,7 @@ private fun ControllerCenterStageCard(
                             .studioTactile(pttInteraction, pressScale = 0.95f)
                             .clip(RoundedCornerShape(999.dp))
                             .hoverable(pttInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = pttInteraction,
                                 indication = null,
                                 onClick = onToggleStrictPushToTalk
@@ -1832,7 +1837,7 @@ private fun ControllerCenterStageCard(
             ) {
                 val auditionEnabled = currentWord?.isRecorded == true
                 val auditionInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onAudition,
                     enabled = auditionEnabled,
                     interactionSource = auditionInteraction,
@@ -1861,7 +1866,7 @@ private fun ControllerCenterStageCard(
 
                 val flagEnabled = currentWord?.isRecorded == true
                 val flagInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onToggleFlag,
                     enabled = flagEnabled,
                     interactionSource = flagInteraction,
@@ -1886,7 +1891,7 @@ private fun ControllerCenterStageCard(
 
                 val jumpEnabled = currentWord != null && snapshot.totalWords > snapshot.recordedCount
                 val jumpInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onJumpNextUnrecorded,
                     enabled = jumpEnabled,
                     interactionSource = jumpInteraction,
@@ -1974,7 +1979,7 @@ private fun ControllerProjectSpeakerDialog(
                                 color = cs.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = onDismiss) {
+                        StudioIconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = S.common.close)
                         }
                     }
@@ -2019,7 +2024,7 @@ private fun ControllerProjectSpeakerDialog(
                                         .studioTactile(tabInteraction, pressScale = 0.975f)
                                         .clip(RoundedCornerShape(10.dp))
                                         .hoverable(tabInteraction)
-                                        .clickable(
+                                        .studioClickable(
                                             interactionSource = tabInteraction,
                                             indication = null
                                         ) { selectedTab = idx }
@@ -2095,7 +2100,7 @@ private fun ControllerProjectSpeakerDialog(
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { showCreateSpeakerForm = !showCreateSpeakerForm },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -2174,7 +2179,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 val clean = newSpkName.trim()
                                                 if (clean.isNotEmpty()) {
@@ -2261,7 +2266,7 @@ private fun RemoteProjectOptionItem(
             .studioTactile(interactionSource, pressScale = 0.985f)
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
@@ -2343,7 +2348,7 @@ private fun RemoteSpeakerOptionItem(
             .studioTactile(interactionSource, pressScale = 0.985f)
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
@@ -2834,7 +2839,7 @@ private fun ControllerWordListPane(
                         modifier = Modifier
                             .studioTactile(shuffleInteraction, pressScale = 0.95f)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = shuffleInteraction,
                                 indication = null,
                                 onClick = onToggleShuffle
@@ -2864,7 +2869,7 @@ private fun ControllerWordListPane(
                     }
                 }
                 val changeListInteraction = remember { MutableInteractionSource() }
-                TextButton(
+                StudioTextButton(
                     onClick = onOpenProjectSwitcher,
                     interactionSource = changeListInteraction,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -2913,7 +2918,7 @@ private fun ControllerWordListPane(
                             .studioTactile(rowInteraction, pressScale = 0.98f)
                             .clip(RoundedCornerShape(12.dp))
                             .hoverable(rowInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = rowInteraction,
                                 indication = null
                             ) { onSelectSeqPos(item.seqPos) }

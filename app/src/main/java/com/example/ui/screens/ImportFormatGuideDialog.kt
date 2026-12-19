@@ -33,10 +33,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,6 +63,8 @@ import com.example.ui.components.StudioDialogEnterAnimation
 import com.example.ui.components.StudioHorizontalScrollStrip
 import com.example.ui.components.StudioModalDialog
 import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
 
 /**
  * Pure Material You visual guide dialog illustrating recommended spreadsheet/text wordlist layouts,
@@ -128,7 +128,7 @@ fun ImportFormatGuideDialog(
                                     color = cs.onSurfaceVariant
                                 )
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier
                                     .size(48.dp)
@@ -306,7 +306,7 @@ fun ImportFormatGuideDialog(
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            Button(
+                            StudioButton(
                                 onClick = onDismiss,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier

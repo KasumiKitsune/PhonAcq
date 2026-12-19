@@ -20,7 +20,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -82,6 +81,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledIconButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private val ILLEGAL_EXPORT_FILENAME_REGEX = Regex("""[/\\:*?"<>|\p{Cntrl}\s]+""")
 
@@ -614,7 +622,7 @@ fun ArchiveExplorerScreen(
                             },
                             navigationIcon = {
                                 if (!isTablet) {
-                                    IconButton(onClick = onNavigateBack) {
+                                    StudioIconButton(onClick = onNavigateBack) {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = S.common.back)
                                     }
                                 }
@@ -628,7 +636,7 @@ fun ArchiveExplorerScreen(
                                                 tooltip = { PlainTooltip { Text(S.archive.macroReportButton) } },
                                                 state = rememberTooltipState()
                                             ) {
-                                                FilledTonalIconButton(
+                                                StudioFilledTonalIconButton(
                                                     onClick = { showMacroSummarySheet = true },
                                                     modifier = Modifier
                                                         .padding(end = 4.dp)
@@ -643,7 +651,7 @@ fun ArchiveExplorerScreen(
                                                 }
                                             }
                                         } else {
-                                            FilledTonalButton(
+                                            StudioFilledTonalButton(
                                                 onClick = { showMacroSummarySheet = true },
                                                 shape = RoundedCornerShape(10.dp),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -664,7 +672,7 @@ fun ArchiveExplorerScreen(
                                             tooltip = { PlainTooltip { Text(S.archive.exportProjectButton) } },
                                             state = rememberTooltipState()
                                         ) {
-                                            FilledIconButton(
+                                            StudioFilledIconButton(
                                                 onClick = {
                                                     if (isContinuousPlaying) {
                                                         viewModel.stopContinuousPlayback()
@@ -684,7 +692,7 @@ fun ArchiveExplorerScreen(
                                             }
                                         }
                                     } else {
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 if (isContinuousPlaying) {
                                                     viewModel.stopContinuousPlayback()
@@ -871,7 +879,9 @@ fun ArchiveExplorerScreen(
                                 },
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.testTag("archive_scroll_to_top_button")
+                                modifier = Modifier
+                                    .desktopHandCursor()
+                                    .testTag("archive_scroll_to_top_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowUp,
@@ -940,7 +950,7 @@ fun ArchiveExplorerScreen(
                                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = S.common.search, modifier = Modifier.size(18.dp)) },
                                         trailingIcon = {
                                             if (searchText.isNotEmpty()) {
-                                                IconButton(onClick = { searchText = "" }) {
+                                                StudioIconButton(onClick = { searchText = "" }) {
                                                     Icon(Icons.Default.Clear, contentDescription = S.archive.clearSearchDesc, modifier = Modifier.size(16.dp))
                                                 }
                                             }
@@ -966,7 +976,7 @@ fun ArchiveExplorerScreen(
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { showSpeakerDropdown = true }
+                                                    .studioClickable { showSpeakerDropdown = true }
                                                     .testTag("speaker_filter_chip")
                                             ) {
                                                 Row(
@@ -1039,6 +1049,7 @@ fun ArchiveExplorerScreen(
                                                     }
                                                     DropdownMenuItem(
                                                         text = { Text(itemLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        modifier = Modifier.desktopHandCursor(),
                                                         onClick = {
                                                             viewModel.selectSpeaker(s)
                                                             showSpeakerDropdown = false
@@ -1070,7 +1081,7 @@ fun ArchiveExplorerScreen(
                                                 animationSpec = StudioMotion.shortInTween(),
                                                 label = "sidebarContPlayFg"
                                             )
-                                            FilledTonalButton(
+                                            StudioFilledTonalButton(
                                                 onClick = {
                                                     if (isContinuousPlaying) {
                                                         viewModel.stopContinuousPlayback()
@@ -1167,7 +1178,7 @@ fun ArchiveExplorerScreen(
                                         }
 
                                         if (!isSimpleMode) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = { viewModel.setShowGlobalManagement(true) },
                                                 shape = RoundedCornerShape(12.dp),
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
@@ -1263,6 +1274,7 @@ fun ArchiveExplorerScreen(
                                                         ) {
                                                             DropdownMenuItem(
                                                                 text = { Text("全部分组 (${words.size})") },
+                                                                modifier = Modifier.desktopHandCursor(),
                                                                 onClick = {
                                                                     selectedGroupFilter = null
                                                                     showGroupMenu = false
@@ -1271,6 +1283,7 @@ fun ArchiveExplorerScreen(
                                                             availableWordGroups.forEach { (grp, count) ->
                                                                 DropdownMenuItem(
                                                                     text = { Text("$grp ($count)") },
+                                                                    modifier = Modifier.desktopHandCursor(),
                                                                     onClick = {
                                                                         selectedGroupFilter = grp
                                                                         showGroupMenu = false
@@ -1349,7 +1362,7 @@ fun ArchiveExplorerScreen(
                                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = S.common.search, modifier = Modifier.size(20.dp)) },
                                         trailingIcon = {
                                             if (searchText.isNotEmpty()) {
-                                                IconButton(onClick = { searchText = "" }) {
+                                                StudioIconButton(onClick = { searchText = "" }) {
                                                     Icon(Icons.Default.Clear, contentDescription = S.archive.clearSearchDesc, modifier = Modifier.size(18.dp))
                                                 }
                                             }
@@ -1372,7 +1385,7 @@ fun ArchiveExplorerScreen(
                                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(12.dp))
-                                                        .clickable { showSpeakerDropdown = true }
+                                                        .studioClickable { showSpeakerDropdown = true }
                                                         .testTag("speaker_filter_chip")
                                                 ) {
                                                     Row(
@@ -1443,6 +1456,7 @@ fun ArchiveExplorerScreen(
                                                         }
                                                         DropdownMenuItem(
                                                             text = { Text(itemLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                            modifier = Modifier.desktopHandCursor(),
                                                             onClick = {
                                                                 viewModel.selectSpeaker(s)
                                                                 showSpeakerDropdown = false
@@ -1477,7 +1491,7 @@ fun ArchiveExplorerScreen(
                                                         animationSpec = StudioMotion.shortInTween(),
                                                         label = "compactContPlayFg"
                                                     )
-                                                    FilledTonalButton(
+                                                    StudioFilledTonalButton(
                                                         onClick = {
                                                             if (isContinuousPlaying) {
                                                                 viewModel.stopContinuousPlayback()
@@ -1520,7 +1534,7 @@ fun ArchiveExplorerScreen(
                                                 }
 
                                                 if (!isSimpleMode) {
-                                                    TextButton(
+                                                    StudioTextButton(
                                                         onClick = { viewModel.setShowGlobalManagement(true) },
                                                         contentPadding = PaddingValues(horizontal = if (isCompactToolbar) 6.dp else 8.dp, vertical = 4.dp)
                                                     ) {
@@ -1587,6 +1601,7 @@ fun ArchiveExplorerScreen(
                                                         ) {
                                                             DropdownMenuItem(
                                                                 text = { Text("全部分组 (${words.size})") },
+                                                                modifier = Modifier.desktopHandCursor(),
                                                                 onClick = {
                                                                     selectedGroupFilter = null
                                                                     showGroupMenu = false
@@ -1595,6 +1610,7 @@ fun ArchiveExplorerScreen(
                                                             availableWordGroups.forEach { (grp, count) ->
                                                                 DropdownMenuItem(
                                                                     text = { Text("$grp ($count)") },
+                                                                    modifier = Modifier.desktopHandCursor(),
                                                                     onClick = {
                                                                         selectedGroupFilter = grp
                                                                         showGroupMenu = false
@@ -1677,7 +1693,7 @@ fun ArchiveExplorerScreen(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         viewModel.removeRecordingOfWord(targetWord)
                         wordPendingDelete = null
@@ -1690,7 +1706,7 @@ fun ArchiveExplorerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { wordPendingDelete = null }) {
+                StudioTextButton(onClick = { wordPendingDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -1750,13 +1766,13 @@ fun ArchiveWordItemRow(
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
+                        .studioClickable(
                             interactionSource = hoverSrc,
                             indication = null,
                             onClick = onRowClicked
                         )
                 } else {
-                    Modifier.clickable(onClick = onRowClicked)
+                    Modifier.studioClickable(onClick = onRowClicked)
                 }
             )
             .testTag("archive_row_${word.id}"),
@@ -1905,7 +1921,7 @@ fun ArchiveWordItemRow(
                                         Modifier
                                             .clip(RoundedCornerShape(4.dp))
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { onToggleQualityFlag() }
+                                            .studioClickable { onToggleQualityFlag() }
                                     } else {
                                         Modifier
                                     }
@@ -2001,7 +2017,7 @@ fun ArchiveWordItemRow(
                                     modifier = Modifier.size(34.dp)
                                 )
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onPlayToggle,
                                 modifier = Modifier
                                     .size(38.dp)
@@ -2030,7 +2046,7 @@ fun ArchiveWordItemRow(
                                 animationSpec = StudioMotion.shortInTween(),
                                 label = "archiveFlagTint_${word.id}"
                             )
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onToggleQualityFlag,
                                 modifier = Modifier
                                     .size(38.dp)
@@ -2053,7 +2069,7 @@ fun ArchiveWordItemRow(
                         }
 
                         if (showAcousticDetailsButton) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onShowPhoneticDetails,
                                 modifier = Modifier
                                     .size(38.dp)
@@ -2068,7 +2084,7 @@ fun ArchiveWordItemRow(
                             }
                         }
 
-                        IconButton(
+                        StudioIconButton(
                             onClick = onDeleteAudio,
                             modifier = Modifier
                                 .size(38.dp)

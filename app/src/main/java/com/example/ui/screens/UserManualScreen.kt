@@ -14,7 +14,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,6 +66,10 @@ import com.example.ui.components.StudioSidebarNavItem
 import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.rememberStudioInteraction
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.studioClickable
 
 internal data class ManualChapterMeta(
     val id: Int,
@@ -301,7 +304,7 @@ fun UserManualScreen(
                             }
                         },
                         navigationIcon = {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onBack,
                                 modifier = Modifier.testTag("user_manual_back_button")
                             ) {
@@ -313,7 +316,7 @@ fun UserManualScreen(
                         },
                         actions = {
                             if (onOpenEncyclopedia != null) {
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = onOpenEncyclopedia,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                     shape = RoundedCornerShape(12.dp),
@@ -339,7 +342,7 @@ fun UserManualScreen(
                                 }
                             }
                             if (!isTwoPaneLayout) {
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = {
                                         val targetState = !allExpanded
                                         chapters.forEach { ch ->
@@ -642,7 +645,7 @@ private fun ManualChapterPrevNextBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (prevChapter != null) {
-            OutlinedButton(
+            StudioOutlinedButton(
                 onClick = { onSelectChapter(prevChapter) },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -662,7 +665,7 @@ private fun ManualChapterPrevNextBar(
         }
 
         if (nextChapter != null) {
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = { onSelectChapter(nextChapter) },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -724,7 +727,7 @@ private fun ExpandableManualChapterCard(
                     .fillMaxWidth()
                     .hoverable(headerHoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(
+                    .studioClickable(
                         interactionSource = headerHoverSrc,
                         indication = null,
                         onClick = onToggle
@@ -905,7 +908,7 @@ internal fun ExpandableDeepDiveNote(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(13.dp))
-                    .clickable { open = !open }
+                    .studioClickable { open = !open }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween

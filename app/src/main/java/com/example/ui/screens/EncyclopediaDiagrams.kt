@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,6 +71,8 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.studioClickable
 
 /**
  * Full Material You tonal palette for publication-grade dynamic-color encyclopedia diagrams.
@@ -182,7 +182,7 @@ internal fun EncyclopediaDynamicDiagramCard(
                     .background(cs.surfaceContainerLowest)
                     .hoverable(hoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = hoverSrc, indication = null) {
+                    .studioClickable(interactionSource = hoverSrc, indication = null) {
                         showZoomLightbox = true
                     }
             ) {
@@ -255,7 +255,7 @@ internal fun EncyclopediaDynamicDiagramCard(
                                 color = cs.surfaceContainerHigh,
                                 modifier = Modifier.size(34.dp)
                             ) {
-                                IconButton(onClick = { showZoomLightbox = false }) {
+                                StudioIconButton(onClick = { showZoomLightbox = false }) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "关闭大图",

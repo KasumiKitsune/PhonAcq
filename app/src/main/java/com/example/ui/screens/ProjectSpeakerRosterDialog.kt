@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,15 +43,12 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -97,6 +93,11 @@ import com.example.ui.components.studioAnimateItem
 import com.example.ui.components.studioTactile
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import com.example.viewmodel.RecordingViewModel
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Formats a concise human-readable summary of participating speakers for cards and editor rows.
@@ -391,7 +392,7 @@ fun ProjectSpeakerRosterDialog(
                                     )
                                 }
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier
                                     .size(34.dp)
@@ -457,7 +458,7 @@ fun ProjectSpeakerRosterDialog(
                                         )
                                     }
                                     if (searchQuery.isNotEmpty()) {
-                                        IconButton(
+                                        StudioIconButton(
                                             onClick = { searchQuery = "" },
                                             modifier = Modifier.size(28.dp)
                                         ) {
@@ -624,7 +625,7 @@ fun ProjectSpeakerRosterDialog(
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .hoverable(rowSrc)
                                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                .clickable(
+                                                .studioClickable(
                                                     interactionSource = rowSrc,
                                                     indication = null
                                                 ) {
@@ -755,7 +756,7 @@ fun ProjectSpeakerRosterDialog(
                                                                 .clip(CircleShape)
                                                                 .hoverable(micSrc)
                                                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                                                .clickable(
+                                                                .studioClickable(
                                                                     interactionSource = micSrc,
                                                                     indication = null,
                                                                     enabled = !isSaving
@@ -804,7 +805,7 @@ fun ProjectSpeakerRosterDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = {
                                         resetCreateForm()
                                         isCreatingNewSpeaker = true
@@ -842,7 +843,7 @@ fun ProjectSpeakerRosterDialog(
                                     horizontalArrangement = Arrangement.spacedBy(if (isCompactBar) 4.dp else 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = onDismiss,
                                         contentPadding = PaddingValues(
                                             horizontal = if (isCompactBar) 8.dp else 12.dp,
@@ -857,7 +858,7 @@ fun ProjectSpeakerRosterDialog(
                                             softWrap = false
                                         )
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = {
                                             if (selectedIds.isEmpty()) {
                                                 Toast.makeText(
@@ -865,7 +866,7 @@ fun ProjectSpeakerRosterDialog(
                                                     S.speaker.rosterAtLeastOneHint,
                                                     Toast.LENGTH_SHORT
                                                 ).show()
-                                                return@Button
+                                                return@StudioButton
                                             }
                                             val finalIds = selectedIds + lockedRecordedIds
                                             if (liveProject != null) {
@@ -930,7 +931,7 @@ fun ProjectSpeakerRosterDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                IconButton(
+                                StudioIconButton(
                                     onClick = { isCreatingNewSpeaker = false },
                                     modifier = Modifier.size(34.dp)
                                 ) {
@@ -950,7 +951,7 @@ fun ProjectSpeakerRosterDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier.size(34.dp)
                             ) {
@@ -1080,7 +1081,7 @@ fun ProjectSpeakerRosterDialog(
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = { isCreatingNewSpeaker = false },
                                 enabled = !isCreatingSubmitting
                             ) {
@@ -1091,10 +1092,10 @@ fun ProjectSpeakerRosterDialog(
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     val cleanName = newName.trim()
-                                    if (cleanName.isEmpty()) return@Button
+                                    if (cleanName.isEmpty()) return@StudioButton
                                     isCreatingSubmitting = true
                                     val ageVal = newAgeText.toIntOrNull()?.coerceIn(1, 120) ?: 25
                                     val resolvedDialect = newDialect.trim().ifBlank { S.speaker.defaultDialectMandarin }

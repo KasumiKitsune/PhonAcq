@@ -13,7 +13,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -217,7 +216,7 @@ fun TextGridSettingsSection(
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f).padding(end = 10.dp)
                     )
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onSwitchToAdvancedMode,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -458,7 +457,7 @@ fun TextGridSettingsSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { manualExpandCustom = !manualExpandCustom }
+                            .studioClickable { manualExpandCustom = !manualExpandCustom }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                             .testTag("tg_toggle_custom_tiers_header"),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -880,7 +879,7 @@ private fun TextGridPresetCard(
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
@@ -1056,7 +1055,7 @@ private fun CustomTierConfigRow(
                         if (canUncheck) {
                             Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onCheckedChange(!checked) }
+                                .studioClickable { onCheckedChange(!checked) }
                         } else {
                             Modifier
                         }

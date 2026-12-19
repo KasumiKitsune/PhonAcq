@@ -14,7 +14,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
@@ -83,18 +82,13 @@ import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -168,6 +162,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 data class DesktopFilePickerRequest(
     val id: Long,
@@ -1176,7 +1176,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     onClick = { showInspectorPane = !showInspectorPane }
                                 )
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = { DesktopFilePickerController.dismissAndCancel() },
                                 modifier = Modifier.size(32.dp)
                             ) {
@@ -1335,7 +1335,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable {
+                                                .studioClickable {
                                                     navigateToDirectory(expandUserPath(editablePathText))
                                                 }
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1371,7 +1371,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                                         modifier = Modifier
                                                             .clip(RoundedCornerShape(7.dp))
                                                             .pointerHoverIcon(PointerIcon.Hand)
-                                                            .clickable { navigateToDirectory(segFile) }
+                                                            .studioClickable { navigateToDirectory(segFile) }
                                                     ) {
                                                         Text(
                                                             text = label,
@@ -1393,7 +1393,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                                 }
                                             }
                                         }
-                                        IconButton(
+                                        StudioIconButton(
                                             onClick = {
                                                 editablePathText = currentDir.absolutePath
                                                 pathErrorHint = null
@@ -1476,7 +1476,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                             .size(15.dp)
                                             .clip(CircleShape)
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { searchQuery = "" }
+                                            .studioClickable { searchQuery = "" }
                                     )
                                 }
                             }
@@ -1519,7 +1519,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                         .weight(1f)
                                         .heightIn(min = 42.dp)
                                 )
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = {
                                         val clean = newFolderName.trim()
                                         if (clean.isNotEmpty()) {
@@ -1542,7 +1542,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                 ) {
                                     Text("创建并进入", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                                TextButton(onClick = { showNewFolderInput = false }) {
+                                StudioTextButton(onClick = { showNewFolderInput = false }) {
                                     Text("取消", fontSize = 12.sp)
                                 }
                             }
@@ -2019,7 +2019,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 val switchNativeInteraction = remember { MutableInteractionSource() }
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = {
                                         DesktopFilePickerController.switchToSystemNativeWindow(
                                             currentDirectory = currentDir,
@@ -2054,14 +2054,14 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = { DesktopFilePickerController.dismissAndCancel() },
                                         shape = RoundedCornerShape(11.dp),
                                         modifier = Modifier.height(36.dp)
                                     ) {
                                         Text("取消", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = { triggerPrimaryConfirm() },
                                         enabled = canConfirm,
                                         shape = RoundedCornerShape(11.dp),
@@ -2091,7 +2091,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             val switchNativeInteraction = remember { MutableInteractionSource() }
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = {
                                     DesktopFilePickerController.switchToSystemNativeWindow(
                                         currentDirectory = currentDir,
@@ -2191,7 +2191,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     )
                                 }
 
-                                TextButton(
+                                StudioTextButton(
                                     onClick = { DesktopFilePickerController.dismissAndCancel() },
                                     shape = RoundedCornerShape(11.dp),
                                     modifier = Modifier.height(38.dp)
@@ -2199,7 +2199,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     Text("取消", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
 
-                                Button(
+                                StudioButton(
                                     onClick = { triggerPrimaryConfirm() },
                                     enabled = canConfirm,
                                     shape = RoundedCornerShape(11.dp),
@@ -2279,7 +2279,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                 Text("当前目录下已存在「${target.name}」，继续保存将覆盖原文件内容。")
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         pendingOverwriteTarget = null
                         DesktopFilePickerController.completeSelection(listOf(target))
@@ -2290,7 +2290,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingOverwriteTarget = null }) {
+                StudioTextButton(onClick = { pendingOverwriteTarget = null }) {
                     Text("取消")
                 }
             }
@@ -2345,7 +2345,7 @@ private fun PickerIconPillButton(
             .clip(RoundedCornerShape(9.dp))
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2408,7 +2408,7 @@ private fun PickerNavIconButton(
                     Modifier
                         .hoverable(interaction)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                        .studioClickable(interactionSource = interaction, indication = null, onClick = onClick)
                 } else {
                     Modifier
                 }
@@ -2495,7 +2495,7 @@ private fun SidebarNavRow(
             .clip(RoundedCornerShape(9.dp))
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -2574,7 +2574,7 @@ private fun VolumeSidebarCard(
             .clip(RoundedCornerShape(10.dp))
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
@@ -2635,7 +2635,7 @@ private fun SortableHeaderCell(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onSort)
+            .studioClickable(onClick = onSort)
             .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -2721,7 +2721,7 @@ private fun FileTableRowItem(
             .clip(RoundedCornerShape(9.dp))
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -2895,7 +2895,7 @@ private fun FileGridCardItem(
             .clip(RoundedCornerShape(14.dp))
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -3274,7 +3274,7 @@ private fun FileInspectorRightPane(
             )
 
             if (tgDetail.pairedAudioFile != null) {
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = { togglePairedAudition() },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -3298,7 +3298,7 @@ private fun FileInspectorRightPane(
                 }
             }
 
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     stopPairedAudition()
                     DesktopFilePickerController.dismissAndCancel()
@@ -3341,7 +3341,7 @@ private fun FileInspectorRightPane(
                         modifier = Modifier.padding(8.dp)
                     )
                 }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = {
                         DesktopFilePickerController.dismissAndCancel()
                         RecordingViewModel.requestOpenExternalTextGrid(
@@ -3438,7 +3438,7 @@ private fun EmptyDirectoryPlaceholder(
                 color = cs.onSurface
             )
             if (hasSearch) {
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onClearSearch,
                     shape = RoundedCornerShape(10.dp)
                 ) {
@@ -3450,7 +3450,7 @@ private fun EmptyDirectoryPlaceholder(
                     fontSize = 12.sp,
                     color = cs.onSurfaceVariant
                 )
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onShowAllFiles,
                     shape = RoundedCornerShape(10.dp)
                 ) {

@@ -14,7 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -295,7 +294,7 @@ fun MicEndpointStatusBadge(
         border = BorderStroke(if (isThisDeviceActiveMic) 1.4.dp else 1.dp, borderCol),
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.studioClickable(onClick = onClick) else Modifier)
             .testTag(testTag)
     ) {
         Row(

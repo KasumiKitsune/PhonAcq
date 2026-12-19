@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,16 +45,13 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -95,6 +91,10 @@ import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.studioAnimateSize
 import com.example.viewmodel.RecordingViewModel
 import kotlin.math.max
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -311,7 +311,7 @@ fun RecordingScreen(
                                     .padding(end = 8.dp)
                             ) {
                                 if (!isSplitPaneMode || participantCleanMode) {
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = {
                                             if (participantCleanMode) {
                                                 viewModel.setParticipantCleanMode(false)
@@ -395,7 +395,7 @@ fun RecordingScreen(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
+                                                    .studioClickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
                                                     .testTag("clean_mode_toggle_word_text_chip")
                                             ) {
                                                 Text(
@@ -429,7 +429,7 @@ fun RecordingScreen(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
+                                                .studioClickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
                                                 .testTag("clean_mode_toggle_remark_chip")
                                         ) {
                                             Text(
@@ -465,7 +465,7 @@ fun RecordingScreen(
                                         .studioAnimateSize()
                                         .clip(RoundedCornerShape(10.dp))
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
+                                        .studioClickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
                                         .testTag("participant_clean_mode_button")
                                 ) {
                                     Row(
@@ -505,7 +505,7 @@ fun RecordingScreen(
                                     }
                                 }
                                 if (!participantCleanMode) {
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = onViewArchive,
                                         modifier = Modifier
                                             .size(36.dp)
@@ -519,7 +519,7 @@ fun RecordingScreen(
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = {
                                             if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
                                                 onToggleQuickSettingsSidebar()
@@ -584,7 +584,7 @@ fun RecordingScreen(
                         },
                         navigationIcon = {
                             if (!isSplitPaneMode || participantCleanMode) {
-                                IconButton(
+                                StudioIconButton(
                                     onClick = {
                                         if (participantCleanMode) {
                                             viewModel.setParticipantCleanMode(false)
@@ -628,7 +628,7 @@ fun RecordingScreen(
                                                 .padding(end = 6.dp)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
+                                                .studioClickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
                                                 .testTag("clean_mode_toggle_word_text_chip")
                                         ) {
                                             Text(
@@ -663,7 +663,7 @@ fun RecordingScreen(
                                             .padding(end = 6.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
+                                            .studioClickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
                                             .testTag("clean_mode_toggle_remark_chip")
                                     ) {
                                         Text(
@@ -701,7 +701,7 @@ fun RecordingScreen(
                                     .studioAnimateSize()
                                     .clip(RoundedCornerShape(12.dp))
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
+                                    .studioClickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
                                     .testTag("participant_clean_mode_button")
                             ) {
                                 Row(
@@ -743,7 +743,7 @@ fun RecordingScreen(
 
                             if (!participantCleanMode) {
                                 if (onOpenWirelessLink != null) {
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = onOpenWirelessLink,
                                         modifier = Modifier
                                             .pointerHoverIcon(PointerIcon.Hand)
@@ -755,7 +755,7 @@ fun RecordingScreen(
                                         )
                                     }
                                 }
-                                IconButton(
+                                StudioIconButton(
                                     onClick = onViewArchive,
                                     modifier = Modifier
                                         .pointerHoverIcon(PointerIcon.Hand)
@@ -767,7 +767,7 @@ fun RecordingScreen(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                IconButton(
+                                StudioIconButton(
                                     onClick = {
                                         if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
                                             onToggleQuickSettingsSidebar()
@@ -884,7 +884,7 @@ fun RecordingScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = { dismissBluetoothBanner = true },
                                         modifier = Modifier
                                             .size(24.dp)
@@ -911,7 +911,7 @@ fun RecordingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { showSpeakerDialog = true }
+                                    .studioClickable { showSpeakerDialog = true }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -928,7 +928,7 @@ fun RecordingScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = { dismissSampleSpeakerTip = true },
                                         modifier = Modifier
                                             .size(24.dp)
@@ -1077,7 +1077,7 @@ fun RecordingScreen(
                             Text(S.recording.overwriteDialogBody.withArgs("word" to currentWord.text))
                         },
                         confirmButton = {
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     showOverwriteConfirmDialog = false
                                     viewModel.triggerStartRecording()
@@ -1087,7 +1087,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showOverwriteConfirmDialog = false }) {
+                            StudioTextButton(onClick = { showOverwriteConfirmDialog = false }) {
                                 Text(S.common.cancel)
                             }
                         }
@@ -1109,7 +1109,7 @@ fun RecordingScreen(
                             )
                         },
                         confirmButton = {
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     viewModel.removeRecordingOfWord(targetWord)
                                     wordPendingDelete = null
@@ -1120,7 +1120,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { wordPendingDelete = null }) {
+                            StudioTextButton(onClick = { wordPendingDelete = null }) {
                                 Text(S.common.cancel)
                             }
                         }
@@ -1141,7 +1141,7 @@ fun RecordingScreen(
                             )
                         },
                         confirmButton = {
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     val pid = activeProject?.id
                                     val sid = activeSpeaker?.id
@@ -1156,7 +1156,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showClearAllConfirmDialog = false }) {
+                            StudioTextButton(onClick = { showClearAllConfirmDialog = false }) {
                                 Text(S.common.cancel)
                             }
                         }
@@ -1191,7 +1191,7 @@ fun RecordingScreen(
                         }
                     },
                     confirmButton = {
-                        Button(onClick = { showOnboardingTip = false }) {
+                        StudioButton(onClick = { showOnboardingTip = false }) {
                             Text(S.common.gotIt)
                         }
                     }

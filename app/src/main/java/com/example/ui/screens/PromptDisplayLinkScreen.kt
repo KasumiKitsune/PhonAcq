@@ -16,7 +16,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -74,6 +73,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.ui.components.StudioButton
+import com.example.ui.components.studioClickable
 
 /**
  * Full-screen distraction-free 看读端 (Prompt Display) placed in front of the speaker.
@@ -265,7 +266,7 @@ fun PromptDisplayLinkScreen(
                             .studioTactile(toggleTextInteraction, pressScale = 0.96f)
                             .clip(RoundedCornerShape(999.dp))
                             .hoverable(toggleTextInteraction)
-                            .clickable(
+                            .studioClickable(
                                 interactionSource = toggleTextInteraction,
                                 indication = null
                             ) {
@@ -926,7 +927,7 @@ private fun PromptSoftActionButton(
     val bg = if (emphasized) colors.accent else colors.cardBg
     val fg = if (emphasized) colors.screenBg else colors.primaryText
     val interactionSource = remember { MutableInteractionSource() }
-    Button(
+    StudioButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,

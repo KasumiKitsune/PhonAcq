@@ -84,6 +84,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
 
 sealed class AppScreen(val index: Int) {
     object ProjectList : AppScreen(0)
@@ -1534,7 +1536,7 @@ private fun AppNavigationDrawerContent(
                             }
                         }
 
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onCycleTheme,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(12.dp),
@@ -1738,7 +1740,7 @@ fun NoProjectPlaceholder(
 
         Spacer(modifier = Modifier.height(32.dp))
 
-        Button(
+        StudioButton(
             onClick = onNavigateToProjects,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(

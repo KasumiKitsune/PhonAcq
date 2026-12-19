@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1233,10 +1234,62 @@ fun Modifier.studioTactile(
         label = "StudioTactileScale"
     )
     return this
-        .then(if (enabled && isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+        .desktopHandCursor(enabled)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
 }
+
+/**
+ * Applies a desktop-only hover pointer icon: [PointerIcon.Hand] when [enabled] is true,
+ * or [PointerIcon.Default] when [enabled] is false. No-op on Android touch devices.
+ */
+fun Modifier.desktopHandCursor(enabled: Boolean = true): Modifier =
+    if (DesktopAdaptiveState.isDesktopPlatform) {
+        this.pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+    } else {
+        this
+    }
+
+/**
+ * Drop-in replacement for [Modifier.clickable] that automatically applies
+ * [Modifier.desktopHandCursor] on desktop platforms while leaving Android touch behavior unchanged.
+ */
+fun Modifier.studioClickable(
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    onClick: () -> Unit
+): Modifier = this
+    .desktopHandCursor(enabled)
+    .clickable(
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick
+    )
+
+/**
+ * Drop-in replacement for [Modifier.clickable] with explicit [interactionSource] and [indication]
+ * that automatically applies [Modifier.desktopHandCursor] on desktop platforms while leaving
+ * Android touch behavior unchanged.
+ */
+fun Modifier.studioClickable(
+    interactionSource: MutableInteractionSource?,
+    indication: Indication?,
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    onClick: () -> Unit
+): Modifier = this
+    .desktopHandCursor(enabled)
+    .clickable(
+        interactionSource = interactionSource,
+        indication = indication,
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick
+    )
 
