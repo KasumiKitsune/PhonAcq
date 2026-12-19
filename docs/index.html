@@ -681,6 +681,12 @@
       touch-action: none;
     }
 
+    .tone-wave-svg:focus-visible {
+      outline: 2px solid var(--brand-cyan);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
+
     .tone-curve-path {
       fill: none;
       stroke: var(--brand-cyan);
@@ -2320,7 +2326,8 @@
       }
       .slot-schematic.is-wf1-recording .js-wf1-mic-ring,
       .slot-schematic.is-wf1-syncing .js-wf1-sync-ring,
-      .slot-schematic.is-wf1-syncing .js-wf1-sync-dot {
+      .slot-schematic.is-wf1-syncing .js-wf1-sync-dot,
+      .wireless-signal-dot.is-sending {
         animation: none !important;
       }
     }
@@ -2452,13 +2459,13 @@
               <div class="tone-wave-head">
                 <span>声波响应与五度标调格（划过声波柱或点选调值）</span>
                 <div class="tone-preset-group" role="group" aria-label="五度调值示例">
-                  <button type="button" class="tone-preset-btn is-active" data-tone="214">214</button>
-                  <button type="button" class="tone-preset-btn" data-tone="55">55</button>
-                  <button type="button" class="tone-preset-btn" data-tone="35">35</button>
-                  <button type="button" class="tone-preset-btn" data-tone="51">51</button>
+                  <button type="button" class="tone-preset-btn is-active" data-tone="214" aria-pressed="true">214</button>
+                  <button type="button" class="tone-preset-btn" data-tone="55" aria-pressed="false">55</button>
+                  <button type="button" class="tone-preset-btn" data-tone="35" aria-pressed="false">35</button>
+                  <button type="button" class="tone-preset-btn" data-tone="51" aria-pressed="false">51</button>
                 </div>
               </div>
-              <svg class="tone-wave-svg" id="tone-wave-svg" viewBox="0 0 480 76" preserveAspectRatio="none">
+              <svg class="tone-wave-svg" id="tone-wave-svg" role="img" tabindex="0" aria-label="声波响应与五度标调图，当前调值 214" viewBox="0 0 480 76" preserveAspectRatio="none">
                 <!-- 左侧声波基准中轴线 -->
                 <line x1="6" y1="38" x2="258" y2="38" stroke="#CBD5E1" stroke-width="1" />
                 <!-- 动态弹性声波柱组（由脚本生成并驱动物理弹簧动画） -->
@@ -2468,7 +2475,7 @@
                 <line x1="274" y1="8" x2="274" y2="68" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="2 2" />
 
                 <!-- 右侧五度标调格（1 至 5 度横线 + 右侧标调竖杆） -->
-                <g font-family="JetBrains Mono, monospace" font-size="9" fill="#64748B">
+                <g aria-hidden="true" font-family="JetBrains Mono, monospace" font-size="9" fill="#64748B">
                   <line x1="296" y1="11" x2="452" y2="11" stroke="#CBD5E1" stroke-width="1" />
                   <text x="458" y="14">5</text>
                   <line x1="296" y1="24.5" x2="452" y2="24.5" stroke="#CBD5E1" stroke-width="1" />
@@ -2798,9 +2805,10 @@
                 role="slider"
                 tabindex="0"
                 aria-label="左右拖动对比简洁模式与进阶模式"
-                aria-valuemin="5"
-                aria-valuemax="95"
+                aria-valuemin="6"
+                aria-valuemax="94"
                 aria-valuenow="50"
+                aria-valuetext="简洁模式 50%，进阶模式 50%"
               >
                 <span class="compare-badge left">简洁模式</span>
                 <span class="compare-badge right">进阶模式</span>
@@ -5565,6 +5573,23 @@
         latestReleasePage: 'https://github.com/KasumiKitsune/PhonAcq/releases/latest'
       };
 
+      const reducedMotionQuery = window.matchMedia
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+      function prefersReducedMotion() {
+        return !!(reducedMotionQuery && reducedMotionQuery.matches);
+      }
+
+      function onReducedMotionChange(handler) {
+        if (!reducedMotionQuery) return;
+        if (typeof reducedMotionQuery.addEventListener === 'function') {
+          reducedMotionQuery.addEventListener('change', handler);
+        } else if (typeof reducedMotionQuery.addListener === 'function') {
+          reducedMotionQuery.addListener(handler);
+        }
+      }
+
       /* ------------------------------------------------------------------------
          0. 检查已缓存图片状态 + 移动端菜单切换 + macOS 说明跳转自动展开
          ------------------------------------------------------------------------ */
@@ -5790,16 +5815,29 @@
       stationBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
           const target = document.querySelector(btn.getAttribute('data-target'));
-          if (target) target.scrollIntoView({ behavior: 'smooth' });
+          if (target) target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
         });
       });
 
       let targetRatio = 0;
       let currentRatio = 0;
+      let rulerRaf = 0;
+
+      function applyRulerCursorPosition(ratio) {
+        if (rulerTrack && rulerCursor) {
+          const h = rulerTrack.clientHeight;
+          rulerCursor.style.transform = 'translateY(' + (ratio * h).toFixed(2) + 'px)';
+        }
+      }
 
       function updateScrollMetrics() {
         const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
         targetRatio = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+
+        if (prefersReducedMotion()) {
+          currentRatio = targetRatio;
+          applyRulerCursorPosition(currentRatio);
+        }
 
         if (rulerPctEl) {
           const pct = Math.round(targetRatio * 100);
@@ -5829,18 +5867,37 @@
       }
 
       function animateRulerCursor() {
-        currentRatio += (targetRatio - currentRatio) * 0.16;
-        if (rulerTrack && rulerCursor) {
-          const h = rulerTrack.clientHeight;
-          rulerCursor.style.transform = 'translateY(' + (currentRatio * h).toFixed(2) + 'px)';
+        if (prefersReducedMotion()) {
+          rulerRaf = 0;
+          currentRatio = targetRatio;
+          applyRulerCursorPosition(currentRatio);
+          return;
         }
-        requestAnimationFrame(animateRulerCursor);
+        currentRatio += (targetRatio - currentRatio) * 0.16;
+        applyRulerCursorPosition(currentRatio);
+        rulerRaf = requestAnimationFrame(animateRulerCursor);
       }
 
       window.addEventListener('scroll', updateScrollMetrics, { passive: true });
       window.addEventListener('resize', updateScrollMetrics);
       updateScrollMetrics();
-      requestAnimationFrame(animateRulerCursor);
+      if (prefersReducedMotion()) {
+        currentRatio = targetRatio;
+        applyRulerCursorPosition(currentRatio);
+      } else {
+        rulerRaf = requestAnimationFrame(animateRulerCursor);
+      }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          cancelAnimationFrame(rulerRaf);
+          rulerRaf = 0;
+          currentRatio = targetRatio;
+          applyRulerCursorPosition(currentRatio);
+        } else if (!rulerRaf) {
+          rulerRaf = requestAnimationFrame(animateRulerCursor);
+        }
+      });
 
       /* ------------------------------------------------------------------------
          3. 首屏「声波柱物理琴弦起伏 + 五度标调曲线一笔绘出」
@@ -5887,7 +5944,27 @@
       }
 
       let springRunning = false;
+      let springRaf = 0;
+      let waveKeyboardIndex = Math.floor(BAR_COUNT / 2);
+
+      function resetWaveBarsToRest() {
+        cancelAnimationFrame(springRaf);
+        springRaf = 0;
+        springRunning = false;
+        for (let i = 0; i < barsState.length; i++) {
+          const b = barsState[i];
+          b.offset = 0;
+          b.vel = 0;
+          b.el.setAttribute('y1', String(38 - b.rest));
+          b.el.setAttribute('y2', String(38 + b.rest));
+        }
+      }
+
       function stepWaveSprings() {
+        if (prefersReducedMotion()) {
+          resetWaveBarsToRest();
+          return;
+        }
         let active = false;
         for (let i = 0; i < barsState.length; i++) {
           const b = barsState[i];
@@ -5908,13 +5985,15 @@
         }
 
         if (active) {
-          requestAnimationFrame(stepWaveSprings);
+          springRaf = requestAnimationFrame(stepWaveSprings);
         } else {
           springRunning = false;
+          springRaf = 0;
         }
       }
 
       function pluckAtSvgX(svgX, strength) {
+        if (prefersReducedMotion()) return;
         for (let i = 0; i < barsState.length; i++) {
           const dist = Math.abs(barsState[i].x - svgX);
           if (dist < 42) {
@@ -5924,21 +6003,29 @@
         }
         if (!springRunning) {
           springRunning = true;
-          requestAnimationFrame(stepWaveSprings);
+          springRaf = requestAnimationFrame(stepWaveSprings);
         }
       }
 
       function triggerRippleWave() {
+        if (prefersReducedMotion()) return;
         barsState.forEach(function (b, idx) {
           setTimeout(function () {
+            if (prefersReducedMotion()) return;
             b.vel += 4.2;
             if (!springRunning) {
               springRunning = true;
-              requestAnimationFrame(stepWaveSprings);
+              springRaf = requestAnimationFrame(stepWaveSprings);
             }
           }, idx * 18);
         });
       }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          resetWaveBarsToRest();
+        }
+      });
 
       if (waveSvg) {
         waveSvg.addEventListener('pointermove', function (e) {
@@ -5949,6 +6036,23 @@
             pluckAtSvgX(svgX, 3.6);
           }
         });
+
+        waveSvg.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            triggerRippleWave();
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (!barsState.length) return;
+            waveKeyboardIndex = (waveKeyboardIndex + 2) % barsState.length;
+            pluckAtSvgX(barsState[waveKeyboardIndex].x, 4.2);
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (!barsState.length) return;
+            waveKeyboardIndex = (waveKeyboardIndex - 2 + barsState.length) % barsState.length;
+            pluckAtSvgX(barsState[waveKeyboardIndex].x, 4.2);
+          }
+        });
       }
 
       function drawToneContour(toneKey) {
@@ -5957,21 +6061,32 @@
         toneCurvePath.classList.remove('is-drawn');
         toneCurvePath.setAttribute('d', cfg.d);
         toneCurveEnd.setAttribute('cy', String(cfg.endY));
+        if (waveSvg) {
+          waveSvg.setAttribute('aria-label', '声波响应与五度标调图，当前调值 ' + toneKey);
+        }
         void toneCurvePath.getBoundingClientRect();
         toneCurvePath.classList.add('is-drawn');
         triggerRippleWave();
       }
 
       // 页面载入时一笔画出默认五度曲线
-      setTimeout(function () {
+      if (prefersReducedMotion()) {
         if (toneCurvePath) toneCurvePath.classList.add('is-drawn');
-        triggerRippleWave();
-      }, 180);
+      } else {
+        setTimeout(function () {
+          if (toneCurvePath) toneCurvePath.classList.add('is-drawn');
+          triggerRippleWave();
+        }, 180);
+      }
 
       tonePresetBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          tonePresetBtns.forEach(function (b) { b.classList.remove('is-active'); });
+          tonePresetBtns.forEach(function (b) {
+            b.classList.remove('is-active');
+            b.setAttribute('aria-pressed', 'false');
+          });
           btn.classList.add('is-active');
+          btn.setAttribute('aria-pressed', 'true');
           drawToneContour(btn.getAttribute('data-tone'));
         });
       });
@@ -5986,16 +6101,19 @@
 
       let currentSplit = 50;
       let isDraggingCompare = false;
+      let splitRaf = 0;
 
       function setCompareSplit(pct) {
         currentSplit = Math.min(94, Math.max(6, pct));
+        const leftVal = Math.round(currentSplit);
+        const rightVal = 100 - leftVal;
         if (compareScreen) {
           compareScreen.style.setProperty('--split', currentSplit.toFixed(1) + '%');
-          compareScreen.setAttribute('aria-valuenow', String(Math.round(currentSplit)));
+          compareScreen.setAttribute('aria-valuenow', String(leftVal));
+          compareScreen.setAttribute('aria-valuetext', '简洁模式 ' + leftVal + '%，进阶模式 ' + rightVal + '%');
         }
         if (compareReadout) {
-          const leftVal = Math.round(currentSplit);
-          compareReadout.textContent = leftVal + ' : ' + (100 - leftVal);
+          compareReadout.textContent = leftVal + ' : ' + rightVal;
         }
       }
 
@@ -6030,12 +6148,24 @@
         compareScreen.addEventListener('pointercancel', stopDrag);
 
         compareScreen.addEventListener('keydown', function (e) {
-          if (e.key === 'ArrowLeft') {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
             e.preventDefault();
             setCompareSplit(currentSplit - 5);
-          } else if (e.key === 'ArrowRight') {
+          } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
             e.preventDefault();
             setCompareSplit(currentSplit + 5);
+          } else if (e.key === 'PageDown') {
+            e.preventDefault();
+            setCompareSplit(currentSplit - 10);
+          } else if (e.key === 'PageUp') {
+            e.preventDefault();
+            setCompareSplit(currentSplit + 10);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            setCompareSplit(6);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            setCompareSplit(94);
           }
         });
       }
@@ -6046,17 +6176,34 @@
           modeCards.forEach(function (c) { c.classList.remove('is-focused'); });
           card.classList.add('is-focused');
 
+          cancelAnimationFrame(splitRaf);
+          splitRaf = 0;
+
+          if (prefersReducedMotion()) {
+            setCompareSplit(target);
+            return;
+          }
+
           const start = currentSplit;
           const startTime = performance.now();
           const duration = 360;
 
           function animateSplit(now) {
+            if (prefersReducedMotion()) {
+              splitRaf = 0;
+              setCompareSplit(target);
+              return;
+            }
             const t = Math.min(1, (now - startTime) / duration);
             const eased = 1 - Math.pow(1 - t, 3);
             setCompareSplit(start + (target - start) * eased);
-            if (t < 1) requestAnimationFrame(animateSplit);
+            if (t < 1) {
+              splitRaf = requestAnimationFrame(animateSplit);
+            } else {
+              splitRaf = 0;
+            }
           }
-          requestAnimationFrame(animateSplit);
+          splitRaf = requestAnimationFrame(animateSplit);
         });
       });
 
@@ -6223,7 +6370,10 @@
       });
 
       function stepWf1Wave(now) {
-        if (!wf1Recording) return;
+        if (!wf1Recording || prefersReducedMotion()) {
+          wf1WaveRaf = 0;
+          return;
+        }
         const t = now * 0.0085;
         document.querySelectorAll('#sec-04 .js-wf1-wave').forEach(function (group) {
           const lines = group.querySelectorAll('line');
@@ -6263,13 +6413,17 @@
 
         if (wf1Recording) {
           cancelAnimationFrame(wf1WaveRaf);
-          wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
+          wf1WaveRaf = 0;
+          if (!prefersReducedMotion()) {
+            wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
+          }
           if (wirelessAckEl) {
             const curWord = wirelessCurrentIdx === null ? '日头' : wirelessWords[wirelessCurrentIdx].word;
             wirelessAckEl.textContent = '状态：正在采录「' + curWord + '」（实时监听中）';
           }
         } else {
           cancelAnimationFrame(wf1WaveRaf);
+          wf1WaveRaf = 0;
           wf1WaveRest.forEach(function (item) {
             item.el.setAttribute('y1', item.y1);
             item.el.setAttribute('y2', item.y2);
@@ -6280,6 +6434,19 @@
           }
         }
       }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          cancelAnimationFrame(wf1WaveRaf);
+          wf1WaveRaf = 0;
+          wf1WaveRest.forEach(function (item) {
+            item.el.setAttribute('y1', item.y1);
+            item.el.setAttribute('y2', item.y2);
+          });
+        } else if (wf1Recording && !wf1WaveRaf) {
+          wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
+        }
+      });
 
       function triggerWf1SyncBridge() {
         const schematics = document.querySelectorAll('#sec-04 [data-slide="1"] .slot-schematic, #sec-04 [data-step="1"] .wf-mobile-inline-media .slot-schematic');
@@ -6414,7 +6581,10 @@
       }
 
       function stepWf2Play(now) {
-        if (wf2PlayingTake < 0) return;
+        if (wf2PlayingTake < 0 || prefersReducedMotion()) {
+          wf2PlayRaf = 0;
+          return;
+        }
         const t = now * 0.012;
         const items = wf2WaveCache[wf2PlayingTake] || [];
         items.forEach(function (item, idx) {
@@ -6434,9 +6604,26 @@
         stopWf2Playback();
         wf2PlayingTake = takeIdx;
         syncWf2PlayUI();
-        wf2PlayRaf = requestAnimationFrame(stepWf2Play);
+        if (!prefersReducedMotion()) {
+          wf2PlayRaf = requestAnimationFrame(stepWf2Play);
+        }
         wf2PlayTimer = setTimeout(stopWf2Playback, 1450);
       }
+
+      onReducedMotionChange(function () {
+        if (prefersReducedMotion()) {
+          cancelAnimationFrame(wf2PlayRaf);
+          wf2PlayRaf = 0;
+          wf2WaveCache.forEach(function (items) {
+            items.forEach(function (item) {
+              item.el.setAttribute('y1', item.y1Str);
+              item.el.setAttribute('y2', item.y2Str);
+            });
+          });
+        } else if (wf2PlayingTake >= 0 && !wf2PlayRaf) {
+          wf2PlayRaf = requestAnimationFrame(stepWf2Play);
+        }
+      });
 
       function selectWf2Take(takeIdx) {
         wf2PickedTake = takeIdx;
