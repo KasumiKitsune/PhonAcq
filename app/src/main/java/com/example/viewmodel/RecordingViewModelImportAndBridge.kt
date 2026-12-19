@@ -612,11 +612,27 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
             tempWavFile: File
         ): String {
             if (!tempWavFile.exists() || tempWavFile.length() <= 44L) return "极短/空音"
-            val targetWord = vm.repository.getWordById(wordId)
-            if (targetWord != null && targetWord.projectId != projectId) {
+            val activeProjectId = vm.currentProject.value?.id
+            if (activeProjectId == null || activeProjectId <= 0L || projectId != activeProjectId) {
                 return "跨项目词条不匹配"
             }
-            val targetSpeakerId = if (speakerId > 0L) speakerId else (vm.currentSpeaker.value?.id ?: 1L)
+            val targetWord = vm.repository.getWordById(wordId)
+            if (targetWord == null || targetWord.projectId != projectId) {
+                return "跨项目词条不匹配"
+            }
+            if (speakerId < 0L) {
+                return "跨项目词条不匹配"
+            }
+            val activeSpeakerId = vm.currentSpeaker.value?.id
+            val targetSpeakerId = if (speakerId > 0L) {
+                val validSpeaker = speakerId == activeSpeakerId ||
+                    vm.allSpeakers.value.any { it.id == speakerId } ||
+                    vm.repository.getSpeakerById(speakerId) != null
+                if (!validSpeaker) return "跨项目词条不匹配"
+                speakerId
+            } else {
+                activeSpeakerId ?: 1L
+            }
             val speakerGender = vm.allSpeakers.value.find { it.id == targetSpeakerId }?.gender
                 ?: vm.currentSpeaker.value?.gender ?: "男"
 
