@@ -331,6 +331,7 @@ class WirelessLinkCoordinator(
         canAcceptReverseInvite = {
             _isHostingWaiting.value && !_isConnected.value && !hasLocalActiveProjects()
         },
+        requirePinAuth = true,
         onBinaryFileReceived = ::enqueueIncomingBinaryFile,
         incomingTempDir = incomingStreamTempDir,
         onLocalRoleAssigned = { assignedRole ->
@@ -732,9 +733,9 @@ class WirelessLinkCoordinator(
         runTrackedConnect { joinPeerSessionInternal(ip = ip, port = port, pin = pin) }
 
     /**
-     * Symmetric 1-tap connection to an auto-discovered peer.
+     * Connects to an auto-discovered peer authenticated by its 6-digit [pin].
      * If this device holds the wordlists while the waiting peer (e.g. a blank tablet in Prompt Display mode)
-     * has no projects, automatically hosts on this device and invites the peer to join seamlessly.
+     * has no projects, automatically hosts on this device and invites the peer to reverse-join using [pin].
      */
     suspend fun connectToDiscoveredPeer(
         peer: DiscoveredPeer,
@@ -742,6 +743,7 @@ class WirelessLinkCoordinator(
         preferredLocalRole: LinkRole? = null,
         pin: String = ""
     ): Result<LinkRole> = runTrackedConnect {
+        val normalizedPin = pin.trim()
         if (localHasProjects && !peer.hasActiveProject) {
             val hostRole = preferredLocalRole?.takeIf { it != LinkRole.STANDALONE } ?: peer.peerExpectedRole
             val myPort = startHostingSessionAsync(
@@ -753,7 +755,7 @@ class WirelessLinkCoordinator(
                     targetIp = peer.ipAddress,
                     targetPort = peer.tcpPort,
                     myHostingPort = myPort,
-                    targetPin = pin,
+                    targetPin = normalizedPin,
                     inviterPin = _pairingPin.value
                 )
                 if (acked) {
@@ -768,7 +770,7 @@ class WirelessLinkCoordinator(
                 }
             }
         }
-        joinPeerSessionInternal(ip = peer.ipAddress, port = peer.tcpPort, pin = pin)
+        joinPeerSessionInternal(ip = peer.ipAddress, port = peer.tcpPort, pin = normalizedPin)
     }
 
     @JvmOverloads

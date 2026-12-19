@@ -94,6 +94,7 @@ fun PromptDisplayLinkScreen(
     val connectionEpoch by wireless.connectionEpoch.collectAsState()
     val activeMicOwner by wireless.activeMicOwner.collectAsState()
     val isHostingWaiting by wireless.isHostingWaiting.collectAsState()
+    val pairingPin by wireless.pairingPin.collectAsState()
     val isAuditionPlaying by wireless.isRemoteAuditionPlaying.collectAsState()
     val imageCacheVersion by wireless.imageCacheVersion.collectAsState()
 
@@ -358,6 +359,23 @@ fun PromptDisplayLinkScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = colors.primaryText
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = colors.halo.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = pairingPin,
+                                        fontSize = 36.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        letterSpacing = 8.sp,
+                                        color = colors.accent,
+                                        modifier = Modifier
+                                            .padding(horizontal = 24.dp, vertical = 12.dp)
+                                            .testTag("prompt_waiting_pin_text")
+                                    )
+                                }
                                 Text(
                                     text = S.wireless.waitingControllerPinHint,
                                     fontSize = 15.sp,

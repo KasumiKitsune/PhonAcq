@@ -1593,6 +1593,7 @@ data class WirelessCoreStrings(
     val transportLanPeerFallback: String,
     val transportProjectFallback: String,
     val pinMismatchReason: String,
+    val pinLockedOutReason: String,
     val transportGenericPeerFallback: String,
     val handshakeInvalidFormat: String,
     val pinWrongOrCancelled: String,
@@ -1902,6 +1903,7 @@ data class WirelessStrings(
     val transportLanPeerFallback: String get() = core.transportLanPeerFallback
     val transportProjectFallback: String get() = core.transportProjectFallback
     val pinMismatchReason: String get() = core.pinMismatchReason
+    val pinLockedOutReason: String get() = core.pinLockedOutReason
     val transportGenericPeerFallback: String get() = core.transportGenericPeerFallback
     val handshakeInvalidFormat: String get() = core.handshakeInvalidFormat
     val pinWrongOrCancelled: String get() = core.pinWrongOrCancelled
@@ -4288,7 +4290,8 @@ private fun buildZhCnWireless(): WirelessStrings = WirelessStrings(
         syncRetryBanner = "正在重新传输录音…",
         transportLanPeerFallback = "附近设备",
         transportProjectFallback = "待选字表",
-        pinMismatchReason = "连接校验未通过，请重试",
+        pinMismatchReason = "配对码不正确或校验未通过，请核对后重试",
+        pinLockedOutReason = "配对码错误次数过多，请 30 秒后再试",
         transportGenericPeerFallback = "互联设备",
         handshakeInvalidFormat = "未能建立连接，请确认两台设备已打开无线互联并处于同一网络",
         pinWrongOrCancelled = "对方已取消等待或网络不可达，请重试",
@@ -4308,7 +4311,7 @@ private fun buildZhCnWireless(): WirelessStrings = WirelessStrings(
         localMicStandbyBadge = "本机收音",
         peerMicBadge = "{role}收音",
         pairingDialogTitle = "双机无线互联",
-        pairingDialogSubtitle = "连入同一 Wi-Fi 或手机热点，无需输密码，点一下就连通",
+        pairingDialogSubtitle = "连入同一 Wi-Fi 或手机热点，核对 6 位配对码安全连接",
         closePairingDesc = "关闭配对窗口",
         modeHostTitle = "我拿这台遥控",
         modeHostSubtitle = "切词、监听与记音",
@@ -4325,7 +4328,7 @@ private fun buildZhCnWireless(): WirelessStrings = WirelessStrings(
         hostStep3Title = "双机备份",
         generatePinButton = "进入等待连接画面",
         moreLinkSettingsButton = "看读外观与更多设置",
-        pinGuideText = "请打开另一台设备的「无线互联」，点击下方设备名即可一键连接",
+        pinGuideText = "请在另一台设备的「无线互联」中选择本设备并输入上方 6 位配对码",
         manualConnectIpFormat = "备用地址：{ips}",
         sameWifiHint = "请确认两台设备连在同一 Wi-Fi，或其中一台开了手机个人热点",
         hostActiveSummaryLine = "本机作为{role} · {mic}",
@@ -4339,13 +4342,13 @@ private fun buildZhCnWireless(): WirelessStrings = WirelessStrings(
         expandManualIpButton = "没自动搜到？输入对方地址连接",
         peerIpLabel = "对方设备地址（如 192.168.43.1）",
         portLabel = "端口",
-        joinStep2Title = "一键连接",
-        pinInputPlaceholder = "无需配对码",
+        joinStep2Title = "输入对方 6 位配对码",
+        pinInputPlaceholder = "6 位数字配对码",
         errSelectDeviceOrIp = "请先点选附近设备，或输入对方设备地址",
-        errEnter6DigitPin = "请输入有效地址",
+        errEnter6DigitPin = "请输入对方设备上显示的 6 位数字配对码",
         errConnectionFailedFallback = "未能连上，请确认两台设备在同一 Wi-Fi 或热点下",
         connectingButton = "正在连接…",
-        connectButton = "一键连接",
+        connectButton = "验证并连接",
         hotspotNoDataTip = "在户外没有路由器时，打开其中一台手机的「个人热点」（完全不耗流量），另一台连上即可。",
         sectionStorageLocation = "录音备份方式",
         pendingSyncBanner = "有 {count} 条互联录音暂存在本机",
@@ -4409,7 +4412,7 @@ private fun buildZhCnWireless(): WirelessStrings = WirelessStrings(
         minimalIndicatorText = "请自然发音...",
         holdLockToExitHint = "按住右上角锁图标 3 秒退出",
         waitingControllerTitle = "正在等待遥控端连接…",
-        waitingControllerPinHint = "请在手里的遥控设备上打开「无线互联」，点选本设备即可一键连通",
+        waitingControllerPinHint = "请在手里的遥控设备上打开「无线互联」，选择本设备并输入上方 6 位配对码",
         waitingControllerWifiHint = "请确认两台设备连在同一 Wi-Fi 或手机热点",
         intermissionIconDesc = "中场休息",
         intermissionTitle = "中场休息",
