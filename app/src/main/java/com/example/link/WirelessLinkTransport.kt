@@ -33,6 +33,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.CRC32
 
 /**
@@ -266,8 +267,9 @@ class WirelessLinkTransport(
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var activeSocket: Socket? = null
+    @Volatile
     private var dataOut: DataOutputStream? = null
-    private val writeLock = Any()
+    private val writeLock = ReentrantLock()
 
     @Volatile
     private var udpAudioSocket: DatagramSocket? = null
@@ -472,7 +474,8 @@ class WirelessLinkTransport(
         pin: String,
         projectNameProvider: () -> String,
         preferredPort: Int = 0,
-        hasActiveProjectProvider: () -> Boolean = { true }
+        hasActiveProjectProvider: () -> Boolean = { true },
+        shouldCancel: () -> Boolean = { false }
     ): Int = withContext(Dispatchers.IO) {
         startHostingOnIo(
             deviceName = deviceName,
@@ -480,7 +483,8 @@ class WirelessLinkTransport(
             pin = pin,
             projectNameProvider = projectNameProvider,
             preferredPort = preferredPort,
-            hasActiveProjectProvider = hasActiveProjectProvider
+            hasActiveProjectProvider = hasActiveProjectProvider,
+            shouldCancel = shouldCancel
         )
     }
 
@@ -490,10 +494,13 @@ class WirelessLinkTransport(
         pin: String,
         projectNameProvider: () -> String,
         preferredPort: Int = 0,
-        hasActiveProjectProvider: () -> Boolean = { true }
+        hasActiveProjectProvider: () -> Boolean = { true },
+        shouldCancel: () -> Boolean = { false }
     ): Int {
+        if (shouldCancel()) return 0
         closeSessionSilentlyOnIo()
         val hostGen = sessionGen.get()
+        if (shouldCancel()) return 0
         localDeviceName = deviceName
         localRole = role
         expectedPin = pin.trim()
@@ -506,7 +513,7 @@ class WirelessLinkTransport(
         }
         val listeningPort = srv.localPort
         synchronized(sessionLock) {
-            if (sessionGen.get() != hostGen) {
+            if (sessionGen.get() != hostGen || shouldCancel()) {
                 try { srv.close() } catch (_: Exception) {}
                 return 0
             }
@@ -514,7 +521,7 @@ class WirelessLinkTransport(
             serverSocket = srv
         }
 
-        ensureUdpAudioSocketOpen()
+        ensureUdpAudioSocketOpen(expectedGen = hostGen)
 
         // Broadcast UDP discovery beacons every 1.2s across all LAN / Hotspot subnets
         val bcastJob = scope.launch(Dispatchers.IO) {
@@ -593,14 +600,20 @@ class WirelessLinkTransport(
             }
         }
 
+        var abortedAfterBind = false
         synchronized(sessionLock) {
-            if (sessionGen.get() != hostGen) {
+            if (sessionGen.get() != hostGen || shouldCancel()) {
                 bcastJob.cancel()
                 acceptJob.cancel()
+                abortedAfterBind = true
             } else {
                 beaconBroadcastJob = bcastJob
                 hostAcceptJob = acceptJob
             }
+        }
+        if (abortedAfterBind) {
+            closeSessionSilentlyOnIo(expectedGen = hostGen)
+            return 0
         }
 
         return listeningPort
@@ -792,9 +805,7 @@ class WirelessLinkTransport(
                     peerIpAddress = client.inetAddress
                     peerUdpAudioPort = peerUdpPort
                     activeSocket = client
-                    synchronized(writeLock) {
-                        dataOut = dos
-                    }
+                    dataOut = dos
                     beaconBroadcastJob?.cancel()
                     beaconBroadcastJob = null
                     srvToClose = serverSocket
@@ -926,9 +937,7 @@ class WirelessLinkTransport(
                                             peerUdpAudioPort = hostUdpPort
                                             localRole = assignedRole
                                             activeSocket = sock
-                                            synchronized(writeLock) {
-                                                dataOut = dos
-                                            }
+                                            dataOut = dos
                                             startOutboundWriterLocked(myGen)
                                             installedGen = myGen
                                         }
@@ -1072,8 +1081,9 @@ class WirelessLinkTransport(
         }
     }
 
-    private fun ensureUdpAudioSocketOpen() {
+    private fun ensureUdpAudioSocketOpen(expectedGen: Long? = null) {
         synchronized(sessionLock) {
+            if (expectedGen != null && sessionGen.get() != expectedGen) return
             if (udpAudioSocket != null && udpAudioSocket?.isClosed == false) return
             try {
                 val sock = DatagramSocket(0).apply {
@@ -1180,15 +1190,20 @@ class WirelessLinkTransport(
         }
     }
 
-    private fun writeRawFrameBytes(myGen: Long, framedBytes: ByteArray): Boolean = synchronized(writeLock) {
-        if (sessionGen.get() != myGen) return@synchronized false
-        val out = dataOut ?: return@synchronized false
+    private fun writeRawFrameBytes(myGen: Long, framedBytes: ByteArray): Boolean {
+        writeLock.lock()
         try {
-            out.write(framedBytes)
-            out.flush()
-            true
-        } catch (_: Exception) {
-            false
+            if (sessionGen.get() != myGen) return false
+            val out = dataOut ?: return false
+            return try {
+                out.write(framedBytes)
+                out.flush()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        } finally {
+            writeLock.unlock()
         }
     }
 
@@ -1201,10 +1216,11 @@ class WirelessLinkTransport(
         if (!transfer.file.exists() || transfer.file.length() < transfer.byteLength.toLong()) {
             return false
         }
-        return synchronized(writeLock) {
-            if (sessionGen.get() != myGen) return@synchronized false
-            val out = dataOut ?: return@synchronized false
-            try {
+        writeLock.lock()
+        try {
+            if (sessionGen.get() != myGen) return false
+            val out = dataOut ?: return false
+            return try {
                 FileInputStream(transfer.file).use { fis ->
                     out.writeByte(FRAME_WAV.toInt())
                     out.writeInt(transfer.metaBytes.size)
@@ -1215,14 +1231,14 @@ class WirelessLinkTransport(
                     while (remaining > 0) {
                         if (sessionGen.get() != myGen) {
                             transfer.ioFailed = true
-                            return@synchronized false
+                            return false
                         }
                         val toRead = minOf(streamBuf.size, remaining)
                         val read = fis.read(streamBuf, 0, toRead)
                         if (read <= 0) {
                             // Partial frame already written on the wire; fail socket to prevent framing desync.
                             transfer.ioFailed = true
-                            return@synchronized false
+                            return false
                         }
                         out.write(streamBuf, 0, read)
                         remaining -= read
@@ -1234,6 +1250,8 @@ class WirelessLinkTransport(
                 transfer.ioFailed = true
                 false
             }
+        } finally {
+            writeLock.unlock()
         }
     }
 
@@ -1583,11 +1601,8 @@ class WirelessLinkTransport(
         udpAudioReaderJob?.cancel()
         udpAudioReaderJob = null
 
-        val outToClose = synchronized(writeLock) {
-            val o = dataOut
-            dataOut = null
-            o
-        }
+        val outToClose = dataOut
+        dataOut = null
         val sockToClose = activeSocket
         activeSocket = null
         val srvToClose = serverSocket
@@ -1613,8 +1628,8 @@ class WirelessLinkTransport(
 
     private fun closeDetachedHandlesSync(detached: DetachedSessionHandles) {
         failPendingBinaryTransfers(detached.binaryChannel)
-        try { detached.dataOut?.close() } catch (_: Exception) {}
         try { detached.activeSocket?.close() } catch (_: Exception) {}
+        try { detached.dataOut?.close() } catch (_: Exception) {}
         try { detached.serverSocket?.close() } catch (_: Exception) {}
         try { detached.udpAudioSocket?.close() } catch (_: Exception) {}
     }
@@ -1639,18 +1654,21 @@ class WirelessLinkTransport(
                 try { srvToClose?.close() } catch (_: Exception) {}
                 try { udpToClose?.close() } catch (_: Exception) {}
                 if (sendBye && outToNotify != null) {
-                    try {
-                        val payload = JSONObject().put("type", "BYE").toString().toByteArray(Charsets.UTF_8)
-                        synchronized(writeLock) {
+                    if (writeLock.tryLock()) {
+                        try {
+                            val payload = JSONObject().put("type", "BYE").toString().toByteArray(Charsets.UTF_8)
                             outToNotify.writeByte(FRAME_JSON.toInt())
                             outToNotify.writeInt(payload.size)
                             outToNotify.write(payload)
                             outToNotify.flush()
+                        } catch (_: Exception) {
+                        } finally {
+                            writeLock.unlock()
                         }
-                    } catch (_: Exception) {}
+                    }
                 }
-                try { outToNotify?.close() } catch (_: Exception) {}
                 try { sockToClose?.close() } catch (_: Exception) {}
+                try { outToNotify?.close() } catch (_: Exception) {}
             }
         } catch (_: Exception) {
             closeDetachedHandlesSync(detached)

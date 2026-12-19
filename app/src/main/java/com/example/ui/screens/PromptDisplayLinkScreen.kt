@@ -470,7 +470,7 @@ fun PromptDisplayLinkScreen(
                                         colors = colors,
                                         emphasized = true,
                                         onClick = {
-                                            wireless.startHostingSession(
+                                            wireless.launchHostingSession(
                                                 hostRole = LinkRole.PROMPT_DISPLAY,
                                                 initialMicOwner = activeMicOwner
                                             )

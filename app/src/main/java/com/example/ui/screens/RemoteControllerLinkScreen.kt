@@ -454,7 +454,7 @@ fun RemoteControllerLinkScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        wireless.startHostingSession(
+                                        wireless.launchHostingSession(
                                             hostRole = LinkRole.CONTROLLER,
                                             initialMicOwner = activeMicOwner
                                         )
