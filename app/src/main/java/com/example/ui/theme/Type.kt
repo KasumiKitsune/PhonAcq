@@ -2,12 +2,97 @@ package com.example.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+
+/**
+ * Monospace span style with OpenType tabular numerals (`tnum`) for live numeric readouts.
+ * Using [FontFamily.Monospace] guarantees fixed digit advance widths even when the bundled
+ * IPA font (`phonacq_ipa_sans.ttf`) lacks an OpenType `tnum` table or desktop system fonts vary.
+ */
+val TabularNumericSpanStyle = SpanStyle(
+    fontFamily = FontFamily.Monospace,
+    fontFeatureSettings = "tnum"
+)
+
+/**
+ * Returns a copy of this [TextStyle] with OpenType tabular numerals (`tnum`) enabled.
+ */
+fun TextStyle.tabularNumbers(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/**
+ * Returns a copy of this [TextStyle] using monospace glyphs with OpenType tabular numerals (`tnum`).
+ */
+fun TextStyle.tabularMonospace(): TextStyle = copy(
+    fontFamily = FontFamily.Monospace,
+    fontFeatureSettings = "tnum"
+)
+
+/**
+ * Substitutes `{key}` placeholders in [template] with [numericArgs] styled using
+ * [TabularNumericSpanStyle], while keeping surrounding localized text in its default style.
+ */
+fun buildTabularNumericText(
+    template: String,
+    vararg numericArgs: Pair<String, String>
+): AnnotatedString {
+    if (numericArgs.isEmpty() || !template.contains('{')) {
+        return AnnotatedString(template)
+    }
+    return buildAnnotatedString {
+        var cursor = 0
+        var i = 0
+        while (i < template.length) {
+            val open = template.indexOf('{', i)
+            if (open < 0) break
+            var pos = open + 1
+            var validKey = pos < template.length
+            while (pos < template.length && template[pos] != '}') {
+                val ch = template[pos]
+                if (!((ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '_')) {
+                    validKey = false
+                    break
+                }
+                pos++
+            }
+            if (!validKey || pos >= template.length || pos == open + 1) {
+                i = if (pos > open + 1) pos else open + 1
+                continue
+            }
+            val key = template.substring(open + 1, pos)
+            var replacement: String? = null
+            for (pair in numericArgs) {
+                if (pair.first == key) {
+                    replacement = pair.second
+                    break
+                }
+            }
+            if (replacement != null) {
+                if (open > cursor) {
+                    append(template.substring(cursor, open))
+                }
+                withStyle(TabularNumericSpanStyle) {
+                    append(replacement)
+                }
+                cursor = pos + 1
+                i = pos + 1
+            } else {
+                i = pos + 1
+            }
+        }
+        if (cursor < template.length) {
+            append(template.substring(cursor))
+        }
+    }
+}
 
 private val CenteredTrimmedLineHeightStyle = LineHeightStyle(
     alignment = LineHeightStyle.Alignment.Center,

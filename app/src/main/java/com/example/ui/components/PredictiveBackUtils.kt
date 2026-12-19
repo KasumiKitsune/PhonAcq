@@ -4,9 +4,6 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -21,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.PhonAcqPredictiveBackCornerShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -80,10 +78,7 @@ fun PredictiveBackGestureHandler(
                     progressAnim.snapTo(startProgress)
                     progressAnim.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        )
+                        animationSpec = StudioMotion.settleSpring()
                     ) {
                         state.progress = value
                     }
@@ -94,10 +89,6 @@ fun PredictiveBackGestureHandler(
             throw e
         }
     }
-}
-
-private val PREALLOCATED_CORNER_SHAPES = Array(37) { idx ->
-    RoundedCornerShape(idx.dp)
 }
 
 /**
@@ -132,8 +123,8 @@ fun Modifier.predictiveBackLayer(
             translationY = 0f
         }
 
-        val radiusIdx = (eased * cornerRadiusDp).toInt().coerceIn(0, PREALLOCATED_CORNER_SHAPES.lastIndex)
-        shape = PREALLOCATED_CORNER_SHAPES[radiusIdx]
+        val radiusIdx = (eased * cornerRadiusDp).toInt().coerceIn(0, PhonAcqPredictiveBackCornerShapes.lastIndex)
+        shape = PhonAcqPredictiveBackCornerShapes[radiusIdx]
         clip = true
         shadowElevation = (eased * 14f).dp.toPx()
     } else {

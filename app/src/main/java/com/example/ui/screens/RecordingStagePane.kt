@@ -4,17 +4,13 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -43,7 +39,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -64,7 +59,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -110,6 +104,7 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.ResponsiveContentContainer
 import com.example.ui.components.StudioHorizontalLazyStrip
 import com.example.ui.components.StudioHorizontalScrollStrip
@@ -121,8 +116,9 @@ import com.example.ui.components.studioAnimateItem
 import com.example.ui.components.studioAnimateSize
 import com.example.ui.components.studioTactile
 import com.example.ui.theme.LocalPhonAcqExtendedColors
+import com.example.utils.WordImageLoadState
 import com.example.utils.WordImageManager
-import com.example.utils.rememberWordImageBitmap
+import com.example.utils.rememberWordImageLoadState
 import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
@@ -131,6 +127,8 @@ import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -895,12 +893,12 @@ internal fun HandheldSessionToolbar(
 
         val speakerPill: @Composable (Modifier) -> Unit = { pillMod ->
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 modifier = pillMod
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onTriggerSpeakerDialog() }
+                    .studioClickable { onTriggerSpeakerDialog() }
                     .testTag("speaker_card_trigger")
             ) {
                 Row(
@@ -950,77 +948,90 @@ internal fun HandheldSessionToolbar(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (unrecordedCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onJumpNextUnrecorded)
-                            .testTag("jump_unrecorded_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.FastForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = S.recording.unrecordedFilterChip.withArgs("count" to unrecordedCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                } else if (totalCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onOpenArchive)
-                            .testTag("all_recorded_export_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = S.recording.allRecordedExportChip,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                if (unrecordedCount > 0 || totalCount > 0) {
+                    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                    AnimatedContent(
+                        targetState = unrecordedCount > 0,
+                        transitionSpec = { StudioMotion.subtleFadeScale(reducedMotion) },
+                        label = "HandheldProgressChipTransition"
+                    ) { hasUnrecorded ->
+                        if (hasUnrecorded) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.small)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .studioClickable(onClick = onJumpNextUnrecorded)
+                                    .testTag("jump_unrecorded_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.FastForward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = S.recording.unrecordedFilterChip.withArgs("count" to unrecordedCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.small)
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .studioClickable(onClick = onOpenArchive)
+                                    .testTag("all_recorded_export_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = S.recording.allRecordedExportChip,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                if (flaggedCount > 0) {
+                AnimatedVisibility(
+                    visible = flaggedCount > 0,
+                    enter = StudioMotion.horizontalPaneEnter,
+                    exit = StudioMotion.horizontalPaneExit
+                ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onJumpNextFlagged)
+                            .studioClickable(onClick = onJumpNextFlagged)
                             .testTag("jump_flagged_button")
                     ) {
                         Row(
@@ -1045,18 +1056,22 @@ internal fun HandheldSessionToolbar(
                         }
                     }
                 }
-                if ((unrecordedCount + flaggedCount > 0 && recordedCount > 0) || onlyPendingWords) {
+                AnimatedVisibility(
+                    visible = (unrecordedCount + flaggedCount > 0 && recordedCount > 0) || onlyPendingWords,
+                    enter = StudioMotion.horizontalPaneEnter,
+                    exit = StudioMotion.horizontalPaneExit
+                ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = if (onlyPendingWords) {
                             MaterialTheme.colorScheme.tertiaryContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onToggleOnlyPending)
+                            .studioClickable(onClick = onToggleOnlyPending)
                             .testTag("only_pending_filter_button")
                     ) {
                         Text(
@@ -1075,16 +1090,16 @@ internal fun HandheldSessionToolbar(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = if (isShuffleEnabled) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onShuffle)
+                        .studioClickable(onClick = onShuffle)
                         .testTag("shuffle_button")
                 ) {
                     Row(
@@ -1114,7 +1129,7 @@ internal fun HandheldSessionToolbar(
         val rawProgress = if (totalCount > 0) (recordedCount.toFloat() / totalCount).coerceIn(0f, 1f) else 0f
         val animatedProgress by animateFloatAsState(
             targetValue = rawProgress,
-            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+            animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.8f),
             label = "sessionProgress"
         )
 
@@ -1169,7 +1184,7 @@ internal fun HandheldSessionToolbar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(MaterialTheme.shapes.extraSmall),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     gapSize = 0.dp,
@@ -1237,17 +1252,17 @@ internal fun WordStripChip(
     )
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = containerColor,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
             .height(38.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
+            .studioClickable(shape = MaterialTheme.shapes.extraLarge, interactionSource = hoverSrc, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1332,10 +1347,12 @@ internal fun PromptStageLightboxCard(
             null
         }
     }
-    val wordBitmap by rememberWordImageBitmap(wordImgFile, maxEdgePx = 1280)
-    val hasImage = wordBitmap != null
-    // Safety fallback: never hide text on unpictured words in a mixed wordlist
-    val effectiveHideWordText = hasImage && participantCleanMode && hideTextInCleanMode
+    val wordImageState by rememberWordImageLoadState(wordImgFile, maxEdgePx = 1280)
+    val loadedBitmap = (wordImageState as? WordImageLoadState.Loaded)?.bitmap
+    val reserveImageSlot =
+        wordImageState is WordImageLoadState.Loading || wordImageState is WordImageLoadState.Loaded
+    // Safety fallback: never hide text on unpictured words or before an image is actually decoded
+    val effectiveHideWordText = loadedBitmap != null && participantCleanMode && hideTextInCleanMode
 
     val cardBorderColor by animateColorAsState(
         targetValue = when {
@@ -1349,7 +1366,7 @@ internal fun PromptStageLightboxCard(
 
     Card(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
@@ -1392,7 +1409,7 @@ internal fun PromptStageLightboxCard(
             val carrierReserveDp = if (carrierSentenceEnabled && !effectiveHideWordText) 26f else 0f
             val rawCenterHeightDp =
                 (maxHeight.value - topRowReserveDp - bottomRowReserveDp - remarkReserveDp - carrierReserveDp - 10f).coerceAtLeast(32f)
-            val availableTextHeightDp = if (hasImage && !effectiveHideWordText) {
+            val availableTextHeightDp = if (reserveImageSlot && !effectiveHideWordText) {
                 (rawCenterHeightDp * 0.36f).coerceAtLeast(28f)
             } else {
                 rawCenterHeightDp
@@ -1403,8 +1420,8 @@ internal fun PromptStageLightboxCard(
                 else -> 3f
             }
             val heightCappedFontSize = (availableTextHeightDp / (1.18f * estimatedLines)).coerceAtLeast(22f)
-            val minFontSize = if (word.text.length > 8) 18f else if (hasImage) 22f else 28f
-            val maxAllowedFontSize = if (hasImage) {
+            val minFontSize = if (word.text.length > 8) 18f else if (reserveImageSlot) 22f else 28f
+            val maxAllowedFontSize = if (reserveImageSlot) {
                 if (participantCleanMode) 64f else 48f
             } else {
                 132f
@@ -1430,7 +1447,7 @@ internal fun PromptStageLightboxCard(
                             .padding(end = 8.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
@@ -1446,7 +1463,7 @@ internal fun PromptStageLightboxCard(
                         }
                         if (word.groupName.isNotBlank() && !(participantCleanMode && hideRemarkInCleanMode)) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                                 modifier = Modifier.weight(1f, fill = false)
                             ) {
@@ -1481,10 +1498,9 @@ internal fun PromptStageLightboxCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    val bmp = wordBitmap
-                    if (bmp != null) {
+                    if (reserveImageSlot) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             border = BorderStroke(
                                 1.dp,
@@ -1496,16 +1512,44 @@ internal fun PromptStageLightboxCard(
                                 .padding(bottom = if (effectiveHideWordText) 0.dp else 8.dp)
                                 .testTag("active_word_image_box")
                         ) {
-                            ZoomableWordImage(
-                                bitmap = bmp,
-                                contentDescription = word.text,
-                                resetKey = "${word.id}_${word.imagePath}",
-                                cornerRadius = 12.dp,
-                                onZoomActiveChanged = onImageZoomActiveChanged,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp)
-                            )
+                            Crossfade(
+                                targetState = loadedBitmap,
+                                animationSpec = StudioMotion.shortInTween(),
+                                label = "PromptWordImageCrossfade"
+                            ) { bmp ->
+                                if (bmp != null) {
+                                    ZoomableWordImage(
+                                        bitmap = bmp,
+                                        contentDescription = word.text,
+                                        resetKey = "${word.id}_${word.imagePath}",
+                                        shape = MaterialTheme.shapes.medium,
+                                        onZoomActiveChanged = onImageZoomActiveChanged,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Image,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f),
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1521,13 +1565,13 @@ internal fun PromptStageLightboxCard(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                                modifier = Modifier.padding(bottom = if (isCompactCard || hasImage) 2.dp else 6.dp)
+                                modifier = Modifier.padding(bottom = if (isCompactCard || reserveImageSlot) 2.dp else 6.dp)
                             ) {
                                 Text(
                                     text = renderedCarrier,
-                                    style = if (participantCleanMode && !hasImage) {
+                                    style = if (participantCleanMode && !reserveImageSlot) {
                                         MaterialTheme.typography.titleMedium
                                     } else {
                                         MaterialTheme.typography.labelLarge
@@ -1548,7 +1592,7 @@ internal fun PromptStageLightboxCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center,
                             lineHeight = effectiveFontSize * 1.08f,
-                            maxLines = if (hasImage) 2 else 4,
+                            maxLines = if (reserveImageSlot) 2 else 4,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("current_lexeme_word_display")
                         )
@@ -1566,15 +1610,15 @@ internal fun PromptStageLightboxCard(
                         ) {
                             if (showRemarkPill) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .then(
                                             if (!participantCleanMode) {
                                                 Modifier
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable(onClick = onEditRemarkClick)
+                                                    .studioClickable(onClick = onEditRemarkClick)
                                             } else {
                                                 Modifier
                                             }
@@ -1616,12 +1660,12 @@ internal fun PromptStageLightboxCard(
 
                             if (showSpeakerNotePill) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(onClick = onEditRemarkClick)
+                                        .studioClickable(onClick = onEditRemarkClick)
                                         .then(
                                             if (!showRemarkPill) Modifier.testTag("active_word_remark")
                                             else Modifier.testTag("active_speaker_note")
@@ -1655,12 +1699,12 @@ internal fun PromptStageLightboxCard(
                                 }
                             } else if (!participantCleanMode) {
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(onClick = onEditRemarkClick)
+                                        .studioClickable(onClick = onEditRemarkClick)
                                         .testTag("quick_add_remark_button")
                                 ) {
                                     Row(
@@ -1689,12 +1733,12 @@ internal fun PromptStageLightboxCard(
                     } else if (!participantCleanMode) {
                         Spacer(Modifier.height(if (isCompactCard) 4.dp else 8.dp))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(onClick = onEditRemarkClick)
+                                .studioClickable(onClick = onEditRemarkClick)
                                 .testTag("quick_add_remark_button")
                         ) {
                             Row(
@@ -1746,7 +1790,7 @@ internal fun PromptStageLightboxCard(
                         )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(if (isNarrowCardActions) 5.dp else 6.dp)) {
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = onToggleQualityFlag,
                                 modifier = Modifier
                                     .size(iconBtnSize)
@@ -1772,7 +1816,7 @@ internal fun PromptStageLightboxCard(
                                 )
                             }
                             if (showInspectAcoustics) {
-                                FilledTonalIconButton(
+                                StudioFilledTonalIconButton(
                                     onClick = onInspectAcoustics,
                                     modifier = Modifier
                                         .size(iconBtnSize)
@@ -1789,7 +1833,7 @@ internal fun PromptStageLightboxCard(
                                     )
                                 }
                             }
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = onShareClick,
                                 modifier = Modifier
                                     .size(iconBtnSize)
@@ -1805,7 +1849,7 @@ internal fun PromptStageLightboxCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = onDeleteClick,
                                 modifier = Modifier
                                     .size(iconBtnSize)
@@ -1843,7 +1887,7 @@ private fun AuditionPlayProgressButton(
     val rawProgress = if (isPlayingAudio) playbackProgressProvider().coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = StudioMotion.linearProgressTween(55),
         label = "auditionPlayProgress"
     )
     val (interactionSrc, isHoveredState) = rememberStudioInteraction()
@@ -1856,7 +1900,7 @@ private fun AuditionPlayProgressButton(
                 isHovered -> lerp(colorScheme.secondaryContainer, colorScheme.primaryContainer, 0.45f)
                 else -> colorScheme.secondaryContainer
             },
-            animationSpec = tween(150),
+            animationSpec = StudioMotion.shortInTween(),
             label = "desktopAuditionPillBg"
         )
         val borderColor by animateColorAsState(
@@ -1865,7 +1909,7 @@ private fun AuditionPlayProgressButton(
                 isHovered -> colorScheme.primary.copy(alpha = 0.45f)
                 else -> colorScheme.outlineVariant.copy(alpha = 0.35f)
             },
-            animationSpec = tween(150),
+            animationSpec = StudioMotion.shortInTween(),
             label = "desktopAuditionPillBorder"
         )
         val fillOverlayColor = colorScheme.primary.copy(alpha = 0.28f)
@@ -1888,9 +1932,9 @@ private fun AuditionPlayProgressButton(
                 .studioTactile(interactionSrc, pressScale = 0.96f)
                 .clip(CircleShape)
                 .hoverable(interactionSrc)
-                .clickable(
+                .studioClickable(
+                    shape = CircleShape,
                     interactionSource = interactionSrc,
-                    indication = null,
                     onClick = onClick
                 )
                 .testTag("play_word_audio_button")
@@ -1955,7 +1999,7 @@ private fun AuditionPlayProgressButton(
         val ringActiveColor = colorScheme.primary
         val circleBg by animateColorAsState(
             targetValue = if (isPlayingAudio) colorScheme.primaryContainer else colorScheme.secondaryContainer,
-            animationSpec = tween(150),
+            animationSpec = StudioMotion.shortInTween(),
             label = "mobileAuditionCircleBg"
         )
         val iconTint = if (isPlayingAudio) colorScheme.primary else colorScheme.onSecondaryContainer
@@ -1967,7 +2011,7 @@ private fun AuditionPlayProgressButton(
                 .size(outerSize)
                 .studioTactile(interactionSrc, pressScale = 0.92f)
                 .clip(CircleShape)
-                .clickable(
+                .studioClickable(
                     interactionSource = interactionSrc,
                     indication = LocalIndication.current,
                     onClick = onClick
@@ -2064,16 +2108,16 @@ internal fun QualityStatusBadge(
     )
 
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = containerColor,
         modifier = Modifier
             .studioAnimateSize()
-            .clip(RoundedCornerShape(50))
+            .clip(CircleShape)
             .then(
                 if (isRecorded && onClick != null) {
                     Modifier
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onClick)
+                        .studioClickable(onClick = onClick)
                 } else {
                     Modifier
                 }

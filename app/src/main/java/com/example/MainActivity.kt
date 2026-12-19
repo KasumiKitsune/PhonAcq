@@ -18,7 +18,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
@@ -45,6 +44,8 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.utils.WordImageManager
 import com.example.viewmodel.RecordingViewModel
 import com.example.viewmodel.RecordingViewModelFactory
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioOutlinedButton
 
 class MainActivity : ComponentActivity() {
   private lateinit var viewModel: RecordingViewModel
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
       val themeMode by viewModel.themeMode.collectAsState()
       val themePaletteId by viewModel.themePaletteId.collectAsState()
       val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
+      val motionPreference by viewModel.motionPreference.collectAsState()
       val systemInDark = isSystemInDarkTheme()
       val useDarkTheme = when (themeMode) {
         "LIGHT" -> false
@@ -73,7 +75,8 @@ class MainActivity : ComponentActivity() {
       MyApplicationTheme(
         darkTheme = useDarkTheme,
         dynamicColor = dynamicColor,
-        themePaletteId = themePaletteId
+        themePaletteId = themePaletteId,
+        motionPreference = motionPreference
       ) {
         var micPermissionGranted by remember {
           mutableStateOf(
@@ -130,7 +133,7 @@ class MainActivity : ComponentActivity() {
               contentAlignment = Alignment.Center
             ) {
               Card(
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
@@ -158,7 +161,7 @@ class MainActivity : ComponentActivity() {
                     lineHeight = 22.sp
                   )
                   Spacer(modifier = Modifier.height(28.dp))
-                  Button(
+                  StudioButton(
                     onClick = {
                       val permanentlyDenied = hasRequestedPermissionOnce &&
                         !ActivityCompat.shouldShowRequestPermissionRationale(
@@ -172,7 +175,7 @@ class MainActivity : ComponentActivity() {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                       }
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                   ) {
                     Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -180,9 +183,9 @@ class MainActivity : ComponentActivity() {
                     Text(S.permissions.enableMicButton, fontWeight = FontWeight.Bold)
                   }
                   Spacer(modifier = Modifier.height(10.dp))
-                  OutlinedButton(
+                  StudioOutlinedButton(
                     onClick = { openAppSettings() },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().height(46.dp)
                   ) {
                     Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))

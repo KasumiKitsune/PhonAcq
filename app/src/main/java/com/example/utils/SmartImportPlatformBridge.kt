@@ -208,7 +208,7 @@ object SmartImportPlatformBridge {
             extractor.selectTrack(audioTrackIndex)
             val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return false
             var sampleRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             } else 44100
             var channelCount = if (trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                 trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 64)
@@ -268,7 +268,7 @@ object SmartImportPlatformBridge {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outFmt = codec.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+                            sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 64)
@@ -288,7 +288,10 @@ object SmartImportPlatformBridge {
                             val isCodecConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                             if (outBuf != null && sizeBytes > 0 && !isCodecConfig) {
                                 val bytesPerSample = pcmBytesPerSample(pcmEncoding)
-                                if (bytesPerSample <= 0 || sizeBytes > MAX_CODEC_OUTPUT_BUFFER_BYTES) {
+                                if (bytesPerSample <= 0 ||
+                                    sizeBytes > MAX_CODEC_OUTPUT_BUFFER_BYTES ||
+                                    sampleRate !in AudioWavNormalizer.MIN_INPUT_SAMPLE_RATE..AudioWavNormalizer.MAX_INPUT_SAMPLE_RATE
+                                ) {
                                     streamOk = false
                                 } else {
                                     val activeBufWriter = writer ?: AudioWavNormalizer.StreamingMono16WavWriter(

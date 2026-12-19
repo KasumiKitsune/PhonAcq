@@ -117,6 +117,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.1")
     implementation("org.json:json:20240303")
     implementation("org.xerial:sqlite-jdbc:3.47.2.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 /**

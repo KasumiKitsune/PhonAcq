@@ -2,16 +2,10 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,7 +36,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
@@ -71,6 +64,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -84,10 +78,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
+import kotlin.math.floor
 import com.example.ui.theme.LocalPhoneticFontFamily
 import com.example.ui.theme.containsPhoneticOrCombiningGlyphs
 import kotlin.math.roundToInt
@@ -188,7 +185,7 @@ fun KeycapBadge(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = MaterialTheme.shapes.extraSmall,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 0.dp,
@@ -243,14 +240,8 @@ fun StudioFilterChip(
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null
 ) {
-    val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered = if (isDesktop && enabled) {
-        interactionSource.collectIsHoveredAsState().value
-    } else {
-        false
-    }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val (interactionSource, isHoveredState) = rememberStudioInteraction()
+    val isHovered = enabled && isHoveredState.value
     val colorScheme = MaterialTheme.colorScheme
 
     val accentColor = if (isErrorVariant) colorScheme.error else colorScheme.primary
@@ -268,7 +259,7 @@ fun StudioFilterChip(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.42f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioFilterChipBg"
     )
 
@@ -279,7 +270,7 @@ fun StudioFilterChip(
             isHovered -> accentColor.copy(alpha = 0.65f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.75f)
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioFilterChipBorder"
     )
 
@@ -290,43 +281,31 @@ fun StudioFilterChip(
             isHovered -> accentColor
             else -> colorScheme.onSurfaceVariant
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioFilterChipText"
     )
-
-    val targetScale = when {
-        !enabled -> 1f
-        isPressed -> 0.95f
-        isHovered && isDesktop -> 1.015f
-        else -> 1f
-    }
-    val chipScale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
-        label = "StudioFilterChipScale"
-    )
-
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = containerColor,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = BorderStroke(if ((selected || isHovered) && enabled) 1.2.dp else 1.dp, borderColor),
         modifier = modifier
             .height(32.dp)
-            .graphicsLayer {
-                scaleX = chipScale
-                scaleY = chipScale
-            }
-            .clip(RoundedCornerShape(10.dp))
+            .studioTactile(
+                interactionSource = interactionSource,
+                enabled = enabled,
+                pressScale = 0.95f,
+                hoverScale = 1.015f
+            )
+            .clip(MaterialTheme.shapes.small)
             .then(
                 if (enabled) {
                     Modifier
                         .hoverable(interactionSource)
-                        .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.small,
                             interactionSource = interactionSource,
-                            indication = null,
                             onClick = onClick
                         )
                 } else {
@@ -346,8 +325,8 @@ fun StudioFilterChip(
                 } else {
                     AnimatedVisibility(
                         visible = selected && showCheckmark,
-                        enter = expandHorizontally(tween(160)) + fadeIn(tween(150)),
-                        exit = shrinkHorizontally(tween(140)) + fadeOut(tween(120))
+                        enter = StudioMotion.chipCheckmarkEnter,
+                        exit = StudioMotion.chipCheckmarkExit
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -410,9 +389,9 @@ fun StudioSwitch(
     val animatedFraction by animateFloatAsState(
         targetValue = if (isDragging) dragFraction else if (checked) 1f else 0f,
         animationSpec = if (isDragging) {
-            spring(dampingRatio = 1f, stiffness = 3200f)
+            StudioMotion.dragTrackSpring(stiffness = 3200f)
         } else {
-            spring(dampingRatio = 0.72f, stiffness = 520f)
+            StudioMotion.tactileSpring()
         },
         label = "StudioSwitchFraction"
     )
@@ -423,12 +402,12 @@ fun StudioSwitch(
     val thumbRestSize = lerpDp(16.dp, 22.dp, progress)
     val thumbWidth by animateDpAsState(
         targetValue = if ((isPressed || isDragging) && enabled) 26.dp else thumbRestSize,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 680f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioSwitchThumbWidth"
     )
     val thumbHeight by animateDpAsState(
         targetValue = if ((isPressed || isDragging) && enabled) 22.dp else thumbRestSize,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 680f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioSwitchThumbHeight"
     )
 
@@ -612,7 +591,7 @@ fun StudioSwitchRow(
             isHovered -> lerp(baseBg, colorScheme.primaryContainer, 0.35f)
             else -> baseBg
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioSwitchRowBg"
     )
     val rowBorder by animateColorAsState(
@@ -623,17 +602,17 @@ fun StudioSwitchRow(
             elevatedSurface -> colorScheme.outlineVariant.copy(alpha = 0.65f)
             else -> colorScheme.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioSwitchRowBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.99f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioSwitchRowScale"
     )
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(1.dp, rowBorder),
         shadowElevation = 0.dp,
@@ -644,15 +623,15 @@ fun StudioSwitchRow(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled) {
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.medium,
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -748,7 +727,7 @@ fun StudioRadioRow(
             isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.28f)
             else -> colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioRadioRowBg"
     )
     val borderColor by animateColorAsState(
@@ -757,22 +736,22 @@ fun StudioRadioRow(
             isHovered -> colorScheme.primary.copy(alpha = 0.32f)
             else -> colorScheme.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioRadioRowBorder"
     )
     val dotScale by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 550f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioRadioDotScale"
     )
     val rowScale by animateFloatAsState(
         targetValue = if (isPressed) 0.988f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioRadioRowScale"
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = 0.dp,
@@ -783,12 +762,12 @@ fun StudioRadioRow(
                 scaleX = rowScale
                 scaleY = rowScale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.small,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {
@@ -863,17 +842,17 @@ fun StudioCheckbox(
             checked -> colorScheme.primary
             else -> colorScheme.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioStandaloneCheckBoxBg"
     )
     val checkScale by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 580f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioStandaloneCheckScale"
     )
     val boxScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioStandaloneCheckPressScale"
     )
 
@@ -890,9 +869,9 @@ fun StudioCheckbox(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.small,
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -916,12 +895,12 @@ fun StudioCheckbox(
                     scaleX = boxScale
                     scaleY = boxScale
                 }
-                .clip(RoundedCornerShape(6.dp))
-                .background(boxBg, RoundedCornerShape(6.dp))
+                .clip(MaterialTheme.shapes.extraSmall)
+                .background(boxBg, MaterialTheme.shapes.extraSmall)
                 .border(
                     width = 1.5.dp,
                     color = boxBorderColor,
-                    shape = RoundedCornerShape(6.dp)
+                    shape = MaterialTheme.shapes.extraSmall
                 )
         ) {
             if (checkScale > 0.01f) {
@@ -965,17 +944,17 @@ fun StudioCheckboxRow(
             isHovered -> hoverBaseTint
             else -> hoverBaseTint.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "StudioCheckRowBg"
     )
     val rowScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.988f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioCheckRowScale"
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -985,15 +964,15 @@ fun StudioCheckboxRow(
                 scaleX = rowScale
                 scaleY = rowScale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled && onCheckedChange != null) {
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.small,
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -1034,9 +1013,37 @@ fun StudioCheckboxRow(
     }
 }
 
+private class SegmentBoundsHolder(size: Int) {
+    val lefts = FloatArray(size)
+    val widths = FloatArray(size)
+
+    fun xToFractionalIndex(x: Float): Float {
+        val count = widths.size
+        if (count <= 1) return 0f
+        val firstCenter = lefts[0] + widths[0] * 0.5f
+        if (x <= firstCenter) return 0f
+        val lastIdx = count - 1
+        val lastCenter = lefts[lastIdx] + widths[lastIdx] * 0.5f
+        if (x >= lastCenter) return lastIdx.toFloat()
+        for (i in 0 until lastIdx) {
+            val c0 = lefts[i] + widths[i] * 0.5f
+            val c1 = lefts[i + 1] + widths[i + 1] * 0.5f
+            if (x in c0..c1) {
+                val span = (c1 - c0).coerceAtLeast(1f)
+                return (i + (x - c0) / span).coerceIn(0f, lastIdx.toFloat())
+            }
+        }
+        return lastIdx.toFloat()
+    }
+}
+
+private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
+    start + (stop - start) * fraction
+
 /**
- * Sliding-pill segmented control that supports both clicking AND horizontal dragging
- * across options with smooth spring animation.
+ * Sliding-pill segmented control that supports clicking, horizontal dragging across options,
+ * optional leading icons, full-width or wrap-content sizing (safe inside [FlowRow] on narrow
+ * viewports), compact density, and unified tactile press feedback.
  */
 @Composable
 fun StudioSegmentedControl(
@@ -1044,53 +1051,67 @@ fun StudioSegmentedControl(
     selectedIndex: Int,
     onOptionSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    optionTestTags: List<String>? = null,
+    optionTestTags: List<String?>? = null,
+    optionLeadingIcons: List<(@Composable () -> Unit)?>? = null,
+    compact: Boolean = false,
+    fillMaxWidth: Boolean = true,
     maxControlWidth: Dp = (options.size * 176).dp.coerceAtMost(480.dp)
 ) {
     if (options.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
-    val currentSelected by rememberUpdatedState(selectedIndex.coerceIn(0, options.lastIndex))
+    val safeSelected = selectedIndex.coerceIn(0, options.lastIndex)
+    val currentSelected by rememberUpdatedState(safeSelected)
     val currentOnSelected by rememberUpdatedState(onOptionSelected)
 
     var isDragging by remember { mutableStateOf(false) }
-    var dragIndexFloat by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
+    var dragIndexFloat by remember { mutableFloatStateOf(safeSelected.toFloat()) }
+    val segmentBounds = remember(options.size) { SegmentBoundsHolder(options.size) }
 
     val animatedIndexState = animateFloatAsState(
-        targetValue = if (isDragging) dragIndexFloat else selectedIndex.toFloat(),
+        targetValue = if (isDragging) dragIndexFloat else safeSelected.toFloat(),
         animationSpec = if (isDragging) {
-            spring(dampingRatio = 1f, stiffness = 2800f)
+            StudioMotion.dragTrackSpring(stiffness = 2800f)
         } else {
-            spring(dampingRatio = 0.84f, stiffness = 520f)
+            StudioMotion.listItemSpring()
         },
         label = "SegmentedThumbIndex"
     )
 
+    val trackCorner = if (compact) 11.dp else 14.dp
+    val pillShape = if (compact) MaterialTheme.shapes.small else MaterialTheme.shapes.medium
+    val controlHeight = if (compact) 34.dp else 40.dp
+    val segHorizontalPadding = if (compact) 10.dp else 12.dp
+    val minSegmentWidthPx = with(LocalDensity.current) { (if (compact) 36.dp else 44.dp).roundToPx() }
+
+    val sizeModifier = if (fillMaxWidth) {
+        modifier
+            .then(if (maxControlWidth != Dp.Unspecified) Modifier.widthIn(max = maxControlWidth) else Modifier)
+            .fillMaxWidth()
+            .height(controlHeight)
+    } else {
+        modifier.height(controlHeight)
+    }
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
-        modifier = modifier
-            .widthIn(max = maxControlWidth)
-            .fillMaxWidth()
-            .height(40.dp)
+        modifier = sizeModifier
     ) {
-        BoxWithConstraints(
+        Layout(
             modifier = Modifier
-                .fillMaxSize()
                 .padding(3.dp)
-                .pointerInput(options.size) {
+                .pointerInput(options.size, segmentBounds) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            val segW = size.width.toFloat().coerceAtLeast(1f) / options.size.coerceAtLeast(1)
                             isDragging = true
-                            dragIndexFloat = ((offset.x / segW) - 0.5f).coerceIn(0f, options.lastIndex.toFloat())
+                            dragIndexFloat = segmentBounds.xToFractionalIndex(offset.x)
                         },
-                        onHorizontalDrag = { change, dragAmount ->
+                        onHorizontalDrag = { change, _ ->
                             change.consume()
-                            val segW = size.width.toFloat().coerceAtLeast(1f) / options.size.coerceAtLeast(1)
-                            dragIndexFloat = (dragIndexFloat + dragAmount / segW).coerceIn(0f, options.lastIndex.toFloat())
+                            dragIndexFloat = segmentBounds.xToFractionalIndex(change.position.x)
                         },
                         onDragEnd = {
                             val targetIdx = (if (dragIndexFloat.isFinite()) dragIndexFloat.roundToInt() else currentSelected)
@@ -1104,54 +1125,38 @@ fun StudioSegmentedControl(
                             isDragging = false
                         }
                     )
-                }
-        ) {
-            val innerWidth = if (this@BoxWithConstraints.maxWidth.value.isFinite()) {
-                this@BoxWithConstraints.maxWidth
-            } else {
-                240.dp
-            }
-            val segmentWidth = innerWidth / options.size.coerceAtLeast(1)
-            val segmentWidthPx = with(LocalDensity.current) { segmentWidth.toPx() }.let { if (it.isFinite()) it else 0f }
+                },
+            content = {
+                // Child 0: Sliding active pill indicator
+                Surface(
+                    shape = pillShape,
+                    color = colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp
+                ) {}
 
-            // Sliding active pill indicator
-            Surface(
-                shape = RoundedCornerShape(11.dp),
-                color = colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
-                shadowElevation = 0.dp,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .offset {
-                        val rawIdx = animatedIndexState.value
-                        val clampedIdx = (if (rawIdx.isFinite()) rawIdx else currentSelected.toFloat())
-                            .coerceIn(0f, options.lastIndex.toFloat())
-                        val offsetPx = clampedIdx * segmentWidthPx
-                        IntOffset(if (offsetPx.isFinite()) offsetPx.roundToInt() else 0, 0)
-                    }
-            ) {}
-
-            Row(modifier = Modifier.fillMaxSize()) {
+                // Children 1..N: Segment items
                 options.forEachIndexed { idx, label ->
-                    val isSel = idx == selectedIndex
+                    val isSel = idx == safeSelected
                     val tag = optionTestTags?.getOrNull(idx)
+                    val leadingIcon = optionLeadingIcons?.getOrNull(idx)
                     val (hoverSrc, isHoveredState) = rememberStudioInteraction()
                     val isHovered by isHoveredState
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(11.dp))
-                            .hoverable(hoverSrc)
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
+                            .studioTactile(
                                 interactionSource = hoverSrc,
-                                indication = null
+                                pressScale = 0.96f
+                            )
+                            .clip(MaterialTheme.shapes.small)
+                            .hoverable(hoverSrc)
+                            .studioClickable(
+                                shape = MaterialTheme.shapes.small,
+                                interactionSource = hoverSrc
                             ) {
-                                if (idx != selectedIndex) onOptionSelected(idx)
+                                if (idx != safeSelected) onOptionSelected(idx)
                             }
                             .then(
                                 if (tag != null) {
@@ -1160,6 +1165,7 @@ fun StudioSegmentedControl(
                                     Modifier
                                 }
                             )
+                            .padding(horizontal = segHorizontalPadding)
                     ) {
                         val segLabelColor by animateColorAsState(
                             targetValue = when {
@@ -1170,16 +1176,116 @@ fun StudioSegmentedControl(
                             animationSpec = StudioMotion.microTween(),
                             label = "StudioSegmentedLabelColor"
                         )
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = segLabelColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                        CompositionLocalProvider(LocalContentColor provides segLabelColor) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                            ) {
+                                if (leadingIcon != null) {
+                                    leadingIcon()
+                                }
+                                Text(
+                                    text = label,
+                                    fontSize = if (compact) 11.5.sp else 12.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = segLabelColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { measurables, constraints ->
+            val indicatorMeasurable = measurables[0]
+            val segMeasurables = measurables.subList(1, measurables.size)
+            val count = segMeasurables.size.coerceAtLeast(1)
+            val heightPx = if (constraints.hasBoundedHeight) {
+                constraints.maxHeight
+            } else {
+                constraints.minHeight.coerceAtLeast(1)
+            }
+
+            val segPlaceables = if (fillMaxWidth && constraints.hasBoundedWidth) {
+                val baseW = (constraints.maxWidth / count).coerceAtLeast(1)
+                val remainder = (constraints.maxWidth - baseW * count).coerceAtLeast(0)
+                segMeasurables.mapIndexed { i, m ->
+                    val w = baseW + if (i < remainder) 1 else 0
+                    m.measure(Constraints.fixed(w, heightPx))
+                }
+            } else {
+                val intrinsicWidths = segMeasurables.map { m ->
+                    m.maxIntrinsicWidth(heightPx).coerceAtLeast(minSegmentWidthPx)
+                }
+                val sumIntrinsic = intrinsicWidths.sum().coerceAtLeast(1)
+                if (constraints.hasBoundedWidth && sumIntrinsic > constraints.maxWidth) {
+                    var allocated = 0
+                    segMeasurables.mapIndexed { i, m ->
+                        val w = if (i == segMeasurables.lastIndex) {
+                            (constraints.maxWidth - allocated).coerceAtLeast(1)
+                        } else {
+                            ((intrinsicWidths[i].toFloat() / sumIntrinsic) * constraints.maxWidth)
+                                .roundToInt()
+                                .coerceAtLeast(1)
+                        }
+                        allocated += w
+                        m.measure(Constraints.fixed(w, heightPx))
+                    }
+                } else {
+                    val maxItemW = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+                    segMeasurables.map { m ->
+                        m.measure(
+                            Constraints(
+                                minWidth = minSegmentWidthPx.coerceAtMost(maxItemW),
+                                maxWidth = maxItemW,
+                                minHeight = heightPx,
+                                maxHeight = heightPx
+                            )
                         )
                     }
+                }
+            }
+
+            var cursorX = 0
+            segPlaceables.forEachIndexed { i, p ->
+                if (i < segmentBounds.lefts.size) {
+                    segmentBounds.lefts[i] = cursorX.toFloat()
+                    segmentBounds.widths[i] = p.width.toFloat()
+                }
+                cursorX += p.width
+            }
+
+            val totalWidth = if (fillMaxWidth && constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                cursorX.coerceIn(constraints.minWidth, constraints.maxWidth)
+            }
+
+            val lastIdx = (segPlaceables.size - 1).coerceAtLeast(0)
+            val rawIdx = animatedIndexState.value
+            val clampedIdx = (if (rawIdx.isFinite()) rawIdx else currentSelected.toFloat())
+                .coerceIn(0f, lastIdx.toFloat())
+            val low = floor(clampedIdx).toInt().coerceIn(0, lastIdx)
+            val high = ceil(clampedIdx).toInt().coerceIn(0, lastIdx)
+            val frac = (clampedIdx - low).coerceIn(0f, 1f)
+            val pillX = lerpFloat(segmentBounds.lefts[low], segmentBounds.lefts[high], frac)
+            val pillW = lerpFloat(segmentBounds.widths[low], segmentBounds.widths[high], frac)
+                .roundToInt()
+                .coerceAtLeast(1)
+            val indicatorPlaceable = indicatorMeasurable.measure(Constraints.fixed(pillW, heightPx))
+
+            layout(totalWidth, heightPx) {
+                indicatorPlaceable.placeRelative(
+                    x = if (pillX.isFinite()) pillX.roundToInt() else 0,
+                    y = 0
+                )
+                var x = 0
+                segPlaceables.forEach { p ->
+                    p.placeRelative(x = x, y = 0)
+                    x += p.width
                 }
             }
         }
@@ -1229,11 +1335,11 @@ fun Modifier.studioTactile(
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "StudioTactileScale"
     )
     return this
-        .then(if (enabled && isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+        .desktopHandCursor(enabled)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale

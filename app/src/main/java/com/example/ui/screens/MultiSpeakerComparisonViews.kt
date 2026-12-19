@@ -2,11 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
@@ -16,7 +14,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -61,6 +58,7 @@ import com.example.data.Speaker
 import com.example.data.Word
 import com.example.i18n.S
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioHorizontalScrollStrip
 import com.example.ui.components.StudioMotion
@@ -75,6 +73,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.*
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 internal fun cohortColor(palette: List<Color>, index: Int): Color =
     palette[index.mod(palette.size)]
@@ -129,12 +132,12 @@ private fun buildDataSpaceEllipsePath(
  */
 @Composable
 fun MacroActiveSpeakerSwitcherStrip(
-    speakerPairs: List<Pair<Speaker, List<Word>>>,
+    speakerCounts: List<Pair<Speaker, Int>>,
     selectedSpeakerId: Long?,
-    onSelectSpeaker: (Speaker, List<Word>) -> Unit,
+    onSelectSpeaker: (Speaker) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (speakerPairs.size < 2) return
+    if (speakerCounts.size < 2) return
     val isDesktop = DesktopAdaptiveState.isDesktopPlatform
     val cs = MaterialTheme.colorScheme
     val chartPalette = LocalPhonAcqExtendedColors.current.chartPalette
@@ -156,8 +159,7 @@ fun MacroActiveSpeakerSwitcherStrip(
                 fontWeight = FontWeight.SemiBold,
                 color = cs.onSurfaceVariant
             )
-            speakerPairs.forEachIndexed { idx, (spk, wList) ->
-                val recCnt = remember(wList) { wList.count { it.isRecorded && !it.recordingFile.isNullOrEmpty() } }
+            speakerCounts.forEachIndexed { idx, (spk, recCnt) ->
                 val isSelected = spk.id == selectedSpeakerId
                 val accent = cohortColor(chartPalette, idx)
                 val interactionSource = remember { MutableInteractionSource() }
@@ -168,11 +170,11 @@ fun MacroActiveSpeakerSwitcherStrip(
                         isHovered -> lerp(cs.surface, accent, 0.08f)
                         else -> cs.surface
                     },
-                    animationSpec = tween(140),
+                    animationSpec = StudioMotion.microTween(),
                     label = "MacroSpeakerChipBg"
                 )
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = chipBg,
                     border = BorderStroke(
                         width = if (isSelected) 1.4.dp else 1.dp,
@@ -185,13 +187,12 @@ fun MacroActiveSpeakerSwitcherStrip(
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .hoverable(interactionSource)
-                        .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.small,
                             interactionSource = interactionSource,
-                            indication = null,
-                            onClick = { onSelectSpeaker(spk, wList) }
+                            onClick = { onSelectSpeaker(spk) }
                         )
                         .testTag("macro_quick_speaker_${spk.id}")
                 ) {
@@ -362,7 +363,7 @@ fun MultiSpeakerComparisonWorkbench(
     if (alignedAnalysis == null) {
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier
                 .fillMaxWidth()
@@ -566,7 +567,7 @@ private fun MultiSpeakerCohortControlCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -592,7 +593,7 @@ private fun MultiSpeakerCohortControlCard(
                     )
                 }
                 if (selectedSpeakerIds.size < multiReport.speakerReports.size) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onSelectAllSpeakers,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(30.dp)
@@ -616,15 +617,15 @@ private fun MultiSpeakerCohortControlCard(
                     val cohortIdx = aligned.cohorts.indexOfFirst { spkRep.speakerId in it.speakerIds }
                     val col = cohortColor(chartPalette, if (cohortIdx >= 0) cohortIdx else idx)
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = if (isChecked) col.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             width = if (isChecked) 1.4.dp else 1.dp,
                             color = if (isChecked) col else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                         ),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onToggleSpeaker(spkRep.speakerId) }
+                            .clip(MaterialTheme.shapes.medium)
+                            .studioClickable { onToggleSpeaker(spkRep.speakerId) }
                             .testTag("multi_speaker_toggle_${spkRep.speakerId}")
                     ) {
                         Row(
@@ -697,7 +698,7 @@ private fun MultiSpeakerCohortControlCard(
             Spacer(Modifier.height(8.dp))
 
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = MaterialTheme.shapes.small,
                 color = if (aligned.calibratedSpeakerCount > 0) {
                     MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
                 } else {
@@ -748,7 +749,7 @@ private fun MultiSpeakerDivergenceSummaryCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -812,7 +813,7 @@ private fun MultiSpeakerDivergenceSummaryCard(
                         val isSeqPlaying = sequentialPlayingWordId == comp.wordId
                         val isDivergent = comp.hasGlideSplit || comp.hasToneSplit || comp.vowelMaxShiftZ >= 0.85f
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = when {
                                 isFocused -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
                                 else -> MaterialTheme.colorScheme.surface
@@ -824,8 +825,8 @@ private fun MultiSpeakerDivergenceSummaryCard(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectWord(comp) }
+                                .clip(MaterialTheme.shapes.medium)
+                                .studioClickable { onSelectWord(comp) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -844,7 +845,7 @@ private fun MultiSpeakerDivergenceSummaryCard(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(5.dp),
+                                            shape = MaterialTheme.shapes.extraSmall,
                                             color = if (isDivergent) {
                                                 MaterialTheme.colorScheme.errorContainer
                                             } else {
@@ -883,7 +884,7 @@ private fun MultiSpeakerDivergenceSummaryCard(
                                     )
                                 }
 
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = { onSequentialPlayWord(comp) },
                                     contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp),
                                     modifier = Modifier.height(30.dp)
@@ -919,7 +920,7 @@ private fun CompactSummaryMetricTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = MaterialTheme.shapes.medium,
         color = when {
             isAlert -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
             highlight -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f)
@@ -985,7 +986,7 @@ fun MultiSpeakerToneComparisonCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -1059,7 +1060,7 @@ fun MultiSpeakerToneComparisonCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(248.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(plotBg)
                     .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
@@ -1262,7 +1263,7 @@ fun MultiSpeakerToneComparisonCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -1304,7 +1305,7 @@ fun MultiSpeakerToneComparisonCard(
                 aligned.speakerToneInventories.forEach { inv ->
                     val col = cohortColor(chartPalette, inv.colorIndex)
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
@@ -1365,7 +1366,7 @@ fun MultiSpeakerToneComparisonCard(
                         val isSel = focusedWordId == comp.wordId
                         val tonesStr = comp.realizations.take(3).joinToString("/") { it.chaoTone }
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = if (isSel || isPlayingSeq) {
                                 MaterialTheme.colorScheme.errorContainer
                             } else {
@@ -1373,8 +1374,8 @@ fun MultiSpeakerToneComparisonCard(
                             },
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onFocusAndPlayWord(comp) }
+                                .clip(MaterialTheme.shapes.small)
+                                .studioClickable { onFocusAndPlayWord(comp) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1453,7 +1454,7 @@ fun MultiSpeakerVowelWorkbenchCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -1488,7 +1489,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             val next = (zoomScale / 1.3f).coerceAtLeast(1f)
                             zoomScale = next
@@ -1504,14 +1505,14 @@ fun MultiSpeakerVowelWorkbenchCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .studioClickable {
                                 zoomScale = 1f
                                 panOffset = Offset.Zero
                             }
                             .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             val next = (zoomScale * 1.3f).coerceAtMost(4.0f)
                             zoomScale = next
@@ -1678,7 +1679,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(330.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(10.dp)
             ) {
@@ -2094,7 +2095,7 @@ fun MultiSpeakerVowelWorkbenchCard(
             if (focusedCategory != null && focusedCategory.shiftVectors.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2130,7 +2131,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                 if (displayWordComp != null) {
                     val isSeqPlaying = sequentialPlayingWordId == displayWordComp.wordId
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -2158,7 +2159,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = { onSequentialPlayWord(displayWordComp) },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.height(32.dp)
@@ -2175,7 +2176,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = { onFocusWordChange(null) },
                                         modifier = Modifier.size(28.dp)
                                     ) {
@@ -2190,7 +2191,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                 val tagId = multiSpeakerPlayTagId(real.word.id, real.speakerId)
                                 val isPlayingThis = playingWordId == tagId
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = MaterialTheme.shapes.small,
                                     color = MaterialTheme.colorScheme.surface,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -2237,7 +2238,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                                                 )
                                             }
                                         }
-                                        FilledTonalIconButton(
+                                        StudioFilledTonalIconButton(
                                             onClick = { onPlayRealization(real) },
                                             modifier = Modifier.size(30.dp)
                                         ) {
@@ -2273,7 +2274,7 @@ fun MultiSpeakerVowelWorkbenchCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
                             .padding(horizontal = 9.dp, vertical = 5.dp)
                     ) {
                         Text(shapeGlyph, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = col)

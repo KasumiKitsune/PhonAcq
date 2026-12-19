@@ -16,7 +16,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.defaultScrollbarStyle
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,7 +23,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuOpen
@@ -58,6 +56,7 @@ import com.example.data.ProjectRepository
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.AnimatedDialogVisibility
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.DesktopModalHost
@@ -100,6 +99,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private const val MIN_WINDOW_WIDTH = 480
 private const val MIN_WINDOW_HEIGHT = 560
@@ -709,6 +714,7 @@ fun main(args: Array<String>) = application {
 
         val themeMode by viewModel.themeMode.collectAsState()
         val themePaletteId by viewModel.themePaletteId.collectAsState()
+        val motionPreference by viewModel.motionPreference.collectAsState()
         val systemInDark = isSystemInDarkTheme()
         val useDarkTheme = when (themeMode) {
             "LIGHT" -> false
@@ -739,7 +745,7 @@ fun main(args: Array<String>) = application {
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             unhoverColor = cs.onSurface.copy(alpha = 0.16f),
                             hoverColor = cs.onSurface.copy(alpha = 0.40f)
                         ),
@@ -758,7 +764,7 @@ fun main(args: Array<String>) = application {
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             unhoverColor = cs.onSurface.copy(alpha = 0.16f),
                             hoverColor = cs.onSurface.copy(alpha = 0.40f)
                         ),
@@ -777,7 +783,7 @@ fun main(args: Array<String>) = application {
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             unhoverColor = cs.onSurface.copy(alpha = 0.16f),
                             hoverColor = cs.onSurface.copy(alpha = 0.40f)
                         ),
@@ -799,7 +805,8 @@ fun main(args: Array<String>) = application {
         MyApplicationTheme(
             darkTheme = useDarkTheme,
             dynamicColor = false,
-            themePaletteId = themePaletteId
+            themePaletteId = themePaletteId,
+            motionPreference = motionPreference
         ) {
             Box(
                 modifier = Modifier
@@ -833,7 +840,7 @@ fun main(args: Array<String>) = application {
                         .padding(bottom = 28.dp, start = 16.dp, end = 16.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.inverseSurface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
                         shadowElevation = 0.dp,
@@ -940,7 +947,7 @@ private fun DesktopTopStudioBar(
                             )
 
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = sidebarBg,
                                 border = BorderStroke(1.dp, sidebarBorder),
                                 shadowElevation = 0.dp,
@@ -949,11 +956,11 @@ private fun DesktopTopStudioBar(
                                     .height(30.dp)
                                     .studioAnimateSize()
                                     .studioTactile(sidebarInteraction, pressScale = 0.96f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .hoverable(sidebarInteraction)
-                                    .clickable(
-                                        interactionSource = sidebarInteraction,
-                                        indication = null
+                                    .studioClickable(
+                                        shape = MaterialTheme.shapes.small,
+                                        interactionSource = sidebarInteraction
                                     ) {
                                         DesktopAdaptiveState.isProjectSidebarCollapsed =
                                             !DesktopAdaptiveState.isProjectSidebarCollapsed
@@ -1026,7 +1033,7 @@ private fun DesktopTopStudioBar(
                             )
 
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = micBg,
                                 border = BorderStroke(1.dp, micBorder),
                                 shadowElevation = 0.dp,
@@ -1034,11 +1041,11 @@ private fun DesktopTopStudioBar(
                                 modifier = Modifier
                                     .height(30.dp)
                                     .studioTactile(micInteraction, pressScale = 0.97f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .hoverable(micInteraction)
-                                    .clickable(
-                                        interactionSource = micInteraction,
-                                        indication = null
+                                    .studioClickable(
+                                        shape = MaterialTheme.shapes.small,
+                                        interactionSource = micInteraction
                                     ) {
                                         showDeviceMenu = true
                                         DesktopAudioDeviceSelector.refreshDevicesAsync(force = false)
@@ -1099,7 +1106,7 @@ private fun DesktopTopStudioBar(
                             DropdownMenu(
                                 expanded = showDeviceMenu,
                                 onDismissRequest = { showDeviceMenu = false },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 DropdownMenuItem(
                                     leadingIcon = {
@@ -1114,6 +1121,7 @@ private fun DesktopTopStudioBar(
                                             fontWeight = if (selectedDevice == null) FontWeight.Bold else FontWeight.Normal
                                         )
                                     },
+                                    modifier = Modifier.desktopHandCursor(),
                                     onClick = {
                                         DesktopAudioDeviceSelector.selectDevice(null)
                                         showDeviceMenu = false
@@ -1138,6 +1146,7 @@ private fun DesktopTopStudioBar(
                                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
+                                        modifier = Modifier.desktopHandCursor(),
                                         onClick = {
                                             DesktopAudioDeviceSelector.selectDevice(devName)
                                             showDeviceMenu = false
@@ -1153,7 +1162,7 @@ private fun DesktopTopStudioBar(
                         }
 
                         val refreshInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = {
                                 DesktopAudioDeviceSelector.refreshDevicesAsync(force = true) { list ->
                                     Toast.makeText(appContext, S.desktop.refreshedSoundcardCountToast.withArgs("count" to list.size), Toast.LENGTH_SHORT).show()
@@ -1206,7 +1215,7 @@ private fun DesktopTopStudioBar(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = shortcutBg,
                             border = BorderStroke(1.dp, shortcutBorder),
                             shadowElevation = 0.dp,
@@ -1215,11 +1224,11 @@ private fun DesktopTopStudioBar(
                                 .height(30.dp)
                                 .studioAnimateSize()
                                 .studioTactile(shortcutInteraction, pressScale = 0.975f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .hoverable(shortcutInteraction)
-                                .clickable(
-                                    interactionSource = shortcutInteraction,
-                                    indication = null
+                                .studioClickable(
+                                    shape = MaterialTheme.shapes.small,
+                                    interactionSource = shortcutInteraction
                                 ) { DesktopAdaptiveState.showShortcutCheatSheet = true }
                         ) {
                             Row(
@@ -1328,10 +1337,10 @@ private fun DesktopTopStudioBar(
                             },
                             state = rememberTooltipState()
                         ) {
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = openCorpusAction,
                                 interactionSource = corpusInteraction,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 modifier = Modifier
                                     .size(30.dp)
                                     .studioTactile(corpusInteraction, pressScale = 0.94f)
@@ -1344,10 +1353,10 @@ private fun DesktopTopStudioBar(
                             }
                         }
                     } else {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = openCorpusAction,
                             interactionSource = corpusInteraction,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .height(30.dp)
@@ -1425,7 +1434,7 @@ private fun DesktopShortcutCheatSheetDialog(
                 ) {
                     shortcuts.forEach { (keyName, desc) ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1452,9 +1461,9 @@ private fun DesktopShortcutCheatSheetDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Button(
+                    StudioButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
                     ) {
                         Text(S.common.gotIt, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)

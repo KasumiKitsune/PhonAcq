@@ -20,6 +20,7 @@ import java.io.FileOutputStream
 import java.net.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
@@ -32,6 +33,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.CRC32
 
 /**
@@ -52,8 +54,7 @@ class WirelessLinkTransport(
     private val onReverseJoinInvited: ((inviterIp: String, inviterPort: Int) -> Unit)? = null,
     private val onReverseJoinInvitedWithPin: ((inviterIp: String, inviterPort: Int, inviterPin: String) -> Unit)? = null,
     private val canAcceptReverseInvite: (() -> Boolean)? = null,
-    // TODO(LINK-SEC-01): Flip default to true once WirelessLinkPairingDialog displays pairingPin & collects PIN input.
-    @Volatile var requirePinAuth: Boolean = false,
+    @Volatile var requirePinAuth: Boolean = true,
     private val onBinaryFileReceived: ((meta: JSONObject, tempFile: File, crcValid: Boolean) -> Unit)? = null,
     private val incomingTempDir: File? = null,
     private val onLocalRoleAssigned: ((LinkRole) -> Unit)? = null
@@ -74,6 +75,9 @@ class WirelessLinkTransport(
         private const val HOST_ACCEPT_HANDSHAKE_TIMEOUT_MS = 3_000
         private const val MAX_CONCURRENT_HOST_HANDSHAKES = 4
         private const val HANDSHAKE_MAX_FRAME_BYTES = 65_536
+        internal const val MAX_CONSECUTIVE_PIN_FAILURES = 5
+        internal const val PIN_LOCKOUT_DURATION_MS = 30_000L
+        private const val MAX_TRACKED_PIN_FAILURE_IPS = 256
         internal const val UDP_AUDIO_HEADER_BYTES = 9
         internal const val UDP_AUDIO_MAX_PACKET_BYTES = 1400
         internal const val UDP_AUDIO_MAX_SINGLE_PACKET_SAMPLES = 640
@@ -264,8 +268,9 @@ class WirelessLinkTransport(
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var activeSocket: Socket? = null
+    @Volatile
     private var dataOut: DataOutputStream? = null
-    private val writeLock = Any()
+    private val writeLock = ReentrantLock()
 
     @Volatile
     private var udpAudioSocket: DatagramSocket? = null
@@ -294,6 +299,27 @@ class WirelessLinkTransport(
     private var localDeviceName: String = "PhonAcq"
     @Volatile
     private var localRole: LinkRole = LinkRole.STANDALONE
+
+    private data class PeerPinFailureState(
+        var failures: Int = 0,
+        var lockoutUntilMs: Long = 0L,
+        var lastAttemptMs: Long = 0L
+    )
+
+    private val pinAuthLock = Any()
+    private val pinFailuresByIp = LinkedHashMap<String, PeerPinFailureState>(32, 0.75f, true)
+
+    @Volatile
+    internal var pinLockoutDurationMs: Long = PIN_LOCKOUT_DURATION_MS
+
+    @Volatile
+    internal var clockMillisProvider: () -> Long = { monotonicMillis() }
+
+    internal enum class PinAttemptResult {
+        ACCEPTED,
+        REJECTED,
+        LOCKED_OUT
+    }
 
     private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
 
@@ -454,7 +480,8 @@ class WirelessLinkTransport(
         pin: String,
         projectNameProvider: () -> String,
         preferredPort: Int = 0,
-        hasActiveProjectProvider: () -> Boolean = { true }
+        hasActiveProjectProvider: () -> Boolean = { true },
+        shouldCancel: () -> Boolean = { false }
     ): Int = withContext(Dispatchers.IO) {
         startHostingOnIo(
             deviceName = deviceName,
@@ -462,7 +489,8 @@ class WirelessLinkTransport(
             pin = pin,
             projectNameProvider = projectNameProvider,
             preferredPort = preferredPort,
-            hasActiveProjectProvider = hasActiveProjectProvider
+            hasActiveProjectProvider = hasActiveProjectProvider,
+            shouldCancel = shouldCancel
         )
     }
 
@@ -472,13 +500,17 @@ class WirelessLinkTransport(
         pin: String,
         projectNameProvider: () -> String,
         preferredPort: Int = 0,
-        hasActiveProjectProvider: () -> Boolean = { true }
+        hasActiveProjectProvider: () -> Boolean = { true },
+        shouldCancel: () -> Boolean = { false }
     ): Int {
+        if (shouldCancel()) return 0
         closeSessionSilentlyOnIo()
         val hostGen = sessionGen.get()
+        if (shouldCancel()) return 0
         localDeviceName = deviceName
         localRole = role
-        expectedPin = pin
+        expectedPin = pin.trim()
+        resetPinFailures()
 
         val srv = try {
             bindReusableServerSocket(preferredPort)
@@ -487,7 +519,7 @@ class WirelessLinkTransport(
         }
         val listeningPort = srv.localPort
         synchronized(sessionLock) {
-            if (sessionGen.get() != hostGen) {
+            if (sessionGen.get() != hostGen || shouldCancel()) {
                 try { srv.close() } catch (_: Exception) {}
                 return 0
             }
@@ -495,7 +527,7 @@ class WirelessLinkTransport(
             serverSocket = srv
         }
 
-        ensureUdpAudioSocketOpen()
+        ensureUdpAudioSocketOpen(expectedGen = hostGen)
 
         // Broadcast UDP discovery beacons every 1.2s across all LAN / Hotspot subnets
         val bcastJob = scope.launch(Dispatchers.IO) {
@@ -574,26 +606,119 @@ class WirelessLinkTransport(
             }
         }
 
+        var abortedAfterBind = false
         synchronized(sessionLock) {
-            if (sessionGen.get() != hostGen) {
+            if (sessionGen.get() != hostGen || shouldCancel()) {
                 bcastJob.cancel()
                 acceptJob.cancel()
+                abortedAfterBind = true
             } else {
                 beaconBroadcastJob = bcastJob
                 hostAcceptJob = acceptJob
             }
         }
+        if (abortedAfterBind) {
+            closeSessionSilentlyOnIo(expectedGen = hostGen)
+            return 0
+        }
 
         return listeningPort
     }
 
-    private fun isPinValid(submittedPin: String): Boolean {
-        val expected = expectedPin
-        if (expected.isEmpty()) return true
-        if (requirePinAuth) return submittedPin == expected
-        // Zero-PIN 1-tap compatibility while WirelessLinkPairingDialog omits PIN UI:
-        // still strictly reject any non-empty mismatched PIN.
-        return submittedPin.isEmpty() || submittedPin == expected
+    private fun resetPinFailures() {
+        synchronized(pinAuthLock) {
+            pinFailuresByIp.clear()
+        }
+    }
+
+    private fun pruneExpiredPinFailuresLocked(nowMs: Long) {
+        val it = pinFailuresByIp.entries.iterator()
+        while (it.hasNext()) {
+            val state = it.next().value
+            if (state.lockoutUntilMs > 0L && nowMs >= state.lockoutUntilMs) {
+                it.remove()
+            } else if (state.lockoutUntilMs <= 0L && (nowMs - state.lastAttemptMs) > pinLockoutDurationMs) {
+                it.remove()
+            }
+        }
+        while (pinFailuresByIp.size > MAX_TRACKED_PIN_FAILURE_IPS) {
+            val oldest = pinFailuresByIp.entries.iterator()
+            if (oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+            } else {
+                break
+            }
+        }
+    }
+
+    internal fun isPinAuthLockedOut(
+        peerIp: String? = null,
+        nowMs: Long = clockMillisProvider()
+    ): Boolean {
+        synchronized(pinAuthLock) {
+            if (peerIp == null) {
+                pruneExpiredPinFailuresLocked(nowMs)
+                return pinFailuresByIp.values.any { it.lockoutUntilMs > nowMs }
+            }
+            val key = peerIp.ifBlank { "unknown" }
+            val state = pinFailuresByIp[key] ?: return false
+            if (state.lockoutUntilMs <= 0L) return false
+            if (nowMs < state.lockoutUntilMs) return true
+            pinFailuresByIp.remove(key)
+            return false
+        }
+    }
+
+    internal fun evaluatePinAttempt(
+        submittedPin: String,
+        peerIp: String = "unknown",
+        nowMs: Long = clockMillisProvider()
+    ): PinAttemptResult {
+        val key = peerIp.ifBlank { "unknown" }
+        synchronized(pinAuthLock) {
+            pruneExpiredPinFailuresLocked(nowMs)
+            val existing = pinFailuresByIp[key]
+            if (existing != null && existing.lockoutUntilMs > 0L) {
+                if (nowMs < existing.lockoutUntilMs) {
+                    existing.lastAttemptMs = nowMs
+                    return PinAttemptResult.LOCKED_OUT
+                }
+                pinFailuresByIp.remove(key)
+            }
+            if (isPinValid(submittedPin)) {
+                pinFailuresByIp.remove(key)
+                return PinAttemptResult.ACCEPTED
+            }
+            val state = pinFailuresByIp.getOrPut(key) { PeerPinFailureState() }
+            state.failures++
+            state.lastAttemptMs = nowMs
+            if (state.failures >= MAX_CONSECUTIVE_PIN_FAILURES) {
+                state.lockoutUntilMs = nowMs + pinLockoutDurationMs
+                return PinAttemptResult.LOCKED_OUT
+            }
+            return PinAttemptResult.REJECTED
+        }
+    }
+
+    private fun isValidSixDigitPinFormat(pin: String): Boolean =
+        pin.length == 6 && pin.all { it in '0'..'9' }
+
+    internal fun isPinValid(submittedPin: String): Boolean {
+        val expected = expectedPin.trim()
+        val submitted = submittedPin.trim()
+        if (requirePinAuth) {
+            if (expected.isEmpty() || submitted.isEmpty()) return false
+            return MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                submitted.toByteArray(Charsets.UTF_8)
+            )
+        }
+        if (expected.isEmpty() || submitted.isEmpty()) return true
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            submitted.toByteArray(Charsets.UTF_8)
+        )
     }
 
     private fun sendHandshakeReject(dos: DataOutputStream, reason: String) {
@@ -639,11 +764,22 @@ class WirelessLinkTransport(
                     return false
                 }
                 val submittedPin = hello.optString("pin", "").trim()
-                if (!isPinValid(submittedPin)) {
-                    sendHandshakeReject(dos, S.wireless.pinMismatchReason)
-                    return false
+                when (evaluatePinAttempt(submittedPin, peerIp = peerIp)) {
+                    PinAttemptResult.ACCEPTED -> Unit
+                    PinAttemptResult.LOCKED_OUT -> {
+                        sendHandshakeReject(dos, S.wireless.pinLockedOutReason)
+                        return false
+                    }
+                    PinAttemptResult.REJECTED -> {
+                        sendHandshakeReject(dos, S.wireless.pinMismatchReason)
+                        return false
+                    }
                 }
                 val inviterPin = hello.optString("inviterPin", "").trim()
+                if (requirePinAuth && !isValidSixDigitPinFormat(inviterPin)) {
+                    sendHandshakeReject(dos, S.wireless.handshakeInvalidFormat)
+                    return false
+                }
                 val ackBytes = JSONObject().apply {
                     put("type", "INVITE_ACK")
                 }.toString().toByteArray(Charsets.UTF_8)
@@ -661,9 +797,17 @@ class WirelessLinkTransport(
             if (msgType != "HELLO_AUTH") return false
 
             val submittedPin = hello.optString("pin", "").trim()
-            if (!isPinValid(submittedPin)) {
-                sendHandshakeReject(dos, S.wireless.pinMismatchReason)
-                return false
+            val peerIp = client.inetAddress?.hostAddress.orEmpty()
+            when (evaluatePinAttempt(submittedPin, peerIp = peerIp)) {
+                PinAttemptResult.ACCEPTED -> Unit
+                PinAttemptResult.LOCKED_OUT -> {
+                    sendHandshakeReject(dos, S.wireless.pinLockedOutReason)
+                    return false
+                }
+                PinAttemptResult.REJECTED -> {
+                    sendHandshakeReject(dos, S.wireless.pinMismatchReason)
+                    return false
+                }
             }
 
             if (sessionGen.get() != hostGen) return false
@@ -708,9 +852,7 @@ class WirelessLinkTransport(
                     peerIpAddress = client.inetAddress
                     peerUdpAudioPort = peerUdpPort
                     activeSocket = client
-                    synchronized(writeLock) {
-                        dataOut = dos
-                    }
+                    dataOut = dos
                     beaconBroadcastJob?.cancel()
                     beaconBroadcastJob = null
                     srvToClose = serverSocket
@@ -842,9 +984,7 @@ class WirelessLinkTransport(
                                             peerUdpAudioPort = hostUdpPort
                                             localRole = assignedRole
                                             activeSocket = sock
-                                            synchronized(writeLock) {
-                                                dataOut = dos
-                                            }
+                                            dataOut = dos
                                             startOutboundWriterLocked(myGen)
                                             installedGen = myGen
                                         }
@@ -988,8 +1128,9 @@ class WirelessLinkTransport(
         }
     }
 
-    private fun ensureUdpAudioSocketOpen() {
+    private fun ensureUdpAudioSocketOpen(expectedGen: Long? = null) {
         synchronized(sessionLock) {
+            if (expectedGen != null && sessionGen.get() != expectedGen) return
             if (udpAudioSocket != null && udpAudioSocket?.isClosed == false) return
             try {
                 val sock = DatagramSocket(0).apply {
@@ -1096,15 +1237,20 @@ class WirelessLinkTransport(
         }
     }
 
-    private fun writeRawFrameBytes(myGen: Long, framedBytes: ByteArray): Boolean = synchronized(writeLock) {
-        if (sessionGen.get() != myGen) return@synchronized false
-        val out = dataOut ?: return@synchronized false
+    private fun writeRawFrameBytes(myGen: Long, framedBytes: ByteArray): Boolean {
+        writeLock.lock()
         try {
-            out.write(framedBytes)
-            out.flush()
-            true
-        } catch (_: Exception) {
-            false
+            if (sessionGen.get() != myGen) return false
+            val out = dataOut ?: return false
+            return try {
+                out.write(framedBytes)
+                out.flush()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        } finally {
+            writeLock.unlock()
         }
     }
 
@@ -1117,10 +1263,11 @@ class WirelessLinkTransport(
         if (!transfer.file.exists() || transfer.file.length() < transfer.byteLength.toLong()) {
             return false
         }
-        return synchronized(writeLock) {
-            if (sessionGen.get() != myGen) return@synchronized false
-            val out = dataOut ?: return@synchronized false
-            try {
+        writeLock.lock()
+        try {
+            if (sessionGen.get() != myGen) return false
+            val out = dataOut ?: return false
+            return try {
                 FileInputStream(transfer.file).use { fis ->
                     out.writeByte(FRAME_WAV.toInt())
                     out.writeInt(transfer.metaBytes.size)
@@ -1131,14 +1278,14 @@ class WirelessLinkTransport(
                     while (remaining > 0) {
                         if (sessionGen.get() != myGen) {
                             transfer.ioFailed = true
-                            return@synchronized false
+                            return false
                         }
                         val toRead = minOf(streamBuf.size, remaining)
                         val read = fis.read(streamBuf, 0, toRead)
                         if (read <= 0) {
                             // Partial frame already written on the wire; fail socket to prevent framing desync.
                             transfer.ioFailed = true
-                            return@synchronized false
+                            return false
                         }
                         out.write(streamBuf, 0, read)
                         remaining -= read
@@ -1150,6 +1297,8 @@ class WirelessLinkTransport(
                 transfer.ioFailed = true
                 false
             }
+        } finally {
+            writeLock.unlock()
         }
     }
 
@@ -1499,11 +1648,8 @@ class WirelessLinkTransport(
         udpAudioReaderJob?.cancel()
         udpAudioReaderJob = null
 
-        val outToClose = synchronized(writeLock) {
-            val o = dataOut
-            dataOut = null
-            o
-        }
+        val outToClose = dataOut
+        dataOut = null
         val sockToClose = activeSocket
         activeSocket = null
         val srvToClose = serverSocket
@@ -1529,8 +1675,8 @@ class WirelessLinkTransport(
 
     private fun closeDetachedHandlesSync(detached: DetachedSessionHandles) {
         failPendingBinaryTransfers(detached.binaryChannel)
-        try { detached.dataOut?.close() } catch (_: Exception) {}
         try { detached.activeSocket?.close() } catch (_: Exception) {}
+        try { detached.dataOut?.close() } catch (_: Exception) {}
         try { detached.serverSocket?.close() } catch (_: Exception) {}
         try { detached.udpAudioSocket?.close() } catch (_: Exception) {}
     }
@@ -1555,18 +1701,21 @@ class WirelessLinkTransport(
                 try { srvToClose?.close() } catch (_: Exception) {}
                 try { udpToClose?.close() } catch (_: Exception) {}
                 if (sendBye && outToNotify != null) {
-                    try {
-                        val payload = JSONObject().put("type", "BYE").toString().toByteArray(Charsets.UTF_8)
-                        synchronized(writeLock) {
+                    if (writeLock.tryLock()) {
+                        try {
+                            val payload = JSONObject().put("type", "BYE").toString().toByteArray(Charsets.UTF_8)
                             outToNotify.writeByte(FRAME_JSON.toInt())
                             outToNotify.writeInt(payload.size)
                             outToNotify.write(payload)
                             outToNotify.flush()
+                        } catch (_: Exception) {
+                        } finally {
+                            writeLock.unlock()
                         }
-                    } catch (_: Exception) {}
+                    }
                 }
-                try { outToNotify?.close() } catch (_: Exception) {}
                 try { sockToClose?.close() } catch (_: Exception) {}
+                try { outToNotify?.close() } catch (_: Exception) {}
             }
         } catch (_: Exception) {
             closeDetachedHandlesSync(detached)

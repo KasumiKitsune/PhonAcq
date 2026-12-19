@@ -3,18 +3,11 @@ package com.example.ui.components
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -23,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -55,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import kotlinx.coroutines.delay
+import com.example.ui.components.studioClickable
 
 /**
  * Non-interactive full-screen perimeter edge-glow + Toast notifier triggered on the active microphone
@@ -75,6 +68,8 @@ fun ActiveMicEdgeGlowOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val reducedMotion = LocalReducedMotion.current
+    val staticMode = eInkCrispMode || reducedMotion
     var isOverlayMounted by remember { mutableStateOf(false) }
     var showEdgeGlow by remember { mutableStateOf(false) }
     val glowAlpha = remember { Animatable(0f) }
@@ -83,7 +78,7 @@ fun ActiveMicEdgeGlowOverlay(
     var prevEpoch by remember { mutableStateOf(-1) }
     var prevWasActiveMic by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isConnected, connectionEpoch, isThisDeviceActiveMic, eInkCrispMode) {
+    LaunchedEffect(isConnected, connectionEpoch, isThisDeviceActiveMic, staticMode) {
         if (!isConnected || connectionEpoch <= 0) {
             showEdgeGlow = false
             glowAlpha.snapTo(0f)
@@ -108,17 +103,17 @@ fun ActiveMicEdgeGlowOverlay(
 
             isOverlayMounted = true
             showEdgeGlow = true
-            if (eInkCrispMode) {
+            if (staticMode) {
                 glowAlpha.snapTo(1f)
                 delay(3800L)
                 showEdgeGlow = false
                 glowAlpha.snapTo(0f)
             } else {
                 glowAlpha.snapTo(0f)
-                glowAlpha.animateTo(1f, animationSpec = tween(360, easing = FastOutSlowInEasing))
+                glowAlpha.animateTo(1f, animationSpec = StudioMotion.pageInTween())
                 delay(3000L)
                 showEdgeGlow = false
-                glowAlpha.animateTo(0f, animationSpec = tween(900, easing = FastOutSlowInEasing))
+                glowAlpha.animateTo(0f, animationSpec = StudioMotion.pageOutTween())
             }
             isOverlayMounted = false
         } else {
@@ -130,8 +125,8 @@ fun ActiveMicEdgeGlowOverlay(
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            if (isOverlayMounted && !eInkCrispMode && glowAlpha.value > 0.01f) {
-                glowAlpha.animateTo(0f, animationSpec = tween(300, easing = FastOutSlowInEasing))
+            if (isOverlayMounted && !staticMode && glowAlpha.value > 0.01f) {
+                glowAlpha.animateTo(0f, animationSpec = StudioMotion.pageOutTween())
             } else {
                 glowAlpha.snapTo(0f)
             }
@@ -140,7 +135,7 @@ fun ActiveMicEdgeGlowOverlay(
     }
 
     if (isOverlayMounted) {
-        val breathState: State<Float>? = if (!eInkCrispMode) {
+        val breathState: State<Float>? = if (!staticMode) {
             rememberActiveMicEdgeBreathState()
         } else {
             null
@@ -211,15 +206,15 @@ fun ActiveMicEdgeGlowOverlay(
 
             AnimatedVisibility(
                 visible = showEdgeGlow,
-                enter = fadeIn(tween(200)),
-                exit = fadeOut(tween(300)),
+                enter = StudioMotion.overlayFadeEnter(staticMode),
+                exit = StudioMotion.overlayFadeExit(staticMode),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = CircleShape,
                     color = glowColor,
                     shadowElevation = if (eInkCrispMode) 0.dp else 6.dp
                 ) {
@@ -255,10 +250,7 @@ private fun rememberActiveMicEdgeBreathState(): State<Float> {
     return pulseTransition.animateFloat(
         initialValue = 0.72f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(880, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 880),
         label = "ActiveMicEdgeBreath"
     )
 }
@@ -290,12 +282,12 @@ fun MicEndpointStatusBadge(
     }
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = container,
         border = BorderStroke(if (isThisDeviceActiveMic) 1.4.dp else 1.dp, borderCol),
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .clip(CircleShape)
+            .then(if (onClick != null) Modifier.studioClickable(onClick = onClick) else Modifier)
             .testTag(testTag)
     ) {
         Row(

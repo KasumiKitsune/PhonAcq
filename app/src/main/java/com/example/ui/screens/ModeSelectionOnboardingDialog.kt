@@ -1,12 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -32,8 +30,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.i18n.S
 import com.example.ui.components.StudioModalDialog
+import com.example.ui.components.studioClickable
 import com.example.ui.components.consumeDialogCardTaps
 import com.example.ui.components.rememberStudioInteraction
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.studioClickable
 
 @Composable
 fun ModeSelectionOnboardingDialog(
@@ -59,7 +61,7 @@ fun ModeSelectionOnboardingDialog(
 
             com.example.ui.components.StudioDialogEnterAnimation {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 4.dp,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
@@ -198,7 +200,7 @@ fun ModeSelectionOnboardingDialog(
                     Spacer(modifier = Modifier.height(if (isShortViewport) 12.dp else 18.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
                     ) {
                         Text(
@@ -251,17 +253,17 @@ private fun ModeOptionCard(
     }
 
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(if (isRecommended) 1.8.dp else 1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.extraLarge,
                 interactionSource = hoverSrc,
-                indication = null,
                 onClick = onClick
             )
             .testTag(testTag)
@@ -283,7 +285,7 @@ private fun ModeOptionCard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (isRecommended) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -378,9 +380,9 @@ private fun ModeOptionCard(
             Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
 
             if (isRecommended) {
-                Button(
+                StudioButton(
                     onClick = onClick,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -395,9 +397,9 @@ private fun ModeOptionCard(
                     )
                 }
             } else {
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onClick,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)

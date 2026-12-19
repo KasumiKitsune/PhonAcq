@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,14 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.studioClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,6 +71,8 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.studioClickable
 
 /**
  * Full Material You tonal palette for publication-grade dynamic-color encyclopedia diagrams.
@@ -157,7 +157,7 @@ internal fun EncyclopediaDynamicDiagramCard(
     val (hoverSrc, isHoveredState) = rememberStudioInteraction()
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cs.surfaceContainerLow,
         border = BorderStroke(
             width = 1.dp,
@@ -178,11 +178,11 @@ internal fun EncyclopediaDynamicDiagramCard(
                     .widthIn(max = 456.dp)
                     .fillMaxWidth()
                     .aspectRatio(400f / 190f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(cs.surfaceContainerLowest)
                     .hoverable(hoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(interactionSource = hoverSrc, indication = null) {
+                    .studioClickable(shape = MaterialTheme.shapes.medium, interactionSource = hoverSrc) {
                         showZoomLightbox = true
                     }
             ) {
@@ -224,7 +224,7 @@ internal fun EncyclopediaDynamicDiagramCard(
         ) {
             StudioDialogEnterAnimation {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = cs.surface,
                     tonalElevation = 6.dp,
                     border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
@@ -255,7 +255,7 @@ internal fun EncyclopediaDynamicDiagramCard(
                                 color = cs.surfaceContainerHigh,
                                 modifier = Modifier.size(34.dp)
                             ) {
-                                IconButton(onClick = { showZoomLightbox = false }) {
+                                StudioIconButton(onClick = { showZoomLightbox = false }) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "关闭大图",
@@ -269,9 +269,9 @@ internal fun EncyclopediaDynamicDiagramCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(400f / 190f)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(MaterialTheme.shapes.large)
                                 .background(cs.surfaceContainerLowest)
-                                .border(1.dp, cs.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                .border(1.dp, cs.outlineVariant.copy(alpha = 0.45f), MaterialTheme.shapes.large)
                         ) {
                             EncyclopediaDiagramCanvas(
                                 diagramId = diagramId,
@@ -298,11 +298,11 @@ private fun EncyclopediaDiagramHoverOverlay(
         modifier = modifier.border(
             width = if (isHovered) 1.1.dp else 0.8.dp,
             color = if (isHovered) colorScheme.primary.copy(alpha = 0.48f) else colorScheme.outlineVariant.copy(alpha = 0.38f),
-            shape = RoundedCornerShape(12.dp)
+            shape = MaterialTheme.shapes.medium
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
+            shape = CircleShape,
             color = colorScheme.surfaceContainerHigh.copy(alpha = if (isHovered) 0.94f else 0.72f),
             border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier

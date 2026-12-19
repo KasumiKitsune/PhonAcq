@@ -1121,12 +1121,21 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val acfWin = (sampleRate * 0.024f).roundToInt().coerceIn(256, 8192)
         val minLag = (sampleRate / maxF0).toInt().coerceAtLeast(20)
         val maxLag = (sampleRate / minF0).toInt().coerceAtMost(acfWin - 2)
+        val corrLen = acfWin + maxLag.coerceAtLeast(0)
+        var pitchNfft = 256
+        while (pitchNfft < corrLen) pitchNfft = pitchNfft shl 1
+        val aRe = DoubleArray(pitchNfft)
+        val aIm = DoubleArray(pitchNfft)
+        val bRe = DoubleArray(pitchNfft)
+        val bIm = DoubleArray(pitchNfft)
+        val cumSq = DoubleArray(corrLen + 1)
+        val lagSpan = (maxLag - minLag).coerceAtLeast(1).toFloat()
 
         for (s in 0 until pitchSteps) {
             val center = viewStartSample + ((viewSamples - 1) * s.toLong() / (pitchSteps - 1)).toInt()
             pitchTimes[s] = center.toFloat() / sampleRate.toFloat()
             val start = (center - acfWin / 2).coerceIn(0, (pcm.size - acfWin).coerceAtLeast(0))
-            if (start + acfWin + maxLag >= pcm.size) continue
+            if (minLag > maxLag || start + acfWin + maxLag >= pcm.size) continue
 
             var sq = 0.0
             var zc = 0
@@ -1137,27 +1146,42 @@ object FormantTrajectoryAndSpectrogramExtractor {
             }
             val rms = sqrt(sq / acfWin).toFloat()
             val zcrHz = zc.toFloat() * sampleRate / (2.0f * acfWin)
-            if (rms < vadThresh * 0.70f || zcrHz > 5950f) continue
+            if (!rms.isFinite() || rms < vadThresh * 0.70f || zcrHz > 5950f) continue
 
+            java.util.Arrays.fill(aRe, acfWin, pitchNfft, 0.0)
+            java.util.Arrays.fill(aIm, 0.0)
+            java.util.Arrays.fill(bRe, corrLen, pitchNfft, 0.0)
+            java.util.Arrays.fill(bIm, 0.0)
+            cumSq[0] = 0.0
+            for (i in 0 until corrLen) {
+                val raw = pcm[start + i].toDouble()
+                val v = if (raw.isFinite()) raw else 0.0
+                if (i < acfWin) aRe[i] = v
+                bRe[i] = v
+                cumSq[i + 1] = cumSq[i] + v * v
+            }
+
+            fftRadix2(aRe, aIm, pitchNfft)
+            fftRadix2(bRe, bIm, pitchNfft)
+            for (k in 0 until pitchNfft) {
+                val ar = aRe[k]
+                val ai = aIm[k]
+                val br = bRe[k]
+                val bi = bIm[k]
+                aRe[k] = ar * br + ai * bi
+                aIm[k] = ar * bi - ai * br
+            }
+            fftRadix2(aRe, aIm, pitchNfft, inverse = true)
+
+            val denL = cumSq[acfWin]
             var bestLag = -1
             var bestScore = -1f
             var rawBest = 0f
             for (lag in minLag..maxLag) {
-                var num = 0.0
-                var denL = 0.0
-                var denR = 0.0
-                var i = 0
-                while (i < acfWin) {
-                    val a = pcm[start + i].toDouble()
-                    val b = pcm[start + i + lag].toDouble()
-                    num += a * b
-                    denL += a * a
-                    denR += b * b
-                    i += 2 // 2x stride speedup for responsive UI
-                }
+                val denR = (cumSq[lag + acfWin] - cumSq[lag]).coerceAtLeast(0.0)
                 val denom = sqrt(denL * denR)
-                val r = if (denom > 1e-7) (num / denom).toFloat() else 0f
-                val penalty = 0.09f * (lag - minLag).toFloat() / (maxLag - minLag).coerceAtLeast(1)
+                val r = if (denom > 1e-7) (aRe[lag] / denom).toFloat() else 0f
+                val penalty = 0.09f * (lag - minLag).toFloat() / lagSpan
                 if (r > 0.50f && r - penalty > bestScore) {
                     bestScore = r - penalty
                     bestLag = lag
@@ -1165,7 +1189,18 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 }
             }
             if (bestLag > 0 && rawBest > 0.50f) {
-                val f0 = sampleRate.toFloat() / bestLag.toFloat()
+                var refinedLag = bestLag.toDouble()
+                if (bestLag in (minLag + 1)..(maxLag - 1)) {
+                    val y1 = normalizedCorrAt(aRe, cumSq, denL, acfWin, bestLag - 1)
+                    val y2 = normalizedCorrAt(aRe, cumSq, denL, acfWin, bestLag)
+                    val y3 = normalizedCorrAt(aRe, cumSq, denL, acfWin, bestLag + 1)
+                    val curvature = 2.0 * y2 - y1 - y3
+                    if (curvature > 1e-9) {
+                        val delta = ((y3 - y1) / (2.0 * curvature)).coerceIn(-0.5, 0.5)
+                        refinedLag += delta
+                    }
+                }
+                val f0 = (sampleRate.toDouble() / refinedLag).toFloat()
                 if (f0 in minF0..maxF0) rawPitchTrack[s] = f0
             }
         }
@@ -1891,10 +1926,22 @@ object FormantTrajectoryAndSpectrogramExtractor {
         return hypot(px - projX, py - projY)
     }
 
+    private fun normalizedCorrAt(
+        corrNum: DoubleArray,
+        cumSq: DoubleArray,
+        denL: Double,
+        acfWin: Int,
+        lag: Int
+    ): Double {
+        val denR = (cumSq[lag + acfWin] - cumSq[lag]).coerceAtLeast(0.0)
+        val denom = sqrt(denL * denR)
+        return if (denom > 1e-7) corrNum[lag] / denom else 0.0
+    }
+
     /**
-     * In-place Radix-2 Cooley-Tukey FFT (n must be a power of 2).
+     * In-place Radix-2 Cooley-Tukey FFT / IFFT (n must be a power of 2).
      */
-    private fun fftRadix2(re: DoubleArray, im: DoubleArray, n: Int) {
+    private fun fftRadix2(re: DoubleArray, im: DoubleArray, n: Int, inverse: Boolean = false) {
         var j = 0
         for (i in 1 until n) {
             var bit = n shr 1
@@ -1908,24 +1955,26 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 val ti = im[i]; im[i] = im[j]; im[j] = ti
             }
         }
+        val sign = if (inverse) 1.0 else -1.0
         var len = 2
         while (len <= n) {
-            val ang = -2.0 * Math.PI / len
+            val half = len shr 1
+            val ang = sign * 2.0 * Math.PI / len
             val wlenRe = cos(ang)
             val wlenIm = sin(ang)
             var i = 0
             while (i < n) {
                 var wRe = 1.0
                 var wIm = 0.0
-                for (k in 0 until len / 2) {
+                for (k in 0 until half) {
                     val uRe = re[i + k]
                     val uIm = im[i + k]
-                    val vRe = re[i + k + len / 2] * wRe - im[i + k + len / 2] * wIm
-                    val vIm = re[i + k + len / 2] * wIm + im[i + k + len / 2] * wRe
+                    val vRe = re[i + k + half] * wRe - im[i + k + half] * wIm
+                    val vIm = re[i + k + half] * wIm + im[i + k + half] * wRe
                     re[i + k] = uRe + vRe
                     im[i + k] = uIm + vIm
-                    re[i + k + len / 2] = uRe - vRe
-                    im[i + k + len / 2] = uIm - vIm
+                    re[i + k + half] = uRe - vRe
+                    im[i + k + half] = uIm - vIm
                     val nextWRe = wRe * wlenRe - wIm * wlenIm
                     wIm = wRe * wlenIm + wIm * wlenRe
                     wRe = nextWRe
@@ -1933,6 +1982,13 @@ object FormantTrajectoryAndSpectrogramExtractor {
                 i += len
             }
             len = len shl 1
+        }
+        if (inverse) {
+            val invN = 1.0 / n
+            for (i in 0 until n) {
+                re[i] *= invN
+                im[i] *= invN
+            }
         }
     }
 

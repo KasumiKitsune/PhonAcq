@@ -154,8 +154,27 @@ interface WordDao {
     @Query("SELECT w.projectId as projectId, r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id GROUP BY w.projectId, r.speakerId")
     suspend fun getAllProjectSpeakerRecordingCounts(): List<ProjectSpeakerRecordingCountTuple>
 
-    @Query("SELECT r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = :projectId GROUP BY r.speakerId")
+    @Query("""
+        SELECT r.speakerId as speakerId, COUNT(*) as recordedCount
+        FROM speaker_recordings r
+        JOIN words w ON r.wordId = w.id
+        WHERE w.projectId = :projectId
+          AND r.recordingFile IS NOT NULL
+          AND r.recordingFile != ''
+        GROUP BY r.speakerId
+    """)
     suspend fun getSpeakerRecordingCountsForProject(projectId: Long): List<SpeakerRecordingCountTuple>
+
+    @Query("""
+        SELECT r.wordId as wordId, COUNT(DISTINCT r.speakerId) as speakerCount
+        FROM speaker_recordings r
+        JOIN words w ON r.wordId = w.id
+        WHERE w.projectId = :projectId
+          AND r.recordingFile IS NOT NULL
+          AND r.recordingFile != ''
+        GROUP BY r.wordId
+    """)
+    suspend fun getRecordedSpeakerCountsByWord(projectId: Long): List<WordSpeakerCountTuple>
 }
 
 @Dao
@@ -190,8 +209,20 @@ interface SpeakerRecordingDao {
     @Query("SELECT * FROM speaker_recordings WHERE wordId = :wordId")
     suspend fun getRecordingsForWord(wordId: Long): List<SpeakerRecording>
 
+    @Query("""
+        SELECT r.id, r.wordId, r.speakerId, r.recordingFile, r.recordedAt,
+               r.durationMs, r.qualityStatus, r.avgRms, r.peakAmplitude
+        FROM speaker_recordings r
+        JOIN words w ON r.wordId = w.id
+        WHERE w.projectId = :projectId
+    """)
+    suspend fun getRecordingsForProject(projectId: Long): List<SpeakerRecording>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecording(recording: SpeakerRecording): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecordings(recordings: List<SpeakerRecording>)
 
     @Query("DELETE FROM speaker_recordings WHERE wordId = :wordId AND speakerId = :speakerId")
     suspend fun deleteRecording(wordId: Long, speakerId: Long)
@@ -242,8 +273,19 @@ interface SpeakerWordNoteDao {
     @Query("SELECT * FROM speaker_word_notes WHERE wordId = :wordId")
     suspend fun getNotesForWord(wordId: Long): List<SpeakerWordNote>
 
+    @Query("""
+        SELECT n.*
+        FROM speaker_word_notes n
+        JOIN words w ON n.wordId = w.id
+        WHERE w.projectId = :projectId
+    """)
+    suspend fun getNotesForProject(projectId: Long): List<SpeakerWordNote>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNote(note: SpeakerWordNote): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotes(notes: List<SpeakerWordNote>)
 
     @Query("DELETE FROM speaker_word_notes WHERE wordId = :wordId AND speakerId = :speakerId")
     suspend fun deleteNote(wordId: Long, speakerId: Long)

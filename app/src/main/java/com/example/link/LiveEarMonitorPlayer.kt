@@ -14,9 +14,16 @@ import android.os.Build
 import com.example.audio.AcousticAlignPlatformBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.lang.reflect.Method
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -441,15 +448,24 @@ class LiveEarMonitorPlayer internal constructor(
     private val context: Context,
     private val denoiserBridge: EarMonitorDenoiserBridge = PlatformEarMonitorDenoiserBridge,
     private val audioWriter: ((ShortArray, Int, Int) -> Unit)? = null,
-    private val headphoneChecker: (() -> Boolean)? = null
+    private val headphoneChecker: (() -> Boolean)? = null,
+    lifecycleExecutor: ExecutorService? = null
 ) {
 
     constructor(context: Context) : this(
         context = context,
         denoiserBridge = PlatformEarMonitorDenoiserBridge,
         audioWriter = null,
-        headphoneChecker = null
+        headphoneChecker = null,
+        lifecycleExecutor = null
     )
+
+    private val lifecycleExecutor: ExecutorService =
+        lifecycleExecutor ?: createDefaultLifecycleExecutor()
+    private val lifecycleEpoch = AtomicLong(0L)
+    private val released = AtomicBoolean(false)
+    private val denoiseStartScheduled = AtomicBoolean(false)
+    private val playbackStartScheduled = AtomicBoolean(false)
 
     companion object {
         const val MONITOR_SAMPLE_RATE = 16000
@@ -530,6 +546,13 @@ class LiveEarMonitorPlayer internal constructor(
                 return sharedDownsampler.resampleTo16kHz(samples, count, sourceRate)
             }
         }
+
+        private fun createDefaultLifecycleExecutor(): ExecutorService =
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "PhonAcq-EarMonitor-Lifecycle").apply {
+                    isDaemon = true
+                }
+            }
 
         internal fun isHeadphoneOutputDeviceType(type: Int): Boolean {
             return type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
@@ -646,6 +669,107 @@ class LiveEarMonitorPlayer internal constructor(
     private fun targetOutputSampleRate(): Int =
         if (_isDenoiseEnabled.value && isDenoiserAvailable()) DENOISE_SAMPLE_RATE else MONITOR_SAMPLE_RATE
 
+    private fun submitLifecycleTask(
+        allowWhenReleasing: Boolean = false,
+        task: () -> Unit
+    ): Boolean {
+        if (!allowWhenReleasing && released.get()) return false
+        if (lifecycleExecutor.isShutdown) return false
+        return try {
+            lifecycleExecutor.execute(task)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
+    }
+
+    internal fun awaitLifecycleTasksForTest(timeoutMs: Long = 2_000L): Boolean {
+        if (released.get() || lifecycleExecutor.isShutdown) {
+            return try {
+                lifecycleExecutor.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+        }
+        val latch = CountDownLatch(1)
+        val submitted = try {
+            lifecycleExecutor.execute { latch.countDown() }
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
+        if (!submitted) {
+            return try {
+                lifecycleExecutor.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+        }
+        return try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
+    private fun signalDenoiseStopImmediate(): Long {
+        denoiseWorkerRunning.set(false)
+        denoiseStartScheduled.set(false)
+        val stopGen = synchronized(workerLock) {
+            val nextGen = workerGeneration.incrementAndGet()
+            activeWorkerGeneration = 0L
+            nextGen
+        }
+        denoiseRing.clear()
+        return stopGen
+    }
+
+    private fun signalPlaybackStopImmediate(): Long {
+        playbackWorkerRunning.set(false)
+        playbackStartScheduled.set(false)
+        jitterNeedsReprime.set(true)
+        val stopGen = synchronized(playbackWorkerLock) {
+            val nextGen = playbackGeneration.incrementAndGet()
+            activePlaybackGeneration = 0L
+            nextGen
+        }
+        playbackRing.clear()
+        return stopGen
+    }
+
+    private fun scheduleEnsureDenoiseWorkerStarted() {
+        if (released.get() || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) return
+        if (!denoiseStartScheduled.compareAndSet(false, true)) return
+        val submitted = submitLifecycleTask {
+            denoiseStartScheduled.set(false)
+            if (released.get() || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
+                return@submitLifecycleTask
+            }
+            ensureDenoiseWorkerStarted()
+        }
+        if (!submitted) {
+            denoiseStartScheduled.set(false)
+        }
+    }
+
+    private fun scheduleEnsurePlaybackWorkerStarted() {
+        if (released.get() || !_isMonitoringEnabled.value || audioWriter != null) return
+        if (!playbackStartScheduled.compareAndSet(false, true)) return
+        val submitted = submitLifecycleTask {
+            playbackStartScheduled.set(false)
+            if (released.get() || !_isMonitoringEnabled.value) {
+                return@submitLifecycleTask
+            }
+            ensurePlaybackWorkerStarted()
+        }
+        if (!submitted) {
+            playbackStartScheduled.set(false)
+        }
+    }
+
     /**
      * Toggles receiver-side Clear Monitor streaming noise suppression (default OFF).
      * Returns `false` if enabling was requested while the native denoiser is unavailable.
@@ -653,21 +777,29 @@ class LiveEarMonitorPlayer internal constructor(
     fun setDenoiseEnabled(enabled: Boolean): Boolean {
         if (!enabled) {
             _isDenoiseEnabled.value = false
-            stopDenoiseWorkerAndReleaseHandle()
+            val stopGen = signalDenoiseStopImmediate()
             jitterNeedsReprime.set(true)
             playbackRing.clear()
+            submitLifecycleTask {
+                stopDenoiseWorkerAndReleaseHandle(minStopGen = stopGen)
+            }
             return true
         }
-        if (!isDenoiserAvailable()) {
+        if (released.get() || !isDenoiserAvailable()) {
             _isDenoiseEnabled.value = false
             return false
         }
-        resetDenoiseFailureBackoff()
         jitterNeedsReprime.set(true)
         playbackRing.clear()
         _isDenoiseEnabled.value = true
         if (_isMonitoringEnabled.value) {
-            ensureDenoiseWorkerStarted()
+            submitLifecycleTask {
+                if (released.get() || !_isMonitoringEnabled.value || !_isDenoiseEnabled.value) {
+                    return@submitLifecycleTask
+                }
+                resetDenoiseFailureBackoff()
+                ensureDenoiseWorkerStarted()
+            }
         }
         return true
     }
@@ -678,7 +810,7 @@ class LiveEarMonitorPlayer internal constructor(
      */
     internal fun emergencyMuteIfUnprotected(): Boolean {
         if (_allowSpeakerOverride.value || !_isMonitoringEnabled.value) return false
-        _isMonitoringEnabled.value = false
+        if (!_isMonitoringEnabled.compareAndSet(true, false)) return false
         _autoMutedOnDisconnectCount.value = _autoMutedOnDisconnectCount.value + 1
         stopTrack()
         return true
@@ -800,9 +932,11 @@ class LiveEarMonitorPlayer internal constructor(
     }
 
     /**
-     * Enables live ear monitoring. Returns `false` if no headphones are detected and
-     * [forceSpeakerOverride] is false (so UI can prompt the investigator first), or if
-     * initializing the audio output track fails.
+     * Enables or disables live ear monitoring. Disabling is always non-blocking on the caller
+     * thread (state flows and ring buffers are cleared immediately, teardown runs on the serialized
+     * lifecycle executor). Enabling runs on the serialized lifecycle executor and returns `false`
+     * if no headphones are detected and [forceSpeakerOverride] is false, if initializing the audio
+     * output track fails, or if the player was released/superseded.
      */
     fun setMonitoringEnabled(enabled: Boolean, forceSpeakerOverride: Boolean = false): Boolean {
         if (!enabled) {
@@ -810,9 +944,89 @@ class LiveEarMonitorPlayer internal constructor(
             stopTrack()
             return true
         }
-        val hasHeadphones = refreshHeadphoneState()
-        if (!hasHeadphones && !forceSpeakerOverride && !_allowSpeakerOverride.value) {
+        if (released.get() || lifecycleExecutor.isShutdown) {
             return false
+        }
+        val startEpoch = lifecycleEpoch.incrementAndGet()
+        val future = try {
+            lifecycleExecutor.submit<MonitoringStartResult> {
+                startMonitoringOnLifecycleExecutor(startEpoch, forceSpeakerOverride)
+            }
+        } catch (_: RejectedExecutionException) {
+            return false
+        }
+        return try {
+            future.get() == MonitoringStartResult.STARTED
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            lifecycleEpoch.compareAndSet(startEpoch, startEpoch + 1L)
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    enum class MonitoringStartResult {
+        STARTED,
+        HEADPHONES_REQUIRED,
+        FAILED
+    }
+
+    /**
+     * Suspending version of [setMonitoringEnabled] that offloads headphone detection, disconnect
+     * guard registration, `AudioTrack` creation, and worker startup onto the serialized lifecycle
+     * executor without blocking the calling dispatcher (e.g. Compose main thread).
+     */
+    suspend fun setMonitoringEnabledAsync(
+        enabled: Boolean,
+        forceSpeakerOverride: Boolean = false
+    ): Boolean {
+        return setMonitoringEnabledWithResultAsync(enabled, forceSpeakerOverride) == MonitoringStartResult.STARTED
+    }
+
+    suspend fun setMonitoringEnabledWithResultAsync(
+        enabled: Boolean,
+        forceSpeakerOverride: Boolean = false
+    ): MonitoringStartResult {
+        if (!enabled) {
+            return if (setMonitoringEnabled(false)) MonitoringStartResult.STARTED else MonitoringStartResult.FAILED
+        }
+        if (released.get() || lifecycleExecutor.isShutdown) {
+            return MonitoringStartResult.FAILED
+        }
+        val startEpoch = lifecycleEpoch.incrementAndGet()
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation {
+                lifecycleEpoch.compareAndSet(startEpoch, startEpoch + 1L)
+            }
+            val submitted = submitLifecycleTask {
+                val result = try {
+                    startMonitoringOnLifecycleExecutor(startEpoch, forceSpeakerOverride)
+                } catch (_: Throwable) {
+                    MonitoringStartResult.FAILED
+                }
+                if (cont.isActive) {
+                    cont.resume(result)
+                }
+            }
+            if (!submitted && cont.isActive) {
+                cont.resume(MonitoringStartResult.FAILED)
+            }
+        }
+    }
+
+    private fun isStartupStale(startEpoch: Long): Boolean =
+        released.get() || lifecycleEpoch.get() != startEpoch
+
+    private fun startMonitoringOnLifecycleExecutor(
+        startEpoch: Long,
+        forceSpeakerOverride: Boolean
+    ): MonitoringStartResult {
+        if (isStartupStale(startEpoch)) return MonitoringStartResult.FAILED
+        val hasHeadphones = refreshHeadphoneState()
+        if (isStartupStale(startEpoch)) return MonitoringStartResult.FAILED
+        if (!hasHeadphones && !forceSpeakerOverride && !_allowSpeakerOverride.value) {
+            return MonitoringStartResult.HEADPHONES_REQUIRED
         }
         if (hasHeadphones) {
             _allowSpeakerOverride.value = false
@@ -821,21 +1035,50 @@ class LiveEarMonitorPlayer internal constructor(
         }
         resetTrackFailureBackoff()
         registerDisconnectGuards()
+        if (isStartupStale(startEpoch)) {
+            _allowSpeakerOverride.value = false
+            unregisterDisconnectGuards()
+            return MonitoringStartResult.FAILED
+        }
         if (!ensureTrackStarted()) {
             _isMonitoringEnabled.value = false
             _allowSpeakerOverride.value = false
             unregisterDisconnectGuards()
-            return false
+            return MonitoringStartResult.FAILED
+        }
+        val staleAfterStart = isStartupStale(startEpoch)
+        val unprotectedAfterStart = !forceSpeakerOverride && !_allowSpeakerOverride.value && !cachedHeadphoneConnected
+        if (staleAfterStart || unprotectedAfterStart) {
+            _isMonitoringEnabled.value = false
+            _allowSpeakerOverride.value = false
+            performStopTrackOnLifecycleExecutor()
+            return if (!staleAfterStart && unprotectedAfterStart) {
+                MonitoringStartResult.HEADPHONES_REQUIRED
+            } else {
+                MonitoringStartResult.FAILED
+            }
         }
         resetDenoiseFailureBackoff()
         _isMonitoringEnabled.value = true
+        if (isStartupStale(startEpoch)) {
+            _isMonitoringEnabled.value = false
+            _allowSpeakerOverride.value = false
+            performStopTrackOnLifecycleExecutor()
+            return MonitoringStartResult.FAILED
+        }
         if (audioWriter == null) {
             ensurePlaybackWorkerStarted()
         }
         if (_isDenoiseEnabled.value && isDenoiserAvailable()) {
             ensureDenoiseWorkerStarted()
         }
-        return true
+        if (isStartupStale(startEpoch)) {
+            _isMonitoringEnabled.value = false
+            _allowSpeakerOverride.value = false
+            performStopTrackOnLifecycleExecutor()
+            return MonitoringStartResult.FAILED
+        }
+        return MonitoringStartResult.STARTED
     }
 
     private fun resetTrackFailureBackoff() {
@@ -968,7 +1211,7 @@ class LiveEarMonitorPlayer internal constructor(
         }
         if (_isDenoiseEnabled.value && isDenoiserAvailable()) {
             if (!denoiseWorkerRunning.get()) {
-                ensureDenoiseWorkerStarted()
+                scheduleEnsureDenoiseWorkerStarted()
             }
             denoiseRing.write(samples16k, 0, samples16k.size)
             return
@@ -998,7 +1241,7 @@ class LiveEarMonitorPlayer internal constructor(
             jitterNeedsReprime.set(true)
         }
         if (!playbackWorkerRunning.get()) {
-            ensurePlaybackWorkerStarted()
+            scheduleEnsurePlaybackWorkerStarted()
         }
         val maxBuffered = if (sampleRate == DENOISE_SAMPLE_RATE) {
             RING_CAPACITY_SAMPLES_48K
@@ -1396,11 +1639,15 @@ class LiveEarMonitorPlayer internal constructor(
         }
     }
 
-    private fun stopDenoiseWorkerAndReleaseHandle(beforeJoin: (() -> Unit)? = null) {
+    private fun stopDenoiseWorkerAndReleaseHandle(
+        minStopGen: Long = 0L,
+        beforeJoin: (() -> Unit)? = null
+    ) {
         denoiseWorkerRunning.set(false)
-        var stopGen = 0L
+        var stopGen = minStopGen
         val toJoin = synchronized(workerLock) {
-            stopGen = workerGeneration.incrementAndGet()
+            val currentGen = workerGeneration.get()
+            stopGen = if (currentGen > stopGen) currentGen else workerGeneration.incrementAndGet()
             activeWorkerGeneration = 0L
             val t = denoiseWorker
             if (t != null && t !== Thread.currentThread()) t else null
@@ -1465,11 +1712,23 @@ class LiveEarMonitorPlayer internal constructor(
     }
 
     fun stopTrack() {
+        lifecycleEpoch.incrementAndGet()
         _allowSpeakerOverride.value = false
+        val denoiseStopGen = signalDenoiseStopImmediate()
+        signalPlaybackStopImmediate()
+        submitLifecycleTask {
+            performStopTrackOnLifecycleExecutor(denoiseStopGen)
+        }
+    }
+
+    private fun performStopTrackOnLifecycleExecutor(denoiseStopGen: Long = 0L) {
         unregisterDisconnectGuards()
-        stopDenoiseWorkerAndReleaseHandle(beforeJoin = {
-            wakeAudioTrackAndSignalPlaybackStop()
-        })
+        stopDenoiseWorkerAndReleaseHandle(
+            minStopGen = denoiseStopGen,
+            beforeJoin = {
+                wakeAudioTrackAndSignalPlaybackStop()
+            }
+        )
         stopPlaybackWorker()
         synchronized(trackLock) {
             val track = audioTrack
@@ -1492,9 +1751,18 @@ class LiveEarMonitorPlayer internal constructor(
     }
 
     fun release() {
+        val firstRelease = released.compareAndSet(false, true)
+        lifecycleEpoch.incrementAndGet()
         _isMonitoringEnabled.value = false
         _isDenoiseEnabled.value = false
         _allowSpeakerOverride.value = false
-        stopTrack()
+        val denoiseStopGen = signalDenoiseStopImmediate()
+        signalPlaybackStopImmediate()
+        if (firstRelease) {
+            submitLifecycleTask(allowWhenReleasing = true) {
+                performStopTrackOnLifecycleExecutor(denoiseStopGen)
+            }
+            lifecycleExecutor.shutdown()
+        }
     }
 }

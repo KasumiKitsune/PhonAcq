@@ -138,15 +138,8 @@ internal fun RecordingViewModel.executeExportProjectAsZip(
             outputStream.use { safeStream ->
                 val speakerWordPairs: List<Pair<Speaker?, List<Word>>> = if (options.exportAllSpeakers) {
                     val allSpks = allSpeakers.value
-                    val recordedIds = repository.getRecordedSpeakerIdsInProjectSync(project.id)
-                    val pairs = mutableListOf<Pair<Speaker?, List<Word>>>()
-                    for (spk in allSpks) {
-                        if (spk.id !in recordedIds) continue
-                        val wordsForSpk = repository.getWordsForProjectWithSpeakerSync(project.id, spk.id)
-                        if (wordsForSpk.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
-                            pairs.add(spk to wordsForSpk)
-                        }
-                    }
+                    val pairs: List<Pair<Speaker?, List<Word>>> =
+                        repository.getMultiSpeakerWordPairsForProjectSync(project.id, allSpks)
                     if (pairs.isEmpty()) {
                         val activeSpk = currentSpeaker.value ?: allSpks.firstOrNull()
                         val fallbackWords = if (activeSpk != null) {
@@ -402,6 +395,158 @@ internal fun formatWordDraftsToTxt(drafts: List<EditableWordDraft>): String {
     return sb.toString().trim()
 }
 
+internal fun buildSessionSnapshotFromState(
+    proj: Project?,
+    spk: Speaker?,
+    countsMap: Map<Long, ProjectCountPair>,
+    allProjects: List<Project>,
+    allSpeakers: List<Speaker>,
+    currentWords: List<Word>,
+    wordSequence: List<Int>,
+    currentSeqIndex: Int,
+    isRecording: Boolean,
+    isShuffleEnabled: Boolean,
+    shufflingModeName: String,
+    activeMicOwner: ActiveMicOwner,
+    carrierSentenceEnabled: Boolean,
+    carrierSentenceTemplate: String,
+    quickToneSymbols: List<String>,
+    quickIpaInitials: List<String>,
+    quickIpaFinals: List<String>,
+    quickFieldTags: List<String>,
+    policy: PromptDisplayPolicy,
+    sessionCode: String,
+    latestCoaching: PromptCoachingFeedback?,
+    includeWordList: Boolean = true
+): RemoteSessionSnapshot {
+    val projectSummaries = allProjects.map { p ->
+        val counts = countsMap[p.id]
+        RemoteProjectSummary(
+            id = p.id,
+            name = p.name,
+            wordCount = counts?.totalWords ?: 0,
+            recordedCount = counts?.recordedWords ?: 0,
+            description = p.description
+        )
+    }
+    val speakerSummaries = allSpeakers.map { s ->
+        RemoteSpeakerSummary(
+            id = s.id,
+            name = s.name,
+            gender = s.gender,
+            age = s.age,
+            dialect = s.dialect,
+            groupName = s.groupName
+        )
+    }
+
+    val orderedWords: List<RemoteWordItem>
+    val totalWords: Int
+    val recCount: Int
+
+    if (proj == null) {
+        orderedWords = emptyList()
+        totalWords = 0
+        recCount = 0
+    } else if (!includeWordList) {
+        orderedWords = emptyList()
+        if (wordSequence.isNotEmpty()) {
+            val rawWords = currentWords.filter { it.projectId == proj.id }
+            if (rawWords.isNotEmpty()) {
+                var total = 0
+                var recorded = 0
+                for (wIdx in wordSequence) {
+                    val w = rawWords.getOrNull(wIdx) ?: continue
+                    total++
+                    if (w.isRecorded) recorded++
+                }
+                totalWords = total
+                recCount = recorded
+            } else {
+                totalWords = 0
+                recCount = 0
+            }
+        } else {
+            var total = 0
+            var recorded = 0
+            for (w in currentWords) {
+                if (w.projectId == proj.id) {
+                    total++
+                    if (w.isRecorded) recorded++
+                }
+            }
+            totalWords = total
+            recCount = recorded
+        }
+    } else {
+        val rawWords = currentWords.filter { it.projectId == proj.id }
+        orderedWords = if (wordSequence.isNotEmpty() && rawWords.isNotEmpty()) {
+            wordSequence.mapIndexedNotNull { pos, wIdx ->
+                val w = rawWords.getOrNull(wIdx) ?: return@mapIndexedNotNull null
+                RemoteWordItem(
+                    seqPos = pos,
+                    wordId = w.id,
+                    text = w.text,
+                    remark = w.remark,
+                    groupName = w.groupName,
+                    speakerNote = w.speakerNote,
+                    isRecorded = w.isRecorded,
+                    qualityStatus = w.qualityStatus,
+                    durationMs = w.durationMs,
+                    imageToken = if (proj.enablePicturePrompts) w.imagePath else "",
+                    originalIndex = w.originalIndex.takeIf { it >= 0 } ?: wIdx
+                )
+            }
+        } else {
+            rawWords.mapIndexed { pos, w ->
+                RemoteWordItem(
+                    seqPos = pos,
+                    wordId = w.id,
+                    text = w.text,
+                    remark = w.remark,
+                    groupName = w.groupName,
+                    speakerNote = w.speakerNote,
+                    isRecorded = w.isRecorded,
+                    qualityStatus = w.qualityStatus,
+                    durationMs = w.durationMs,
+                    imageToken = if (proj.enablePicturePrompts) w.imagePath else "",
+                    originalIndex = w.originalIndex.takeIf { it >= 0 } ?: pos
+                )
+            }
+        }
+        totalWords = orderedWords.size
+        recCount = orderedWords.count { it.isRecorded }
+    }
+
+    val safePos = if (proj == null) 0 else currentSeqIndex.coerceIn(0, (totalWords - 1).coerceAtLeast(0))
+    return RemoteSessionSnapshot(
+        hasSnapshotArrived = true,
+        sessionCode = sessionCode,
+        projectId = proj?.id ?: 0L,
+        projectName = proj?.name ?: S.recording.unselectedProjectFallback,
+        speakerId = spk?.id ?: 0L,
+        speakerName = spk?.name ?: S.common.defaultSpeakerFallback,
+        currentSeqPos = safePos,
+        totalWords = totalWords,
+        recordedCount = recCount,
+        isRecording = isRecording,
+        isShuffleEnabled = isShuffleEnabled,
+        shufflingMode = shufflingModeName,
+        activeMicOwner = activeMicOwner,
+        carrierSentenceEnabled = carrierSentenceEnabled,
+        carrierSentenceTemplate = carrierSentenceTemplate,
+        quickToneSymbols = quickToneSymbols,
+        quickIpaInitials = quickIpaInitials,
+        quickIpaFinals = quickIpaFinals,
+        quickFieldTags = quickFieldTags,
+        availableProjects = projectSummaries,
+        availableSpeakers = speakerSummaries,
+        words = orderedWords,
+        policy = policy,
+        latestCoaching = latestCoaching
+    )
+}
+
 internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBridge {
     val vm = this
     return object : WirelessLinkHostBridge {
@@ -413,90 +558,21 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
             policy: PromptDisplayPolicy,
             overrideIsRecording: Boolean?,
             sessionCode: String,
-            latestCoaching: PromptCoachingFeedback?
+            latestCoaching: PromptCoachingFeedback?,
+            includeWordList: Boolean
         ): RemoteSessionSnapshot {
-            val proj = vm.currentProject.value
-            val spk = vm.currentSpeaker.value ?: vm.allSpeakers.value.firstOrNull()
-            val countsMap = vm.projectCountPairs.value
-
-            val projectSummaries = vm.allProjects.value.map { p ->
-                val counts = countsMap[p.id]
-                RemoteProjectSummary(
-                    id = p.id,
-                    name = p.name,
-                    wordCount = counts?.totalWords ?: 0,
-                    recordedCount = counts?.recordedWords ?: 0,
-                    description = p.description
-                )
-            }
-            val speakerSummaries = vm.allSpeakers.value.map { s ->
-                RemoteSpeakerSummary(
-                    id = s.id,
-                    name = s.name,
-                    gender = s.gender,
-                    age = s.age,
-                    dialect = s.dialect,
-                    groupName = s.groupName
-                )
-            }
-
-            val rawWords = if (proj != null) {
-                vm.currentWords.value.filter { it.projectId == proj.id }
-            } else {
-                emptyList()
-            }
-            val seq = vm.wordSequence.value
-            val orderedWords: List<RemoteWordItem> = if (proj == null) {
-                emptyList()
-            } else if (seq.isNotEmpty() && rawWords.isNotEmpty()) {
-                seq.mapIndexedNotNull { pos, wIdx ->
-                    val w = rawWords.getOrNull(wIdx) ?: return@mapIndexedNotNull null
-                    RemoteWordItem(
-                        seqPos = pos,
-                        wordId = w.id,
-                        text = w.text,
-                        remark = w.remark,
-                        groupName = w.groupName,
-                        speakerNote = w.speakerNote,
-                        isRecorded = w.isRecorded,
-                        qualityStatus = w.qualityStatus,
-                        durationMs = w.durationMs,
-                        imageToken = if (proj.enablePicturePrompts) w.imagePath else "",
-                        originalIndex = w.originalIndex.takeIf { it >= 0 } ?: wIdx
-                    )
-                }
-            } else {
-                rawWords.mapIndexed { pos, w ->
-                    RemoteWordItem(
-                        seqPos = pos,
-                        wordId = w.id,
-                        text = w.text,
-                        remark = w.remark,
-                        groupName = w.groupName,
-                        speakerNote = w.speakerNote,
-                        isRecorded = w.isRecorded,
-                        qualityStatus = w.qualityStatus,
-                        durationMs = w.durationMs,
-                        imageToken = if (proj.enablePicturePrompts) w.imagePath else "",
-                        originalIndex = w.originalIndex.takeIf { it >= 0 } ?: pos
-                    )
-                }
-            }
-            val recCount = orderedWords.count { it.isRecorded }
-            val safePos = if (proj == null) 0 else vm.currentSeqIndex.value.coerceIn(0, (orderedWords.size - 1).coerceAtLeast(0))
-            return RemoteSessionSnapshot(
-                hasSnapshotArrived = true,
-                sessionCode = sessionCode,
-                projectId = proj?.id ?: 0L,
-                projectName = proj?.name ?: S.recording.unselectedProjectFallback,
-                speakerId = spk?.id ?: 0L,
-                speakerName = spk?.name ?: S.common.defaultSpeakerFallback,
-                currentSeqPos = safePos,
-                totalWords = orderedWords.size,
-                recordedCount = recCount,
+            return buildSessionSnapshotFromState(
+                proj = vm.currentProject.value,
+                spk = vm.currentSpeaker.value ?: vm.allSpeakers.value.firstOrNull(),
+                countsMap = vm.projectCountPairs.value,
+                allProjects = vm.allProjects.value,
+                allSpeakers = vm.allSpeakers.value,
+                currentWords = vm.currentWords.value,
+                wordSequence = vm.wordSequence.value,
+                currentSeqIndex = vm.currentSeqIndex.value,
                 isRecording = overrideIsRecording ?: vm.audioRecorder.isRecording.value,
                 isShuffleEnabled = vm.isShuffleEnabled.value,
-                shufflingMode = vm.shufflingMode.value.name,
+                shufflingModeName = vm.shufflingMode.value.name,
                 activeMicOwner = activeMicOwner,
                 carrierSentenceEnabled = vm.carrierSentenceEnabled.value,
                 carrierSentenceTemplate = vm.carrierSentenceTemplate.value,
@@ -504,11 +580,10 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
                 quickIpaInitials = vm.quickIpaInitials.value,
                 quickIpaFinals = vm.quickIpaFinals.value,
                 quickFieldTags = vm.quickFieldTags.value,
-                availableProjects = projectSummaries,
-                availableSpeakers = speakerSummaries,
-                words = orderedWords,
                 policy = policy,
-                latestCoaching = latestCoaching
+                sessionCode = sessionCode,
+                latestCoaching = latestCoaching,
+                includeWordList = includeWordList
             )
         }
 
@@ -619,11 +694,27 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
             tempWavFile: File
         ): String {
             if (!tempWavFile.exists() || tempWavFile.length() <= 44L) return "极短/空音"
-            val targetWord = vm.repository.getWordById(wordId)
-            if (targetWord != null && targetWord.projectId != projectId) {
-                return "跨项目词条不匹配"
+            val activeProjectId = vm.currentProject.value?.id
+            if (activeProjectId == null || activeProjectId <= 0L || projectId != activeProjectId) {
+                return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
             }
-            val targetSpeakerId = if (speakerId > 0L) speakerId else (vm.currentSpeaker.value?.id ?: 1L)
+            val targetWord = vm.repository.getWordById(wordId)
+            if (targetWord == null || targetWord.projectId != projectId) {
+                return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
+            }
+            if (speakerId < 0L) {
+                return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
+            }
+            val activeSpeakerId = vm.currentSpeaker.value?.id
+            val targetSpeakerId = if (speakerId > 0L) {
+                val validSpeaker = speakerId == activeSpeakerId ||
+                    vm.allSpeakers.value.any { it.id == speakerId } ||
+                    vm.repository.getSpeakerById(speakerId) != null
+                if (!validSpeaker) return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
+                speakerId
+            } else {
+                activeSpeakerId ?: 1L
+            }
             val speakerGender = vm.allSpeakers.value.find { it.id == targetSpeakerId }?.gender
                 ?: vm.currentSpeaker.value?.gender ?: "男"
 

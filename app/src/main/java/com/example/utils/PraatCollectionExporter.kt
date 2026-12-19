@@ -2,6 +2,7 @@ package com.example.utils
 
 import android.content.Context
 import com.example.audio.AcousticAnalyzer
+import com.example.audio.AcousticFeatureDiskCache
 import com.example.audio.CorpusPhonologyAnalyzer
 import com.example.audio.VowelGlideType
 import com.example.data.Project
@@ -607,7 +608,8 @@ object PraatCollectionExporter {
         try {
             val shouldAnalyze = includeTextGrid || includeTable
 
-            for ((speaker, words) in speakerWordPairs) {
+            try {
+                for ((speaker, words) in speakerWordPairs) {
                 val speakerId = speaker?.id ?: 1L
                 val speakerCode = String.format(Locale.US, "SPK%02d", speakerId)
                 val pMin = spPrefs.getFloat("pitch_min_$speakerId", -1f)
@@ -677,7 +679,8 @@ object PraatCollectionExporter {
                             pitchRange = effectivePitchRange,
                             segmentLabels = parts,
                             speakerMedianVoicedMs = medianVoicedMs,
-                            engineMode = options.textGridConfig.acousticEngineMode
+                            engineMode = options.textGridConfig.acousticEngineMode,
+                            deferFlush = true
                         )
                     } else null
 
@@ -755,6 +758,11 @@ object PraatCollectionExporter {
                             )
                         )
                     }
+                }
+            }
+            } finally {
+                if (shouldAnalyze) {
+                    AcousticFeatureDiskCache.flushProject(projectDir)
                 }
             }
 

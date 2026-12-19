@@ -4,10 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ExpandMore
@@ -37,10 +35,12 @@ import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioMotion
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.components.studioRotateOn
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,7 +69,7 @@ internal fun EnhancedMacroToneSystemCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -113,28 +113,21 @@ internal fun EnhancedMacroToneSystemCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (report.hasCustomWordGroups && report.mergedToneClusters.isNotEmpty()) {
-                    MacroSegmentedTrack(modifier = Modifier.align(Alignment.CenterVertically)) {
-                        MacroSegmentedItem(
-                            selected = clusterSourceMode == 0,
-                            onClick = {
-                                onClusterSourceModeChange(0)
-                                highlightedClusterId = null
-                            },
-                            label = S.acoustics.chipPureAcousticClusters.withArgs("count" to report.pureAcousticToneClusters.size),
-                            compact = true,
-                            modifier = Modifier.testTag("tone_mode_acoustic_cluster")
-                        )
-                        MacroSegmentedItem(
-                            selected = clusterSourceMode == 1,
-                            onClick = {
-                                onClusterSourceModeChange(1)
-                                highlightedClusterId = null
-                            },
-                            label = S.acoustics.chipWordlistGroups.withArgs("count" to report.mergedToneClusters.size),
-                            compact = true,
-                            modifier = Modifier.testTag("tone_mode_word_group")
-                        )
-                    }
+                    StudioSegmentedControl(
+                        options = listOf(
+                            S.acoustics.chipPureAcousticClusters.withArgs("count" to report.pureAcousticToneClusters.size),
+                            S.acoustics.chipWordlistGroups.withArgs("count" to report.mergedToneClusters.size)
+                        ),
+                        selectedIndex = clusterSourceMode.coerceIn(0, 1),
+                        onOptionSelected = { idx ->
+                            onClusterSourceModeChange(idx)
+                            highlightedClusterId = null
+                        },
+                        optionTestTags = listOf("tone_mode_acoustic_cluster", "tone_mode_word_group"),
+                        compact = true,
+                        fillMaxWidth = false,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
                 } else {
                     StudioFilterChip(
                         selected = true,
@@ -203,7 +196,7 @@ internal fun EnhancedMacroToneSystemCard(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -326,7 +319,7 @@ internal fun EnhancedMacroToneSystemCard(
                     val isHighlighted = highlightedClusterId == cat.clusterId
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = if (isHighlighted) col.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             1.dp,
@@ -334,9 +327,9 @@ internal fun EnhancedMacroToneSystemCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable {
+                            .studioClickable {
                                 expandedClusterId = if (expandedClusterId == cat.clusterId) null else cat.clusterId
                                 highlightedClusterId = if (highlightedClusterId == cat.clusterId) null else cat.clusterId
                             }
@@ -369,7 +362,7 @@ internal fun EnhancedMacroToneSystemCard(
                                             )
                                             if (cat.isCheckedCategory) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(4.dp),
+                                                    shape = MaterialTheme.shapes.extraSmall,
                                                     color = MaterialTheme.colorScheme.tertiaryContainer
                                                 ) {
                                                     Text(
@@ -383,7 +376,7 @@ internal fun EnhancedMacroToneSystemCard(
                                             }
                                             if (cat.outlierCount > 0) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(4.dp),
+                                                    shape = MaterialTheme.shapes.extraSmall,
                                                     color = MaterialTheme.colorScheme.errorContainer
                                                 ) {
                                                     Text(
@@ -448,7 +441,7 @@ internal fun EnhancedMacroToneSystemCard(
                                         visibleMembers.forEach { m ->
                                             val isPlaying = playingWordId == m.word.id
                                             Surface(
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = MaterialTheme.shapes.small,
                                                 color = when {
                                                     isPlaying -> MaterialTheme.colorScheme.primaryContainer
                                                     m.isOutlier -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
@@ -460,8 +453,8 @@ internal fun EnhancedMacroToneSystemCard(
                                                     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                                 ),
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { onPlayWord(m.word) }
+                                                    .clip(MaterialTheme.shapes.small)
+                                                    .studioClickable { onPlayWord(m.word) }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -544,7 +537,7 @@ internal fun EnhancedMacroToneSystemCard(
                         val pCol = chartPalette[(pIdx + 2) % chartPalette.size]
                         val isExp = expandedPolyKey == pat.patternKey
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (isExp) pCol.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
@@ -552,9 +545,9 @@ internal fun EnhancedMacroToneSystemCard(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { expandedPolyKey = if (isExp) null else pat.patternKey }
+                                .studioClickable { expandedPolyKey = if (isExp) null else pat.patternKey }
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 Row(
@@ -574,7 +567,7 @@ internal fun EnhancedMacroToneSystemCard(
                                                 .height(32.dp)
                                                 .background(
                                                     MaterialTheme.colorScheme.surfaceContainerLow,
-                                                    RoundedCornerShape(6.dp)
+                                                    MaterialTheme.shapes.extraSmall
                                                 )
                                                 .padding(horizontal = 4.dp, vertical = 3.dp)
                                         ) {
@@ -659,7 +652,7 @@ internal fun EnhancedMacroToneSystemCard(
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Surface(
-                                                    shape = RoundedCornerShape(4.dp),
+                                                    shape = MaterialTheme.shapes.extraSmall,
                                                     color = pCol.copy(alpha = 0.14f)
                                                 ) {
                                                     Text(
@@ -711,12 +704,12 @@ internal fun EnhancedMacroToneSystemCard(
                                             pat.members.forEach { m ->
                                                 val isPlaying = playingWordId == m.word.id
                                                 Surface(
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = MaterialTheme.shapes.small,
                                                     color = if (isPlaying) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .clickable { onPlayWord(m.word) }
+                                                        .clip(MaterialTheme.shapes.small)
+                                                        .studioClickable { onPlayWord(m.word) }
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),

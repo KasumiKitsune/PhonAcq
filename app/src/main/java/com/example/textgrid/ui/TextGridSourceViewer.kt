@@ -23,7 +23,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,6 +43,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.textgrid.layout.TextGridSafeMath
+import com.example.textgrid.model.SourceHighlightState
+import com.example.textgrid.model.SourceSpanMap
+import com.example.textgrid.model.TextGridDocument
+import com.example.textgrid.model.TextGridSelection
+
+/**
+ * Derives a stable [SourceHighlightState] from [playheadTimeProvider] inside [derivedStateOf]
+ * so intra-interval playback ticks do not invalidate callers when highlighted lines are unchanged.
+ */
+@Composable
+internal fun rememberSourceHighlightState(
+    spanMap: SourceSpanMap,
+    doc: TextGridDocument,
+    selection: TextGridSelection?,
+    playheadTimeProvider: () -> Double?
+): State<SourceHighlightState> {
+    val latestPlayheadTimeProvider by rememberUpdatedState(playheadTimeProvider)
+    return remember(selection, doc, spanMap) {
+        derivedStateOf {
+            spanMap.highlightStateFor(
+                playheadSec = latestPlayheadTimeProvider(),
+                selection = selection,
+                doc = doc
+            )
+        }
+    }
+}
 
 /**
  * Clean, refined read-only Praat TextGrid source code viewer:
@@ -53,8 +84,7 @@ import com.example.textgrid.layout.TextGridSafeMath
 fun TextGridSourceViewer(
     sourceText: String,
     palette: TextGridScorePalette,
-    highlightedLines: Set<Int> = emptySet(),
-    scrollToLine: Int? = null,
+    highlightState: SourceHighlightState = SourceHighlightState.EMPTY,
     maxHeight: Dp = 320.dp,
     modifier: Modifier = Modifier
 ) {
@@ -72,8 +102,8 @@ fun TextGridSourceViewer(
     val listState = rememberLazyListState()
     val hScroll = rememberScrollState()
 
-    LaunchedEffect(scrollToLine, lines.size) {
-        val target = scrollToLine ?: return@LaunchedEffect
+    LaunchedEffect(highlightState.scrollToLine, lines.size) {
+        val target = highlightState.scrollToLine ?: return@LaunchedEffect
         if (lines.isEmpty() || target !in 1..lines.size) return@LaunchedEffect
         val idx = (target - 1).coerceIn(0, lines.lastIndex)
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
@@ -143,7 +173,7 @@ fun TextGridSourceViewer(
                 ) { idx ->
                     val lineNum = idx + 1
                     val lineText = lines[idx]
-                    val isActive = lineNum in highlightedLines
+                    val isActive = lineNum in highlightState.lines
                     val styled = remember(lineText, palette) {
                         highlightPraatSourceLine(lineText, palette)
                     }

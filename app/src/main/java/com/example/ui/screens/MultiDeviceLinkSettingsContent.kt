@@ -5,25 +5,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
@@ -62,12 +56,19 @@ import com.example.link.PromptVisualPreset
 import com.example.link.WirelessSessionCapsuleSummary
 import com.example.link.WirelessStorageMode
 import com.example.ui.components.StudioFilterChip
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioRadioRow
 import com.example.ui.components.studioTactile
 import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Settings detail page & reusable policy configurator for Multi-Device Wireless Collaboration ("无线互联").
@@ -151,7 +152,7 @@ fun MultiDeviceLinkCategoryContent(
 
         if (!isConnected && pendingSyncCount > 0) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -177,7 +178,7 @@ fun MultiDeviceLinkCategoryContent(
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     val rescueInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = {
                             viewModel.rescueWirelessPendingToCapsule { count ->
                                 localCapsuleReloadTick++
@@ -193,7 +194,7 @@ fun MultiDeviceLinkCategoryContent(
                             }
                         },
                         interactionSource = rescueInteraction,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .studioTactile(rescueInteraction, pressScale = 0.96f)
@@ -301,8 +302,8 @@ fun MultiDeviceLinkCategoryContent(
 
         AnimatedVisibility(
             visible = effectiveShuffleEnabled,
-            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
         ) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -402,7 +403,7 @@ fun MultiDeviceLinkCategoryContent(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
@@ -447,7 +448,7 @@ fun MultiDeviceLinkCategoryContent(
             }
         )
 
-        TextButton(
+        StudioTextButton(
             onClick = { showMorePromptDetails = !showMorePromptDetails },
             modifier = Modifier.testTag("toggle_more_prompt_details_button")
         ) {
@@ -460,8 +461,8 @@ fun MultiDeviceLinkCategoryContent(
 
         AnimatedVisibility(
             visible = showMorePromptDetails,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -575,7 +576,7 @@ fun MultiDeviceLinkCategoryContent(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val dir = targetCap.capsuleDir
                         capsulePendingDelete = null
@@ -590,7 +591,7 @@ fun MultiDeviceLinkCategoryContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { capsulePendingDelete = null }) {
+                StudioTextButton(onClick = { capsulePendingDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -609,7 +610,7 @@ private fun WirelessCapsuleItemCard(
     val cs = MaterialTheme.colorScheme
     val sizeMb = String.format(Locale.US, "%.1f MB", capsule.totalBytes / (1024.0 * 1024.0))
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLowest,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
@@ -645,10 +646,10 @@ private fun WirelessCapsuleItemCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val exportInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onExportZip,
                     interactionSource = exportInteraction,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
@@ -659,10 +660,10 @@ private fun WirelessCapsuleItemCard(
                     Text(S.wireless.exportZipButton, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                 }
                 val importInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onImportAsProject,
                     interactionSource = importInteraction,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
@@ -673,7 +674,7 @@ private fun WirelessCapsuleItemCard(
                     Text(S.wireless.importToProjectButton, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                 }
                 val deleteInteraction = remember { MutableInteractionSource() }
-                IconButton(
+                StudioIconButton(
                     onClick = onDelete,
                     interactionSource = deleteInteraction,
                     modifier = Modifier
@@ -708,7 +709,7 @@ private fun LinkConnectionOverviewCard(
     val micDesc = if (isLocalMic) S.wireless.localMicDesc else S.wireless.peerMicDesc
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = if (isConnected) {
             lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.36f)
         } else {
@@ -773,10 +774,10 @@ private fun LinkConnectionOverviewCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val openLinkInteraction = remember { MutableInteractionSource() }
-                Button(
+                StudioButton(
                     onClick = onOpenPairingDialog,
                     interactionSource = openLinkInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
@@ -794,10 +795,10 @@ private fun LinkConnectionOverviewCard(
                 }
                 if (isConnected || isWaiting) {
                     val disconnectInteraction = remember { MutableInteractionSource() }
-                    OutlinedButton(
+                    StudioOutlinedButton(
                         onClick = onDisconnect,
                         interactionSource = disconnectInteraction,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .studioTactile(disconnectInteraction, pressScale = 0.96f)
@@ -836,7 +837,7 @@ fun PromptVisualPresetGrid(
                             isHovered -> lerp(cs.surfaceContainerLowest, cs.primaryContainer, 0.22f)
                             else -> cs.surfaceContainerLowest
                         },
-                        animationSpec = tween(160),
+                        animationSpec = StudioMotion.shortInTween(),
                         label = "PresetCardBg"
                     )
                     val presetBorder by animateColorAsState(
@@ -845,12 +846,12 @@ fun PromptVisualPresetGrid(
                             isHovered -> cs.primary.copy(alpha = 0.55f)
                             else -> cs.outlineVariant.copy(alpha = 0.5f)
                         },
-                        animationSpec = tween(160),
+                        animationSpec = StudioMotion.shortInTween(),
                         label = "PresetCardBorder"
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = presetBg,
                         border = BorderStroke(
                             width = if (isSelected) 2.dp else 1.dp,
@@ -859,11 +860,11 @@ fun PromptVisualPresetGrid(
                         modifier = Modifier
                             .weight(1f)
                             .studioTactile(presetInteraction, pressScale = 0.975f, hoverScale = 1.015f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(MaterialTheme.shapes.large)
                             .hoverable(presetInteraction)
-                            .clickable(
-                                interactionSource = presetInteraction,
-                                indication = null
+                            .studioClickable(
+                                shape = MaterialTheme.shapes.large,
+                                interactionSource = presetInteraction
                             ) { onSelectPreset(preset) }
                             .testTag("preset_card_${preset.name}")
                     ) {
@@ -875,7 +876,7 @@ fun PromptVisualPresetGrid(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .background(previewBg)
                                     .padding(8.dp),
                                 contentAlignment = Alignment.Center
@@ -883,12 +884,12 @@ fun PromptVisualPresetGrid(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clip(RoundedCornerShape(7.dp))
+                                        .clip(MaterialTheme.shapes.small)
                                         .background(previewCardBg)
                                         .border(
                                             width = 1.dp,
                                             color = accentCol.copy(alpha = 0.55f),
-                                            shape = RoundedCornerShape(7.dp)
+                                            shape = MaterialTheme.shapes.small
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -917,8 +918,8 @@ fun PromptVisualPresetGrid(
                                 )
                                 AnimatedVisibility(
                                     visible = isSelected,
-                                    enter = scaleIn(tween(150)) + fadeIn(tween(130)),
-                                    exit = scaleOut(tween(120)) + fadeOut(tween(100))
+                                    enter = scaleIn(StudioMotion.shortInTween()) + fadeIn(StudioMotion.shortInTween()),
+                                    exit = scaleOut(StudioMotion.shortOutTween()) + fadeOut(StudioMotion.shortOutTween())
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,

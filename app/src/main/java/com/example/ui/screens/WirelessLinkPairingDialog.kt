@@ -3,29 +3,21 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -46,7 +38,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +54,7 @@ import com.example.link.LinkRole
 import com.example.link.WirelessLinkTransport
 import com.example.link.WirelessStorageMode
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioDialogEnterAnimation
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioModalDialog
@@ -68,9 +63,15 @@ import com.example.ui.components.StudioSwitchRow
 import com.example.ui.components.studioTactile
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.launch
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
- * Symmetric, zero-PIN 1-tap wireless pairing dialog for connecting two PhonAcq devices
+ * PIN-authenticated wireless pairing dialog for connecting two PhonAcq devices
  * over the same Wi-Fi or personal mobile hotspot.
  */
 @Composable
@@ -84,6 +85,7 @@ fun WirelessLinkPairingDialog(
 
     val isHostingWaiting by wireless.isHostingWaiting.collectAsState()
     val isConnected by wireless.isConnected.collectAsState()
+    val pairingPin by wireless.pairingPin.collectAsState()
     val localIps by wireless.localIpAddresses.collectAsState()
     val hostingTcpPort by wireless.hostingTcpPort.collectAsState()
     val discoveredPeers by wireless.discoveredPeers.collectAsState()
@@ -124,6 +126,7 @@ fun WirelessLinkPairingDialog(
 
     var showManualIp by remember { mutableStateOf(false) }
     var manualIpInput by remember { mutableStateOf("") }
+    var pinInput by remember { mutableStateOf("") }
     var joinErrorText by remember { mutableStateOf<String?>(null) }
     var connectingPeerId by remember { mutableStateOf<String?>(null) }
     var isManualConnecting by remember { mutableStateOf(false) }
@@ -156,8 +159,13 @@ fun WirelessLinkPairingDialog(
         }
     }
 
-    fun connectToPeerOneTap(peer: DiscoveredPeer) {
+    fun connectToPeerWithPin(peer: DiscoveredPeer) {
         if (connectingPeerId != null || isManualConnecting) return
+        val normalizedPin = pinInput.filter(Char::isDigit)
+        if (normalizedPin.length != 6) {
+            joinErrorText = S.wireless.errEnter6DigitPin
+            return
+        }
         connectingPeerId = peer.hostId
         joinErrorText = null
         scope.launch {
@@ -165,7 +173,8 @@ fun WirelessLinkPairingDialog(
                 val result = wireless.connectToDiscoveredPeer(
                     peer = peer,
                     localHasProjects = localHasProjects,
-                    preferredLocalRole = chosenRole
+                    preferredLocalRole = chosenRole,
+                    pin = normalizedPin
                 )
                 result.onFailure { err ->
                     joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
@@ -188,7 +197,7 @@ fun WirelessLinkPairingDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = 540.dp,
                 maxHeightFraction = 0.88f,
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.testTag("wireless_pairing_dialog")
@@ -237,7 +246,7 @@ fun WirelessLinkPairingDialog(
                             }
                         }
                         val closeInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = handleCancelAndDismiss,
                             interactionSource = closeInteraction,
                             modifier = Modifier
@@ -255,7 +264,7 @@ fun WirelessLinkPairingDialog(
                     AnimatedContent(
                         targetState = isHostingWaiting,
                         transitionSpec = {
-                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
+                            StudioMotion.shortFadeContent()
                         },
                         label = "PairingWaitingStateTransition",
                         modifier = Modifier.weight(1f, fill = false)
@@ -275,13 +284,21 @@ fun WirelessLinkPairingDialog(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                                PairingPinInputField(
+                                    pinInput = pinInput,
+                                    enabled = !isConnecting,
+                                    onPinChange = { next ->
+                                        pinInput = next.filter(Char::isDigit).take(6)
+                                        joinErrorText = null
+                                    }
+                                )
                                 discoveredPeers.forEach { peer ->
                                     val isThisPeerConnecting = connectingPeerId == peer.hostId
                                     DiscoveredPeerOneTapCard(
                                         peer = peer,
                                         isConnecting = isThisPeerConnecting,
                                         enabled = !isConnecting,
-                                        onConnect = { connectToPeerOneTap(peer) }
+                                        onConnect = { connectToPeerWithPin(peer) }
                                     )
                                 }
                             }
@@ -378,18 +395,21 @@ fun WirelessLinkPairingDialog(
 
                                 // Subtle auto-scan indicator when no peer has appeared yet
                                 if (discoveredPeers.isEmpty()) {
-                                    val scanTransition = rememberInfiniteTransition(label = "PeerScanPulse")
-                                    val scanAlpha by scanTransition.animateFloat(
-                                        initialValue = 0.35f,
-                                        targetValue = 1f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(850, easing = FastOutSlowInEasing),
-                                            repeatMode = RepeatMode.Reverse
-                                        ),
-                                        label = "PeerScanDotAlpha"
-                                    )
+                                    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                                    val scanAlpha = if (reducedMotion) {
+                                        0.85f
+                                    } else {
+                                        val scanTransition = rememberInfiniteTransition(label = "PeerScanPulse")
+                                        val animatedAlpha by scanTransition.animateFloat(
+                                            initialValue = 0.35f,
+                                            targetValue = 1f,
+                                            animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
+                                            label = "PeerScanDotAlpha"
+                                        )
+                                        animatedAlpha
+                                    }
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -413,7 +433,7 @@ fun WirelessLinkPairingDialog(
                                     }
                                 }
 
-                                // Primary Waiting Button (for the first device opened)
+                                // Primary Waiting StudioButton(for the first device opened)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -426,9 +446,9 @@ fun WirelessLinkPairingDialog(
                                     } else {
                                         "准备就绪，等待对面连接"
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = {
-                                            wireless.startHostingSession(
+                                            wireless.launchHostingSession(
                                                 hostRole = chosenRole,
                                                 initialMicOwner = chosenMicOwner
                                             )
@@ -438,7 +458,7 @@ fun WirelessLinkPairingDialog(
                                         },
                                         enabled = !isConnecting,
                                         interactionSource = startHostInteraction,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -463,13 +483,13 @@ fun WirelessLinkPairingDialog(
 
                                     if (onOpenLinkSettings != null) {
                                         val linkSettingsInteraction = remember { MutableInteractionSource() }
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = {
                                                 onDismiss()
                                                 onOpenLinkSettings()
                                             },
                                             interactionSource = linkSettingsInteraction,
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -493,28 +513,32 @@ fun WirelessLinkPairingDialog(
                                     }
                                 }
                             } else {
-                                // Calm, zero-PIN waiting card
-                                val pulseTransition = rememberInfiniteTransition(label = "WaitingPeerPulse")
-                                val pulseScale by pulseTransition.animateFloat(
-                                    initialValue = 0.85f,
-                                    targetValue = 1.25f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(900, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
-                                    label = "WaitingPeerDotScale"
-                                )
-                                val pulseAlpha by pulseTransition.animateFloat(
-                                    initialValue = 0.45f,
-                                    targetValue = 1f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(900, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
-                                    label = "WaitingPeerDotAlpha"
-                                )
+                                // PIN-authenticated waiting card
+                                val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                                val pulseScale: Float
+                                val pulseAlpha: Float
+                                if (reducedMotion) {
+                                    pulseScale = 1f
+                                    pulseAlpha = 0.90f
+                                } else {
+                                    val pulseTransition = rememberInfiniteTransition(label = "WaitingPeerPulse")
+                                    val animatedScale by pulseTransition.animateFloat(
+                                        initialValue = 0.85f,
+                                        targetValue = 1.25f,
+                                        animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
+                                        label = "WaitingPeerDotScale"
+                                    )
+                                    val animatedAlpha by pulseTransition.animateFloat(
+                                        initialValue = 0.45f,
+                                        targetValue = 1f,
+                                        animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
+                                        label = "WaitingPeerDotAlpha"
+                                    )
+                                    pulseScale = animatedScale
+                                    pulseAlpha = animatedAlpha
+                                }
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = MaterialTheme.shapes.extraLarge,
                                     color = lerp(
                                         MaterialTheme.colorScheme.surfaceContainerLow,
                                         MaterialTheme.colorScheme.primaryContainer,
@@ -550,6 +574,40 @@ fun WirelessLinkPairingDialog(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
+                                        }
+                                        Surface(
+                                            shape = MaterialTheme.shapes.large,
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(
+                                                1.5.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = S.wireless.pinInputPlaceholder,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = pairingPin,
+                                                    fontSize = 32.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    letterSpacing = 6.sp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.testTag("pair_host_pin_text")
+                                                )
+                                            }
                                         }
                                         Text(
                                             text = S.wireless.pinGuideText,
@@ -597,10 +655,10 @@ fun WirelessLinkPairingDialog(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             val enterScreenInteraction = remember { MutableInteractionSource() }
-                                            FilledTonalButton(
+                                            StudioFilledTonalButton(
                                                 onClick = onDismiss,
                                                 interactionSource = enterScreenInteraction,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .defaultMinSize(minHeight = 46.dp)
@@ -609,10 +667,10 @@ fun WirelessLinkPairingDialog(
                                                 Text("先进入${activeRole.label}", maxLines = 1, softWrap = false)
                                             }
                                             val cancelHostInteraction = remember { MutableInteractionSource() }
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = { wireless.cancelOrDisconnect() },
                                                 interactionSource = cancelHostInteraction,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .defaultMinSize(minHeight = 46.dp)
                                                     .studioTactile(cancelHostInteraction, pressScale = 0.96f)
@@ -630,13 +688,14 @@ fun WirelessLinkPairingDialog(
                                     text = joinErrorText!!,
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.testTag("pair_join_error_text")
                                 )
                             }
 
                             // Collapsible single-field manual IP fallback (for campus Wi-Fi AP isolation)
                             val manualIpToggleInteraction = remember { MutableInteractionSource() }
-                            TextButton(
+                            StudioTextButton(
                                 onClick = { showManualIp = !showManualIp },
                                 interactionSource = manualIpToggleInteraction,
                                 modifier = Modifier
@@ -654,80 +713,100 @@ fun WirelessLinkPairingDialog(
                                 enter = StudioMotion.verticalPanelEnter,
                                 exit = StudioMotion.verticalPanelExit
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedTextField(
-                                        value = manualIpInput,
-                                        onValueChange = {
-                                            manualIpInput = it.trim()
-                                            joinErrorText = null
-                                        },
-                                        label = {
-                                            Text(
-                                                S.wireless.peerIpLabel,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("pair_manual_ip_input")
-                                    )
-                                    val connectInteraction = remember { MutableInteractionSource() }
-                                    val canManualConnect = !isConnecting && manualIpInput.isNotBlank()
-                                    Button(
-                                        onClick = {
-                                            val raw = manualIpInput.trim()
-                                            if (raw.isBlank()) {
-                                                joinErrorText = S.wireless.errSelectDeviceOrIp
-                                                return@Button
+                                    if (discoveredPeers.isEmpty()) {
+                                        PairingPinInputField(
+                                            pinInput = pinInput,
+                                            enabled = !isConnecting,
+                                            onPinChange = { next ->
+                                                pinInput = next.filter(Char::isDigit).take(6)
+                                                joinErrorText = null
                                             }
-                                            val parsedEndpoint = parseManualHostPort(raw)
-                                            if (parsedEndpoint == null) {
-                                                joinErrorText = "地址或端口格式无效（支持 IPv4[:端口]、[IPv6]:端口 或纯 IPv6，端口范围 1–65535）"
-                                                return@Button
-                                            }
-                                            val (hostPart, portPart) = parsedEndpoint
-                                            isManualConnecting = true
-                                            joinErrorText = null
-                                            scope.launch {
-                                                try {
-                                                    val result = wireless.joinPeerSession(hostPart, portPart, "")
-                                                    result.onFailure { err ->
-                                                        joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
-                                                    }
-                                                } finally {
-                                                    isManualConnecting = false
-                                                }
-                                            }
-                                        },
-                                        enabled = canManualConnect,
-                                        interactionSource = connectInteraction,
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = 52.dp)
-                                            .studioTactile(connectInteraction, enabled = canManualConnect, pressScale = 0.97f)
-                                            .testTag("pair_connect_button")
-                                    ) {
-                                        Text(
-                                            text = if (isManualConnecting) S.wireless.connectingButton else S.wireless.connectButton,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false
                                         )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = manualIpInput,
+                                            onValueChange = {
+                                                manualIpInput = it.trim()
+                                                joinErrorText = null
+                                            },
+                                            label = {
+                                                Text(
+                                                    S.wireless.peerIpLabel,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            singleLine = true,
+                                            shape = MaterialTheme.shapes.medium,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("pair_manual_ip_input")
+                                        )
+                                        val connectInteraction = remember { MutableInteractionSource() }
+                                        val canManualConnect = !isConnecting && manualIpInput.isNotBlank()
+                                        StudioButton(
+                                            onClick = {
+                                                val raw = manualIpInput.trim()
+                                                if (raw.isBlank()) {
+                                                    joinErrorText = S.wireless.errSelectDeviceOrIp
+                                                    return@StudioButton
+                                                }
+                                                val normalizedPin = pinInput.filter(Char::isDigit)
+                                                if (normalizedPin.length != 6) {
+                                                    joinErrorText = S.wireless.errEnter6DigitPin
+                                                    return@StudioButton
+                                                }
+                                                val parsedEndpoint = parseManualHostPort(raw)
+                                                if (parsedEndpoint == null) {
+                                                    joinErrorText = "地址或端口格式无效（支持 IPv4[:端口]、[IPv6]:端口 或纯 IPv6，端口范围 1–65535）"
+                                                    return@StudioButton
+                                                }
+                                                val (hostPart, portPart) = parsedEndpoint
+                                                isManualConnecting = true
+                                                joinErrorText = null
+                                                scope.launch {
+                                                    try {
+                                                        val result = wireless.joinPeerSession(hostPart, portPart, normalizedPin)
+                                                        result.onFailure { err ->
+                                                            joinErrorText = err.message ?: S.wireless.errConnectionFailedFallback
+                                                        }
+                                                    } finally {
+                                                        isManualConnecting = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = canManualConnect,
+                                            interactionSource = connectInteraction,
+                                            shape = MaterialTheme.shapes.medium,
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 52.dp)
+                                                .studioTactile(connectInteraction, enabled = canManualConnect, pressScale = 0.97f)
+                                                .testTag("pair_connect_button")
+                                        ) {
+                                            Text(
+                                                text = if (isManualConnecting) S.wireless.connectingButton else S.wireless.connectButton,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             // Helpful hotspot tip
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -789,6 +868,45 @@ internal fun parseManualHostPort(
 }
 
 @Composable
+private fun PairingPinInputField(
+    pinInput: String,
+    enabled: Boolean,
+    onPinChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = pinInput,
+        onValueChange = onPinChange,
+        enabled = enabled,
+        label = {
+            Text(
+                text = S.wireless.joinStep2Title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        placeholder = {
+            Text(
+                text = S.wireless.pinInputPlaceholder,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        supportingText = {
+            Text(
+                text = "${pinInput.length} / 6",
+                fontSize = 11.sp
+            )
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pair_pin_input")
+    )
+}
+
+@Composable
 private fun DiscoveredPeerOneTapCard(
     peer: DiscoveredPeer,
     isConnecting: Boolean,
@@ -804,21 +922,21 @@ private fun DiscoveredPeerOneTapCard(
             cs.primaryContainer,
             if (isHovered) 0.48f else 0.34f
         ),
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "DiscoveredPeerOneTapBg"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cardBg,
         border = BorderStroke(1.5.dp, cs.primary.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
             .studioTactile(peerInteraction, enabled = enabled && !isConnecting, pressScale = 0.985f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .hoverable(peerInteraction)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.large,
                 interactionSource = peerInteraction,
-                indication = null,
                 enabled = enabled && !isConnecting,
                 onClick = onConnect
             )
@@ -866,10 +984,10 @@ private fun DiscoveredPeerOneTapCard(
                     color = cs.onSurfaceVariant
                 )
             }
-            Button(
+            StudioButton(
                 onClick = onConnect,
                 enabled = enabled && !isConnecting,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier.defaultMinSize(minHeight = 40.dp)
             ) {
@@ -903,7 +1021,7 @@ private fun RoleOptionCard(
             isHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.22f)
             else -> cs.surfaceContainerLow
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "RoleCardBg"
     )
     val borderColor by animateColorAsState(
@@ -912,11 +1030,11 @@ private fun RoleOptionCard(
             isHovered -> cs.primary.copy(alpha = 0.48f)
             else -> cs.outlineVariant.copy(alpha = 0.45f)
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "RoleCardBorder"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cardBg,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
@@ -925,11 +1043,11 @@ private fun RoleOptionCard(
         modifier = Modifier
             .fillMaxWidth()
             .studioTactile(interactionSource, pressScale = 0.985f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.large,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag(tag)
@@ -940,7 +1058,7 @@ private fun RoleOptionCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = if (selected) cs.primary else cs.secondaryContainer,
                 modifier = Modifier.size(38.dp)
             ) {
@@ -969,8 +1087,8 @@ private fun RoleOptionCard(
             }
             AnimatedVisibility(
                 visible = selected,
-                enter = scaleIn(tween(150)) + fadeIn(tween(130)),
-                exit = scaleOut(tween(120)) + fadeOut(tween(100))
+                enter = scaleIn(StudioMotion.shortInTween()) + fadeIn(StudioMotion.shortInTween()),
+                exit = scaleOut(StudioMotion.shortOutTween()) + fadeOut(StudioMotion.shortOutTween())
             ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,

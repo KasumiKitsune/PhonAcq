@@ -9,21 +9,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -52,13 +42,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -68,7 +61,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.core.content.ContextCompat
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.studioClickable
 import com.example.link.ActiveMicOwner
 import com.example.link.LinkRole
 import com.example.link.RemoteProjectSummary
@@ -78,20 +74,33 @@ import com.example.link.RemoteWordItem
 import com.example.link.WaveformSnapshot
 import com.example.ui.components.ActiveMicEdgeGlowOverlay
 import com.example.ui.components.ResponsiveContentContainer
+import com.example.ui.components.StudioActionPill
+import com.example.ui.components.StudioActionPillStyle
 import com.example.ui.components.StudioAdaptiveSheet
 import com.example.ui.components.StudioDialogEnterAnimation
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioHorizontalScrollStrip
 import com.example.ui.components.StudioRecordTriggerButton
+import com.example.ui.components.StudioSegmentedControl
+import com.example.ui.components.StudioSelectableCard
 import com.example.ui.components.studioTactile
 import com.example.utils.rememberWordImageBitmap
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Investigator-facing 遥控端 (Remote Controller) fieldwork console in Material You style.
@@ -143,6 +152,8 @@ fun RemoteControllerLinkScreen(
     }
 
     var showHeadphoneGuardDialog by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    var earMonitorStartJob by remember { mutableStateOf<Job?>(null) }
     var showPolicyBottomSheet by remember { mutableStateOf(false) }
     var showWordDrawerSheet by remember { mutableStateOf(false) }
     // null = closed, 0 = 字表项目 tab, 1 = 发音人档案 tab
@@ -325,11 +336,21 @@ fun RemoteControllerLinkScreen(
                         wireless.setActiveMicOwner(next)
                     },
                     onToggleEarMonitor = {
-                        if (isMonitoring) {
+                        if (isMonitoring || earMonitorStartJob?.isActive == true) {
+                            earMonitorStartJob?.cancel()
+                            earMonitorStartJob = null
                             wireless.earMonitor.setMonitoringEnabled(false)
                         } else {
-                            val ok = wireless.earMonitor.setMonitoringEnabled(true, forceSpeakerOverride = false)
-                            if (!ok) showHeadphoneGuardDialog = true
+                            earMonitorStartJob?.cancel()
+                            earMonitorStartJob = coroutineScope.launch {
+                                val result = wireless.earMonitor.setMonitoringEnabledWithResultAsync(
+                                    enabled = true,
+                                    forceSpeakerOverride = false
+                                )
+                                if (isActive && result == com.example.link.LiveEarMonitorPlayer.MonitoringStartResult.HEADPHONES_REQUIRED) {
+                                    showHeadphoneGuardDialog = true
+                                }
+                            }
                         }
                     },
                     onToggleIntermission = { wireless.toggleIntermissionBreak() },
@@ -348,12 +369,12 @@ fun RemoteControllerLinkScreen(
                 // Sleek floating status banner with smooth expand/collapse animation
                 AnimatedVisibility(
                     visible = statusBanner != null,
-                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                    enter = StudioMotion.verticalPanelEnter,
+                    exit = StudioMotion.verticalPanelExit
                 ) {
                     val bannerText = statusBanner.orEmpty()
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                         modifier = Modifier
@@ -386,7 +407,7 @@ fun RemoteControllerLinkScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(
+                            StudioTextButton(
                                 onClick = { wireless.clearBanner() },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
@@ -398,11 +419,11 @@ fun RemoteControllerLinkScreen(
 
                 AnimatedVisibility(
                     visible = !isConnected && !isHostingWaiting,
-                    enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
+                    enter = StudioMotion.verticalPanelEnter,
+                    exit = StudioMotion.verticalPanelExit
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                         modifier = Modifier
@@ -437,14 +458,14 @@ fun RemoteControllerLinkScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
+                                StudioButton(
                                     onClick = {
-                                        wireless.startHostingSession(
+                                        wireless.launchHostingSession(
                                             hostRole = LinkRole.CONTROLLER,
                                             initialMicOwner = activeMicOwner
                                         )
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_reconnect_button")
                                 ) {
                                     Icon(
@@ -455,9 +476,9 @@ fun RemoteControllerLinkScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("重新等待连接", maxLines = 1, softWrap = false)
                                 }
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = onExitSession,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_exit_button")
                                 ) {
                                     Text("退出遥控端", maxLines = 1, softWrap = false)
@@ -483,7 +504,7 @@ fun RemoteControllerLinkScreen(
                         ) {
                         // Left: Wordlist Navigator
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -561,7 +582,7 @@ fun RemoteControllerLinkScreen(
 
                         // Right: Quick IPA / Tone / Fieldwork Shorthand
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -643,7 +664,7 @@ fun RemoteControllerLinkScreen(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
@@ -692,17 +713,23 @@ fun RemoteControllerLinkScreen(
                     Text(S.wireless.noHeadphonesBody)
                 },
                 confirmButton = {
-                    Button(
+                    StudioButton(
                         onClick = {
-                            wireless.earMonitor.setMonitoringEnabled(true, forceSpeakerOverride = true)
                             showHeadphoneGuardDialog = false
+                            earMonitorStartJob?.cancel()
+                            earMonitorStartJob = coroutineScope.launch {
+                                wireless.earMonitor.setMonitoringEnabledAsync(
+                                    enabled = true,
+                                    forceSpeakerOverride = true
+                                )
+                            }
                         }
                     ) {
                         Text(S.wireless.enableAnywayButton, maxLines = 1, softWrap = false)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showHeadphoneGuardDialog = false }) {
+                    StudioTextButton(onClick = { showHeadphoneGuardDialog = false }) {
                         Text(S.common.cancel, maxLines = 1, softWrap = false)
                     }
                 }
@@ -810,7 +837,7 @@ private fun ControllerTopBar(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = if (isConnected) cs.primaryContainer else cs.secondaryContainer,
                         modifier = Modifier.testTag("controller_status_capsule")
                     ) {
@@ -854,7 +881,7 @@ private fun ControllerTopBar(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (showWordDrawerAction) {
                         val listInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = onOpenWordDrawer,
                             interactionSource = listInteraction,
                             modifier = Modifier
@@ -866,7 +893,7 @@ private fun ControllerTopBar(
                         }
                     }
                     val policyInteraction = remember { MutableInteractionSource() }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenPolicySheet,
                         interactionSource = policyInteraction,
                         modifier = Modifier
@@ -877,7 +904,7 @@ private fun ControllerTopBar(
                         Icon(Icons.Default.Tune, contentDescription = S.wireless.promptSettingsDesc, modifier = Modifier.size(21.dp))
                     }
                     val disconnectInteraction = remember { MutableInteractionSource() }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onDisconnect,
                         interactionSource = disconnectInteraction,
                         modifier = Modifier
@@ -1028,7 +1055,7 @@ private fun ControllerCenterStageCard(
     val cs = MaterialTheme.colorScheme
     var isHoldingRecord by remember { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = cs.surfaceContainerLow,
         border = BorderStroke(
             width = if (snapshot.isRecording) 2.dp else 1.dp,
@@ -1051,112 +1078,67 @@ private fun ControllerCenterStageCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val projPillInteraction = remember { MutableInteractionSource() }
-                    val isProjPillHovered by projPillInteraction.collectIsHoveredAsState()
-                    val projPillBg by animateColorAsState(
-                        targetValue = if (isProjPillHovered) {
-                            lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.45f)
-                        } else {
-                            cs.surfaceContainerHigh.copy(alpha = 0.72f)
-                        },
-                        animationSpec = tween(140),
-                        label = "HeaderProjPillBg"
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = projPillBg,
+                    StudioActionPill(
+                        onClick = onOpenProjectSwitcher,
+                        style = StudioActionPillStyle.Subtle,
+                        minHeight = 28.dp,
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .studioTactile(projPillInteraction, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .hoverable(projPillInteraction)
-                            .clickable(
-                                interactionSource = projPillInteraction,
-                                indication = null,
-                                onClick = onOpenProjectSwitcher
-                            )
                             .testTag("controller_header_project_button")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.FolderOpen,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = snapshot.projectName,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = S.wireless.switchProjectDesc,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Icon(
+                            Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = snapshot.projectName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = S.wireless.switchProjectDesc,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
 
-                    val spkPillInteraction = remember { MutableInteractionSource() }
-                    val isSpkPillHovered by spkPillInteraction.collectIsHoveredAsState()
-                    val spkPillBg by animateColorAsState(
-                        targetValue = if (isSpkPillHovered) {
-                            lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.45f)
-                        } else {
-                            cs.surfaceContainerHigh.copy(alpha = 0.72f)
-                        },
-                        animationSpec = tween(140),
-                        label = "HeaderSpkPillBg"
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = spkPillBg,
-                        modifier = Modifier
-                            .studioTactile(spkPillInteraction, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .hoverable(spkPillInteraction)
-                            .clickable(
-                                interactionSource = spkPillInteraction,
-                                indication = null,
-                                onClick = onOpenSpeakerSwitcher
-                            )
-                            .testTag("controller_header_speaker_button")
+                    StudioActionPill(
+                        onClick = onOpenSpeakerSwitcher,
+                        style = StudioActionPillStyle.Subtle,
+                        minHeight = 28.dp,
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("controller_header_speaker_button")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Person,
-                                contentDescription = null,
-                                tint = cs.secondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = snapshot.speakerName,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = S.wireless.switchSpeakerDesc,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            tint = cs.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = snapshot.speakerName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = S.wireless.switchSpeakerDesc,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
 
@@ -1179,7 +1161,7 @@ private fun ControllerCenterStageCard(
 
             if (isIntermission) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.tertiaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1196,7 +1178,7 @@ private fun ControllerCenterStageCard(
             when {
                 !snapshot.hasSnapshotArrived && isConnected -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1220,7 +1202,7 @@ private fun ControllerCenterStageCard(
 
                 snapshot.projectId <= 0L -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -1267,10 +1249,10 @@ private fun ControllerCenterStageCard(
                             )
                             if (snapshot.availableProjects.isNotEmpty()) {
                                 val pickProjInteraction = remember { MutableInteractionSource() }
-                                Button(
+                                StudioButton(
                                     onClick = onOpenProjectSwitcher,
                                     interactionSource = pickProjInteraction,
-                                    shape = RoundedCornerShape(13.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .studioTactile(pickProjInteraction, pressScale = 0.965f)
@@ -1287,7 +1269,7 @@ private fun ControllerCenterStageCard(
 
                 currentWord == null -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1304,9 +1286,9 @@ private fun ControllerCenterStageCard(
                                 fontWeight = FontWeight.Bold,
                                 color = cs.onSurface
                             )
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = onOpenProjectSwitcher,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 Text(S.wireless.switchOtherWordlistBtn, maxLines = 1, softWrap = false)
                             }
@@ -1319,8 +1301,7 @@ private fun ControllerCenterStageCard(
                         targetState = currentWord,
                         transitionSpec = {
                             val dir = if (targetState.seqPos >= initialState.seqPos) 1 else -1
-                            (fadeIn(tween(170)) + slideInVertically(tween(190, easing = FastOutSlowInEasing)) { h -> dir * (h / 8) }) togetherWith
-                                (fadeOut(tween(110)) + slideOutVertically(tween(130)) { h -> -dir * (h / 10) })
+                            StudioMotion.pageSlideVertical(direction = dir, enterDivisor = 8, exitDivisor = 10)
                         },
                         label = "ControllerWordTransition"
                     ) { word ->
@@ -1344,7 +1325,7 @@ private fun ControllerCenterStageCard(
                             ) {
                                 if (word.imageToken.isNotBlank()) {
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = cs.surfaceContainerHighest,
                                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                                         modifier = Modifier
@@ -1359,7 +1340,7 @@ private fun ControllerCenterStageCard(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .clip(MaterialTheme.shapes.medium)
                                                 )
                                             } else {
                                                 Icon(
@@ -1398,156 +1379,50 @@ private fun ControllerCenterStageCard(
                                             modifier = Modifier.align(Alignment.CenterVertically)
                                         )
                                         if (!showRemarkGlobally) {
-                                            val tempRemarkInteraction = remember { MutableInteractionSource() }
-                                            val isTempRemarkHovered by tempRemarkInteraction.collectIsHoveredAsState()
-                                            val tempRemarkBg by animateColorAsState(
-                                                targetValue = when {
-                                                    isRemarkTempRevealed -> cs.primaryContainer
-                                                    isTempRemarkHovered -> lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.35f)
-                                                    else -> cs.surfaceContainerHigh
-                                                },
-                                                animationSpec = tween(140),
-                                                label = "TempRemarkPillBg"
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = tempRemarkBg,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isRemarkTempRevealed || isTempRemarkHovered) cs.primary.copy(alpha = 0.5f) else cs.outlineVariant
-                                                ),
-                                                modifier = Modifier
-                                                    .studioTactile(tempRemarkInteraction, pressScale = 0.95f)
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .hoverable(tempRemarkInteraction)
-                                                    .clickable(
-                                                        interactionSource = tempRemarkInteraction,
-                                                        indication = null,
-                                                        onClick = onToggleTempRemark
-                                                    )
-                                                    .testTag("controller_temp_reveal_remark_button")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
+                                            StudioFilterChip(
+                                                selected = isRemarkTempRevealed,
+                                                onClick = onToggleTempRemark,
+                                                labelText = if (isRemarkTempRevealed) S.wireless.remarkShownOnPrompt else S.wireless.revealRemarkForWord,
+                                                showCheckmark = false,
+                                                horizontalPadding = 10.dp,
+                                                leadingIcon = {
                                                     Icon(
                                                         imageVector = if (isRemarkTempRevealed) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                                         contentDescription = null,
-                                                        tint = if (isRemarkTempRevealed) cs.primary else cs.onSurfaceVariant,
                                                         modifier = Modifier.size(14.dp)
                                                     )
-                                                    Text(
-                                                        text = if (isRemarkTempRevealed) S.wireless.remarkShownOnPrompt else S.wireless.revealRemarkForWord,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (isRemarkTempRevealed) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
+                                                },
+                                                modifier = Modifier.testTag("controller_temp_reveal_remark_button")
+                                            )
                                         }
                                     }
 
                                     if (word.imageToken.isNotBlank()) {
-                                        val hideTextInteraction = remember { MutableInteractionSource() }
-                                        val isHideTextHovered by hideTextInteraction.collectIsHoveredAsState()
-                                        val hideTextBg by animateColorAsState(
-                                            targetValue = when {
-                                                effectiveTextHiddenOnPrompt -> cs.primaryContainer
-                                                isHideTextHovered -> lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.35f)
-                                                else -> cs.surfaceContainerHigh
-                                            },
-                                            animationSpec = tween(140),
-                                            label = "HideTextPillBg"
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = hideTextBg,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (effectiveTextHiddenOnPrompt || isHideTextHovered) cs.primary.copy(alpha = 0.5f) else cs.outlineVariant
-                                            ),
-                                            modifier = Modifier
-                                                .studioTactile(hideTextInteraction, pressScale = 0.95f)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .hoverable(hideTextInteraction)
-                                                .clickable(
-                                                    interactionSource = hideTextInteraction,
-                                                    indication = null,
-                                                    onClick = onToggleGlobalHideWordText
-                                                )
-                                                .testTag("controller_toggle_word_text_button")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
+                                        StudioFilterChip(
+                                            selected = effectiveTextHiddenOnPrompt,
+                                            onClick = onToggleGlobalHideWordText,
+                                            labelText = if (effectiveTextHiddenOnPrompt) S.wireless.textHiddenOnPrompt else S.wireless.hideTextOnPrompt,
+                                            showCheckmark = false,
+                                            horizontalPadding = 10.dp,
+                                            leadingIcon = {
                                                 Icon(
                                                     imageVector = if (effectiveTextHiddenOnPrompt) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                                     contentDescription = null,
-                                                    tint = if (effectiveTextHiddenOnPrompt) cs.primary else cs.onSurfaceVariant,
                                                     modifier = Modifier.size(14.dp)
                                                 )
-                                                Text(
-                                                    text = if (effectiveTextHiddenOnPrompt) S.wireless.textHiddenOnPrompt else S.wireless.hideTextOnPrompt,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (effectiveTextHiddenOnPrompt) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        }
+                                            },
+                                            modifier = Modifier.testTag("controller_toggle_word_text_button")
+                                        )
 
                                         if (hideTextWhenImagePresent) {
-                                            val tempTextInteraction = remember { MutableInteractionSource() }
-                                            val isTempTextHovered by tempTextInteraction.collectIsHoveredAsState()
-                                            val tempTextBg by animateColorAsState(
-                                                targetValue = when {
-                                                    isTextTempToggled -> cs.secondaryContainer
-                                                    isTempTextHovered -> lerp(cs.surfaceContainerHigh, cs.secondaryContainer, 0.40f)
-                                                    else -> cs.surfaceContainerHigh
-                                                },
-                                                animationSpec = tween(140),
-                                                label = "TempTextPillBg"
+                                            StudioFilterChip(
+                                                selected = isTextTempToggled,
+                                                onClick = onToggleTempWordText,
+                                                labelText = if (isTextTempToggled) S.wireless.textTempToggledDone else S.wireless.tempToggleText,
+                                                showCheckmark = false,
+                                                horizontalPadding = 10.dp,
+                                                modifier = Modifier.testTag("controller_temp_toggle_word_text_button")
                                             )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = tempTextBg,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isTextTempToggled || isTempTextHovered) cs.secondary.copy(alpha = 0.5f) else cs.outlineVariant
-                                                ),
-                                                modifier = Modifier
-                                                    .studioTactile(tempTextInteraction, pressScale = 0.95f)
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .hoverable(tempTextInteraction)
-                                                    .clickable(
-                                                        interactionSource = tempTextInteraction,
-                                                        indication = null,
-                                                        onClick = onToggleTempWordText
-                                                    )
-                                                    .testTag("controller_temp_toggle_word_text_button")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Text(
-                                                        text = if (isTextTempToggled) S.wireless.textTempToggledDone else S.wireless.tempToggleText,
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (isTextTempToggled) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -1559,7 +1434,7 @@ private fun ControllerCenterStageCard(
                                 val isWarn = status != "正常"
                                 val statusDisplay = S.quality.displayStatus(status, simpleMode = false)
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = CircleShape,
                                     color = if (isWarn) cs.errorContainer else cs.primaryContainer.copy(alpha = 0.72f)
                                 ) {
                                     Text(
@@ -1622,11 +1497,11 @@ private fun ControllerCenterStageCard(
                 ) {
                     val canPrev = currentWord != null && snapshot.currentSeqPos > 0
                     val prevInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onPrev,
                         enabled = canPrev,
                         interactionSource = prevInteraction,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = cs.surfaceContainerHighest,
                             contentColor = cs.onSurface
@@ -1671,11 +1546,11 @@ private fun ControllerCenterStageCard(
 
                     val canNext = currentWord != null && snapshot.currentSeqPos < snapshot.totalWords - 1
                     val nextInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onNext,
                         enabled = canNext,
                         interactionSource = nextInteraction,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = cs.surfaceContainerHighest,
                             contentColor = cs.onSurface
@@ -1720,107 +1595,37 @@ private fun ControllerCenterStageCard(
                         autoAdvanceOnHoldRelease = autoAdvanceOnHoldRelease
                     )
 
-                    val holdAdvInteraction = remember { MutableInteractionSource() }
-                    val isHoldAdvHovered by holdAdvInteraction.collectIsHoveredAsState()
-                    val holdAdvBg by animateColorAsState(
-                        targetValue = when {
-                            autoAdvanceOnHoldRelease -> cs.primaryContainer
-                            isHoldAdvHovered -> lerp(cs.surfaceContainerHighest, cs.primaryContainer, 0.32f)
-                            else -> cs.surfaceContainerHighest
-                        },
-                        animationSpec = tween(140),
-                        label = "HoldAdvPillBg"
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = holdAdvBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (autoAdvanceOnHoldRelease || isHoldAdvHovered) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier
-                            .studioTactile(holdAdvInteraction, pressScale = 0.95f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .hoverable(holdAdvInteraction)
-                            .clickable(
-                                interactionSource = holdAdvInteraction,
-                                indication = null,
-                                onClick = onToggleAutoAdvanceHold
-                            )
-                            .testTag("controller_hold_auto_advance_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                    StudioFilterChip(
+                        selected = autoAdvanceOnHoldRelease,
+                        onClick = onToggleAutoAdvanceHold,
+                        labelText = if (autoAdvanceOnHoldRelease) S.wireless.toggleHoldReleaseOn else S.wireless.toggleHoldReleaseOff,
+                        showCheckmark = false,
+                        horizontalPadding = 9.dp,
+                        leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.FastForward,
                                 contentDescription = null,
-                                tint = if (autoAdvanceOnHoldRelease) cs.primary else cs.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
-                            Text(
-                                text = if (autoAdvanceOnHoldRelease) S.wireless.toggleHoldReleaseOn else S.wireless.toggleHoldReleaseOff,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (autoAdvanceOnHoldRelease) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    val pttInteraction = remember { MutableInteractionSource() }
-                    val isPttHovered by pttInteraction.collectIsHoveredAsState()
-                    val pttBg by animateColorAsState(
-                        targetValue = when {
-                            strictPushToTalk -> cs.primaryContainer
-                            isPttHovered -> lerp(cs.surfaceContainerHighest, cs.primaryContainer, 0.32f)
-                            else -> cs.surfaceContainerHighest
                         },
-                        animationSpec = tween(140),
-                        label = "PttPillBg"
+                        modifier = Modifier.testTag("controller_hold_auto_advance_chip")
                     )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = pttBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (strictPushToTalk || isPttHovered) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier
-                            .studioTactile(pttInteraction, pressScale = 0.95f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .hoverable(pttInteraction)
-                            .clickable(
-                                interactionSource = pttInteraction,
-                                indication = null,
-                                onClick = onToggleStrictPushToTalk
-                            )
-                            .testTag("controller_ptt_mode_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+
+                    StudioFilterChip(
+                        selected = strictPushToTalk,
+                        onClick = onToggleStrictPushToTalk,
+                        labelText = if (strictPushToTalk) S.wireless.toggleStrictPttOnly else S.wireless.toggleStrictPttBoth,
+                        showCheckmark = false,
+                        horizontalPadding = 9.dp,
+                        leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.TouchApp,
                                 contentDescription = null,
-                                tint = if (strictPushToTalk) cs.primary else cs.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
-                            Text(
-                                text = if (strictPushToTalk) S.wireless.toggleStrictPttOnly else S.wireless.toggleStrictPttBoth,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (strictPushToTalk) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                        },
+                        modifier = Modifier.testTag("controller_ptt_mode_chip")
+                    )
                 }
             }
 
@@ -1832,11 +1637,11 @@ private fun ControllerCenterStageCard(
             ) {
                 val auditionEnabled = currentWord?.isRecorded == true
                 val auditionInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onAudition,
                     enabled = auditionEnabled,
                     interactionSource = auditionInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1.15f)
@@ -1861,11 +1666,11 @@ private fun ControllerCenterStageCard(
 
                 val flagEnabled = currentWord?.isRecorded == true
                 val flagInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onToggleFlag,
                     enabled = flagEnabled,
                     interactionSource = flagInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1886,11 +1691,11 @@ private fun ControllerCenterStageCard(
 
                 val jumpEnabled = currentWord != null && snapshot.totalWords > snapshot.recordedCount
                 val jumpInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onJumpNextUnrecorded,
                     enabled = jumpEnabled,
                     interactionSource = jumpInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(0.85f)
@@ -1943,7 +1748,7 @@ private fun ControllerProjectSpeakerDialog(
     ) {
         StudioDialogEnterAnimation {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = cs.surface,
                 tonalElevation = 6.dp,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
@@ -1974,81 +1779,32 @@ private fun ControllerProjectSpeakerDialog(
                                 color = cs.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = onDismiss) {
+                        StudioIconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = S.common.close)
                         }
                     }
 
                     // Segmented Tabs
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
+                    StudioSegmentedControl(
+                        options = listOf(
+                            S.wireless.tabProjectsCount.withArgs("count" to snapshot.availableProjects.size),
+                            S.wireless.tabSpeakersCount.withArgs("count" to snapshot.availableSpeakers.size)
+                        ),
+                        selectedIndex = selectedTab,
+                        onOptionSelected = { selectedTab = it },
+                        optionLeadingIcons = listOf(
+                            { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        ),
+                        optionTestTags = listOf(
+                            "controller_picker_tab_projects",
+                            "controller_picker_tab_speakers"
+                        ),
+                        maxControlWidth = Dp.Unspecified,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                Triple(0, S.wireless.tabProjectsCount.withArgs("count" to snapshot.availableProjects.size), Icons.Default.FolderOpen),
-                                Triple(1, S.wireless.tabSpeakersCount.withArgs("count" to snapshot.availableSpeakers.size), Icons.Default.Person)
-                            ).forEach { (idx, label, icon) ->
-                                val isSel = selectedTab == idx
-                                val tabInteraction = remember { MutableInteractionSource() }
-                                val isTabHovered by tabInteraction.collectIsHoveredAsState()
-                                val bg by animateColorAsState(
-                                    targetValue = when {
-                                        isSel -> cs.primaryContainer
-                                        isTabHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.28f)
-                                        else -> cs.surfaceContainerLow
-                                    },
-                                    animationSpec = tween(160),
-                                    label = "PickerTabBg"
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = bg,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 42.dp)
-                                        .studioTactile(tabInteraction, pressScale = 0.975f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .hoverable(tabInteraction)
-                                        .clickable(
-                                            interactionSource = tabInteraction,
-                                            indication = null
-                                        ) { selectedTab = idx }
-                                        .testTag(if (idx == 0) "controller_picker_tab_projects" else "controller_picker_tab_speakers")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = if (isSel || isTabHovered) cs.primary else cs.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = label,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                            color = if (isSel) cs.onPrimaryContainer else if (isTabHovered) cs.primary else cs.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
 
                     HorizontalDivider(
                         color = cs.outlineVariant.copy(alpha = 0.4f),
@@ -2095,9 +1851,9 @@ private fun ControllerProjectSpeakerDialog(
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { showCreateSpeakerForm = !showCreateSpeakerForm },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 44.dp)
@@ -2119,11 +1875,11 @@ private fun ControllerProjectSpeakerDialog(
 
                             AnimatedVisibility(
                                 visible = showCreateSpeakerForm,
-                                enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                                exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
+                                enter = StudioMotion.verticalPanelEnter,
+                                exit = StudioMotion.verticalPanelExit
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     color = cs.surfaceContainerLow,
                                     border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
@@ -2138,7 +1894,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 onValueChange = { newSpkName = it },
                                                 label = { Text(S.wireless.speakerNameCodeLabel) },
                                                 singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .weight(1.2f)
                                                     .testTag("controller_new_speaker_name_input")
@@ -2149,7 +1905,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 label = { Text(S.speaker.ageLabel) },
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier.width(86.dp)
                                             )
                                         }
@@ -2170,11 +1926,11 @@ private fun ControllerProjectSpeakerDialog(
                                                 onValueChange = { newSpkDialect = it },
                                                 label = { Text(S.wireless.dialectOptionalLabel) },
                                                 singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 val clean = newSpkName.trim()
                                                 if (clean.isNotEmpty()) {
@@ -2190,7 +1946,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 }
                                             },
                                             enabled = newSpkName.isNotBlank(),
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 44.dp)
@@ -2229,43 +1985,13 @@ private fun RemoteProjectOptionItem(
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val cardBg by animateColorAsState(
-        targetValue = when {
-            isCurrent -> lerp(cs.surfaceContainerLow, cs.primaryContainer, if (isHovered) 0.55f else 0.45f)
-            isHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.25f)
-            else -> cs.surfaceContainerLow
-        },
-        animationSpec = tween(140),
-        label = "RemoteProjItemBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isCurrent -> cs.primary
-            isHovered -> cs.primary.copy(alpha = 0.48f)
-            else -> cs.outlineVariant.copy(alpha = 0.45f)
-        },
-        animationSpec = tween(140),
-        label = "RemoteProjItemBorder"
-    )
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cardBg,
-        border = BorderStroke(
-            width = if (isCurrent) 1.8.dp else 1.dp,
-            color = borderColor
-        ),
+    StudioSelectableCard(
+        selected = isCurrent,
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        selectedBorderWidth = 1.8.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .studioTactile(interactionSource, pressScale = 0.985f)
-            .clip(RoundedCornerShape(14.dp))
-            .hoverable(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
             .testTag("controller_project_option_${proj.id}")
     ) {
         Row(
@@ -2311,43 +2037,13 @@ private fun RemoteSpeakerOptionItem(
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val cardBg by animateColorAsState(
-        targetValue = when {
-            isCurrent -> lerp(cs.surfaceContainerLow, cs.primaryContainer, if (isHovered) 0.55f else 0.45f)
-            isHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.25f)
-            else -> cs.surfaceContainerLow
-        },
-        animationSpec = tween(140),
-        label = "RemoteSpkItemBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isCurrent -> cs.primary
-            isHovered -> cs.primary.copy(alpha = 0.48f)
-            else -> cs.outlineVariant.copy(alpha = 0.45f)
-        },
-        animationSpec = tween(140),
-        label = "RemoteSpkItemBorder"
-    )
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cardBg,
-        border = BorderStroke(
-            width = if (isCurrent) 1.8.dp else 1.dp,
-            color = borderColor
-        ),
+    StudioSelectableCard(
+        selected = isCurrent,
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        selectedBorderWidth = 1.8.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .studioTactile(interactionSource, pressScale = 0.985f)
-            .clip(RoundedCornerShape(14.dp))
-            .hoverable(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
             .testTag("controller_speaker_option_${spk.id}")
     ) {
         Row(
@@ -2415,16 +2111,22 @@ private fun ControllerRecordTriggerOrb(
 }
 
 @Composable
-private fun RecordingElapsedStatusPill(
+internal fun RecordingElapsedStatusPill(
     isRecording: Boolean,
     isHoldingRecord: Boolean,
     strictPushToTalk: Boolean,
-    autoAdvanceOnHoldRelease: Boolean
+    autoAdvanceOnHoldRelease: Boolean,
+    modifier: Modifier = Modifier,
+    elapsedTenthsOverride: Int? = null
 ) {
     val cs = MaterialTheme.colorScheme
-    var recordingTenths by remember { mutableIntStateOf(0) }
+    var recordingTenths by remember { mutableIntStateOf(elapsedTenthsOverride ?: 0) }
 
-    LaunchedEffect(isRecording) {
+    LaunchedEffect(isRecording, elapsedTenthsOverride) {
+        if (elapsedTenthsOverride != null) {
+            recordingTenths = elapsedTenthsOverride
+            return@LaunchedEffect
+        }
         if (!isRecording) {
             recordingTenths = 0
             return@LaunchedEffect
@@ -2437,36 +2139,44 @@ private fun RecordingElapsedStatusPill(
         }
     }
 
+    val displayTenths = elapsedTenthsOverride ?: recordingTenths
     val elapsedFormatted = S.wireless.secShortFormat.withArgs(
-        "sec" to String.format(Locale.US, "%.1f", recordingTenths / 10f)
+        "sec" to String.format(Locale.US, "%.1f", displayTenths / 10f)
     )
     val statusHintText = when {
         isRecording && (isHoldingRecord || strictPushToTalk) ->
             if (autoAdvanceOnHoldRelease) {
-                S.wireless.statusHoldReleaseAdvance.withArgs("time" to elapsedFormatted)
+                buildTabularNumericText(S.wireless.statusHoldReleaseAdvance, "time" to elapsedFormatted)
             } else {
-                S.wireless.statusReleaseStop.withArgs("time" to elapsedFormatted)
+                buildTabularNumericText(S.wireless.statusReleaseStop, "time" to elapsedFormatted)
             }
         isRecording ->
-            S.wireless.statusTapEnd.withArgs("time" to elapsedFormatted)
+            buildTabularNumericText(S.wireless.statusTapEnd, "time" to elapsedFormatted)
         strictPushToTalk ->
-            if (autoAdvanceOnHoldRelease) S.wireless.statusPressHoldAdvance else S.wireless.statusPressHoldStop
+            AnnotatedString(
+                if (autoAdvanceOnHoldRelease) S.wireless.statusPressHoldAdvance else S.wireless.statusPressHoldStop
+            )
         else ->
-            if (autoAdvanceOnHoldRelease) S.wireless.statusTapOrHoldAdvance else S.wireless.statusTapOrHoldStop
+            AnnotatedString(
+                if (autoAdvanceOnHoldRelease) S.wireless.statusTapOrHoldAdvance else S.wireless.statusTapOrHoldStop
+            )
     }
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val pillMinWidth = (156f * fontScale).dp + 34.dp
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = if (isRecording) {
             cs.errorContainer
         } else {
             cs.surfaceContainerHigh.copy(alpha = 0.72f)
-        }
+        },
+        modifier = modifier.defaultMinSize(minWidth = pillMinWidth)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
             Box(
                 modifier = Modifier
@@ -2478,6 +2188,7 @@ private fun RecordingElapsedStatusPill(
             )
             Text(
                 text = statusHintText,
+                style = if (isRecording) LocalTextStyle.current.tabularNumbers() else LocalTextStyle.current,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isRecording) cs.onErrorContainer else cs.onSurfaceVariant,
@@ -2530,7 +2241,7 @@ private fun ControllerMeterProgressBar(
     val levelFraction = ((dbfs + 60f) / 60f).coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
         targetValue = if (isRecording) levelFraction else 0.02f,
-        animationSpec = tween(durationMillis = 65),
+        animationSpec = StudioMotion.linearProgressTween(65),
         label = "ControllerMeterProgress"
     )
     LinearProgressIndicator(
@@ -2540,7 +2251,7 @@ private fun ControllerMeterProgressBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(8.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
     )
 }
 
@@ -2562,7 +2273,7 @@ private fun ControllerLiveMeterBox(
     val waveformState = remoteWaveformFlow.collectAsState()
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLowest,
         border = BorderStroke(1.dp, if (isClipping) cs.error else cs.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
@@ -2700,7 +2411,7 @@ private fun ControllerShorthandPane(
             placeholder = { Text(S.wireless.fieldNotePlaceholder) },
             minLines = 2,
             maxLines = 4,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { onNoteFocusChanged(it.isFocused) }
@@ -2827,44 +2538,24 @@ private fun ControllerWordListPane(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (snapshot.projectId > 0L && snapshot.totalWords > 1) {
-                    val shuffleInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (snapshot.isShuffleEnabled) cs.primaryContainer else cs.surfaceContainerHigh,
-                        modifier = Modifier
-                            .studioTactile(shuffleInteraction, pressScale = 0.95f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(
-                                interactionSource = shuffleInteraction,
-                                indication = null,
-                                onClick = onToggleShuffle
-                            )
-                            .testTag("controller_wordlist_shuffle_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
+                    StudioFilterChip(
+                        selected = snapshot.isShuffleEnabled,
+                        onClick = onToggleShuffle,
+                        labelText = if (snapshot.isShuffleEnabled) S.recording.shuffledLabel else S.recording.shuffleLabel,
+                        showCheckmark = false,
+                        horizontalPadding = 8.dp,
+                        leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Shuffle,
                                 contentDescription = S.recording.toggleShuffleDesc,
-                                tint = if (snapshot.isShuffleEnabled) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
-                            Text(
-                                text = if (snapshot.isShuffleEnabled) S.recording.shuffledLabel else S.recording.shuffleLabel,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (snapshot.isShuffleEnabled) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                        },
+                        modifier = Modifier.testTag("controller_wordlist_shuffle_button")
+                    )
                 }
                 val changeListInteraction = remember { MutableInteractionSource() }
-                TextButton(
+                StudioTextButton(
                     onClick = onOpenProjectSwitcher,
                     interactionSource = changeListInteraction,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -2894,29 +2585,12 @@ private fun ControllerWordListPane(
             ) {
                 items(snapshot.words, key = { "${it.seqPos}_${it.wordId}" }) { item ->
                     val isCurrent = item.seqPos == snapshot.currentSeqPos
-                    val rowInteraction = remember { MutableInteractionSource() }
-                    val isRowHovered by rowInteraction.collectIsHoveredAsState()
-                    val rowBg by animateColorAsState(
-                        targetValue = when {
-                            isCurrent -> lerp(cs.surfaceContainerLow, cs.primaryContainer, if (isRowHovered) 0.65f else 0.55f)
-                            isRowHovered -> lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.28f)
-                            else -> cs.surfaceContainerLow
-                        },
-                        animationSpec = tween(130),
-                        label = "WordPaneRowBg"
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = rowBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .studioTactile(rowInteraction, pressScale = 0.98f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .hoverable(rowInteraction)
-                            .clickable(
-                                interactionSource = rowInteraction,
-                                indication = null
-                            ) { onSelectSeqPos(item.seqPos) }
+                    StudioSelectableCard(
+                        selected = isCurrent,
+                        onClick = { onSelectSeqPos(item.seqPos) },
+                        shape = MaterialTheme.shapes.medium,
+                        showBorder = false,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),

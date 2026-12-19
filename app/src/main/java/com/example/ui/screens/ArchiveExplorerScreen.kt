@@ -6,12 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -20,7 +16,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -30,7 +25,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -62,7 +56,7 @@ import com.example.data.assignedSpeakerIdSet
 import com.example.data.matchesProjectGroup
 import com.example.i18n.S
 import com.example.i18n.withArgs
-import com.example.ui.components.AnimatedDialogVisibility
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.ResponsiveContentContainer
@@ -82,6 +76,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import com.example.ui.theme.LocalPhonAcqExtendedShapes
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledIconButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private val ILLEGAL_EXPORT_FILENAME_REGEX = Regex("""[/\\:*?"<>|\p{Cntrl}\s]+""")
 
@@ -188,18 +192,7 @@ fun ArchiveExplorerScreen(
         if (pid == null || startedSpeakersCount < 2) {
             value = emptyMap()
         } else {
-            value = withContext(Dispatchers.IO) {
-                val pairs = viewModel.getProjectMultiSpeakerWordPairs(pid)
-                val counts = HashMap<Long, Int>()
-                for ((_, wList) in pairs) {
-                    for (w in wList) {
-                        if (w.isRecorded && !w.recordingFile.isNullOrEmpty()) {
-                            counts[w.id] = (counts[w.id] ?: 0) + 1
-                        }
-                    }
-                }
-                counts
-            }
+            value = viewModel.getRecordedSpeakerCountsByWord(pid)
         }
     }
 
@@ -540,11 +533,11 @@ fun ArchiveExplorerScreen(
         targetState = showExportPage && project != null,
         transitionSpec = {
             if (targetState) {
-                (slideInHorizontally(tween(220)) { it / 8 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(180)) { -it / 10 } + fadeOut(tween(140)))
+                (slideInHorizontally(StudioMotion.pageInTween()) { it / 8 } + fadeIn(StudioMotion.mediumInTween())) togetherWith
+                    (slideOutHorizontally(StudioMotion.pageOutTween()) { -it / 10 } + fadeOut(StudioMotion.mediumOutTween()))
             } else {
-                (slideInHorizontally(tween(220)) { -it / 10 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(180)) { it / 8 } + fadeOut(tween(140)))
+                (slideInHorizontally(StudioMotion.pageInTween()) { -it / 10 } + fadeIn(StudioMotion.mediumInTween())) togetherWith
+                    (slideOutHorizontally(StudioMotion.pageOutTween()) { it / 8 } + fadeOut(StudioMotion.mediumOutTween()))
             }
         },
         label = "ArchiveExportPageTransition",
@@ -614,7 +607,7 @@ fun ArchiveExplorerScreen(
                             },
                             navigationIcon = {
                                 if (!isTablet) {
-                                    IconButton(onClick = onNavigateBack) {
+                                    StudioIconButton(onClick = onNavigateBack) {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = S.common.back)
                                     }
                                 }
@@ -628,7 +621,7 @@ fun ArchiveExplorerScreen(
                                                 tooltip = { PlainTooltip { Text(S.archive.macroReportButton) } },
                                                 state = rememberTooltipState()
                                             ) {
-                                                FilledTonalIconButton(
+                                                StudioFilledTonalIconButton(
                                                     onClick = { showMacroSummarySheet = true },
                                                     modifier = Modifier
                                                         .padding(end = 4.dp)
@@ -643,9 +636,9 @@ fun ArchiveExplorerScreen(
                                                 }
                                             }
                                         } else {
-                                            FilledTonalButton(
+                                            StudioFilledTonalButton(
                                                 onClick = { showMacroSummarySheet = true },
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                                 modifier = Modifier
                                                     .padding(end = 6.dp)
@@ -664,7 +657,7 @@ fun ArchiveExplorerScreen(
                                             tooltip = { PlainTooltip { Text(S.archive.exportProjectButton) } },
                                             state = rememberTooltipState()
                                         ) {
-                                            FilledIconButton(
+                                            StudioFilledIconButton(
                                                 onClick = {
                                                     if (isContinuousPlaying) {
                                                         viewModel.stopContinuousPlayback()
@@ -684,7 +677,7 @@ fun ArchiveExplorerScreen(
                                             }
                                         }
                                     } else {
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 if (isContinuousPlaying) {
                                                     viewModel.stopContinuousPlayback()
@@ -692,7 +685,7 @@ fun ArchiveExplorerScreen(
                                                 showExportPage = true
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             modifier = Modifier
                                                 .padding(end = 8.dp)
@@ -757,7 +750,7 @@ fun ArchiveExplorerScreen(
                         AnimatedContent(
                             targetState = filteredWords.isEmpty(),
                             transitionSpec = {
-                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                StudioMotion.mediumFadeContent()
                             },
                             label = "ArchiveGridEmptyTransition"
                         ) { isEmpty ->
@@ -857,8 +850,8 @@ fun ArchiveExplorerScreen(
 
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showScrollToTop,
-                            enter = fadeIn(tween(180)),
-                            exit = fadeOut(tween(140)),
+                            enter = StudioMotion.shortFadeEnter,
+                            exit = StudioMotion.shortFadeExit,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 18.dp, bottom = 18.dp)
@@ -871,7 +864,9 @@ fun ArchiveExplorerScreen(
                                 },
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.testTag("archive_scroll_to_top_button")
+                                modifier = Modifier
+                                    .desktopHandCursor()
+                                    .testTag("archive_scroll_to_top_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowUp,
@@ -906,7 +901,7 @@ fun ArchiveExplorerScreen(
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = MaterialTheme.shapes.large,
                                 modifier = Modifier
                                     .width(animatedSidebarWidth)
                                     .fillMaxHeight()
@@ -940,13 +935,13 @@ fun ArchiveExplorerScreen(
                                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = S.common.search, modifier = Modifier.size(18.dp)) },
                                         trailingIcon = {
                                             if (searchText.isNotEmpty()) {
-                                                IconButton(onClick = { searchText = "" }) {
+                                                StudioIconButton(onClick = { searchText = "" }) {
                                                     Icon(Icons.Default.Clear, contentDescription = S.archive.clearSearchDesc, modifier = Modifier.size(16.dp))
                                                 }
                                             }
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(12.dp)
+                                        shape = MaterialTheme.shapes.medium
                                     )
 
                                     // 2. Speaker Selector
@@ -960,13 +955,13 @@ fun ArchiveExplorerScreen(
                                         Box(modifier = Modifier.fillMaxWidth()) {
                                             var showSpeakerDropdown by remember { mutableStateOf(false) }
                                             Surface(
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(MaterialTheme.shapes.medium)
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { showSpeakerDropdown = true }
+                                                    .studioClickable { showSpeakerDropdown = true }
                                                     .testTag("speaker_filter_chip")
                                             ) {
                                                 Row(
@@ -1006,7 +1001,7 @@ fun ArchiveExplorerScreen(
                                                     }
                                                     val dropDownRotation by animateFloatAsState(
                                                         targetValue = if (showSpeakerDropdown) 180f else 0f,
-                                                        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                                                        animationSpec = StudioMotion.tactileSpring(),
                                                         label = "sidebarSpeakerDropDownRotation"
                                                     )
                                                     Icon(
@@ -1022,7 +1017,7 @@ fun ArchiveExplorerScreen(
                                             DropdownMenu(
                                                 expanded = showSpeakerDropdown,
                                                 onDismissRequest = { showSpeakerDropdown = false },
-                                                shape = RoundedCornerShape(16.dp)
+                                                shape = MaterialTheme.shapes.large
                                             ) {
                                                 sortedSpeakers.forEach { s ->
                                                     val grpTag = if (!isSimpleMode && s.groupName.isNotBlank()) {
@@ -1039,6 +1034,7 @@ fun ArchiveExplorerScreen(
                                                     }
                                                     DropdownMenuItem(
                                                         text = { Text(itemLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        modifier = Modifier.desktopHandCursor(),
                                                         onClick = {
                                                             viewModel.selectSpeaker(s)
                                                             showSpeakerDropdown = false
@@ -1070,7 +1066,7 @@ fun ArchiveExplorerScreen(
                                                 animationSpec = StudioMotion.shortInTween(),
                                                 label = "sidebarContPlayFg"
                                             )
-                                            FilledTonalButton(
+                                            StudioFilledTonalButton(
                                                 onClick = {
                                                     if (isContinuousPlaying) {
                                                         viewModel.stopContinuousPlayback()
@@ -1082,7 +1078,7 @@ fun ArchiveExplorerScreen(
                                                     containerColor = sidebarContBtnBg,
                                                     contentColor = sidebarContBtnFg
                                                 ),
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1129,7 +1125,7 @@ fun ArchiveExplorerScreen(
                                             val displayPlayingWord = currentPlayingWord ?: lastPlayingWord
                                             if (displayPlayingWord != null) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(10.dp),
+                                                    shape = MaterialTheme.shapes.medium,
                                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                                     modifier = Modifier.fillMaxWidth()
@@ -1167,9 +1163,9 @@ fun ArchiveExplorerScreen(
                                         }
 
                                         if (!isSimpleMode) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = { viewModel.setShowGlobalManagement(true) },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                 modifier = Modifier
@@ -1259,10 +1255,11 @@ fun ArchiveExplorerScreen(
                                                         DropdownMenu(
                                                             expanded = showGroupMenu,
                                                             onDismissRequest = { showGroupMenu = false },
-                                                            shape = RoundedCornerShape(14.dp)
+                                                            shape = MaterialTheme.shapes.medium
                                                         ) {
                                                             DropdownMenuItem(
                                                                 text = { Text("全部分组 (${words.size})") },
+                                                                modifier = Modifier.desktopHandCursor(),
                                                                 onClick = {
                                                                     selectedGroupFilter = null
                                                                     showGroupMenu = false
@@ -1271,6 +1268,7 @@ fun ArchiveExplorerScreen(
                                                             availableWordGroups.forEach { (grp, count) ->
                                                                 DropdownMenuItem(
                                                                     text = { Text("$grp ($count)") },
+                                                                    modifier = Modifier.desktopHandCursor(),
                                                                     onClick = {
                                                                         selectedGroupFilter = grp
                                                                         showGroupMenu = false
@@ -1327,7 +1325,7 @@ fun ArchiveExplorerScreen(
                                         draggedElevation = 0.dp,
                                         disabledElevation = 0.dp
                                     ),
-                                    shape = RoundedCornerShape(16.dp)
+                                    shape = MaterialTheme.shapes.large
                                 ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -1349,13 +1347,13 @@ fun ArchiveExplorerScreen(
                                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = S.common.search, modifier = Modifier.size(20.dp)) },
                                         trailingIcon = {
                                             if (searchText.isNotEmpty()) {
-                                                IconButton(onClick = { searchText = "" }) {
+                                                StudioIconButton(onClick = { searchText = "" }) {
                                                     Icon(Icons.Default.Clear, contentDescription = S.archive.clearSearchDesc, modifier = Modifier.size(18.dp))
                                                 }
                                             }
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = MaterialTheme.shapes.medium
                                     )
 
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -1368,11 +1366,11 @@ fun ArchiveExplorerScreen(
                                             Box(modifier = Modifier.weight(1f, fill = false)) {
                                                 var showSpeakerDropdown by remember { mutableStateOf(false) }
                                                 Surface(
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = MaterialTheme.shapes.medium,
                                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .clickable { showSpeakerDropdown = true }
+                                                        .clip(MaterialTheme.shapes.medium)
+                                                        .studioClickable { showSpeakerDropdown = true }
                                                         .testTag("speaker_filter_chip")
                                                 ) {
                                                     Row(
@@ -1410,7 +1408,7 @@ fun ArchiveExplorerScreen(
                                                         )
                                                         val dropDownRotation by animateFloatAsState(
                                                             targetValue = if (showSpeakerDropdown) 180f else 0f,
-                                                            animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                                                            animationSpec = StudioMotion.tactileSpring(),
                                                             label = "speakerDropDownRotation"
                                                         )
                                                         Icon(
@@ -1426,7 +1424,7 @@ fun ArchiveExplorerScreen(
                                                 DropdownMenu(
                                                     expanded = showSpeakerDropdown,
                                                     onDismissRequest = { showSpeakerDropdown = false },
-                                                    shape = RoundedCornerShape(16.dp)
+                                                    shape = MaterialTheme.shapes.large
                                                 ) {
                                                     sortedSpeakers.forEach { s ->
                                                         val grpTag = if (!isSimpleMode && s.groupName.isNotBlank()) {
@@ -1443,6 +1441,7 @@ fun ArchiveExplorerScreen(
                                                         }
                                                         DropdownMenuItem(
                                                             text = { Text(itemLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                            modifier = Modifier.desktopHandCursor(),
                                                             onClick = {
                                                                 viewModel.selectSpeaker(s)
                                                                 showSpeakerDropdown = false
@@ -1477,7 +1476,7 @@ fun ArchiveExplorerScreen(
                                                         animationSpec = StudioMotion.shortInTween(),
                                                         label = "compactContPlayFg"
                                                     )
-                                                    FilledTonalButton(
+                                                    StudioFilledTonalButton(
                                                         onClick = {
                                                             if (isContinuousPlaying) {
                                                                 viewModel.stopContinuousPlayback()
@@ -1520,7 +1519,7 @@ fun ArchiveExplorerScreen(
                                                 }
 
                                                 if (!isSimpleMode) {
-                                                    TextButton(
+                                                    StudioTextButton(
                                                         onClick = { viewModel.setShowGlobalManagement(true) },
                                                         contentPadding = PaddingValues(horizontal = if (isCompactToolbar) 6.dp else 8.dp, vertical = 4.dp)
                                                     ) {
@@ -1583,10 +1582,11 @@ fun ArchiveExplorerScreen(
                                                         DropdownMenu(
                                                             expanded = showGroupMenu,
                                                             onDismissRequest = { showGroupMenu = false },
-                                                            shape = RoundedCornerShape(14.dp)
+                                                            shape = MaterialTheme.shapes.medium
                                                         ) {
                                                             DropdownMenuItem(
                                                                 text = { Text("全部分组 (${words.size})") },
+                                                                modifier = Modifier.desktopHandCursor(),
                                                                 onClick = {
                                                                     selectedGroupFilter = null
                                                                     showGroupMenu = false
@@ -1595,6 +1595,7 @@ fun ArchiveExplorerScreen(
                                                             availableWordGroups.forEach { (grp, count) ->
                                                                 DropdownMenuItem(
                                                                     text = { Text("$grp ($count)") },
+                                                                    modifier = Modifier.desktopHandCursor(),
                                                                     onClick = {
                                                                         selectedGroupFilter = grp
                                                                         showGroupMenu = false
@@ -1637,20 +1638,19 @@ fun ArchiveExplorerScreen(
     if (project != null) {
         cachedMacroProject = project
     }
-    AnimatedDialogVisibility(visible = showMacroSummarySheet && project != null) {
-        val macroProj = project ?: cachedMacroProject
-        if (macroProj != null) {
-            ProjectAcousticSummarySheet(
-                projectId = macroProj.id,
-                projectName = macroProj.name,
-                speaker = currentSpeaker,
-                words = words,
-                viewModel = viewModel,
-                playingWordId = playingWordId,
-                onPlayWord = { viewModel.playWordAudio(it) },
-                onDismiss = { showMacroSummarySheet = false }
-            )
-        }
+    val macroProj = project ?: cachedMacroProject
+    if (macroProj != null) {
+        ProjectAcousticSummarySheet(
+            visible = showMacroSummarySheet && project != null,
+            projectId = macroProj.id,
+            projectName = macroProj.name,
+            speaker = currentSpeaker,
+            words = words,
+            viewModel = viewModel,
+            playingWordId = playingWordId,
+            onPlayWord = { viewModel.playWordAudio(it) },
+            onDismiss = { showMacroSummarySheet = false }
+        )
     }
 
     com.example.ui.components.AnimatedNullableDialogVisibility(value = wordPendingDelete) { targetWord ->
@@ -1677,7 +1677,7 @@ fun ArchiveExplorerScreen(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         viewModel.removeRecordingOfWord(targetWord)
                         wordPendingDelete = null
@@ -1690,7 +1690,7 @@ fun ArchiveExplorerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { wordPendingDelete = null }) {
+                StudioTextButton(onClick = { wordPendingDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -1726,7 +1726,7 @@ fun ArchiveWordItemRow(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.35f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "archiveWordBg_${word.id}"
     )
     val cardBorderColor by animateColorAsState(
@@ -1737,26 +1737,26 @@ fun ArchiveWordItemRow(
             isFlagged -> lerp(colorScheme.outlineVariant, colorScheme.error, 0.45f)
             else -> colorScheme.outlineVariant
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "archiveWordBorder_${word.id}"
     )
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (isDesktop) {
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.medium,
                             interactionSource = hoverSrc,
-                            indication = null,
                             onClick = onRowClicked
                         )
                 } else {
-                    Modifier.clickable(onClick = onRowClicked)
+                    Modifier.studioClickable(onClick = onRowClicked)
                 }
             )
             .testTag("archive_row_${word.id}"),
@@ -1770,7 +1770,7 @@ fun ArchiveWordItemRow(
             draggedElevation = 0.dp,
             disabledElevation = 0.dp
         ),
-        shape = RoundedCornerShape(14.dp)
+        shape = MaterialTheme.shapes.medium
     ) {
         Column {
             Row(
@@ -1903,9 +1903,9 @@ fun ArchiveWordItemRow(
                                     softWrap = false,
                                     modifier = if (onToggleQualityFlag != null) {
                                         Modifier
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .clip(MaterialTheme.shapes.extraSmall)
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { onToggleQualityFlag() }
+                                            .studioClickable { onToggleQualityFlag() }
                                     } else {
                                         Modifier
                                     }
@@ -1936,7 +1936,7 @@ fun ArchiveWordItemRow(
                                 }
                                 if (startedSpeakersCount >= 2 && multiSpeakerRecordedCount >= 2) {
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = MaterialTheme.shapes.extraSmall,
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                     ) {
                                         Text(
@@ -1965,7 +1965,7 @@ fun ArchiveWordItemRow(
                                 )
                                 if (startedSpeakersCount >= 2 && multiSpeakerRecordedCount >= 1) {
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = MaterialTheme.shapes.extraSmall,
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
                                     ) {
                                         Text(
@@ -2001,7 +2001,7 @@ fun ArchiveWordItemRow(
                                     modifier = Modifier.size(34.dp)
                                 )
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onPlayToggle,
                                 modifier = Modifier
                                     .size(38.dp)
@@ -2030,7 +2030,7 @@ fun ArchiveWordItemRow(
                                 animationSpec = StudioMotion.shortInTween(),
                                 label = "archiveFlagTint_${word.id}"
                             )
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onToggleQualityFlag,
                                 modifier = Modifier
                                     .size(38.dp)
@@ -2053,7 +2053,7 @@ fun ArchiveWordItemRow(
                         }
 
                         if (showAcousticDetailsButton) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onShowPhoneticDetails,
                                 modifier = Modifier
                                     .size(38.dp)
@@ -2068,7 +2068,7 @@ fun ArchiveWordItemRow(
                             }
                         }
 
-                        IconButton(
+                        StudioIconButton(
                             onClick = onDeleteAudio,
                             modifier = Modifier
                                 .size(38.dp)
@@ -2110,7 +2110,7 @@ private fun ActiveWordPlaybackProgressBar(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = playbackProgressProvider().coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = StudioMotion.linearProgressTween(55),
         label = "archiveWordLinearProgress"
     )
     LinearProgressIndicator(
@@ -2118,7 +2118,7 @@ private fun ActiveWordPlaybackProgressBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(heightDp)
-            .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)),
+            .clip(LocalPhonAcqExtendedShapes.current.bottomMedium),
         color = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
         gapSize = 0.dp,
@@ -2133,7 +2133,7 @@ private fun ActiveWordCircularProgressRing(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = playbackProgressProvider().coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = StudioMotion.linearProgressTween(55),
         label = "archiveWordRingProgress"
     )
     val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)

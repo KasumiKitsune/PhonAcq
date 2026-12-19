@@ -48,6 +48,7 @@ import com.example.utils.WordImageManager
 import com.example.utils.ZipUtility
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -340,6 +341,13 @@ class RecordingViewModel(
     )
     val dynamicColorEnabled = _dynamicColorEnabled.asStateFlow()
 
+    private val _motionPreference = MutableStateFlow(
+        com.example.ui.components.MotionPreference.normalize(
+            sharedPrefs.getString("motion_preference", com.example.ui.components.MotionPreference.SYSTEM)
+        )
+    )
+    val motionPreference = _motionPreference.asStateFlow()
+
     private val _isSimpleMode = MutableStateFlow(
         sharedPrefs.getBoolean("is_simple_mode", false)
     )
@@ -399,6 +407,12 @@ class RecordingViewModel(
     fun setDynamicColorEnabled(enabled: Boolean) {
         _dynamicColorEnabled.value = enabled
         sharedPrefs.edit().putBoolean("dynamic_color", enabled).apply()
+    }
+
+    fun setMotionPreference(preference: String) {
+        val normalized = com.example.ui.components.MotionPreference.normalize(preference)
+        _motionPreference.value = normalized
+        sharedPrefs.edit().putString("motion_preference", normalized).apply()
     }
 
     fun setVolumeKeyAction(action: String) {
@@ -2572,18 +2586,17 @@ class RecordingViewModel(
 
     suspend fun getProjectMultiSpeakerWordPairs(projectId: Long): List<Pair<Speaker, List<Word>>> =
         withContext(Dispatchers.IO) {
-            val speakers = allSpeakers.value
-            val recordedIds = repository.getRecordedSpeakerIdsInProjectSync(projectId)
-            if (recordedIds.isEmpty()) return@withContext emptyList()
-            val result = ArrayList<Pair<Speaker, List<Word>>>()
-            for (spk in speakers) {
-                if (spk.id !in recordedIds) continue
-                val spkWords = repository.getWordsForProjectWithSpeakerSync(projectId, spk.id)
-                if (spkWords.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
-                    result.add(spk to spkWords)
-                }
-            }
-            result
+            repository.getMultiSpeakerWordPairsForProjectSync(projectId, allSpeakers.value)
+        }
+
+    suspend fun getRecordedSpeakerCountsByWord(projectId: Long): Map<Long, Int> =
+        withContext(Dispatchers.IO) {
+            repository.getRecordedSpeakerCountsByWordSync(projectId)
+        }
+
+    suspend fun getProjectRecordedSpeakerCounts(projectId: Long): List<Pair<Speaker, Int>> =
+        withContext(Dispatchers.IO) {
+            repository.getRecordedSpeakerCountsForProjectSync(projectId, allSpeakers.value)
         }
 
     private fun checkSessionContext(speakerId: Long, projectId: Long) {
@@ -4276,35 +4289,22 @@ class RecordingViewModel(
 
         // Automatically push authoritative session state from Project Host whenever project/speaker/words/cursor changes
         viewModelScope.launch {
-            var prevWordHash = -1
-            var prevProjId = -1L
-            var prevSpkId = -1L
-            combine(
-                combine(_currentProject, _currentSpeaker, allProjects, allSpeakers) { proj, spk, projs, spks ->
-                    val picHash = if (proj?.enablePicturePrompts == true) 997 else 0
-                    Triple(proj?.id ?: 0L, spk?.id ?: 0L, projs.size * 31 + spks.size + picHash)
-                },
-                combine(_isShuffleEnabled, _shufflingMode) { shuf, mode ->
-                    (if (shuf) 131 else 0) + mode.name.hashCode()
-                },
-                _currentWords,
-                _wordSequence,
-                _currentSeqIndex
-            ) { meta, shufHash, words, seq, pos ->
-                val wordDigest = words.fold((seq.hashCode() * 31 + meta.third) * 31 + shufHash) { acc, w ->
-                    31 * acc + w.id.hashCode() + (if (w.isRecorded) 1 else 0) +
-                        w.speakerNote.hashCode() + (w.qualityStatus?.hashCode() ?: 0) + w.imagePath.hashCode()
-                }
-                Triple(meta.first, meta.second, wordDigest to pos)
-            }.collect { (projId, spkId, pair) ->
-                if (wirelessLink.activeRole.value != LinkRole.STANDALONE && wirelessLink.isProjectHost.value) {
-                    val includeWords = pair.first != prevWordHash || projId != prevProjId || spkId != prevSpkId
-                    prevWordHash = pair.first
-                    prevProjId = projId
-                    prevSpkId = spkId
+            observeProjectHostState(
+                activeRole = wirelessLink.activeRole,
+                isProjectHost = wirelessLink.isProjectHost,
+                currentProject = _currentProject,
+                currentSpeaker = _currentSpeaker,
+                allProjects = allProjects,
+                allSpeakers = allSpeakers,
+                isShuffleEnabled = _isShuffleEnabled,
+                shufflingMode = _shufflingMode,
+                currentWords = _currentWords,
+                wordSequence = _wordSequence,
+                currentSeqIndex = _currentSeqIndex,
+                onNotifyHostStateChanged = { includeWords ->
                     wirelessLink.notifyProjectHostStateChanged(includeWordList = includeWords)
                 }
-            }
+            )
         }
         viewModelScope.launch {
             audioRecorder.isRecording.collect {
@@ -4410,4 +4410,64 @@ data class WordTextGridLoadResult(
     val formatVariant: TextGridFormatVariant = TextGridFormatVariant.LONG_TEXT,
     val analysisResult: AcousticAnalyzer.AnalysisResult? = null
 )
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun observeProjectHostState(
+    activeRole: StateFlow<LinkRole>,
+    isProjectHost: StateFlow<Boolean>,
+    currentProject: Flow<Project?>,
+    currentSpeaker: Flow<Speaker?>,
+    allProjects: Flow<List<Project>>,
+    allSpeakers: Flow<List<Speaker>>,
+    isShuffleEnabled: Flow<Boolean>,
+    shufflingMode: Flow<ShufflingMode>,
+    currentWords: Flow<List<Word>>,
+    wordSequence: Flow<List<Int>>,
+    currentSeqIndex: Flow<Int>,
+    onNotifyHostStateChanged: (includeWordList: Boolean) -> Unit
+) {
+    var prevWordHash = -1
+    var prevProjId = -1L
+    var prevSpkId = -1L
+    combine(activeRole, isProjectHost) { role, host ->
+        role != LinkRole.STANDALONE && host
+    }.distinctUntilChanged().flatMapLatest { activeHost ->
+        if (!activeHost) {
+            prevWordHash = -1
+            prevProjId = -1L
+            prevSpkId = -1L
+            emptyFlow()
+        } else {
+            val wordDigestFlow = combine(
+                combine(currentProject, currentSpeaker, allProjects, allSpeakers) { proj, spk, projs, spks ->
+                    val picHash = if (proj?.enablePicturePrompts == true) 997 else 0
+                    Triple(proj?.id ?: 0L, spk?.id ?: 0L, projs.size * 31 + spks.size + picHash)
+                },
+                combine(isShuffleEnabled, shufflingMode) { shuf, mode ->
+                    (if (shuf) 131 else 0) + mode.name.hashCode()
+                },
+                currentWords,
+                wordSequence
+            ) { meta, shufHash, words, seq ->
+                val wordDigest = words.fold((seq.hashCode() * 31 + meta.third) * 31 + shufHash) { acc, w ->
+                    31 * acc + w.id.hashCode() + (if (w.isRecorded) 1 else 0) +
+                        w.speakerNote.hashCode() + (w.qualityStatus?.hashCode() ?: 0) + w.imagePath.hashCode()
+                }
+                Triple(meta.first, meta.second, wordDigest)
+            }
+            combine(wordDigestFlow, currentSeqIndex) { digestMeta, pos ->
+                Triple(digestMeta.first, digestMeta.second, digestMeta.third to pos)
+            }
+        }
+    }.collect { (projId, spkId, pair) ->
+        if (activeRole.value != LinkRole.STANDALONE && isProjectHost.value) {
+            val includeWords = pair.first != prevWordHash || projId != prevProjId || spkId != prevSpkId
+            prevWordHash = pair.first
+            prevProjId = projId
+            prevSpkId = spkId
+            onNotifyHostStateChanged(includeWords)
+        }
+    }
+}
+
 

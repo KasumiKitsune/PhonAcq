@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -116,7 +115,7 @@ fun ResponsiveContentContainer(
 fun AdaptiveModalSurface(
     targetMaxWidth: Dp = 540.dp,
     maxHeightFraction: Float = 0.90f,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = MaterialTheme.shapes.extraLarge,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     border: BorderStroke? = BorderStroke(
         1.dp,

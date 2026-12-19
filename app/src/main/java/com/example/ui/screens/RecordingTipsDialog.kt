@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,7 +17,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -55,6 +58,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import com.example.i18n.S
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.StudioModalDialog
@@ -63,6 +67,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.tan
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 private data class RecordingTipPage(
     val canvasIndex: Int,
@@ -204,7 +213,7 @@ fun RecordingTipsDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = targetMaxWidth,
                 maxHeightFraction = 0.92f,
-                shape = RoundedCornerShape(if (isCompactLandscapeDialog) 22.dp else 26.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = colorScheme.surface,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 modifier = Modifier
@@ -280,7 +289,7 @@ fun RecordingTipsDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = colorScheme.secondaryContainer.copy(alpha = 0.75f)
                             ) {
                                 Box(
@@ -322,7 +331,7 @@ fun RecordingTipsDialog(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             if (!isLastPage) {
-                                TextButton(
+                                StudioTextButton(
                                     onClick = onDismiss,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
@@ -340,7 +349,7 @@ fun RecordingTipsDialog(
                                     )
                                 }
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier
                                     .size(32.dp)
@@ -368,7 +377,7 @@ fun RecordingTipsDialog(
                                 verticalAlignment = Alignment.Top
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     color = colorScheme.surfaceContainerLow,
                                     border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                     modifier = Modifier
@@ -392,7 +401,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.45f)
                                                     else -> colorScheme.surfaceContainerLow
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirBg_$idx"
                                             )
                                             val badgeBgColor by animateColorAsState(
@@ -401,7 +410,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> lerp(colorScheme.surfaceContainerHigh, colorScheme.primaryContainer, 0.65f)
                                                     else -> colorScheme.surfaceContainerHigh
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirBadgeBg_$idx"
                                             )
                                             val badgeTextColor by animateColorAsState(
@@ -410,7 +419,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> colorScheme.primary
                                                     else -> colorScheme.onSurfaceVariant
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirBadgeTxt_$idx"
                                             )
                                             val titleTextColor by animateColorAsState(
@@ -419,24 +428,24 @@ fun RecordingTipsDialog(
                                                     isHovered -> colorScheme.primary
                                                     else -> colorScheme.onSurface
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirTitleTxt_$idx"
                                             )
 
                                             Surface(
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 color = itemBgColor,
                                                 shadowElevation = 0.dp,
                                                 tonalElevation = 0.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(if (tipPages.size <= 5) 44.dp else 33.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(MaterialTheme.shapes.medium)
                                                     .hoverable(hoverSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable(
-                                                        interactionSource = hoverSrc,
-                                                        indication = null
+                                                    .studioClickable(
+                                                        shape = MaterialTheme.shapes.small,
+                                                        interactionSource = hoverSrc
                                                     ) {
                                                         scope.launch {
                                                             pagerState.animateScrollToPage(idx)
@@ -513,7 +522,7 @@ fun RecordingTipsDialog(
                                                 modifier = Modifier
                                                     .width(344.dp)
                                                     .height(192.dp)
-                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .clip(MaterialTheme.shapes.extraLarge)
                                                     .background(canvasBgColor),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -569,7 +578,7 @@ fun RecordingTipsDialog(
                                                 val isSelected = pagerState.currentPage == index
                                                 val dotWidth by animateDpAsState(
                                                     targetValue = if (isSelected) 18.dp else 6.dp,
-                                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                    animationSpec = StudioMotion.gentleSpring(),
                                                     label = "DotWidthWide"
                                                 )
                                                 val dotColor by animateColorAsState(
@@ -582,7 +591,7 @@ fun RecordingTipsDialog(
                                                         .width(dotWidth)
                                                         .clip(CircleShape)
                                                         .background(dotColor)
-                                                        .clickable {
+                                                        .studioClickable {
                                                             scope.launch { pagerState.animateScrollToPage(index) }
                                                         }
                                                 )
@@ -593,7 +602,7 @@ fun RecordingTipsDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = {
                                                     if (!isFirstPage) {
                                                         scope.launch {
@@ -602,7 +611,7 @@ fun RecordingTipsDialog(
                                                     }
                                                 },
                                                 enabled = !isFirstPage,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -622,7 +631,7 @@ fun RecordingTipsDialog(
                                                     softWrap = false
                                                 )
                                             }
-                                            Button(
+                                            StudioButton(
                                                 onClick = {
                                                     if (!isLastPage) {
                                                         scope.launch {
@@ -632,7 +641,7 @@ fun RecordingTipsDialog(
                                                         onDismiss()
                                                     }
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -688,7 +697,7 @@ fun RecordingTipsDialog(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(RoundedCornerShape(18.dp))
+                                            .clip(MaterialTheme.shapes.large)
                                             .background(canvasBgColor),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -737,7 +746,7 @@ fun RecordingTipsDialog(
                                                 val isSelected = pagerState.currentPage == index
                                                 val dotWidth by animateDpAsState(
                                                     targetValue = if (isSelected) 16.dp else 5.dp,
-                                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                    animationSpec = StudioMotion.gentleSpring(),
                                                     label = "DotWidthLand"
                                                 )
                                                 val dotColor by animateColorAsState(
@@ -750,7 +759,7 @@ fun RecordingTipsDialog(
                                                         .width(dotWidth)
                                                         .clip(CircleShape)
                                                         .background(dotColor)
-                                                        .clickable {
+                                                        .studioClickable {
                                                             scope.launch { pagerState.animateScrollToPage(index) }
                                                         }
                                                 )
@@ -763,13 +772,13 @@ fun RecordingTipsDialog(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             if (!isFirstPage) {
-                                                OutlinedButton(
+                                                StudioOutlinedButton(
                                                     onClick = {
                                                         scope.launch {
                                                             pagerState.animateScrollToPage(pagerState.currentPage - 1)
                                                         }
                                                     },
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = MaterialTheme.shapes.medium,
                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                     modifier = Modifier.testTag("tips_prev_button")
                                                 ) {
@@ -783,7 +792,7 @@ fun RecordingTipsDialog(
                                                 }
                                                 Spacer(modifier = Modifier.width(8.dp))
                                             }
-                                            Button(
+                                            StudioButton(
                                                 onClick = {
                                                     if (!isLastPage) {
                                                         scope.launch {
@@ -793,7 +802,7 @@ fun RecordingTipsDialog(
                                                         onDismiss()
                                                     }
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                                 modifier = Modifier.testTag("tips_next_or_done_button")
                                             ) {
@@ -835,7 +844,7 @@ fun RecordingTipsDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(164.dp)
-                                            .clip(RoundedCornerShape(20.dp))
+                                            .clip(MaterialTheme.shapes.extraLarge)
                                             .background(canvasBgColor),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -894,7 +903,7 @@ fun RecordingTipsDialog(
                                         val isSelected = pagerState.currentPage == index
                                         val dotWidth by animateDpAsState(
                                             targetValue = if (isSelected) 14.dp else 5.dp,
-                                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            animationSpec = StudioMotion.gentleSpring(),
                                             label = "DotWidth"
                                         )
                                         val dotColor by animateColorAsState(
@@ -911,7 +920,7 @@ fun RecordingTipsDialog(
                                                 .width(dotWidth)
                                                 .clip(CircleShape)
                                                 .background(dotColor)
-                                                .clickable {
+                                                .studioClickable {
                                                     scope.launch {
                                                         pagerState.animateScrollToPage(index)
                                                     }
@@ -925,7 +934,7 @@ fun RecordingTipsDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     if (!isFirstPage) {
-                                        TextButton(
+                                        StudioTextButton(
                                             onClick = {
                                                 scope.launch {
                                                     pagerState.animateScrollToPage(pagerState.currentPage - 1)
@@ -943,7 +952,7 @@ fun RecordingTipsDialog(
                                             )
                                         }
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = {
                                             if (!isLastPage) {
                                                 scope.launch {
@@ -953,7 +962,7 @@ fun RecordingTipsDialog(
                                                 onDismiss()
                                             }
                                         },
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
                                         modifier = Modifier.testTag("tips_next_or_done_button")
                                     ) {
@@ -996,13 +1005,15 @@ private fun AnimatedTipPageCanvas(
         else -> 5000
     }
 
-    val tState: State<Float>? = if (isPageActive) {
+    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+    val tState: State<Float>? = if (isPageActive && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "TipPageClock_$pageIndex")
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = cycleDurationMs, easing = LinearEasing),
+            animationSpec = StudioMotion.loopingSpec(
+                durationMillis = cycleDurationMs,
+                easing = LinearEasing,
                 repeatMode = RepeatMode.Restart
             ),
             label = "TipClockValue"
@@ -1010,11 +1021,11 @@ private fun AnimatedTipPageCanvas(
     } else {
         null
     }
-    val tProvider: () -> Float = remember(tState) {
-        if (tState != null) {
-            { tState.value }
-        } else {
-            { 0f }
+    val tProvider: () -> Float = remember(tState, reducedMotion) {
+        when {
+            tState != null -> { { tState.value } }
+            reducedMotion -> { { 0.5f } }
+            else -> { { 0f } }
         }
     }
 

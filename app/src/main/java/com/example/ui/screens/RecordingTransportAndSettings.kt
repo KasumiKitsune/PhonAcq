@@ -4,27 +4,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -51,7 +39,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -72,17 +59,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -118,6 +101,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,6 +109,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AcousticAnalyzer
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularNumbers
 import com.example.data.Project
 import com.example.data.ShufflingMode
 import com.example.data.Speaker
@@ -132,6 +118,7 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioHorizontalScrollStrip
@@ -148,6 +135,13 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import com.example.ui.theme.morphingRecordButtonShape
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 @Composable
 internal fun LiveStudioMonitorSection(
@@ -211,7 +205,7 @@ internal fun LiveStudioMonitorSection(
     )
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         shadowElevation = 0.dp,
@@ -264,13 +258,13 @@ internal fun LiveStudioMonitorSection(
                             exit = StudioMotion.horizontalPaneExit
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                                 modifier = Modifier
                                     .studioAnimateSize()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(onClick = onOpenTakeSwitcher)
+                                    .studioClickable(onClick = onOpenTakeSwitcher)
                                     .testTag("multi_take_switcher_badge")
                             ) {
                                 Row(
@@ -378,44 +372,55 @@ internal fun LiveStudioMonitorSection(
 }
 
 @Composable
-private fun RecordingStatusAndTimerText(
+internal fun RecordingStatusAndTimerText(
     isRecording: Boolean,
     wordIsRecorded: Boolean,
     wordDurationMs: Long,
     isPushToTalk: Boolean,
     timerTextColor: Color,
-    elapsedMsProvider: () -> Long
+    elapsedMsProvider: () -> Long,
+    modifier: Modifier = Modifier
 ) {
-    Text(
-        text = if (isRecording) {
-            val elapsedMs = elapsedMsProvider()
-            S.recording.recordingTimerLabel.withArgs(
-                "time" to String.format(
-                    Locale.US,
-                    "%02d:%04.1f",
-                    (elapsedMs / 1000) / 60,
-                    (elapsedMs % 60000) / 1000f
-                )
+    val labelText = if (isRecording) {
+        val elapsedMs = elapsedMsProvider()
+        buildTabularNumericText(
+            S.recording.recordingTimerLabel,
+            "time" to String.format(
+                Locale.US,
+                "%02d:%04.1f",
+                (elapsedMs / 1000) / 60,
+                (elapsedMs % 60000) / 1000f
             )
-        } else if (wordIsRecorded) {
-            val secStr = String.format(Locale.US, "%.1f", wordDurationMs / 1000f)
+        )
+    } else if (wordIsRecorded) {
+        val secStr = String.format(Locale.US, "%.1f", wordDurationMs / 1000f)
+        AnnotatedString(
             if (DesktopAdaptiveState.isDesktopPlatform) {
                 S.recording.desktopRecordedHint.withArgs("sec" to secStr)
             } else {
                 S.recording.mobileRecordedHint.withArgs("sec" to secStr)
             }
-        } else if (isPushToTalk) {
-            S.recording.holdToRecordHint
-        } else if (DesktopAdaptiveState.isDesktopPlatform) {
-            S.recording.desktopReadyHint
+        )
+    } else if (isPushToTalk) {
+        AnnotatedString(S.recording.holdToRecordHint)
+    } else if (DesktopAdaptiveState.isDesktopPlatform) {
+        AnnotatedString(S.recording.desktopReadyHint)
+    } else {
+        AnnotatedString(S.recording.mobileReadyHint)
+    }
+
+    Text(
+        text = labelText,
+        style = if (isRecording) {
+            MaterialTheme.typography.labelMedium.tabularNumbers()
         } else {
-            S.recording.mobileReadyHint
+            MaterialTheme.typography.labelMedium
         },
-        style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        color = timerTextColor
+        color = timerTextColor,
+        modifier = modifier
     )
 }
 
@@ -510,7 +515,7 @@ private fun SilenceAutoNextProgressIndicator(
                 modifier = Modifier
                     .width(64.dp)
                     .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp)),
+                    .clip(MaterialTheme.shapes.extraSmall),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 gapSize = 0.dp,
@@ -533,8 +538,8 @@ internal fun DbfsVuMeterBar(
         }
     }
     val dampedLevel = remember { Animatable(0f) }
-    val attackSpec = remember { tween<Float>(durationMillis = 40, easing = FastOutSlowInEasing) }
-    val releaseSpec = remember { tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing) }
+    val attackSpec = remember { StudioMotion.meterAttackTween<Float>() }
+    val releaseSpec = remember { StudioMotion.shortInTween<Float>() }
 
     // Hardware-inspired asymmetric VU meter damping: crisp 40ms attack, smooth 160ms release
     LaunchedEffect(Unit) {
@@ -559,7 +564,7 @@ internal fun DbfsVuMeterBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(8.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
     ) {
         drawRoundRect(
             color = trackColor,
@@ -666,23 +671,30 @@ fun SymmetricalAudioWaveform(
 
 @Composable
 internal fun RecordingPulseRing(buttonSize: androidx.compose.ui.unit.Dp = 76.dp) {
+    if (com.example.ui.components.LocalReducedMotion.current) {
+        Box(
+            modifier = Modifier
+                .size(buttonSize)
+                .graphicsLayer {
+                    scaleX = 1.14f
+                    scaleY = 1.14f
+                    alpha = 0.28f
+                }
+                .background(MaterialTheme.colorScheme.error, CircleShape)
+        )
+        return
+    }
     val infiniteTransition = rememberInfiniteTransition(label = "recordPulse")
     val pulseScaleState = infiniteTransition.animateFloat(
         initialValue = 1.0f,
         targetValue = 1.24f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
         label = "pulseScale"
     )
     val pulseAlphaState = infiniteTransition.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
         label = "pulseAlpha"
     )
     Box(
@@ -727,7 +739,7 @@ internal fun RecordingTransportBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilledTonalIconButton(
+            StudioFilledTonalIconButton(
                 onClick = onPrev,
                 enabled = canGoPrev,
                 modifier = Modifier
@@ -749,7 +761,7 @@ internal fun RecordingTransportBar(
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isRecording,
                     enter = fadeIn(StudioMotion.shortInTween()),
-                    exit = fadeOut(StudioMotion.mediumOutTween())
+                    exit = fadeOut(StudioMotion.shortOutTween())
                 ) {
                     RecordingPulseRing(buttonSize = micBtnSize)
                 }
@@ -758,22 +770,22 @@ internal fun RecordingTransportBar(
 
                 val buttonColor by animateColorAsState(
                     targetValue = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = StudioMotion.gentleSpring(),
                     label = "recBtnColor"
                 )
                 val iconColor by animateColorAsState(
                     targetValue = if (isRecording) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = StudioMotion.gentleSpring(),
                     label = "recIconColor"
                 )
                 val buttonScale by animateFloatAsState(
                     targetValue = if (isButtonPressed) 0.91f else 1f,
-                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 680f),
+                    animationSpec = StudioMotion.pressSpring(),
                     label = "recBtnScale"
                 )
                 val cornerPercent by animateIntAsState(
                     targetValue = if (isRecording) 34 else 50,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.72f),
                     label = "recBtnCorner"
                 )
 
@@ -785,7 +797,7 @@ internal fun RecordingTransportBar(
                 val currentOnStopFromHoldRelease by rememberUpdatedState(onStopFromHoldRelease)
 
                 Surface(
-                    shape = RoundedCornerShape(percent = cornerPercent),
+                    shape = morphingRecordButtonShape(cornerPercent),
                     color = buttonColor,
                     shadowElevation = if (DesktopAdaptiveState.isDesktopPlatform) 0.dp else if (isRecording) 6.dp else 3.dp,
                     modifier = Modifier
@@ -865,8 +877,7 @@ internal fun RecordingTransportBar(
                         AnimatedContent(
                             targetState = isRecording,
                             transitionSpec = {
-                                (scaleIn(spring(dampingRatio = 0.68f, stiffness = 550f), initialScale = 0.65f) + fadeIn(tween(120))) togetherWith
-                                    (scaleOut(tween(100), targetScale = 0.65f) + fadeOut(tween(90)))
+                                StudioMotion.iconMorphContent(initialScale = 0.65f)
                             },
                             label = "RecMicStopIconMorph"
                         ) { rec ->
@@ -881,7 +892,7 @@ internal fun RecordingTransportBar(
                 }
             }
 
-            FilledTonalIconButton(
+            StudioFilledTonalIconButton(
                 onClick = onNext,
                 enabled = canGoNext,
                 modifier = Modifier
@@ -944,13 +955,13 @@ internal fun TabletWordSidebar(
                 .padding(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { onTriggerSpeakerDialog() }
+                    .studioClickable { onTriggerSpeakerDialog() }
                     .testTag("speaker_card_trigger_tablet")
             ) {
                 Row(
@@ -1046,7 +1057,7 @@ internal fun TabletWordSidebar(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onShuffle,
                         modifier = Modifier
                             .size(34.dp)
@@ -1111,19 +1122,19 @@ internal fun TabletWordSidebar(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = rowBg,
                             border = BorderStroke(1.dp, rowBorder),
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
                             modifier = studioAnimateItem()
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .hoverable(rowInteraction)
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(
-                                    interactionSource = rowInteraction,
-                                    indication = null
+                                .studioClickable(
+                                    shape = MaterialTheme.shapes.small,
+                                    interactionSource = rowInteraction
                                 ) { onSelectWord(idx) }
                         ) {
                             Row(
@@ -1300,7 +1311,7 @@ fun RecordingQuickSettingsSidebarPane(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val pid = activeProject?.id
                         val sid = activeSpeaker?.id
@@ -1315,7 +1326,7 @@ fun RecordingQuickSettingsSidebarPane(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearAllConfirmDialog = false }) {
+                StudioTextButton(onClick = { showClearAllConfirmDialog = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -1395,7 +1406,7 @@ internal fun RecordingSettingsSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (isSidebarMode) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onClose,
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -1413,13 +1424,13 @@ internal fun RecordingSettingsSheetContent(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
+                StudioTextButton(
                     onClick = onOpenFullSettings,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(S.recording.moreSettingsButton, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
-                TextButton(
+                StudioTextButton(
                     onClick = onClose,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
@@ -1451,7 +1462,7 @@ internal fun RecordingSettingsSheetContent(
             // 1. Unified Recording Mode Card (eliminates mutually exclusive duplicate toggles)
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(16.dp)
+                shape = MaterialTheme.shapes.large
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1497,8 +1508,8 @@ internal fun RecordingSettingsSheetContent(
                     // Contextual sub-control for Hold-to-Record
                     AnimatedVisibility(
                         visible = isPushToTalk,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                        enter = StudioMotion.verticalPanelEnter,
+                        exit = StudioMotion.verticalPanelExit
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1516,8 +1527,8 @@ internal fun RecordingSettingsSheetContent(
                     // Contextual sub-controls for Auto-Flip VAD (Advanced mode only)
                     AnimatedVisibility(
                         visible = !isSimpleMode && isAutoNext && !isPushToTalk,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                        enter = StudioMotion.verticalPanelEnter,
+                        exit = StudioMotion.verticalPanelExit
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1617,7 +1628,7 @@ internal fun RecordingSettingsSheetContent(
             // 2. Prompt Display & Order Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(16.dp)
+                shape = MaterialTheme.shapes.large
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1665,8 +1676,8 @@ internal fun RecordingSettingsSheetContent(
                         )
                         AnimatedVisibility(
                             visible = isShuffleEnabled,
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                            enter = StudioMotion.verticalPanelEnter,
+                            exit = StudioMotion.verticalPanelExit
                         ) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1699,14 +1710,14 @@ internal fun RecordingSettingsSheetContent(
                 }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = MaterialTheme.shapes.large
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable { showAdvancedQualitySection = !showAdvancedQualitySection }
+                                .studioClickable { showAdvancedQualitySection = !showAdvancedQualitySection }
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                                 .testTag("quick_settings_advanced_toggle"),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1736,8 +1747,8 @@ internal fun RecordingSettingsSheetContent(
 
                         AnimatedVisibility(
                             visible = showAdvancedQualitySection,
-                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(110))
+                            enter = StudioMotion.verticalPanelEnter,
+                            exit = StudioMotion.verticalPanelExit
                         ) {
                             Column(
                                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
@@ -1775,7 +1786,7 @@ internal fun RecordingSettingsSheetContent(
 
                                 if (recordedCount > 0) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                                    OutlinedButton(
+                                    StudioOutlinedButton(
                                         onClick = onRequestClearAll,
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
@@ -1799,7 +1810,7 @@ internal fun RecordingSettingsSheetContent(
                 }
             }
 
-            Button(
+            StudioButton(
                 onClick = onClose,
                 modifier = Modifier.fillMaxWidth()
             ) {

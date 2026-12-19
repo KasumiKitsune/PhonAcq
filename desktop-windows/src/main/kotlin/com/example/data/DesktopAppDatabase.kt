@@ -44,6 +44,8 @@ abstract class AppDatabase : RoomDatabase() {
                 instance
             }
         }
+
+        internal fun createForTest(dbFile: File): AppDatabase = DesktopSqliteAppDatabase(dbFile)
     }
 }
 
@@ -858,7 +860,15 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
         override suspend fun getSpeakerRecordingCountsForProject(projectId: Long): List<SpeakerRecordingCountTuple> = withDbAccess {
             val list = ArrayList<SpeakerRecordingCountTuple>()
             connection.prepareStatement(
-                "SELECT r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id WHERE w.projectId = ? GROUP BY r.speakerId"
+                """
+                SELECT r.speakerId as speakerId, COUNT(*) as recordedCount
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE w.projectId = ?
+                  AND r.recordingFile IS NOT NULL
+                  AND r.recordingFile != ''
+                GROUP BY r.speakerId
+                """.trimIndent()
             ).use { ps ->
                 ps.setLong(1, projectId)
                 ps.executeQuery().use { rs ->
@@ -867,6 +877,34 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                             SpeakerRecordingCountTuple(
                                 speakerId = rs.getLong(1),
                                 recordedCount = rs.getInt(2)
+                            )
+                        )
+                    }
+                }
+            }
+            list
+        }
+
+        override suspend fun getRecordedSpeakerCountsByWord(projectId: Long): List<WordSpeakerCountTuple> = withDbAccess {
+            val list = ArrayList<WordSpeakerCountTuple>()
+            connection.prepareStatement(
+                """
+                SELECT r.wordId as wordId, COUNT(DISTINCT r.speakerId) as speakerCount
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE w.projectId = ?
+                  AND r.recordingFile IS NOT NULL
+                  AND r.recordingFile != ''
+                GROUP BY r.wordId
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            WordSpeakerCountTuple(
+                                wordId = rs.getLong(1),
+                                speakerCount = rs.getInt(2)
                             )
                         )
                     }
@@ -1025,6 +1063,25 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             list
         }
 
+        override suspend fun getRecordingsForProject(projectId: Long): List<SpeakerRecording> = withDbAccess {
+            val list = ArrayList<SpeakerRecording>()
+            connection.prepareStatement(
+                """
+                SELECT r.id, r.wordId, r.speakerId, r.recordingFile, r.recordedAt,
+                       r.durationMs, r.qualityStatus, r.avgRms, r.peakAmplitude
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE w.projectId = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readRec(rs))
+                }
+            }
+            list
+        }
+
         override suspend fun insertRecording(recording: SpeakerRecording): Long {
             val id = withDbAccess {
                 if (recording.id > 0L) {
@@ -1069,6 +1126,60 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             }
             markWriteChanged(DbTable.SPEAKER_RECORDINGS)
             return id
+        }
+
+        override suspend fun insertRecordings(recordings: List<SpeakerRecording>) {
+            if (recordings.isEmpty()) return
+            val withoutId = recordings.filter { it.id <= 0L }
+            val withId = recordings.filter { it.id > 0L }
+            withDbAccess {
+                inTransaction {
+                    if (withoutId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_recordings (wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (recording in withoutId) {
+                                ps.setLong(1, recording.wordId)
+                                ps.setLong(2, recording.speakerId)
+                                ps.setString(3, recording.recordingFile)
+                                ps.setLong(4, recording.recordedAt)
+                                ps.setLong(5, recording.durationMs)
+                                ps.setString(6, recording.qualityStatus)
+                                ps.setFloat(7, recording.avgRms)
+                                ps.setInt(8, recording.peakAmplitude)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                    if (withId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_recordings (id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (recording in withId) {
+                                ps.setLong(1, recording.id)
+                                ps.setLong(2, recording.wordId)
+                                ps.setLong(3, recording.speakerId)
+                                ps.setString(4, recording.recordingFile)
+                                ps.setLong(5, recording.recordedAt)
+                                ps.setLong(6, recording.durationMs)
+                                ps.setString(7, recording.qualityStatus)
+                                ps.setFloat(8, recording.avgRms)
+                                ps.setInt(9, recording.peakAmplitude)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                }
+            }
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
         }
 
         override suspend fun deleteRecording(wordId: Long, speakerId: Long) {
@@ -1235,6 +1346,24 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             list
         }
 
+        override suspend fun getNotesForProject(projectId: Long): List<SpeakerWordNote> = withDbAccess {
+            val list = ArrayList<SpeakerWordNote>()
+            connection.prepareStatement(
+                """
+                SELECT n.id, n.wordId, n.speakerId, n.note, n.updatedAt
+                FROM speaker_word_notes n
+                JOIN words w ON n.wordId = w.id
+                WHERE w.projectId = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readNote(rs))
+                }
+            }
+            list
+        }
+
         override suspend fun upsertNote(note: SpeakerWordNote): Long {
             val id = withDbAccess {
                 if (note.id > 0L) {
@@ -1271,6 +1400,52 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             }
             markWriteChanged(DbTable.SPEAKER_WORD_NOTES)
             return id
+        }
+
+        override suspend fun upsertNotes(notes: List<SpeakerWordNote>) {
+            if (notes.isEmpty()) return
+            val withoutId = notes.filter { it.id <= 0L }
+            val withId = notes.filter { it.id > 0L }
+            withDbAccess {
+                inTransaction {
+                    if (withoutId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_word_notes (wordId, speakerId, note, updatedAt)
+                            VALUES (?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (note in withoutId) {
+                                ps.setLong(1, note.wordId)
+                                ps.setLong(2, note.speakerId)
+                                ps.setString(3, note.note)
+                                ps.setLong(4, note.updatedAt)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                    if (withId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_word_notes (id, wordId, speakerId, note, updatedAt)
+                            VALUES (?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (note in withId) {
+                                ps.setLong(1, note.id)
+                                ps.setLong(2, note.wordId)
+                                ps.setLong(3, note.speakerId)
+                                ps.setString(4, note.note)
+                                ps.setLong(5, note.updatedAt)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                }
+            }
+            markWriteChanged(DbTable.SPEAKER_WORD_NOTES)
         }
 
         override suspend fun deleteNote(wordId: Long, speakerId: Long) {

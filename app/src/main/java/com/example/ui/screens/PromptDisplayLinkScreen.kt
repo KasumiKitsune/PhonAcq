@@ -7,16 +7,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,7 +23,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -64,16 +63,21 @@ import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.link.*
 import com.example.ui.components.ActiveMicEdgeGlowOverlay
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.MicEndpointStatusBadge
+import com.example.ui.components.StudioMotion
 import com.example.ui.components.ZoomableWordImage
 import com.example.ui.components.studioTactile
-import com.example.utils.rememberWordImageBitmap
+import com.example.utils.WordImageLoadState
+import com.example.utils.rememberWordImageLoadState
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.ui.components.StudioButton
+import com.example.ui.components.studioClickable
 
 /**
  * Full-screen distraction-free 看读端 (Prompt Display) placed in front of the speaker.
@@ -94,6 +98,7 @@ fun PromptDisplayLinkScreen(
     val connectionEpoch by wireless.connectionEpoch.collectAsState()
     val activeMicOwner by wireless.activeMicOwner.collectAsState()
     val isHostingWaiting by wireless.isHostingWaiting.collectAsState()
+    val pairingPin by wireless.pairingPin.collectAsState()
     val isAuditionPlaying by wireless.isRemoteAuditionPlaying.collectAsState()
     val imageCacheVersion by wireless.imageCacheVersion.collectAsState()
 
@@ -161,9 +166,9 @@ fun PromptDisplayLinkScreen(
     }
 
     val cardShape = when (policy.visualPreset) {
-        PromptVisualPreset.INK_EBOOK -> RoundedCornerShape(10.dp)
-        PromptVisualPreset.WARM_PAPER -> RoundedCornerShape(16.dp)
-        else -> RoundedCornerShape(28.dp)
+        PromptVisualPreset.INK_EBOOK -> MaterialTheme.shapes.medium
+        PromptVisualPreset.WARM_PAPER -> MaterialTheme.shapes.large
+        else -> MaterialTheme.shapes.extraLarge
     }
 
     Box(
@@ -223,7 +228,7 @@ fun PromptDisplayLinkScreen(
 
                 if (policy.showProgressCounter && snapshot.totalWords > 0 && !policy.isIntermissionBreak) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = colors.cardBg,
                         border = BorderStroke(1.dp, colors.secondaryText.copy(alpha = 0.22f)),
                         modifier = Modifier.testTag("prompt_progress_badge")
@@ -250,11 +255,11 @@ fun PromptDisplayLinkScreen(
                             isToggleHovered -> lerp(colors.cardBg, colors.halo, 0.45f)
                             else -> colors.cardBg
                         },
-                        animationSpec = tween(150),
+                        animationSpec = StudioMotion.shortInTween(),
                         label = "PromptToggleChipBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = toggleChipBg,
                         border = BorderStroke(
                             1.dp,
@@ -263,11 +268,11 @@ fun PromptDisplayLinkScreen(
                         ),
                         modifier = Modifier
                             .studioTactile(toggleTextInteraction, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
                             .hoverable(toggleTextInteraction)
-                            .clickable(
-                                interactionSource = toggleTextInteraction,
-                                indication = null
+                            .studioClickable(
+                                shape = CircleShape,
+                                interactionSource = toggleTextInteraction
                             ) {
                                 wireless.updatePromptPolicy { p ->
                                     val currentlyHidden = p.hideTextWhenImagePresent xor p.toggleTextTemporaryForCurrentWord
@@ -333,7 +338,7 @@ fun PromptDisplayLinkScreen(
             AnimatedContent(
                 targetState = stageModeKey,
                 transitionSpec = {
-                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(150))
+                    StudioMotion.pageFadeContent()
                 },
                 label = "PromptMainStageTransition"
             ) { mode ->
@@ -358,6 +363,23 @@ fun PromptDisplayLinkScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = colors.primaryText
                                 )
+                                Surface(
+                                    shape = MaterialTheme.shapes.large,
+                                    color = colors.halo.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = pairingPin,
+                                        fontSize = 36.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        letterSpacing = 8.sp,
+                                        color = colors.accent,
+                                        modifier = Modifier
+                                            .padding(horizontal = 24.dp, vertical = 12.dp)
+                                            .testTag("prompt_waiting_pin_text")
+                                    )
+                                }
                                 Text(
                                     text = S.wireless.waitingControllerPinHint,
                                     fontSize = 15.sp,
@@ -452,7 +474,7 @@ fun PromptDisplayLinkScreen(
                                         colors = colors,
                                         emphasized = true,
                                         onClick = {
-                                            wireless.startHostingSession(
+                                            wireless.launchHostingSession(
                                                 hostRole = LinkRole.PROMPT_DISPLAY,
                                                 initialMicOwner = activeMicOwner
                                             )
@@ -567,6 +589,7 @@ fun PromptDisplayLinkScreen(
                         showHalo = showHalo,
                         haloColor = colors.accent,
                         shape = cardShape,
+                        staticHalo = policy.visualPreset == PromptVisualPreset.INK_EBOOK,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                     Surface(
@@ -593,7 +616,7 @@ fun PromptDisplayLinkScreen(
                                             .border(
                                                 0.8.dp,
                                                 Color(0xFFD8C8B0).copy(alpha = 0.7f),
-                                                RoundedCornerShape(12.dp)
+                                                MaterialTheme.shapes.medium
                                             )
                                     } else Modifier
                                 )
@@ -602,7 +625,7 @@ fun PromptDisplayLinkScreen(
                         ) {
                             AnimatedContent(
                                 targetState = safeWord,
-                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                transitionSpec = { StudioMotion.shortFadeContent() },
                                 label = "PromptWordChange"
                             ) { wordItem ->
                                 val wordImgFile by produceState<File?>(
@@ -621,13 +644,12 @@ fun PromptDisplayLinkScreen(
                                         wireless.resolveRemoteWordImageFile(snapshot.projectId, wordItem)
                                     }
                                 }
-                                val wordBitmap by rememberWordImageBitmap(
+                                val wordImageState by rememberWordImageLoadState(
                                     file = wordImgFile,
                                     maxEdgePx = 1280,
                                     extraKey = imageCacheVersion
                                 )
-                                val bmp = wordBitmap
-                                val hasImage = bmp != null
+                                val loadedBitmap = (wordImageState as? WordImageLoadState.Loaded)?.bitmap
                                 val isImageUnavailable = remember(
                                     snapshot.projectId,
                                     wordItem.imageToken,
@@ -635,9 +657,17 @@ fun PromptDisplayLinkScreen(
                                 ) {
                                     wireless.isRemoteWordImageUnavailable(snapshot.projectId, wordItem.imageToken)
                                 }
+                                val isSyncingRemoteImage =
+                                    wordItem.imageToken.isNotBlank() &&
+                                        !isImageUnavailable &&
+                                        wordImageState is WordImageLoadState.None
+                                val reserveImageSlot =
+                                    wordImageState is WordImageLoadState.Loading ||
+                                        wordImageState is WordImageLoadState.Loaded ||
+                                        isSyncingRemoteImage
                                 // Safety fallback: never hide text if this word has no loaded image
-                                val hideTextForImage = hasImage && isTextHiddenByPolicy
-                                val effectiveWordFontSp = if (hasImage) {
+                                val hideTextForImage = loadedBitmap != null && isTextHiddenByPolicy
+                                val effectiveWordFontSp = if (reserveImageSlot) {
                                     wordFontSp.coerceAtMost(56f)
                                 } else {
                                     wordFontSp
@@ -647,9 +677,9 @@ fun PromptDisplayLinkScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(16.dp)
                                 ) {
-                                    if (bmp != null) {
+                                    if (reserveImageSlot) {
                                         Surface(
-                                            shape = RoundedCornerShape(18.dp),
+                                            shape = MaterialTheme.shapes.large,
                                             color = colors.screenBg.copy(alpha = 0.55f),
                                             border = BorderStroke(1.dp, colors.secondaryText.copy(alpha = 0.18f)),
                                             modifier = Modifier
@@ -660,22 +690,45 @@ fun PromptDisplayLinkScreen(
                                                 )
                                                 .testTag("prompt_word_image_box")
                                         ) {
-                                            ZoomableWordImage(
-                                                bitmap = bmp,
-                                                contentDescription = wordItem.text,
-                                                resetKey = "${snapshot.projectId}_${wordItem.wordId}_${wordItem.imageToken}_$imageCacheVersion",
-                                                cornerRadius = 12.dp,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(8.dp)
-                                            )
+                                            Crossfade(
+                                                targetState = loadedBitmap,
+                                                animationSpec = StudioMotion.shortInTween(),
+                                                label = "PromptDisplayImageCrossfade"
+                                            ) { bmp ->
+                                                if (bmp != null) {
+                                                    ZoomableWordImage(
+                                                        bitmap = bmp,
+                                                        contentDescription = wordItem.text,
+                                                        resetKey = "${snapshot.projectId}_${wordItem.wordId}_${wordItem.imageToken}_$imageCacheVersion",
+                                                        shape = MaterialTheme.shapes.medium,
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(8.dp)
+                                                    )
+                                                } else {
+                                                    Surface(
+                                                        shape = MaterialTheme.shapes.medium,
+                                                        color = colors.secondaryText.copy(alpha = 0.08f),
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            if (isSyncingRemoteImage) {
+                                                                Text(
+                                                                    text = S.wireless.syncingWordImageHint,
+                                                                    fontSize = 13.sp,
+                                                                    color = colors.secondaryText
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
-                                    } else if (wordItem.imageToken.isNotBlank() && !isImageUnavailable) {
-                                        Text(
-                                            text = S.wireless.syncingWordImageHint,
-                                            fontSize = 13.sp,
-                                            color = colors.secondaryText
-                                        )
                                     }
 
                                     // Optional Carrier Sentence
@@ -714,7 +767,7 @@ fun PromptDisplayLinkScreen(
                                         wordItem.remark.isNotBlank()
                                     if (shouldShowRemark) {
                                         Surface(
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             color = colors.halo.copy(alpha = 0.5f),
                                             modifier = Modifier.testTag("prompt_remark_chip")
                                         ) {
@@ -746,12 +799,12 @@ fun PromptDisplayLinkScreen(
                                     // Optional Gentle Natural-Language Coaching Hint (Zero engineering jargon or red alarm!)
                                     AnimatedVisibility(
                                         visible = visibleCoachingText != null && !snapshot.isRecording,
-                                        enter = fadeIn(tween(240)),
-                                        exit = fadeOut(tween(320))
+                                        enter = StudioMotion.overlayFadeEnter,
+                                        exit = StudioMotion.overlayFadeExit
                                     ) {
                                         val hintMsg = visibleCoachingText.orEmpty()
                                         Surface(
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = MaterialTheme.shapes.large,
                                             color = colors.halo.copy(alpha = 0.72f),
                                             border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)),
                                             modifier = Modifier
@@ -878,14 +931,14 @@ fun PromptDisplayLinkScreen(
             // Gentle floating toast hint when speaker or investigator taps the locked exit icon
             AnimatedVisibility(
                 visible = lockHintVisible,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(150)),
+                enter = StudioMotion.shortFadeEnter,
+                exit = StudioMotion.shortFadeExit,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = if (isShortWindow) 48.dp else 64.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colors.cardBg,
                     border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f))
                 ) {
@@ -926,11 +979,11 @@ private fun PromptSoftActionButton(
     val bg = if (emphasized) colors.accent else colors.cardBg
     val fg = if (emphasized) colors.screenBg else colors.primaryText
     val interactionSource = remember { MutableInteractionSource() }
-    Button(
+    StudioButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(if (compactIconOnly) 14.dp else 18.dp),
+        shape = if (compactIconOnly) MaterialTheme.shapes.medium else MaterialTheme.shapes.large,
         colors = ButtonDefaults.buttonColors(
             containerColor = bg,
             contentColor = fg,
@@ -989,12 +1042,12 @@ private fun PromptExitControlButton(
             isHovered -> fgColor.copy(alpha = 0.12f)
             else -> fgColor.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "PromptExitHoverBg"
     )
     val exitScale by animateFloatAsState(
         targetValue = if (isHolding) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "PromptExitScale"
     )
 
@@ -1077,10 +1130,11 @@ private fun PromptExitControlButton(
 }
 
 @Composable
-private fun PromptBreathingHaloContainer(
+internal fun PromptBreathingHaloContainer(
     showHalo: Boolean,
     haloColor: Color,
-    shape: RoundedCornerShape,
+    shape: Shape,
+    staticHalo: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -1088,14 +1142,29 @@ private fun PromptBreathingHaloContainer(
         Box(modifier = modifier) { content() }
         return
     }
+    val useStaticHalo = staticHalo || com.example.ui.components.LocalReducedMotion.current
+    if (useStaticHalo) {
+        Box(
+            modifier = modifier.drawWithContent {
+                drawContent()
+                val strokePx = 4.dp.toPx()
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(
+                    outline = outline,
+                    color = haloColor.copy(alpha = 0.85f),
+                    style = Stroke(width = strokePx)
+                )
+            }
+        ) {
+            content()
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "PromptBreathingHalo")
     val haloAlphaState = transition.animateFloat(
         initialValue = 0.28f,
         targetValue = 0.78f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 1400),
         label = "haloAlpha"
     )
     Box(

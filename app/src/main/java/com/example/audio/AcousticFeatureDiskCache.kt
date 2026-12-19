@@ -10,7 +10,10 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 private object Api26AtomicMove {
@@ -105,6 +108,8 @@ object AcousticFeatureDiskCache {
     private const val MAX_QUICK_PITCH_ENTRIES_PER_PROJECT = 5000
     private const val MAX_CACHED_PROJECT_STORES = 8
     private const val AUTO_FLUSH_DIRTY_THRESHOLD = 24L
+    private const val FLUSH_RETRY_BASE_BACKOFF_MS = 2_000L
+    private const val FLUSH_RETRY_MAX_BACKOFF_MS = 60_000L
 
     // Symmetric serialization/deserialization bounds (prevents stream misalignment & OOM on corrupt files)
     private const val MAX_FLOAT_LIST_SIZE = 1_000_000
@@ -125,12 +130,36 @@ object AcousticFeatureDiskCache {
         var flushedVersion: Long = 0L
         @Volatile
         var deleted: Boolean = false
+        val flushScheduled = AtomicBoolean(false)
+        @Volatile
+        var consecutiveFlushFailures: Int = 0
+        @Volatile
+        var nextFlushRetryAtMs: Long = 0L
         val mapLock = Any()
         val ioLock = Any()
     }
 
     private val storesLock = Any()
     private val storesByDir = LinkedHashMap<String, ProjectCacheStore>(16, 0.75f, true)
+    private val flushThreadSeq = AtomicInteger(1)
+    private val flushExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PhonAcq-DiskCacheFlush-${flushThreadSeq.getAndIncrement()}").apply {
+            isDaemon = true
+        }
+    }
+
+    internal val diskFlushCountForTest = AtomicLong(0L)
+    @Volatile
+    internal var beforeFlushWriteHookForTest: ((File) -> Unit)? = null
+
+    internal fun resetTestStats() {
+        diskFlushCountForTest.set(0L)
+        beforeFlushWriteHookForTest = null
+    }
+
+    internal fun awaitIdleForTest(timeoutMs: Long = 5_000L) {
+        flushExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
+    }
 
     fun buildAnalysisKey(
         file: File,
@@ -157,7 +186,9 @@ object AcousticFeatureDiskCache {
     fun putAnalysis(file: File, key: String, result: AcousticAnalyzer.AnalysisResult, deferFlush: Boolean = false) {
         val dir = file.parentFile ?: return
         val store = getLoadedStore(dir) ?: return
+        if (store.deleted) return
         synchronized(store.mapLock) {
+            if (store.deleted) return
             if (store.analysisMap.size >= MAX_ANALYSIS_ENTRIES_PER_PROJECT && !store.analysisMap.containsKey(key)) {
                 val evictKey = store.analysisMap.keys.firstOrNull()
                 if (evictKey != null) store.analysisMap.remove(evictKey)
@@ -165,8 +196,8 @@ object AcousticFeatureDiskCache {
             store.analysisMap[key] = result
         }
         val newVer = store.writeVersion.incrementAndGet()
-        if (!deferFlush && (newVer - store.flushedVersion) >= AUTO_FLUSH_DIRTY_THRESHOLD) {
-            flushStore(store)
+        if (!deferFlush && !store.deleted && (newVer - store.flushedVersion) >= AUTO_FLUSH_DIRTY_THRESHOLD) {
+            scheduleAsyncFlush(store)
         }
     }
 
@@ -184,7 +215,9 @@ object AcousticFeatureDiskCache {
     ) {
         val dir = file.parentFile ?: return
         val store = getLoadedStore(dir) ?: return
+        if (store.deleted) return
         synchronized(store.mapLock) {
+            if (store.deleted) return
             if (store.quickPitchMap.size >= MAX_QUICK_PITCH_ENTRIES_PER_PROJECT && !store.quickPitchMap.containsKey(key)) {
                 val evictKey = store.quickPitchMap.keys.firstOrNull()
                 if (evictKey != null) store.quickPitchMap.remove(evictKey)
@@ -192,8 +225,49 @@ object AcousticFeatureDiskCache {
             store.quickPitchMap[key] = summary
         }
         val newVer = store.writeVersion.incrementAndGet()
-        if (!deferFlush && (newVer - store.flushedVersion) >= AUTO_FLUSH_DIRTY_THRESHOLD) {
-            flushStore(store)
+        if (!deferFlush && !store.deleted && (newVer - store.flushedVersion) >= AUTO_FLUSH_DIRTY_THRESHOLD) {
+            scheduleAsyncFlush(store)
+        }
+    }
+
+    private fun scheduleAsyncFlush(store: ProjectCacheStore) {
+        if (store.deleted) return
+        if (System.currentTimeMillis() < store.nextFlushRetryAtMs) return
+        if (!store.flushScheduled.compareAndSet(false, true)) return
+        try {
+            flushExecutor.execute {
+                runCoalescedAsyncFlush(store)
+            }
+        } catch (_: Throwable) {
+            store.flushScheduled.set(false)
+        }
+    }
+
+    private fun runCoalescedAsyncFlush(store: ProjectCacheStore) {
+        var ownsToken = true
+        try {
+            while (true) {
+                while (!store.deleted && store.writeVersion.get() > store.flushedVersion) {
+                    val prevFlushed = store.flushedVersion
+                    flushStore(store)
+                    if (store.flushedVersion <= prevFlushed) {
+                        return
+                    }
+                }
+                ownsToken = false
+                store.flushScheduled.set(false)
+                if (store.deleted || store.writeVersion.get() <= store.flushedVersion) {
+                    return
+                }
+                if (!store.flushScheduled.compareAndSet(false, true)) {
+                    return
+                }
+                ownsToken = true
+            }
+        } finally {
+            if (ownsToken) {
+                store.flushScheduled.set(false)
+            }
         }
     }
 
@@ -234,6 +308,8 @@ object AcousticFeatureDiskCache {
             val targetFile = File(projDir, CACHE_FILE_NAME)
             val tmpFile = File(projDir, "$CACHE_FILE_NAME.tmp")
             try {
+                beforeFlushWriteHookForTest?.invoke(projDir)
+                if (store.deleted) return
                 DataOutputStream(BufferedOutputStream(FileOutputStream(tmpFile), 32768)).use { out ->
                     out.writeInt(MAGIC)
                     out.writeInt(SCHEMA_VERSION)
@@ -252,7 +328,17 @@ object AcousticFeatureDiskCache {
                 }
                 atomicWriteFile(targetFile, tmpFile)
                 store.flushedVersion = snapVersion
+                store.consecutiveFlushFailures = 0
+                store.nextFlushRetryAtMs = 0L
+                diskFlushCountForTest.incrementAndGet()
             } catch (_: Exception) {
+                val failures = (store.consecutiveFlushFailures + 1).coerceAtMost(30)
+                store.consecutiveFlushFailures = failures
+                val backoffMs = minOf(
+                    FLUSH_RETRY_MAX_BACKOFF_MS,
+                    FLUSH_RETRY_BASE_BACKOFF_MS shl (failures - 1).coerceAtMost(5)
+                )
+                store.nextFlushRetryAtMs = System.currentTimeMillis() + backoffMs
                 try {
                     tmpFile.delete()
                 } catch (_: Exception) {

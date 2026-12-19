@@ -2,10 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,14 +10,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -62,6 +57,7 @@ import com.example.textgrid.ui.TextGridUiStrings
 import com.example.ui.screens.SettingsGroupCard
 import com.example.utils.TextGridFormatConfig
 import com.example.utils.TextGridPreset
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -140,7 +136,7 @@ fun TextGridSettingsSection(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colorScheme.primaryContainer.copy(alpha = 0.35f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -217,7 +213,7 @@ fun TextGridSettingsSection(
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f).padding(end = 10.dp)
                     )
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onSwitchToAdvancedMode,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -448,7 +444,7 @@ fun TextGridSettingsSection(
 
             // 1.3 Custom Tier Builder & Tier Renaming
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colorScheme.surface,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 shadowElevation = 0.dp,
@@ -458,7 +454,7 @@ fun TextGridSettingsSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { manualExpandCustom = !manualExpandCustom }
+                            .studioClickable { manualExpandCustom = !manualExpandCustom }
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                             .testTag("tg_toggle_custom_tiers_header"),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -493,7 +489,7 @@ fun TextGridSettingsSection(
                         if (config.preset != TextGridPreset.CUSTOM) {
                             val chevronRot by animateFloatAsState(
                                 targetValue = if (isCustomExpanded) 180f else 0f,
-                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                animationSpec = StudioMotion.tactileSpring(),
                                 label = "customTierChevron"
                             )
                             Icon(
@@ -507,8 +503,8 @@ fun TextGridSettingsSection(
 
                     AnimatedVisibility(
                         visible = isCustomExpanded,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                        enter = StudioMotion.verticalPanelEnter,
+                        exit = StudioMotion.verticalPanelExit
                     ) {
                         Column(
                             modifier = Modifier
@@ -835,7 +831,7 @@ private fun TextGridPresetCard(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.22f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "TgPresetCardBg"
     )
     val borderCol by animateColorAsState(
@@ -844,12 +840,12 @@ private fun TextGridPresetCard(
             isHovered -> colorScheme.primary.copy(alpha = 0.50f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.60f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "TgPresetCardBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 560f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "TgPresetCardScale"
     )
 
@@ -867,7 +863,7 @@ private fun TextGridPresetCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderCol),
         shadowElevation = 0.dp,
@@ -877,12 +873,12 @@ private fun TextGridPresetCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.medium,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag("tg_preset_${preset.id.lowercase()}")
@@ -907,7 +903,7 @@ private fun TextGridPresetCard(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .background(if (selected) colorScheme.primary else colorScheme.secondaryContainer)
                     ) {
                         Icon(
@@ -927,7 +923,7 @@ private fun TextGridPresetCard(
                             color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface
                         )
                         Surface(
-                            shape = RoundedCornerShape(5.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = if (selected) {
                                 colorScheme.primary.copy(alpha = 0.14f)
                             } else {
@@ -975,7 +971,7 @@ private fun TextGridPresetCard(
             ) {
                 tierPreviewNames.forEachIndexed { idx, tName ->
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = if (selected) {
                             colorScheme.surface.copy(alpha = 0.82f)
                         } else {
@@ -1030,7 +1026,7 @@ private fun CustomTierConfigRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = if (checked) {
             lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.25f)
         } else {
@@ -1055,8 +1051,8 @@ private fun CustomTierConfigRow(
                     .then(
                         if (canUncheck) {
                             Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onCheckedChange(!checked) }
+                                .clip(MaterialTheme.shapes.small)
+                                .studioClickable { onCheckedChange(!checked) }
                         } else {
                             Modifier
                         }
@@ -1100,7 +1096,7 @@ private fun CustomTierConfigRow(
                         label = { Text(S.textGrid.tierNameFieldLabel.withArgs("name" to defaultTierName), fontSize = 12.sp) },
                         placeholder = { Text(defaultTierName, fontSize = 12.sp) },
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     )
                     extraContent?.invoke()

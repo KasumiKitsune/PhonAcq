@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -37,18 +35,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -80,6 +73,12 @@ import com.example.utils.AppUpdateController
 import com.example.utils.AppUpdateManager
 import com.example.utils.AppUpdatePlatformBridge
 import com.example.utils.AppUpdateUiState
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 private const val URL_AUTHOR_GITHUB = "https://github.com/KasumiKitsune"
 private const val URL_REPO_PHONACQ = "https://github.com/KasumiKitsune/PhonAcq"
@@ -107,7 +106,7 @@ fun AboutPhonAcqDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = 580.dp,
                 maxHeightFraction = 0.88f,
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.testTag("about_phonacq_dialog")
@@ -139,7 +138,7 @@ fun AboutPhonAcqDialog(
                                 )
                             }
                         }
-                        IconButton(
+                        StudioIconButton(
                             onClick = onDismiss,
                             modifier = Modifier.testTag("about_dialog_close_icon")
                         ) {
@@ -174,9 +173,9 @@ fun AboutPhonAcqDialog(
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        Button(
+                        StudioButton(
                             onClick = onDismiss,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 40.dp)
@@ -229,7 +228,7 @@ fun AboutPhonAcqContent(
     ) {
         // 1. Identity & Positioning Overview Card
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.20f),
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
@@ -243,7 +242,7 @@ fun AboutPhonAcqContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = colorScheme.surface,
                         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.size(48.dp)
@@ -264,7 +263,7 @@ fun AboutPhonAcqContent(
                                 color = colorScheme.onSurface
                             )
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = MaterialTheme.shapes.extraSmall,
                                 color = colorScheme.primaryContainer
                             ) {
                                 Text(
@@ -319,7 +318,7 @@ fun AboutPhonAcqContent(
 
         // 2. Developer & Repository Section
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
@@ -359,7 +358,7 @@ fun AboutPhonAcqContent(
 
         // 3. Companion Open-Source Phonetics Ecosystem
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
@@ -385,7 +384,7 @@ fun AboutPhonAcqContent(
 
                 // Workflow pill banner
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colorScheme.surface,
                     border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
@@ -425,7 +424,7 @@ fun AboutPhonAcqContent(
 
         // 4. Local Offline & Data Privacy
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             color = colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
@@ -485,14 +484,14 @@ private fun AboutLinkItemCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colorScheme.surface,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onOpen)
+            .studioClickable(onClick = onOpen)
             .testTag(testTag)
     ) {
         Column(
@@ -510,7 +509,7 @@ private fun AboutLinkItemCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = colorScheme.primaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -538,7 +537,7 @@ private fun AboutLinkItemCard(
                             )
                             if (!roleBadge.isNullOrBlank()) {
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = MaterialTheme.shapes.extraSmall,
                                     color = colorScheme.tertiaryContainer.copy(alpha = 0.8f)
                                 ) {
                                     Text(
@@ -568,7 +567,7 @@ private fun AboutLinkItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onCopy,
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -579,7 +578,7 @@ private fun AboutLinkItemCard(
                             modifier = Modifier.size(15.dp)
                         )
                     }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpen,
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -617,7 +616,7 @@ private fun AboutUpdatePanel(
     val currentVer = AppUpdateManager.normalizeVersion(BuildConfig.VERSION_NAME)
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colorScheme.surface.copy(alpha = 0.90f),
         border = BorderStroke(
             1.dp,
@@ -659,9 +658,9 @@ private fun AboutUpdatePanel(
                                 color = colorScheme.onSurfaceVariant
                             )
                         }
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onCheckUpdates,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 34.dp)
@@ -735,7 +734,7 @@ private fun AboutUpdatePanel(
                                 )
                             }
                         }
-                        TextButton(
+                        StudioTextButton(
                             onClick = onCheckUpdates,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
@@ -810,7 +809,7 @@ private fun AboutUpdatePanel(
 
                     if (release.releaseNotes.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = colorScheme.surfaceContainerLow,
                             border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
@@ -845,9 +844,9 @@ private fun AboutUpdatePanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (asset != null) {
-                            Button(
+                            StudioButton(
                                 onClick = onStartDownload,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -868,9 +867,9 @@ private fun AboutUpdatePanel(
                                     softWrap = false
                                 )
                             }
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { onOpenReleasePage(release.htmlUrl) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -890,9 +889,9 @@ private fun AboutUpdatePanel(
                                 )
                             }
                         } else {
-                            Button(
+                            StudioButton(
                                 onClick = { onOpenReleasePage(release.htmlUrl) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -938,7 +937,7 @@ private fun AboutUpdatePanel(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
+                        StudioTextButton(
                             onClick = onCancelDownload,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier
@@ -962,14 +961,14 @@ private fun AboutUpdatePanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                         )
                     } else {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                         )
                     }
 
@@ -1048,7 +1047,7 @@ private fun AboutUpdatePanel(
                         }
                         if (state.sha256Verified) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = MaterialTheme.shapes.extraSmall,
                                 color = colorScheme.primaryContainer
                             ) {
                                 Text(
@@ -1076,9 +1075,9 @@ private fun AboutUpdatePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
+                        StudioButton(
                             onClick = onInstallDownloaded,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 36.dp)
@@ -1094,9 +1093,9 @@ private fun AboutUpdatePanel(
                             )
                         }
                         if (AppUpdatePlatformBridge.supportsRevealFolder()) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = onOpenFolder,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -1146,7 +1145,7 @@ private fun AboutUpdatePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = {
                                 if (state.pendingRelease != null) {
                                     onStartDownload()
@@ -1154,7 +1153,7 @@ private fun AboutUpdatePanel(
                                     onCheckUpdates()
                                 }
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 34.dp)
@@ -1175,9 +1174,9 @@ private fun AboutUpdatePanel(
                                 softWrap = false
                             )
                         }
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = { onOpenReleasePage(state.releaseUrl) },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 34.dp)

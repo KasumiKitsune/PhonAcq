@@ -813,4 +813,332 @@ class AcousticNeuralF0FusionTest {
         assertNotNull("Disk cache v5 entry should reload after flush", reloaded)
         assertTrue("usedAuxDenoiseForF0=true must survive disk cache v5 round-trip", reloaded!!.usedAuxDenoiseForF0)
     }
+
+    @Test
+    fun deferredSubharmonicRatioMatchesEagerReferenceForClassicViterbiAndJointFusion() {
+        val sr = 16000
+        val speech = synthesizeCreakyDiplophonicVowel(durMs = 420, sampleRate = sr)
+        val padded = padWithRoomTone(speech, sampleRate = sr, leadMs = 120, tailMs = 120, roomAmp = 0.0004f)
+
+        val rawTrack = AcousticAnalyzer.extractBoersmaViterbiPitchTrack(padded, sr, "男", null)
+        assertTrue("Expected voiced frames in creaky vowel", rawTrack.voicedPitchList.isNotEmpty())
+
+        var multiCandVoicedFrames = 0
+        var uncomputedNonWinningCands = 0
+        for (f in 0 until rawTrack.totalFrames) {
+            val base = f * rawTrack.candStride
+            val cnt = rawTrack.candCnt[f]
+            if (rawTrack.frameIsVoicedSeq[f]) {
+                var computedSlot = -1
+                var computedCount = 0
+                for (k in 1 until cnt) {
+                    if (rawTrack.candSubharm[base + k] >= 0.0) {
+                        computedSlot = k
+                        computedCount++
+                    } else {
+                        uncomputedNonWinningCands++
+                    }
+                }
+                assertEquals(
+                    "Exactly one winning candidate per voiced frame should compute subharmonic ratio",
+                    1,
+                    computedCount
+                )
+                if (cnt > 2) multiCandVoicedFrames++
+                val expected = AcousticAnalyzer.computeWideWindowSubharmonicRatio(
+                    pcm = padded,
+                    frameCenter = f * rawTrack.hopSize + rawTrack.frameSize / 2,
+                    lag = rawTrack.candLag[base + computedSlot],
+                    sampleRate = sr
+                ).toFloat()
+                assertEquals(
+                    "Deferred frameSubharmonicRatio[$f] must match direct calculation bit-for-bit",
+                    expected,
+                    rawTrack.frameSubharmonicRatio[f],
+                    0f
+                )
+            } else {
+                assertEquals("Unvoiced frame $f must have 0f subharmonic ratio", 0f, rawTrack.frameSubharmonicRatio[f], 0f)
+                for (k in 0 until cnt) {
+                    assertEquals(
+                        "Unvoiced frame $f slot $k must remain at -1.0 sentinel",
+                        -1.0,
+                        rawTrack.candSubharm[base + k],
+                        0.0
+                    )
+                }
+            }
+        }
+        assertTrue(
+            "Expected voiced frames with multiple DSP candidates to exercise deferred skipping",
+            multiCandVoicedFrames > 0 && uncomputedNonWinningCands > 0
+        )
+
+        // Build an eagerly populated reference BoersmaPitchTrack where every DSP candidate's
+        // subharmonic ratio is pre-computed before joint Viterbi fusion.
+        val eagerCandSubharm = rawTrack.candSubharm.copyOf()
+        for (f in 0 until rawTrack.totalFrames) {
+            val base = f * rawTrack.candStride
+            val center = f * rawTrack.hopSize + rawTrack.frameSize / 2
+            for (k in 1 until rawTrack.candCnt[f]) {
+                eagerCandSubharm[base + k] = AcousticAnalyzer.computeWideWindowSubharmonicRatio(
+                    pcm = padded,
+                    frameCenter = center,
+                    lag = rawTrack.candLag[base + k],
+                    sampleRate = sr
+                )
+            }
+        }
+        val eagerRawTrack = AcousticAnalyzer.BoersmaPitchTrack(
+            hopSize = rawTrack.hopSize,
+            frameSize = rawTrack.frameSize,
+            totalFrames = rawTrack.totalFrames,
+            sampleRate = rawTrack.sampleRate,
+            searchMinHz = rawTrack.searchMinHz,
+            searchMaxHz = rawTrack.searchMaxHz,
+            noiseFloor = rawTrack.noiseFloor,
+            maxFrameRms = rawTrack.maxFrameRms,
+            framePitchHz = rawTrack.framePitchHz.copyOf(),
+            frameMaxAcf = rawTrack.frameMaxAcf.copyOf(),
+            frameRawBestAcf = rawTrack.frameRawBestAcf.copyOf(),
+            frameConfidence = rawTrack.frameConfidence.copyOf(),
+            framePitchSource = rawTrack.framePitchSource.copyOf(),
+            frameRmsArr = rawTrack.frameRmsArr.copyOf(),
+            frameSubharmonicRatio = rawTrack.frameSubharmonicRatio.copyOf(),
+            frameZcrHz = rawTrack.frameZcrHz.copyOf(),
+            frameIsVoicedSeq = rawTrack.frameIsVoicedSeq.copyOf(),
+            maxVoicedFrameRms = rawTrack.maxVoicedFrameRms,
+            voicedPitchList = rawTrack.voicedPitchList.toList(),
+            candStride = rawTrack.candStride,
+            candFreq = rawTrack.candFreq.copyOf(),
+            candStr = rawTrack.candStr.copyOf(),
+            candRawR = rawTrack.candRawR.copyOf(),
+            candSubharm = eagerCandSubharm,
+            candLag = rawTrack.candLag.copyOf(),
+            candCnt = rawTrack.candCnt.copyOf()
+        )
+
+        // Target an alternate (uncomputed) raw DSP candidate via SwiftF0 Rule 1 consensus boost
+        // so joint Viterbi selects a previously deferred candidate and computes it on demand.
+        val altFreqByFrame = FloatArray(rawTrack.totalFrames)
+        for (f in 0 until rawTrack.totalFrames) {
+            val base = f * rawTrack.candStride
+            for (k in 1 until rawTrack.candCnt[f]) {
+                if (rawTrack.candSubharm[base + k] < 0.0 && rawTrack.candFreq[base + k] > 0.0) {
+                    altFreqByFrame[f] = rawTrack.candFreq[base + k].toFloat()
+                    break
+                }
+            }
+        }
+        val hopSec = rawTrack.hopSize.toDouble() / sr
+        val startOffsetSec = (rawTrack.frameSize * 0.5) / sr
+        val neuralTrack = NeuralPitchTrack(
+            hopSec = hopSec,
+            startOffsetSec = startOffsetSec,
+            f0Hz = FloatArray(rawTrack.totalFrames) { f -> altFreqByFrame[f] },
+            confidence = FloatArray(rawTrack.totalFrames) { f -> if (altFreqByFrame[f] > 0f) 0.96f else 0.10f },
+            modelTag = "swift-f0-alt-cand-test"
+        )
+
+        val fusedDeferred = AcousticAnalyzer.fusePitchTracksWithJointViterbi(
+            rawPcm = padded,
+            sampleRate = sr,
+            rawTrack = rawTrack,
+            snrDb = 10f,
+            neuralTrack = neuralTrack
+        )
+        val fusedEager = AcousticAnalyzer.fusePitchTracksWithJointViterbi(
+            rawPcm = padded,
+            sampleRate = sr,
+            rawTrack = eagerRawTrack,
+            snrDb = 10f,
+            neuralTrack = neuralTrack
+        )
+
+        var switchedToDeferredRawDsp = 0
+        for (f in 0 until rawTrack.totalFrames) {
+            val base = f * rawTrack.candStride
+            for (k in 1 until rawTrack.candCnt[f]) {
+                if (rawTrack.candSubharm[base + k] < 0.0 && fusedDeferred.candSubharm[base + k] >= 0.0) {
+                    switchedToDeferredRawDsp++
+                }
+            }
+        }
+        assertTrue(
+            "Expected joint Viterbi to select and populate at least one previously deferred raw DSP candidate",
+            switchedToDeferredRawDsp > 0
+        )
+        assertTrue(
+            "Joint fusion frameSubharmonicRatio must match eager reference bit-for-bit",
+            fusedEager.frameSubharmonicRatio.contentEquals(fusedDeferred.frameSubharmonicRatio)
+        )
+        assertTrue(
+            "Joint fusion framePitchHz must match eager reference bit-for-bit",
+            fusedEager.framePitchHz.contentEquals(fusedDeferred.framePitchHz)
+        )
+        assertTrue(
+            "Joint fusion frameMaxAcf must match eager reference bit-for-bit",
+            fusedEager.frameMaxAcf.contentEquals(fusedDeferred.frameMaxAcf)
+        )
+    }
+
+    @Test
+    fun computeSubharmonicRatioFalseZerosSubharmonicsAndPreservesPitchTrack() {
+        val sr = 48000
+        val vowel = synthesizeVowel(durMs = 360, sampleRate = sr, f0At = { u -> 210.0 - 45.0 * u })
+        val padded = padWithRoomTone(vowel, sampleRate = sr, leadMs = 120, tailMs = 120, roomAmp = 0.0005f)
+
+        val withSub = AcousticAnalyzer.extractBoersmaViterbiPitchTrack(
+            pcm = padded,
+            sampleRate = sr,
+            normGender = "女",
+            pitchRange = null,
+            computeSubharmonicRatio = true
+        )
+        val withoutSub = AcousticAnalyzer.extractBoersmaViterbiPitchTrack(
+            pcm = padded,
+            sampleRate = sr,
+            normGender = "女",
+            pitchRange = null,
+            computeSubharmonicRatio = false
+        )
+
+        assertTrue("Expected non-zero subharmonic ratios when enabled", withSub.frameSubharmonicRatio.any { it > 0f })
+        assertTrue(
+            "frameSubharmonicRatio must be all 0f when computeSubharmonicRatio=false",
+            withoutSub.frameSubharmonicRatio.all { it == 0f }
+        )
+        assertTrue(
+            "candSubharm must remain at -1.0 sentinel when computeSubharmonicRatio=false",
+            withoutSub.candSubharm.all { it == -1.0 }
+        )
+        assertTrue(
+            "framePitchHz must be bit-for-bit identical regardless of computeSubharmonicRatio",
+            withSub.framePitchHz.contentEquals(withoutSub.framePitchHz)
+        )
+        assertTrue(
+            "frameMaxAcf must be bit-for-bit identical regardless of computeSubharmonicRatio",
+            withSub.frameMaxAcf.contentEquals(withoutSub.frameMaxAcf)
+        )
+        assertTrue(
+            "frameIsVoicedSeq must be identical regardless of computeSubharmonicRatio",
+            withSub.frameIsVoicedSeq.contentEquals(withoutSub.frameIsVoicedSeq)
+        )
+        assertEquals(withSub.voicedPitchList, withoutSub.voicedPitchList)
+    }
+
+    @Test
+    fun deferredAndDisabledSubharmonicRatioReduce48kHzLatency() {
+        val sr = 48000
+        val vowel = synthesizeVowel(durMs = 1220, sampleRate = sr, f0At = { u -> 185.0 + 45.0 * sin(PI * u) })
+        val padded = padWithRoomTone(vowel, sampleRate = sr, leadMs = 140, tailMs = 140, roomAmp = 0.0005f)
+        val wav = File(tempDir, "bench_48k_1500ms.wav")
+        writeWav16(wav, padded, sr)
+
+        // Warm up JIT for both extractBoersmaViterbiPitchTrack and analyzeByGender
+        for (i in 0 until 5) {
+            AcousticAnalyzer.extractBoersmaViterbiPitchTrack(padded, sr, "女", null, computeSubharmonicRatio = true)
+            AcousticAnalyzer.extractBoersmaViterbiPitchTrack(padded, sr, "女", null, computeSubharmonicRatio = false)
+            AcousticAnalyzer.clearCache()
+            val res = AcousticAnalyzer.analyzeByGender(
+                file = wav,
+                speakerGender = "女",
+                segmentCount = 1,
+                segmentLabels = listOf("warmup_$i"),
+                engineMode = AcousticEngineMode.CLASSIC
+            )
+            assertNotNull(res)
+        }
+
+        // Measure total vs winning candidates to verify scan reduction
+        val sampleTrack = AcousticAnalyzer.extractBoersmaViterbiPitchTrack(padded, sr, "女", null, computeSubharmonicRatio = true)
+        var totalDspCands = 0
+        var winningDspCands = 0
+        for (f in 0 until sampleTrack.totalFrames) {
+            totalDspCands += (sampleTrack.candCnt[f] - 1).coerceAtLeast(0)
+            if (sampleTrack.frameIsVoicedSeq[f]) winningDspCands++
+        }
+        assertTrue(
+            "Expected multiple DSP candidates per voiced frame (total=$totalDspCands, winning=$winningDspCands)",
+            totalDspCands >= winningDspCands * 2
+        )
+
+        val iters = 11
+        val eagerMs = DoubleArray(iters)
+        val deferredMs = DoubleArray(iters)
+        val disabledMs = DoubleArray(iters)
+        val analyzeMs = DoubleArray(iters)
+
+        for (i in 0 until iters) {
+            val tEager0 = System.nanoTime()
+            val eagerTrack = AcousticAnalyzer.extractBoersmaViterbiPitchTrack(
+                padded, sr, "女", null, computeSubharmonicRatio = true
+            )
+            // Simulate pre-change eager computation on all non-winning candidates
+            for (f in 0 until eagerTrack.totalFrames) {
+                val base = f * eagerTrack.candStride
+                val center = f * eagerTrack.hopSize + eagerTrack.frameSize / 2
+                for (k in 1 until eagerTrack.candCnt[f]) {
+                    if (eagerTrack.candSubharm[base + k] < 0.0) {
+                        AcousticAnalyzer.computeWideWindowSubharmonicRatio(
+                            pcm = padded,
+                            frameCenter = center,
+                            lag = eagerTrack.candLag[base + k],
+                            sampleRate = sr
+                        )
+                    }
+                }
+            }
+            eagerMs[i] = (System.nanoTime() - tEager0) / 1_000_000.0
+
+            val tDef0 = System.nanoTime()
+            AcousticAnalyzer.extractBoersmaViterbiPitchTrack(
+                padded, sr, "女", null, computeSubharmonicRatio = true
+            )
+            deferredMs[i] = (System.nanoTime() - tDef0) / 1_000_000.0
+
+            val tDis0 = System.nanoTime()
+            AcousticAnalyzer.extractBoersmaViterbiPitchTrack(
+                padded, sr, "女", null, computeSubharmonicRatio = false
+            )
+            disabledMs[i] = (System.nanoTime() - tDis0) / 1_000_000.0
+
+            AcousticAnalyzer.clearCache()
+            val tAna0 = System.nanoTime()
+            val res = AcousticAnalyzer.analyzeByGender(
+                file = wav,
+                speakerGender = "女",
+                segmentCount = 1,
+                segmentLabels = listOf("bench_$i"),
+                engineMode = AcousticEngineMode.CLASSIC
+            )
+            analyzeMs[i] = (System.nanoTime() - tAna0) / 1_000_000.0
+            assertNotNull(res)
+            assertTrue("Expected valid voiced result", res!!.isValidVoiced)
+        }
+
+        eagerMs.sort()
+        deferredMs.sort()
+        disabledMs.sort()
+        analyzeMs.sort()
+        val eagerMed = eagerMs[iters / 2]
+        val deferredMed = deferredMs[iters / 2]
+        val disabledMed = disabledMs[iters / 2]
+        val analyzeMed = analyzeMs[iters / 2]
+        println(
+            "BENCHMARK 1.5s 48kHz: eager=${"%.2f".format(eagerMed)}ms, " +
+                "deferred=${"%.2f".format(deferredMed)}ms, " +
+                "disabled=${"%.2f".format(disabledMed)}ms, " +
+                "analyzeByGender(CLASSIC)=${"%.2f".format(analyzeMed)}ms " +
+                "(cands=$totalDspCands, winning=$winningDspCands)"
+        )
+        assertTrue(
+            "Expected deferred (${"%.2f".format(deferredMed)} ms) to be faster than eager (${"%.2f".format(eagerMed)} ms)",
+            deferredMed < eagerMed
+        )
+        assertTrue(
+            "Expected disabled (${"%.2f".format(disabledMed)} ms) to be faster than eager (${"%.2f".format(eagerMed)} ms)",
+            disabledMed < eagerMed
+        )
+    }
 }

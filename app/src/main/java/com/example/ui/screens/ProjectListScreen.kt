@@ -5,10 +5,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.AnimatedDialogVisibility
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.LocalAppWindowMetrics
@@ -33,7 +32,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -49,13 +47,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -80,6 +76,13 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,7 +199,7 @@ fun ProjectListScreen(
                 TopAppBar(
                     navigationIcon = {
                         if (onOpenDrawer != null && !isSplitPaneMode) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onOpenDrawer,
                                 modifier = Modifier.testTag("open_drawer_button")
                             ) {
@@ -235,7 +238,7 @@ fun ProjectListScreen(
                         }
                     },
                     actions = {
-                        TextButton(
+                        StudioTextButton(
                             onClick = { launchImportWorkspace() },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -257,7 +260,7 @@ fun ProjectListScreen(
                             )
                         }
                         if (onOpenWirelessLink != null) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onOpenWirelessLink,
                                 modifier = Modifier.testTag("wireless_link_button")
                             ) {
@@ -268,7 +271,7 @@ fun ProjectListScreen(
                             }
                         }
                         if (onOpenSettings != null && !isSplitPaneMode) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onOpenSettings,
                                 modifier = Modifier.testTag("top_settings_button")
                             ) {
@@ -298,8 +301,10 @@ fun ProjectListScreen(
                         },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.testTag("create_project_fab")
+                        shape = MaterialTheme.shapes.extraLarge,
+                        modifier = Modifier
+                            .desktopHandCursor()
+                            .testTag("create_project_fab")
                     )
                 },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -393,9 +398,9 @@ fun ProjectListScreen(
                                     color = MaterialTheme.colorScheme.outline
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = { launchImportWorkspace() },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .testTag("empty_state_import_zip_button")
@@ -511,16 +516,16 @@ fun ProjectListScreen(
                                             ) {
                                                 // Left Card: Speaker Roster & Groups
                                                 Surface(
-                                                    shape = RoundedCornerShape(20.dp),
+                                                    shape = MaterialTheme.shapes.extraLarge,
                                                     color = speakerCardBg,
                                                     border = BorderStroke(1.dp, speakerCardBorder),
                                                     modifier = Modifier
                                                         .weight(1.14f)
                                                         .studioTactile(speakerCardSrc, pressScale = 0.975f)
-                                                        .clip(RoundedCornerShape(20.dp))
+                                                        .clip(MaterialTheme.shapes.extraLarge)
                                                         .hoverable(speakerCardSrc)
                                                         .pointerHoverIcon(PointerIcon.Hand)
-                                                        .clickable(
+                                                        .studioClickable(
                                                             interactionSource = speakerCardSrc,
                                                             indication = LocalIndication.current
                                                         ) {
@@ -594,16 +599,16 @@ fun ProjectListScreen(
                                                 if (!isSimpleMode) {
                                                     // Right Card: Global Recording Overview & Cleanup
                                                     Surface(
-                                                        shape = RoundedCornerShape(20.dp),
+                                                        shape = MaterialTheme.shapes.extraLarge,
                                                         color = statsCardBg,
                                                         border = BorderStroke(1.dp, statsCardBorder),
                                                         modifier = Modifier
                                                             .weight(0.86f)
                                                             .studioTactile(statsCardSrc, pressScale = 0.975f)
-                                                            .clip(RoundedCornerShape(20.dp))
+                                                            .clip(MaterialTheme.shapes.extraLarge)
                                                             .hoverable(statsCardSrc)
                                                             .pointerHoverIcon(PointerIcon.Hand)
-                                                            .clickable(
+                                                            .studioClickable(
                                                                 interactionSource = statsCardSrc,
                                                                 indication = LocalIndication.current
                                                             ) {
@@ -812,7 +817,7 @@ fun ProjectListScreen(
                 AdaptiveModalSurface(
                     targetMaxWidth = 760.dp,
                     maxHeightFraction = 0.88f,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     containerColor = MaterialTheme.colorScheme.background
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -852,7 +857,7 @@ fun ProjectListScreen(
                 title = { Text(S.project.deleteProjectDialogTitle, fontWeight = FontWeight.Bold) },
                 text = { Text(S.project.deleteProjectDialogBody.withArgs("name" to liveDeleteProj.name)) },
                 confirmButton = {
-                    TextButton(
+                    StudioTextButton(
                         onClick = {
                             viewModel.deleteProject(liveDeleteProj)
                             projectPendingDelete = null
@@ -863,7 +868,7 @@ fun ProjectListScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { projectPendingDelete = null }) {
+                    StudioTextButton(onClick = { projectPendingDelete = null }) {
                         Text(S.common.cancel)
                     }
                 }
@@ -884,7 +889,7 @@ fun ProjectListScreen(
                     )
                 },
                 confirmButton = {
-                    Button(
+                    StudioButton(
                         onClick = {
                             val dir = targetCap.capsuleDir
                             homeCapsulePendingDelete = null
@@ -899,7 +904,7 @@ fun ProjectListScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { homeCapsulePendingDelete = null }) {
+                    StudioTextButton(onClick = { homeCapsulePendingDelete = null }) {
                         Text(S.common.cancel)
                     }
                 }
@@ -933,8 +938,8 @@ fun ProjectListScreen(
 
         AnimatedVisibility(
             visible = isGlobalDropHovering,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(140)),
+            enter = StudioMotion.shortFadeEnter,
+            exit = StudioMotion.shortFadeExit,
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -945,7 +950,7 @@ fun ProjectListScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.primaryContainer,
                     border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
                     tonalElevation = 4.dp,
@@ -1028,7 +1033,7 @@ fun ProjectItemCard(
     val isCardPressed by cardHoverSrc.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
         targetValue = if (isCardPressed) 0.972f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "projectCardPressScale_${project.id}"
     )
     val cardBgColor by animateColorAsState(
@@ -1045,7 +1050,7 @@ fun ProjectItemCard(
             )
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(130),
+        animationSpec = StudioMotion.microTween(),
         label = "projectCardBg_${project.id}"
     )
     val cardBorderColor by animateColorAsState(
@@ -1054,12 +1059,12 @@ fun ProjectItemCard(
             isCardHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         },
-        animationSpec = tween(130),
+        animationSpec = StudioMotion.microTween(),
         label = "projectCardBorder_${project.id}"
     )
     val animatedProgress by animateFloatAsState(
         targetValue = displayProgress,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.8f),
         label = "projectCardProgress_${project.id}"
     )
 
@@ -1070,9 +1075,9 @@ fun ProjectItemCard(
                 scaleX = cardScale
                 scaleY = cardScale
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(cardHoverSrc)
-            .pointerHoverIcon(PointerIcon.Hand)
+            .desktopHandCursor()
             .combinedClickable(
                 interactionSource = cardHoverSrc,
                 indication = LocalIndication.current,
@@ -1083,7 +1088,7 @@ fun ProjectItemCard(
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         border = BorderStroke(if (isCardPressed || isCardHovered) 1.5.dp else 1.dp, cardBorderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        shape = RoundedCornerShape(24.dp)
+        shape = MaterialTheme.shapes.extraLarge
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -1112,7 +1117,7 @@ fun ProjectItemCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Text(
@@ -1127,7 +1132,7 @@ fun ProjectItemCard(
                         }
                         if (!isSimpleMode && project.assignedSpeakerIds.isBlank() && project.speakerGroupName.isNotBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier = Modifier.weight(1f, fill = false)
                             ) {
@@ -1177,7 +1182,7 @@ fun ProjectItemCard(
                         animationSpec = StudioMotion.microTween(),
                         label = "ProjManageSpkIconTint"
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = onManageGroupSpeakers,
                         interactionSource = manageSpkSrc,
                         modifier = Modifier
@@ -1200,7 +1205,7 @@ fun ProjectItemCard(
                         animationSpec = StudioMotion.microTween(),
                         label = "ProjEditIconTint"
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = onEditDetails,
                         interactionSource = editSrc,
                         modifier = Modifier
@@ -1223,7 +1228,7 @@ fun ProjectItemCard(
                         animationSpec = StudioMotion.microTween(),
                         label = "ProjDelIconTint"
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = onDelete,
                         interactionSource = delSrc,
                         modifier = Modifier
@@ -1283,17 +1288,17 @@ fun ProjectItemCard(
                         label = "EmptyAddSpeakerChipBorder"
                     )
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = addBg,
                         border = BorderStroke(1.dp, addBorder),
                         modifier = Modifier
                             .studioTactile(addSpkSrc, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .hoverable(addSpkSrc)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(
-                                interactionSource = addSpkSrc,
-                                indication = null
+                            .studioClickable(
+                                shape = MaterialTheme.shapes.small,
+                                interactionSource = addSpkSrc
                             ) { onManageGroupSpeakers() }
                     ) {
                         Row(
@@ -1356,18 +1361,18 @@ fun ProjectItemCard(
                             }
 
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = chipBg,
                                 border = BorderStroke(1.dp, chipBorder),
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .studioTactile(chipSrc, pressScale = 0.96f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .hoverable(chipSrc)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable(
-                                        interactionSource = chipSrc,
-                                        indication = null
+                                    .studioClickable(
+                                        shape = MaterialTheme.shapes.small,
+                                        interactionSource = chipSrc
                                     ) { onSpeakerChipClick(spkInfo.speaker) }
                             ) {
                                 Row(
@@ -1436,17 +1441,17 @@ fun ProjectItemCard(
                                 )
 
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = moreBg,
                                     border = BorderStroke(1.dp, moreBorder),
                                     modifier = Modifier
                                         .studioTactile(moreSrc, pressScale = 0.95f)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .hoverable(moreSrc)
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable(
-                                            interactionSource = moreSrc,
-                                            indication = null
+                                        .studioClickable(
+                                            shape = MaterialTheme.shapes.small,
+                                            interactionSource = moreSrc
                                         ) { showAllSpeakersPopover = true }
                                         .testTag("project_more_speakers_${project.id}")
                                 ) {
@@ -1478,7 +1483,7 @@ fun ProjectItemCard(
                                 DropdownMenu(
                                     expanded = showAllSpeakersPopover,
                                     onDismissRequest = { showAllSpeakersPopover = false },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     containerColor = cs.surface,
                                     border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.7f)),
                                     shadowElevation = 6.dp,
@@ -1542,16 +1547,16 @@ fun ProjectItemCard(
                                                 else -> cs.onSurfaceVariant
                                             }
                                             Surface(
-                                                shape = RoundedCornerShape(9.dp),
+                                                shape = MaterialTheme.shapes.small,
                                                 color = rowBg,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .clip(MaterialTheme.shapes.small)
                                                     .hoverable(rowSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable(
-                                                        interactionSource = rowSrc,
-                                                        indication = null
+                                                    .studioClickable(
+                                                        shape = MaterialTheme.shapes.small,
+                                                        interactionSource = rowSrc
                                                     ) {
                                                         showAllSpeakersPopover = false
                                                         onSpeakerChipClick(spkInfo.speaker)
@@ -1594,7 +1599,7 @@ fun ProjectItemCard(
                                                         }
                                                     }
                                                     Surface(
-                                                        shape = RoundedCornerShape(6.dp),
+                                                        shape = MaterialTheme.shapes.extraSmall,
                                                         color = when {
                                                             isDone -> extendedColors.successContainer
                                                             isStarted -> cs.primaryContainer
@@ -1635,17 +1640,17 @@ fun ProjectItemCard(
                                         label = "SpkPopoverManageBg"
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(9.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         color = mgrBg,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 6.dp)
-                                            .clip(RoundedCornerShape(9.dp))
+                                            .clip(MaterialTheme.shapes.small)
                                             .hoverable(mgrRowSrc)
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(
-                                                interactionSource = mgrRowSrc,
-                                                indication = null
+                                            .studioClickable(
+                                                shape = MaterialTheme.shapes.small,
+                                                interactionSource = mgrRowSrc
                                             ) {
                                                 showAllSpeakersPopover = false
                                                 onManageGroupSpeakers()
@@ -1720,7 +1725,7 @@ fun ProjectItemCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(MaterialTheme.shapes.extraSmall),
                     color = if (displayProgress >= 1f) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     gapSize = 0.dp,
@@ -1832,7 +1837,7 @@ fun SpeakerManagerPage(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (isFormOpen) {
                                 showCreateSpeakerForm = false
@@ -1871,8 +1876,10 @@ fun SpeakerManagerPage(
                     },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.testTag("add_speaker_fab")
+                    shape = MaterialTheme.shapes.extraLarge,
+                    modifier = Modifier
+                            .desktopHandCursor()
+                            .testTag("add_speaker_fab")
                 )
             }
         },
@@ -1899,7 +1906,7 @@ fun SpeakerManagerPage(
                             .padding(vertical = 8.dp)
                             .align(Alignment.TopCenter)
                             .predictiveBackLayer(formBackState),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
@@ -1932,7 +1939,7 @@ fun SpeakerManagerPage(
                                     .fillMaxWidth()
                                     .testTag("speaker_form_name_input"),
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = MaterialTheme.shapes.medium
                             )
 
                             if (!isSimpleMode) {
@@ -1979,7 +1986,7 @@ fun SpeakerManagerPage(
                                     placeholder = { Text(S.speaker.dialectPlaceholder) },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = MaterialTheme.shapes.medium
                                 )
                                 OutlinedTextField(
                                     value = ageFieldText,
@@ -1988,7 +1995,7 @@ fun SpeakerManagerPage(
                                     placeholder = { Text("25") },
                                     modifier = Modifier.width(104.dp),
                                     singleLine = true,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = MaterialTheme.shapes.medium
                                 )
                             }
 
@@ -2016,14 +2023,14 @@ fun SpeakerManagerPage(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 maxLines = 3,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = MaterialTheme.shapes.medium
                             )
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(
+                                StudioTextButton(
                                     onClick = {
                                         showCreateSpeakerForm = false
                                         speakerToEdit = null
@@ -2032,9 +2039,9 @@ fun SpeakerManagerPage(
                                     Text(S.common.cancel, maxLines = 1, softWrap = false)
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Button(
+                                StudioButton(
                                     onClick = {
-                                        if (isSavingSpeaker || formMode == SpeakerFormMode.Closed) return@Button
+                                        if (isSavingSpeaker || formMode == SpeakerFormMode.Closed) return@StudioButton
                                         isSavingSpeaker = true
                                         val ageVal = (ageFieldText.toIntOrNull() ?: 25).coerceIn(1, 120)
                                         val resolvedDialect = dialectField.trim().ifBlank { S.speaker.defaultDialectMandarin }
@@ -2066,7 +2073,7 @@ fun SpeakerManagerPage(
                                         }
                                     },
                                     enabled = nameField.isNotBlank() && !isSavingSpeaker && formMode != SpeakerFormMode.Closed,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = MaterialTheme.shapes.medium
                                 ) {
                                     Text(S.speaker.saveSpeakerButton, maxLines = 1, softWrap = false)
                                 }
@@ -2238,7 +2245,7 @@ fun SpeakerManagerPage(
             title = { Text(S.speaker.deleteSpeakerTitle, fontWeight = FontWeight.Bold) },
             text = { Text(S.speaker.deleteSpeakerBody.withArgs("name" to targetSpeaker.name)) },
             confirmButton = {
-                TextButton(
+                StudioTextButton(
                     onClick = {
                         if (speakers.size > 1) {
                             viewModel.deleteSpeaker(targetSpeaker)
@@ -2251,7 +2258,7 @@ fun SpeakerManagerPage(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { speakerPendingDelete = null }) {
+                StudioTextButton(onClick = { speakerPendingDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -2297,7 +2304,7 @@ internal fun SpeakerProfileCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cs.surface,
         border = BorderStroke(1.dp, cardBorder),
         shadowElevation = 0.dp,
@@ -2319,7 +2326,7 @@ internal fun SpeakerProfileCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.primaryContainer,
                     border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.16f)),
                     modifier = Modifier.size(44.dp)
@@ -2352,7 +2359,7 @@ internal fun SpeakerProfileCard(
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = cs.surfaceContainerHigh,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         ) {
@@ -2374,7 +2381,7 @@ internal fun SpeakerProfileCard(
                     ) {
                         // Dialect metadata pill
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = cs.secondaryContainer.copy(alpha = 0.72f)
                         ) {
                             Row(
@@ -2402,7 +2409,7 @@ internal fun SpeakerProfileCard(
                         if (!isSimpleMode && speaker.groupList.isNotEmpty()) {
                             speaker.groupList.forEach { grp ->
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = MaterialTheme.shapes.extraSmall,
                                     color = cs.tertiaryContainer
                                 ) {
                                     Row(
@@ -2457,7 +2464,7 @@ internal fun SpeakerProfileCard(
             // Tier 2: Full-width Embedded Acoustic Pitch Calibration Strip (Advanced mode)
             if (!isSimpleMode) {
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.surfaceContainer,
                     border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.42f)),
                     modifier = Modifier.fillMaxWidth()
@@ -2483,7 +2490,7 @@ internal fun SpeakerProfileCard(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(7.dp),
+                                    shape = MaterialTheme.shapes.small,
                                     color = if (pitchRange != null) {
                                         cs.primaryContainer.copy(alpha = 0.85f)
                                     } else {
@@ -2628,16 +2635,16 @@ private fun SpeakerCardIconAction(
     )
 
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.small,
         color = bg,
         border = BorderStroke(1.dp, border),
         modifier = Modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(MaterialTheme.shapes.small)
             .hoverable(src)
             .studioTactile(src, pressScale = 0.92f)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .studioClickable(shape = MaterialTheme.shapes.small, interactionSource = src, onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2685,14 +2692,14 @@ private fun SpeakerPitchMiniPill(
     )
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.small,
         color = bg,
         border = BorderStroke(1.dp, border),
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(MaterialTheme.shapes.small)
             .hoverable(src, enabled = enabled)
             .studioTactile(src, enabled = enabled, pressScale = 0.96f)
-            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+            .studioClickable(shape = MaterialTheme.shapes.small, interactionSource = src, enabled = enabled, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2743,7 +2750,7 @@ fun MultiSelectSpeakerGroupField(
                 .fillMaxWidth()
                 .testTag("speaker_form_group_input"),
             singleLine = true,
-            shape = RoundedCornerShape(14.dp)
+            shape = MaterialTheme.shapes.medium
         )
         if (allDisplayGroups.isNotEmpty()) {
             Row(
@@ -2768,8 +2775,8 @@ fun MultiSelectSpeakerGroupField(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { onGroupFieldChange("") }
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .studioClickable { onGroupFieldChange("") }
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -2831,7 +2838,7 @@ internal fun ProjectAssignedSpeakersActionRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(1.dp, rowBorder),
         shadowElevation = 0.dp,
@@ -2839,12 +2846,12 @@ internal fun ProjectAssignedSpeakersActionRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 46.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(rowSrc)
             .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.medium,
                 interactionSource = rowSrc,
-                indication = null,
                 onClick = onClick
             )
             .testTag("project_assigned_speakers_action_row")
@@ -2905,7 +2912,7 @@ internal fun ProjectAssignedSpeakersActionRow(
             }
 
             Surface(
-                shape = RoundedCornerShape(9.dp),
+                shape = MaterialTheme.shapes.small,
                 color = cs.primaryContainer
             ) {
                 Text(
@@ -2979,7 +2986,7 @@ fun ProjectDetailEditDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = 540.dp,
                 maxHeightFraction = 0.88f,
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.imePadding()
             ) {
@@ -3008,7 +3015,7 @@ fun ProjectDetailEditDialog(
                         label = { Text(S.project.projectNameLabel) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = MaterialTheme.shapes.medium
                     )
 
                     OutlinedTextField(
@@ -3017,7 +3024,7 @@ fun ProjectDetailEditDialog(
                         label = { Text(S.project.projectDescLabel) },
                         modifier = Modifier.fillMaxWidth(),
                         maxLines = 3,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = MaterialTheme.shapes.medium
                     )
 
                     if (onManageProjectSpeakers != null) {
@@ -3032,17 +3039,17 @@ fun ProjectDetailEditDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { isEditingMode = false }) {
+                        StudioTextButton(onClick = { isEditingMode = false }) {
                             Text(S.project.backToDetailButton, maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Button(
+                        StudioButton(
                             onClick = {
                                 if (edtName.isNotBlank()) {
                                     onUpdate(edtName.trim(), edtDesc.trim(), project.speakerGroupName)
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp)
+                            shape = MaterialTheme.shapes.medium
                         ) {
                             Text(S.project.saveChangesButton, maxLines = 1, softWrap = false)
                         }
@@ -3053,7 +3060,7 @@ fun ProjectDetailEditDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -3114,7 +3121,7 @@ fun ProjectDetailEditDialog(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (onOpenInWordEditor != null) {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = onOpenInWordEditor,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
@@ -3124,7 +3131,7 @@ fun ProjectDetailEditDialog(
                                         Text(S.project.openWordListEditor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
                                 }
-                                TextButton(
+                                StudioTextButton(
                                     onClick = { showAddWordRow = !showAddWordRow },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
@@ -3156,7 +3163,7 @@ fun ProjectDetailEditDialog(
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         if (newWordText.isNotBlank()) {
                                             viewModel.addWordToProject(project.id, newWordText, newWordRemark)
@@ -3208,7 +3215,7 @@ fun ProjectDetailEditDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(175.dp),
-                                shape = RoundedCornerShape(16.dp),
+                                shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                 )
@@ -3224,8 +3231,8 @@ fun ProjectDetailEditDialog(
                                             Row(
                                                 modifier = studioAnimateItem()
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable {
+                                                    .clip(MaterialTheme.shapes.small)
+                                                    .studioClickable {
                                                         wordBeingEdited = word
                                                     }
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -3272,7 +3279,7 @@ fun ProjectDetailEditDialog(
                                                             tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
                                                             modifier = Modifier
                                                                 .size(16.dp)
-                                                                .clickable {
+                                                                .studioClickable {
                                                                     viewModel.deleteWordItem(word)
                                                                 }
                                                         )
@@ -3295,14 +3302,14 @@ fun ProjectDetailEditDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                                 val clip = android.content.ClipData.newPlainText("word_list", wordsTextToCopy)
                                                 clipboard?.setPrimaryClip(clip)
                                                 Toast.makeText(context, S.project.copiedFullWordListToast, Toast.LENGTH_SHORT).show()
                                             },
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("copy_all_words_button")
@@ -3312,9 +3319,9 @@ fun ProjectDetailEditDialog(
                                             Text(S.project.copyFullWordList, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                         }
                                         if (onOpenSmartMergeImport != null) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = onOpenSmartMergeImport,
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .testTag("merge_import_into_project_button")
@@ -3330,14 +3337,14 @@ fun ProjectDetailEditDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                                 val clip = android.content.ClipData.newPlainText("word_list", wordsTextToCopy)
                                                 clipboard?.setPrimaryClip(clip)
                                                 Toast.makeText(context, S.project.copiedFullWordListToast, Toast.LENGTH_SHORT).show()
                                             },
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("copy_all_words_button")
@@ -3347,9 +3354,9 @@ fun ProjectDetailEditDialog(
                                             Text(S.project.copyFullWordList, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                         }
                                         if (onOpenSmartMergeImport != null) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = onOpenSmartMergeImport,
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .testTag("merge_import_into_project_button")
@@ -3370,12 +3377,12 @@ fun ProjectDetailEditDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TextButton(onClick = { isEditingMode = true }) {
+                        StudioTextButton(onClick = { isEditingMode = true }) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(S.project.modifyProjectInfo, maxLines = 1, softWrap = false)
                         }
-                        Button(onClick = onDismiss, shape = RoundedCornerShape(14.dp)) {
+                        StudioButton(onClick = onDismiss, shape = MaterialTheme.shapes.medium) {
                             Text(S.common.close, maxLines = 1, softWrap = false)
                         }
                     }
@@ -3410,7 +3417,7 @@ fun ProjectDetailEditDialog(
                 }
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         if (editWText.isNotBlank()) {
                             viewModel.updateWordItem(target, editWText, editWRemark)
@@ -3422,7 +3429,7 @@ fun ProjectDetailEditDialog(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { wordBeingEdited = null }) {
+                StudioTextButton(onClick = { wordBeingEdited = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -3441,7 +3448,7 @@ private fun WirelessHomeBackupBanner(
     onDeleteCapsule: (com.example.link.WirelessSessionCapsuleSummary) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
         modifier = Modifier
@@ -3487,7 +3494,7 @@ private fun WirelessHomeBackupBanner(
 
             if (pendingSyncCount > 0) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -3506,9 +3513,9 @@ private fun WirelessHomeBackupBanner(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onRescuePending,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text("整理到本机备份", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -3519,7 +3526,7 @@ private fun WirelessHomeBackupBanner(
 
             capsules.forEach { cap ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -3539,7 +3546,7 @@ private fun WirelessHomeBackupBanner(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(
+                            StudioIconButton(
                                 onClick = { onDeleteCapsule(cap) },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -3557,9 +3564,9 @@ private fun WirelessHomeBackupBanner(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Button(
+                            StudioButton(
                                 onClick = { onImportCapsule(cap) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -3569,9 +3576,9 @@ private fun WirelessHomeBackupBanner(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("归入本机项目", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { onExportCapsuleZip(cap) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                             ) {

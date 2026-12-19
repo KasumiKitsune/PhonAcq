@@ -2,14 +2,11 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -23,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material3.Icon
@@ -45,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -62,6 +59,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.studioClickable
 
 private class ZoomAnimJobHolder(var job: Job? = null)
 
@@ -81,7 +80,7 @@ fun ZoomableWordImage(
     modifier: Modifier = Modifier,
     minScale: Float = 1f,
     maxScale: Float = 4.5f,
-    cornerRadius: Dp = 12.dp,
+    shape: Shape = MaterialTheme.shapes.medium,
     showZoomBadge: Boolean = true,
     onZoomActiveChanged: ((Boolean) -> Unit)? = null
 ) {
@@ -147,7 +146,7 @@ fun ZoomableWordImage(
             launch {
                 scaleAnim.animateTo(
                     targetValue = targetScale,
-                    animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = StudioMotion.gentleSpring(dampingRatio = dampingRatio)
                 ) {
                     scaleState.floatValue = value
                 }
@@ -155,7 +154,7 @@ fun ZoomableWordImage(
             launch {
                 offsetAnim.animateTo(
                     targetValue = targetOffset,
-                    animationSpec = spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = StudioMotion.gentleSpring(dampingRatio = dampingRatio)
                 ) {
                     offsetState.value = value
                 }
@@ -166,8 +165,6 @@ fun ZoomableWordImage(
     fun animateResetZoom() {
         animateTransformTo(targetScale = 1f, targetOffset = Offset.Zero, dampingRatio = 0.78f)
     }
-
-    val shape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
@@ -296,7 +293,7 @@ fun ZoomableWordImage(
                     .padding(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.78f),
                     border = BorderStroke(
                         0.8.dp,
@@ -304,8 +301,8 @@ fun ZoomableWordImage(
                     ),
                     shadowElevation = 2.dp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { animateResetZoom() }
+                        .clip(CircleShape)
+                        .studioClickable { animateResetZoom() }
                         .testTag("reset_word_image_zoom_chip")
                 ) {
                     Row(

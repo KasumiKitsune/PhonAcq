@@ -3,13 +3,13 @@ package com.example.textgrid.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioMotion
 import com.example.ui.components.rememberStudioInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,6 +78,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.studioClickable
 
 /**
  * Refined, pure read-only TextGrid card with single-row header and seamless `[Score | Source]` toggle.
@@ -175,7 +176,7 @@ fun TextGridPreviewCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = palette.surfaceBg,
         border = BorderStroke(0.75.dp, palette.cardBorder),
         tonalElevation = 0.dp
@@ -226,7 +227,7 @@ fun TextGridPreviewCard(
 
                 // Minimal icon actions (Play/Stop, Copy, Full Screen)
                 if (hasPairedAudio && onPlayRange != null) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (effectiveIsPlaying) {
                                 demoSweepRange = null
@@ -248,7 +249,7 @@ fun TextGridPreviewCard(
                         )
                     }
                 } else if (enableDemoPlaySweep) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (demoSweepRange != null) {
                                 demoSweepRange = null
@@ -268,7 +269,7 @@ fun TextGridPreviewCard(
                     }
                 }
 
-                IconButton(
+                StudioIconButton(
                     onClick = {
                         if (rawSourceOverride != null) {
                             clipboard.setText(AnnotatedString(rawSourceOverride))
@@ -298,7 +299,7 @@ fun TextGridPreviewCard(
                 }
 
                 if (onOpenFullViewer != null) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenFullViewer,
                         modifier = Modifier.size(30.dp)
                     ) {
@@ -454,7 +455,7 @@ fun TextGridModePillToggle(
     modifier: Modifier = Modifier
 ) {
     val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = CircleShape
     val hPad = if (compact) 8.dp else 10.dp
     val vPad = if (compact) 3.dp else 4.dp
     val fontSize = if (compact) 11.sp else 11.5.sp
@@ -520,9 +521,9 @@ fun TextGridModePillToggle(
                     .background(scoreBg)
                     .hoverable(scoreSrc)
                     .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                    .clickable(
+                    .studioClickable(
+                        shape = pillShape,
                         interactionSource = scoreSrc,
-                        indication = null,
                         onClick = onSelectScore
                     )
                     .padding(horizontal = hPad, vertical = vPad),
@@ -543,9 +544,9 @@ fun TextGridModePillToggle(
                     .background(sourceBg)
                     .hoverable(sourceSrc)
                     .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                    .clickable(
+                    .studioClickable(
+                        shape = pillShape,
                         interactionSource = sourceSrc,
-                        indication = null,
                         onClick = onSelectSource
                     )
                     .padding(horizontal = hPad, vertical = vPad),
@@ -604,31 +605,17 @@ private fun PreviewSourceTabContent(
 
     val sourceText = sourcePair.first
     val spanMap = sourcePair.second
-    val effectivePlayhead = playheadTimeProvider()?.takeIf { it.isFinite() }
-
-    val highlightResult = remember(effectivePlayhead, selection, doc, spanMap) {
-        val set = LinkedHashSet<Int>()
-        var primary: Int? = null
-        if (effectivePlayhead != null) {
-            val playLines = spanMap.linesForTime(effectivePlayhead, doc, selection?.tierIndexOrNull)
-            if (playLines.isNotEmpty()) {
-                primary = playLines.first()
-                set.addAll(playLines)
-            }
-        }
-        val selSpan = spanMap.spanForSelection(selection, doc)
-        if (selSpan != null) {
-            if (primary == null) primary = selSpan.startLine
-            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
-        }
-        set to primary
-    }
+    val highlightState by rememberSourceHighlightState(
+        spanMap = spanMap,
+        doc = doc,
+        selection = selection,
+        playheadTimeProvider = playheadTimeProvider
+    )
 
     TextGridSourceViewer(
         sourceText = sourceText,
         palette = palette,
-        highlightedLines = highlightResult.first,
-        scrollToLine = highlightResult.second,
+        highlightState = highlightState,
         maxHeight = maxHeight
     )
 }

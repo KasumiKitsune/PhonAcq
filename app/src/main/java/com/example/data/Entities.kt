@@ -184,6 +184,11 @@ data class SpeakerRecordingCountTuple(
     val recordedCount: Int
 )
 
+data class WordSpeakerCountTuple(
+    val wordId: Long,
+    val speakerCount: Int
+)
+
 data class ProjectSpeakerRecordingCountTuple(
     val projectId: Long,
     val speakerId: Long,

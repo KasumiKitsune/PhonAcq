@@ -10,13 +10,7 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -46,16 +39,13 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -95,6 +85,10 @@ import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.studioAnimateSize
 import com.example.viewmodel.RecordingViewModel
 import kotlin.math.max
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -311,7 +305,7 @@ fun RecordingScreen(
                                     .padding(end = 8.dp)
                             ) {
                                 if (!isSplitPaneMode || participantCleanMode) {
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = {
                                             if (participantCleanMode) {
                                                 viewModel.setParticipantCleanMode(false)
@@ -390,12 +384,12 @@ fun RecordingScreen(
                                                 label = "shortCleanTextChipBg"
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = MaterialTheme.shapes.small,
                                                 color = textChipBg,
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clip(MaterialTheme.shapes.small)
                                                     .pointerHoverIcon(PointerIcon.Hand)
-                                                    .clickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
+                                                    .studioClickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
                                                     .testTag("clean_mode_toggle_word_text_chip")
                                             ) {
                                                 Text(
@@ -424,12 +418,12 @@ fun RecordingScreen(
                                             label = "shortCleanRemarkChipBg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             color = remarkChipBg,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(MaterialTheme.shapes.small)
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
+                                                .studioClickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
                                                 .testTag("clean_mode_toggle_remark_chip")
                                         ) {
                                             Text(
@@ -458,14 +452,14 @@ fun RecordingScreen(
                                     label = "shortCleanPillBg"
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = shortCleanBg,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 34.dp)
                                         .studioAnimateSize()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .pointerHoverIcon(PointerIcon.Hand)
-                                        .clickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
+                                        .studioClickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
                                         .testTag("participant_clean_mode_button")
                                 ) {
                                     Row(
@@ -504,39 +498,48 @@ fun RecordingScreen(
                                         }
                                     }
                                 }
-                                if (!participantCleanMode) {
-                                    IconButton(
-                                        onClick = onViewArchive,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("view_archive_button")
+                                AnimatedVisibility(
+                                    visible = !participantCleanMode,
+                                    enter = StudioMotion.horizontalPaneEnterFromEnd(),
+                                    exit = StudioMotion.horizontalPaneExitToEnd()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.LibraryMusic,
-                                            contentDescription = S.recording.openArchiveDesc,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
-                                                onToggleQuickSettingsSidebar()
-                                            } else {
-                                                showSettingsSheet = true
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("vad_settings_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Tune,
-                                            contentDescription = S.recording.openQuickSettingsDesc,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        StudioIconButton(
+                                            onClick = onViewArchive,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .testTag("view_archive_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.LibraryMusic,
+                                                contentDescription = S.recording.openArchiveDesc,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        StudioIconButton(
+                                            onClick = {
+                                                if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
+                                                    onToggleQuickSettingsSidebar()
+                                                } else {
+                                                    showSettingsSheet = true
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .testTag("vad_settings_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Tune,
+                                                contentDescription = S.recording.openQuickSettingsDesc,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -584,7 +587,7 @@ fun RecordingScreen(
                         },
                         navigationIcon = {
                             if (!isSplitPaneMode || participantCleanMode) {
-                                IconButton(
+                                StudioIconButton(
                                     onClick = {
                                         if (participantCleanMode) {
                                             viewModel.setParticipantCleanMode(false)
@@ -622,13 +625,13 @@ fun RecordingScreen(
                                             label = "cleanTextChipBg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             color = textChipBg,
                                             modifier = Modifier
                                                 .padding(end = 6.dp)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(MaterialTheme.shapes.medium)
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
+                                                .studioClickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
                                                 .testTag("clean_mode_toggle_word_text_chip")
                                         ) {
                                             Text(
@@ -657,13 +660,13 @@ fun RecordingScreen(
                                         label = "cleanRemarkChipBg"
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = remarkChipBg,
                                         modifier = Modifier
                                             .padding(end = 6.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(MaterialTheme.shapes.medium)
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
+                                            .studioClickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
                                             .testTag("clean_mode_toggle_remark_chip")
                                     ) {
                                         Text(
@@ -693,15 +696,15 @@ fun RecordingScreen(
                                 label = "cleanPillBg"
                             )
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = cleanPillBg,
                                 modifier = Modifier
                                     .padding(end = if (participantCleanMode) 4.dp else 2.dp)
                                     .defaultMinSize(minHeight = 36.dp)
                                     .studioAnimateSize()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
+                                    .studioClickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
                                     .testTag("participant_clean_mode_button")
                             ) {
                                 Row(
@@ -741,45 +744,51 @@ fun RecordingScreen(
                                 }
                             }
 
-                            if (!participantCleanMode) {
-                                if (onOpenWirelessLink != null) {
-                                    IconButton(
-                                        onClick = onOpenWirelessLink,
+                            AnimatedVisibility(
+                                visible = !participantCleanMode,
+                                enter = StudioMotion.horizontalPaneEnterFromEnd(),
+                                exit = StudioMotion.horizontalPaneExitToEnd()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (onOpenWirelessLink != null) {
+                                        StudioIconButton(
+                                            onClick = onOpenWirelessLink,
+                                            modifier = Modifier
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .testTag("recording_wireless_link_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Devices,
+                                                contentDescription = S.nav.wirelessLink
+                                            )
+                                        }
+                                    }
+                                    StudioIconButton(
+                                        onClick = onViewArchive,
                                         modifier = Modifier
                                             .pointerHoverIcon(PointerIcon.Hand)
-                                            .testTag("recording_wireless_link_button")
+                                            .testTag("view_archive_button")
                                     ) {
                                         Icon(
-                                            Icons.Default.Devices,
-                                            contentDescription = S.nav.wirelessLink
+                                            Icons.Default.LibraryMusic,
+                                            contentDescription = S.recording.openArchiveDesc,
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                }
-                                IconButton(
-                                    onClick = onViewArchive,
-                                    modifier = Modifier
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .testTag("view_archive_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.LibraryMusic,
-                                        contentDescription = S.recording.openArchiveDesc,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
-                                            onToggleQuickSettingsSidebar()
-                                        } else {
-                                            showSettingsSheet = true
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                        .testTag("vad_settings_button")
-                                ) {
-                                    Icon(Icons.Default.Tune, contentDescription = S.recording.openQuickSettingsDesc)
+                                    StudioIconButton(
+                                        onClick = {
+                                            if (isSplitPaneMode && onToggleQuickSettingsSidebar != null) {
+                                                onToggleQuickSettingsSidebar()
+                                            } else {
+                                                showSettingsSheet = true
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .pointerHoverIcon(PointerIcon.Hand)
+                                            .testTag("vad_settings_button")
+                                    ) {
+                                        Icon(Icons.Default.Tune, contentDescription = S.recording.openQuickSettingsDesc)
+                                    }
                                 }
                             }
                         },
@@ -884,7 +893,7 @@ fun RecordingScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = { dismissBluetoothBanner = true },
                                         modifier = Modifier
                                             .size(24.dp)
@@ -911,7 +920,7 @@ fun RecordingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { showSpeakerDialog = true }
+                                    .studioClickable { showSpeakerDialog = true }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -928,7 +937,7 @@ fun RecordingScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = { dismissSampleSpeakerTip = true },
                                         modifier = Modifier
                                             .size(24.dp)
@@ -946,11 +955,11 @@ fun RecordingScreen(
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            val reducedMotion = com.example.ui.components.LocalReducedMotion.current
                             AnimatedContent(
                                 targetState = isWideWorkspace,
                                 transitionSpec = {
-                                    (fadeIn(tween(210)) + scaleIn(initialScale = 0.985f, animationSpec = tween(210))) togetherWith
-                                        fadeOut(tween(150))
+                                    StudioMotion.pageFadeScale(reducedMotion)
                                 },
                                 label = "RecordingWideModeTransition",
                                 modifier = Modifier.fillMaxSize()
@@ -1077,7 +1086,7 @@ fun RecordingScreen(
                             Text(S.recording.overwriteDialogBody.withArgs("word" to currentWord.text))
                         },
                         confirmButton = {
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     showOverwriteConfirmDialog = false
                                     viewModel.triggerStartRecording()
@@ -1087,7 +1096,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showOverwriteConfirmDialog = false }) {
+                            StudioTextButton(onClick = { showOverwriteConfirmDialog = false }) {
                                 Text(S.common.cancel)
                             }
                         }
@@ -1109,7 +1118,7 @@ fun RecordingScreen(
                             )
                         },
                         confirmButton = {
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     viewModel.removeRecordingOfWord(targetWord)
                                     wordPendingDelete = null
@@ -1120,7 +1129,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { wordPendingDelete = null }) {
+                            StudioTextButton(onClick = { wordPendingDelete = null }) {
                                 Text(S.common.cancel)
                             }
                         }
@@ -1141,7 +1150,7 @@ fun RecordingScreen(
                             )
                         },
                         confirmButton = {
-                            Button(
+                            StudioButton(
                                 onClick = {
                                     val pid = activeProject?.id
                                     val sid = activeSpeaker?.id
@@ -1156,7 +1165,7 @@ fun RecordingScreen(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showClearAllConfirmDialog = false }) {
+                            StudioTextButton(onClick = { showClearAllConfirmDialog = false }) {
                                 Text(S.common.cancel)
                             }
                         }
@@ -1191,7 +1200,7 @@ fun RecordingScreen(
                         }
                     },
                     confirmButton = {
-                        Button(onClick = { showOnboardingTip = false }) {
+                        StudioButton(onClick = { showOnboardingTip = false }) {
                             Text(S.common.gotIt)
                         }
                     }

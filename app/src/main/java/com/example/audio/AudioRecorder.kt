@@ -7,17 +7,22 @@ import android.media.MediaRecorder
 import android.util.Log
 import com.example.i18n.S
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.sqrt
@@ -257,6 +262,220 @@ internal class SpeechTurnVadTracker(
         val targetSilenceMs = silenceDurationMs.coerceAtLeast(250L)
         silenceProgress = (silenceElapsed.toFloat() / targetSilenceMs.toFloat()).coerceIn(0f, 1f)
         return silenceElapsed >= targetSilenceMs
+    }
+}
+
+internal fun shortsToLittleEndianBytes(samples: ShortArray, offset: Int, count: Int): ByteArray {
+    val out = ByteArray(count * 2)
+    var outIdx = 0
+    for (i in 0 until count) {
+        val sample = samples[offset + i].toInt()
+        out[outIdx++] = (sample and 0xff).toByte()
+        out[outIdx++] = ((sample shr 8) and 0xff).toByte()
+    }
+    return out
+}
+
+internal fun writeWavHeaderToRaf(raf: RandomAccessFile, pcmDataLength: Long, wavSampleRate: Int) {
+    val safePcmLen = pcmDataLength.coerceIn(0L, BufferedAsyncWavWriter.MAX_RIFF_PCM_BYTES)
+    val totalDataLen = safePcmLen + 36L
+    val safeRate = wavSampleRate.coerceIn(8000, 192000)
+    val channels = 1
+    val byteRate = safeRate * channels * 16 / 8
+
+    raf.writeBytes("RIFF")
+    raf.write(intToLittleEndianBytes(totalDataLen.toInt()))
+    raf.writeBytes("WAVE")
+    raf.writeBytes("fmt ")
+    raf.write(intToLittleEndianBytes(16))
+    raf.write(shortToLittleEndianBytes(1.toShort()))
+    raf.write(shortToLittleEndianBytes(channels.toShort()))
+    raf.write(intToLittleEndianBytes(safeRate))
+    raf.write(intToLittleEndianBytes(byteRate))
+    raf.write(shortToLittleEndianBytes(2.toShort()))
+    val bitsPerSample = 16
+    raf.write(shortToLittleEndianBytes(bitsPerSample.toShort()))
+    raf.writeBytes("data")
+    raf.write(intToLittleEndianBytes(safePcmLen.toInt()))
+}
+
+internal fun patchWavHeader(outputFile: File, pcmDataLength: Long, wavSampleRate: Int) {
+    RandomAccessFile(outputFile, "rw").use { raf ->
+        raf.seek(0L)
+        writeWavHeaderToRaf(raf, pcmDataLength, wavSampleRate)
+    }
+}
+
+private fun intToLittleEndianBytes(value: Int): ByteArray {
+    val b = ByteArray(4)
+    b[0] = (value and 0xff).toByte()
+    b[1] = ((value shr 8) and 0xff).toByte()
+    b[2] = ((value shr 16) and 0xff).toByte()
+    b[3] = ((value shr 24) and 0xff).toByte()
+    return b
+}
+
+private fun shortToLittleEndianBytes(value: Short): ByteArray {
+    val b = ByteArray(2)
+    b[0] = (value.toInt() and 0xff).toByte()
+    b[1] = ((value.toInt() shr 8) and 0xff).toByte()
+    return b
+}
+
+/**
+ * Decouples synchronous disk writes from the real-time audio capture loop by queueing PCM chunks
+ * through a bounded [Channel] and coalescing them via [BufferedOutputStream] on a dedicated IO
+ * writer coroutine, then patching the 44-byte RIFF WAVE header at offset 0 upon completion.
+ */
+internal class BufferedAsyncWavWriter(
+    private val outputFile: File,
+    private val sampleRate: Int,
+    scope: CoroutineScope,
+    private val channelCapacity: Int = DEFAULT_CHANNEL_CAPACITY,
+    private val streamBufferSizeBytes: Int = DEFAULT_STREAM_BUFFER_BYTES,
+    private val maxPcmBytes: Long = MAX_RIFF_PCM_BYTES,
+    private val writerDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val outputStreamFactory: (File) -> OutputStream = { file -> FileOutputStream(file) },
+    private val headerPatcher: (File, Long, Int) -> Unit = ::patchWavHeader
+) {
+    private class CountingOutputStream(
+        private val delegate: OutputStream
+    ) : OutputStream() {
+        var bytesWritten: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            delegate.write(b)
+            bytesWritten += 1L
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            delegate.write(b, off, len)
+            bytesWritten += len.toLong()
+        }
+
+        override fun flush() {
+            delegate.flush()
+        }
+
+        override fun close() {
+            delegate.close()
+        }
+    }
+
+    private val channel = Channel<ByteArray>(
+        capacity = channelCapacity,
+        onBufferOverflow = BufferOverflow.SUSPEND
+    )
+    private val failureRef = AtomicReference<IOException?>(null)
+    private val writtenPcmBytesAtomic = AtomicLong(0L)
+    private val closed = AtomicBoolean(false)
+
+    val failure: IOException?
+        get() = failureRef.get()
+
+    val writtenPcmBytes: Long
+        get() = writtenPcmBytesAtomic.get()
+
+    private val writerJob: Job = scope.launch(writerDispatcher) {
+        var countingOut: CountingOutputStream? = null
+        var bufferedOut: BufferedOutputStream? = null
+        var bufferedPcmBytes = 0L
+        var streamOpened = false
+        try {
+            outputFile.parentFile?.mkdirs()
+            val rawOut = outputStreamFactory(outputFile)
+            val counting = CountingOutputStream(rawOut)
+            countingOut = counting
+            val buffered = BufferedOutputStream(counting, streamBufferSizeBytes)
+            bufferedOut = buffered
+            streamOpened = true
+
+            // Pre-reserve 44 bytes for the RIFF WAVE header
+            buffered.write(ByteArray(WAV_HEADER_BYTES))
+
+            for (chunk in channel) {
+                if (chunk.isEmpty()) continue
+                val remainingBytes = (maxPcmBytes - bufferedPcmBytes) and -2L
+                if (remainingBytes <= 0L) continue
+                val toWrite = minOf(chunk.size.toLong(), remainingBytes).toInt() and -2
+                if (toWrite <= 0) continue
+                buffered.write(chunk, 0, toWrite)
+                bufferedPcmBytes += toWrite.toLong()
+            }
+
+            buffered.flush()
+        } catch (e: IOException) {
+            failureRef.compareAndSet(null, e)
+            channel.close(e)
+            channel.cancel(CancellationException("WAV writer I/O failure: ${e.message}", e))
+        } catch (ce: CancellationException) {
+            channel.close(ce)
+            throw ce
+        } catch (t: Throwable) {
+            val wrapped = IOException("WAV writer failure: ${t.message}", t)
+            failureRef.compareAndSet(null, wrapped)
+            channel.close(t)
+            channel.cancel(CancellationException("WAV writer failure: ${t.message}", t))
+            if (t is Error) throw t
+        } finally {
+            channel.close(failureRef.get())
+            if (bufferedOut != null) {
+                if (failureRef.get() == null) {
+                    try {
+                        bufferedOut.flush()
+                    } catch (e: IOException) {
+                        failureRef.compareAndSet(null, e)
+                    }
+                }
+                try {
+                    bufferedOut.close()
+                } catch (e: IOException) {
+                    failureRef.compareAndSet(null, e)
+                }
+            }
+            val actualFlushedPcmBytes = countingOut
+                ?.let { (it.bytesWritten - WAV_HEADER_BYTES.toLong()).coerceAtLeast(0L) }
+                ?.coerceAtMost(maxPcmBytes)
+                ?: 0L
+            writtenPcmBytesAtomic.set(actualFlushedPcmBytes)
+
+            if (streamOpened) {
+                try {
+                    headerPatcher(outputFile, actualFlushedPcmBytes, sampleRate)
+                } catch (e: IOException) {
+                    failureRef.compareAndSet(null, e)
+                }
+            }
+        }
+    }
+
+    suspend fun enqueue(pcmBytes: ByteArray) {
+        failureRef.get()?.let { throw it }
+        if (pcmBytes.isEmpty()) return
+        try {
+            channel.send(pcmBytes)
+        } catch (e: Exception) {
+            failureRef.get()?.let { throw it }
+            throw e
+        }
+    }
+
+    suspend fun closeAndAwait(): Long {
+        if (closed.compareAndSet(false, true)) {
+            channel.close()
+        }
+        withContext(NonCancellable) {
+            writerJob.join()
+        }
+        return writtenPcmBytesAtomic.get()
+    }
+
+    companion object {
+        const val WAV_HEADER_BYTES = 44
+        const val DEFAULT_CHANNEL_CAPACITY = 64
+        const val DEFAULT_STREAM_BUFFER_BYTES = 64 * 1024
+        const val MAX_RIFF_PCM_BYTES = 0xFFFF_FFD0L
     }
 }
 
@@ -901,9 +1120,8 @@ class AudioRecorder {
         silenceDurationMs: Long,
         onAutoNextTriggered: () -> Unit
     ) {
-        var raf: RandomAccessFile? = null
-        var totalBytesWritten = 0L
-        var headerWritten = false
+        var wavWriter: BufferedAsyncWavWriter? = null
+        var totalBytesEnqueued = 0L
         try {
             // Re-verify capture token before deleting or overwriting destination file
             if (!currentCoroutineContext().isActive ||
@@ -918,19 +1136,20 @@ class AudioRecorder {
                 outputFile.delete()
             }
             outputFile.parentFile?.mkdirs()
-            raf = RandomAccessFile(outputFile, "rw")
-            // Pre-reserve 44 bytes for WAV header
-            raf.write(ByteArray(44))
+            val writer = BufferedAsyncWavWriter(
+                outputFile = outputFile,
+                sampleRate = sessionSampleRate,
+                scope = CoroutineScope(currentCoroutineContext())
+            )
+            wavWriter = writer
 
             val readChunkShorts = 1024 // ~23.2ms per frame at 44.1kHz
             val shortBuffer = ShortArray(readChunkShorts)
-            val byteBuffer = ByteBuffer.allocate(readChunkShorts * 2).order(ByteOrder.LITTLE_ENDIAN)
-            val byteBufferArray = byteBuffer.array()
 
             var isFirstWrittenChunk = true
             if (livePreRollChunks.isNotEmpty()) {
                 for (chunk in livePreRollChunks) {
-                    if (chunk.isEmpty() || totalBytesWritten >= MAX_RIFF_PCM_BYTES) continue
+                    if (chunk.isEmpty() || totalBytesEnqueued >= MAX_RIFF_PCM_BYTES) continue
                     val work = if (isFirstWrittenChunk) {
                         isFirstWrittenChunk = false
                         chunk.copyOf().also { arr ->
@@ -950,22 +1169,18 @@ class AudioRecorder {
                     if (chunkPeak > sessionMaxPeak) sessionMaxPeak = chunkPeak
 
                     var offset = 0
-                    while (offset < work.size && totalBytesWritten < MAX_RIFF_PCM_BYTES) {
+                    while (offset < work.size && totalBytesEnqueued < MAX_RIFF_PCM_BYTES) {
                         val n = minOf(readChunkShorts, work.size - offset)
-                        val remainingBytes = (MAX_RIFF_PCM_BYTES - totalBytesWritten) and -2L
+                        val remainingBytes = (MAX_RIFF_PCM_BYTES - totalBytesEnqueued) and -2L
                         val writeBytes = minOf(n * 2L, remainingBytes).toInt()
                         if (writeBytes <= 0) break
                         val writeShorts = writeBytes / 2
-                        byteBuffer.clear()
-                        for (i in 0 until writeShorts) {
-                            byteBuffer.putShort(work[offset + i])
-                        }
-                        raf.write(byteBufferArray, 0, writeBytes)
-                        totalBytesWritten += writeBytes.toLong()
+                        writer.enqueue(shortsToLittleEndianBytes(work, offset, writeShorts))
+                        totalBytesEnqueued += writeBytes.toLong()
                         offset += writeShorts
                     }
                 }
-                totalRecordedBytes = totalBytesWritten
+                totalRecordedBytes = totalBytesEnqueued
             }
 
             val vadTracker = SpeechTurnVadTracker(
@@ -980,7 +1195,7 @@ class AudioRecorder {
             while (currentCoroutineContext().isActive &&
                 activeCaptureToken == sessionToken &&
                 _isRecording.value &&
-                totalBytesWritten < MAX_RIFF_PCM_BYTES
+                totalBytesEnqueued < MAX_RIFF_PCM_BYTES
             ) {
                 if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     break
@@ -1009,7 +1224,7 @@ class AudioRecorder {
                     }
                 }
 
-                val remainingBytes = (MAX_RIFF_PCM_BYTES - totalBytesWritten) and -2L
+                val remainingBytes = (MAX_RIFF_PCM_BYTES - totalBytesEnqueued) and -2L
                 val writeBytes = minOf(readResult * 2L, remainingBytes).toInt()
                 if (writeBytes <= 0) break
                 val writeShorts = writeBytes / 2
@@ -1041,13 +1256,9 @@ class AudioRecorder {
                     visualPoints.removeFirst()
                 }
 
-                byteBuffer.clear()
-                for (i in 0 until writeShorts) {
-                    byteBuffer.putShort(shortBuffer[i])
-                }
-                raf.write(byteBufferArray, 0, writeBytes)
-                totalBytesWritten += writeBytes.toLong()
-                totalRecordedBytes = totalBytesWritten
+                writer.enqueue(shortsToLittleEndianBytes(shortBuffer, 0, writeShorts))
+                totalBytesEnqueued += writeBytes.toLong()
+                totalRecordedBytes = totalBytesEnqueued
 
                 val normRms = (rms / 32768f).coerceAtLeast(1e-5f)
                 val frameDbfs = (20.0 * log10(normRms.toDouble())).toFloat().coerceIn(-60f, 0f)
@@ -1059,7 +1270,7 @@ class AudioRecorder {
                     _isClipping.value = frameClip
                     _isTooQuiet.value = rms < lowVolumeThreshold
                     _waveformPoints.value = visualPoints.toList()
-                    _elapsedMs.value = (totalBytesWritten * 1000L) / (sessionSampleRate * 2L)
+                    _elapsedMs.value = (totalBytesEnqueued * 1000L) / (sessionSampleRate * 2L)
                 }
 
                 onLivePcmFrame?.let { cb ->
@@ -1088,28 +1299,27 @@ class AudioRecorder {
                 }
             }
 
-            // Always write a valid RIFF WAVE header so the file is playable even if short
-            raf.seek(0)
-            writeWavHeader(raf, totalBytesWritten, sessionSampleRate)
-            headerWritten = true
+            // Close the writer channel and await final flush & RIFF WAVE header patching
+            totalRecordedBytes = writer.closeAndAwait()
+            writer.failure?.let { ioErr ->
+                Log.e(tag, "WAV async writer encountered disk I/O error: ${ioErr.message}", ioErr)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(tag, "Recording background thread loop crashed: ${e.message}", e)
         } finally {
-            if (raf != null) {
+            val writer = wavWriter
+            if (writer != null) {
                 try {
-                    if (!headerWritten && totalBytesWritten >= 0L) {
-                        raf.seek(0)
-                        writeWavHeader(raf, totalBytesWritten, sessionSampleRate)
-                        headerWritten = true
+                    withContext(NonCancellable) {
+                        totalRecordedBytes = writer.closeAndAwait()
+                    }
+                    writer.failure?.let { ioErr ->
+                        Log.e(tag, "Failed to finalize WAV output cleanly: ${ioErr.message}", ioErr)
                     }
                 } catch (e: Exception) {
                     Log.e(tag, "Failed to finalize WAV header: ${e.message}", e)
-                } finally {
-                    try {
-                        raf.close()
-                    } catch (_: Exception) {}
                 }
             }
             // Read-loop coroutine exclusively owns AudioRecord.release() so native read() never races release()
@@ -1246,42 +1456,7 @@ class AudioRecorder {
     }
 
     private fun writeWavHeader(raf: RandomAccessFile, pcmDataLength: Long, wavSampleRate: Int) {
-        val safePcmLen = pcmDataLength.coerceIn(0L, MAX_RIFF_PCM_BYTES)
-        val totalDataLen = safePcmLen + 36L
-        val safeRate = wavSampleRate.coerceIn(8000, 192000)
-        val channels = 1
-        val byteRate = safeRate * channels * 16 / 8
-
-        raf.writeBytes("RIFF")
-        raf.write(intToByteArray(totalDataLen.toInt()))
-        raf.writeBytes("WAVE")
-        raf.writeBytes("fmt ")
-        raf.write(intToByteArray(16))
-        raf.write(shortToByteArray(1.toShort()))
-        raf.write(shortToByteArray(channels.toShort()))
-        raf.write(intToByteArray(safeRate))
-        raf.write(intToByteArray(byteRate))
-        raf.write(shortToByteArray(2.toShort()))
-        val bitsPerSample = 16
-        raf.write(shortToByteArray(bitsPerSample.toShort()))
-        raf.writeBytes("data")
-        raf.write(intToByteArray(safePcmLen.toInt()))
-    }
-
-    private fun intToByteArray(value: Int): ByteArray {
-        val b = ByteArray(4)
-        b[0] = (value and 0xff).toByte()
-        b[1] = ((value shr 8) and 0xff).toByte()
-        b[2] = ((value shr 16) and 0xff).toByte()
-        b[3] = ((value shr 24) and 0xff).toByte()
-        return b
-    }
-
-    private fun shortToByteArray(value: Short): ByteArray {
-        val b = ByteArray(2)
-        b[0] = (value.toInt() and 0xff).toByte()
-        b[1] = ((value.toInt() shr 8) and 0xff).toByte()
-        return b
+        writeWavHeaderToRaf(raf, pcmDataLength, wavSampleRate)
     }
 }
 

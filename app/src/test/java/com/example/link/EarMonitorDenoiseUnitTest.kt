@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -242,6 +244,7 @@ class EarMonitorDenoiseUnitTest {
         }
         startBarrier.countDown()
         assertTrue(doneLatch.await(3, TimeUnit.SECONDS))
+        assertTrue(player.awaitLifecycleTasksForTest(2_000L))
 
         assertEquals(0L, player.currentDenoiseHandleForTest())
         assertEquals(1, bridge.createCount.get())
@@ -298,6 +301,7 @@ class EarMonitorDenoiseUnitTest {
         assertTrue(player.setDenoiseEnabled(false))
         assertFalse(player.isDenoiseEnabled.value)
         assertTrue("Monitoring should remain active when only Clear Monitor is toggled off", player.isMonitoringEnabled.value)
+        assertTrue(player.awaitLifecycleTasksForTest(2_000L))
         assertEquals(1, availableBridge.destroyedHandles.size)
 
         player.feed16kHzPcmFrame(rawFrame)
@@ -338,7 +342,8 @@ class EarMonitorDenoiseUnitTest {
                 policy: PromptDisplayPolicy,
                 overrideIsRecording: Boolean?,
                 sessionCode: String,
-                latestCoaching: PromptCoachingFeedback?
+                latestCoaching: PromptCoachingFeedback?,
+                includeWordList: Boolean
             ): RemoteSessionSnapshot = RemoteSessionSnapshot(policy = policy)
 
             override fun performLocalStartRecording() {}
@@ -506,5 +511,195 @@ class EarMonitorDenoiseUnitTest {
         keepRunning.set(false)
         ring.wakeAll()
         reader.join(500)
+    }
+
+    @Test
+    fun lifecycleTeardownAndToggle_returnImmediatelyDuringWorkerStall() {
+        val enteredProcessLatch = CountDownLatch(1)
+        val releaseStallLatch = CountDownLatch(1)
+        val bridge = FakeDenoiserBridge(available = true) { frame480 ->
+            enteredProcessLatch.countDown()
+            releaseStallLatch.await(2, TimeUnit.SECONDS)
+            frame480.copyOf()
+        }
+
+        val player = LiveEarMonitorPlayer(
+            context = testContext(),
+            denoiserBridge = bridge,
+            audioWriter = { _, _, _ -> },
+            headphoneChecker = { true }
+        )
+        try {
+            assertTrue(player.setMonitoringEnabled(true))
+            assertTrue(player.setDenoiseEnabled(true))
+            player.feed16kHzPcmFrame(ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 1200 })
+            assertTrue(
+                "Denoise worker should enter processFrame48k and hold nativeHandleLock",
+                enteredProcessLatch.await(2, TimeUnit.SECONDS)
+            )
+
+            // Warm up state flow path, then verify caller returns immediately while worker is stalled.
+            val t0 = System.nanoTime()
+            assertTrue(player.setDenoiseEnabled(false))
+            val denoiseOffElapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+
+            val t1 = System.nanoTime()
+            assertTrue(player.emergencyMuteIfUnprotected())
+            val muteElapsedMs = (System.nanoTime() - t1) / 1_000_000.0
+
+            val t2 = System.nanoTime()
+            player.stopTrack()
+            val stopTrackElapsedMs = (System.nanoTime() - t2) / 1_000_000.0
+
+            assertEquals(
+                "Caller must return before the stalled denoise worker is unblocked",
+                1L,
+                releaseStallLatch.count
+            )
+            assertFalse(player.isDenoiseEnabled.value)
+            assertFalse(player.isMonitoringEnabled.value)
+            assertEquals(1, player.autoMutedOnDisconnectCount.value)
+            assertTrue("setDenoiseEnabled(false) stalled caller: ${denoiseOffElapsedMs}ms", denoiseOffElapsedMs < 50.0)
+            assertTrue("emergencyMuteIfUnprotected() stalled caller: ${muteElapsedMs}ms", muteElapsedMs < 50.0)
+            assertTrue("stopTrack() stalled caller: ${stopTrackElapsedMs}ms", stopTrackElapsedMs < 50.0)
+
+            releaseStallLatch.countDown()
+            assertTrue(player.awaitLifecycleTasksForTest(2_000L))
+            assertEquals(0L, player.currentDenoiseHandleForTest())
+            assertEquals(1, bridge.createCount.get())
+            assertEquals(1, bridge.destroyedHandles.size)
+        } finally {
+            releaseStallLatch.countDown()
+            player.release()
+        }
+    }
+
+    @Test
+    fun rapidMonitoringAndDenoiseToggles_singleNativeHandleDestruction() = runBlocking {
+        val bridge = FakeDenoiserBridge(available = true)
+        val player = LiveEarMonitorPlayer(
+            context = testContext(),
+            denoiserBridge = bridge,
+            audioWriter = { _, _, _ -> },
+            headphoneChecker = { true }
+        )
+        try {
+            val frame = ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 800 }
+            repeat(12) { idx ->
+                assertTrue(player.setMonitoringEnabledAsync(true))
+                assertTrue(player.setDenoiseEnabled(true))
+                player.feed16kHzPcmFrame(frame)
+                if (idx % 2 == 0) {
+                    assertTrue(player.setDenoiseEnabled(false))
+                }
+                assertTrue(player.setMonitoringEnabled(false))
+            }
+            assertTrue(player.awaitLifecycleTasksForTest(3_000L))
+            assertFalse(player.isMonitoringEnabled.value)
+            assertTrue("Denoise preference persists across setMonitoringEnabled(false)", player.isDenoiseEnabled.value)
+            assertEquals(0L, player.currentDenoiseHandleForTest())
+
+            val destroyed = bridge.destroyedHandles.toList()
+            assertEquals(
+                "Each native handle must be destroyed at most once (no double-free)",
+                destroyed.toSet().size,
+                destroyed.size
+            )
+            assertEquals(
+                "Every created native handle must be destroyed after stop",
+                bridge.createCount.get(),
+                destroyed.size
+            )
+        } finally {
+            player.release()
+            assertTrue(player.awaitLifecycleTasksForTest(2_000L))
+            assertFalse(player.isDenoiseEnabled.value)
+        }
+    }
+
+    @Test
+    fun release_shutsDownExecutorAndSubsequentCallsAreSafeNoOps() = runBlocking {
+        val bridge = FakeDenoiserBridge(available = true)
+        val processedLatch = CountDownLatch(1)
+        bridge.onFrameProcessed = { processedLatch.countDown() }
+
+        val customExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "PhonAcq-EarMonitor-TestLifecycle").apply { isDaemon = true }
+        }
+        val player = LiveEarMonitorPlayer(
+            context = testContext(),
+            denoiserBridge = bridge,
+            audioWriter = { _, _, _ -> },
+            headphoneChecker = { true },
+            lifecycleExecutor = customExecutor
+        )
+
+        assertTrue(player.setMonitoringEnabledAsync(true))
+        assertTrue(player.setDenoiseEnabled(true))
+        player.feed16kHzPcmFrame(ShortArray(LiveEarMonitorPlayer.FRAME_16K_SAMPLES) { 500 })
+        assertTrue(processedLatch.await(2, TimeUnit.SECONDS))
+
+        val handleBeforeRelease = player.currentDenoiseHandleForTest()
+        assertTrue(handleBeforeRelease != 0L)
+
+        player.release()
+        assertTrue("release() must shut down lifecycle executor", customExecutor.isShutdown)
+        assertTrue(
+            "Queued teardown must complete and terminate executor cleanly",
+            customExecutor.awaitTermination(2, TimeUnit.SECONDS)
+        )
+        assertEquals(0L, player.currentDenoiseHandleForTest())
+        assertEquals(listOf(handleBeforeRelease), bridge.destroyedHandles.toList())
+
+        // Subsequent lifecycle calls after release must not throw RejectedExecutionException or restart work
+        assertFalse(player.setMonitoringEnabled(true))
+        assertFalse(player.setMonitoringEnabledAsync(true))
+        assertTrue(player.setMonitoringEnabled(false))
+        assertFalse(player.setDenoiseEnabled(true))
+        assertTrue(player.setDenoiseEnabled(false))
+        assertFalse(player.emergencyMuteIfUnprotected())
+        player.stop()
+        player.stopTrack()
+        player.release()
+
+        assertFalse(player.isMonitoringEnabled.value)
+        assertFalse(player.isDenoiseEnabled.value)
+        assertEquals(1, bridge.createCount.get())
+        assertEquals(listOf(handleBeforeRelease), bridge.destroyedHandles.toList())
+    }
+
+    @Test
+    fun setMonitoringEnabledAsync_runsOnLifecycleExecutorAndGuardsMissingHeadphones() = runBlocking {
+        val callerThreadName = Thread.currentThread().name
+        val checkerThreadNames = CopyOnWriteArrayList<String>()
+        val headphonesConnected = AtomicBoolean(false)
+
+        val player = LiveEarMonitorPlayer(
+            context = testContext(),
+            denoiserBridge = FakeDenoiserBridge(available = false),
+            audioWriter = { _, _, _ -> },
+            headphoneChecker = {
+                checkerThreadNames.add(Thread.currentThread().name)
+                headphonesConnected.get()
+            }
+        )
+        try {
+            assertFalse(player.setMonitoringEnabledAsync(enabled = true, forceSpeakerOverride = false))
+            assertFalse(player.isMonitoringEnabled.value)
+            assertEquals(1, checkerThreadNames.size)
+            assertEquals("PhonAcq-EarMonitor-Lifecycle", checkerThreadNames[0])
+            assertTrue(checkerThreadNames[0] != callerThreadName)
+
+            assertTrue(player.setMonitoringEnabledAsync(enabled = true, forceSpeakerOverride = true))
+            assertTrue(player.isMonitoringEnabled.value)
+            assertTrue(player.allowSpeakerOverride.value)
+
+            assertTrue(player.setMonitoringEnabledAsync(enabled = false))
+            assertFalse(player.isMonitoringEnabled.value)
+            assertTrue(player.awaitLifecycleTasksForTest(2_000L))
+        } finally {
+            player.release()
+            assertTrue(player.awaitLifecycleTasksForTest(2_000L))
+        }
     }
 }

@@ -6,10 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,14 +15,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,8 +39,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -53,7 +50,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.ShufflingMode
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.consumeDialogCardTaps
 import com.example.ui.components.PredictiveBackGestureHandler
@@ -77,6 +77,12 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 enum class SettingsMenuGroup {
     CORE_WORKFLOW,
@@ -218,7 +224,7 @@ internal fun CategoryDetailHeaderCard(
     val colorScheme = MaterialTheme.colorScheme
     val (iconBg, iconFg) = categoryIconTintPair(category)
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.18f),
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
@@ -236,7 +242,7 @@ internal fun CategoryDetailHeaderCard(
                 modifier = Modifier.weight(1f)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = iconBg,
                     modifier = Modifier.size(46.dp)
                 ) {
@@ -356,9 +362,9 @@ internal fun RecordingControlCategoryContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { showFineSwitchDetails = !showFineSwitchDetails }
+                    .studioClickable { showFineSwitchDetails = !showFineSwitchDetails }
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -380,7 +386,11 @@ internal fun RecordingControlCategoryContent(
             }
         }
 
-        AnimatedVisibility(visible = !isSimpleMode || showFineSwitchDetails) {
+        AnimatedVisibility(
+            visible = !isSimpleMode || showFineSwitchDetails,
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsSwitchRow(
                     title = S.settings.autoNextTitle,
@@ -392,8 +402,8 @@ internal fun RecordingControlCategoryContent(
         if (!isSimpleMode) {
             AnimatedVisibility(
                 visible = isAutoNext && !isPushToTalk,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     modifier = Modifier
@@ -410,20 +420,7 @@ internal fun RecordingControlCategoryContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(S.settings.silenceDelayLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        ) {
-                            Text(
-                                S.settings.silenceDelaySecFormat.withArgs(
-                                    "sec" to String.format(Locale.US, "%.1f", silenceDelayDraft / 1000f)
-                                ),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                        SilenceDelayBadge(silenceDelayMs = silenceDelayDraft)
                     }
                     Slider(
                         value = silenceDelayDraft,
@@ -458,7 +455,11 @@ internal fun RecordingControlCategoryContent(
             onCheckedChange = { viewModel.setAutoAdvanceOnHoldRelease(it) }
         )
 
-        if (!isSimpleMode && autoAdvanceOnHoldRelease) {
+        AnimatedVisibility(
+            visible = !isSimpleMode && autoAdvanceOnHoldRelease,
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
+        ) {
             SettingsSwitchRow(
                 title = S.settings.holdOnQualityTitle,
                 subtitle = S.settings.holdOnQualitySub,
@@ -586,8 +587,8 @@ internal fun RecordingControlCategoryContent(
 
             AnimatedVisibility(
                 visible = volumeKeyControlEnabled,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 val volOptions = listOf(
                     "RECORD_NEXT" to S.settings.volumeModeRecordNext,
@@ -695,8 +696,8 @@ internal fun DisplayPromptCategoryContent(
 
             AnimatedVisibility(
                 visible = carrierSentenceEnabled,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -742,8 +743,8 @@ internal fun DisplayPromptCategoryContent(
 
             AnimatedVisibility(
                 visible = isShuffleEnabled,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -831,10 +832,10 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newToneInput = it },
                 placeholder = { Text(S.settings.addSymbolPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newToneInput.isNotBlank()) {
                         onAddToneSymbol(newToneInput)
@@ -842,7 +843,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newToneInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -890,10 +891,10 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newInitialInput = it },
                 placeholder = { Text(S.settings.addIpaInitialPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newInitialInput.isNotBlank()) {
                         onAddIpaInitial(newInitialInput)
@@ -901,7 +902,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newInitialInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -949,10 +950,10 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newFinalInput = it },
                 placeholder = { Text(S.settings.addIpaFinalPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newFinalInput.isNotBlank()) {
                         onAddIpaFinal(newFinalInput)
@@ -960,7 +961,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newFinalInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1009,10 +1010,10 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newTagInput = it },
                 placeholder = { Text(S.settings.addTagPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = {
                     if (newTagInput.isNotBlank()) {
                         onAddFieldTag(newTagInput)
@@ -1020,7 +1021,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newTagInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1033,7 +1034,7 @@ internal fun QuickNotesCategoryContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            OutlinedButton(
+            StudioOutlinedButton(
                 onClick = {
                     onResetDefaults()
                     Toast.makeText(context, S.settings.restoredDefaultQuickNotesToast, Toast.LENGTH_SHORT).show()
@@ -1102,7 +1103,7 @@ internal fun AudioHardwareCategoryContent(
             ) {
                 Text(S.settings.autoNextVadSensitivityTitle, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                 ) {
                     Text(
@@ -1157,7 +1158,7 @@ internal fun AudioHardwareCategoryContent(
             ) {
                 Text(S.settings.lowVolumeThresholdTitle, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                 ) {
                     Text(
@@ -1352,7 +1353,7 @@ internal fun ExportStorageCategoryContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = {
                         if (!isImportingBackupZip) {
                             onLaunchImportBackupZip()
@@ -1372,7 +1373,7 @@ internal fun ExportStorageCategoryContent(
                         Text(S.settings.importBackupZipButton, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = {
                         coroutineScope.launch {
                             withContext(Dispatchers.IO) {
@@ -1391,7 +1392,7 @@ internal fun ExportStorageCategoryContent(
                     Text(S.settings.cleanCacheButton, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (!isSimpleMode) {
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onOpenRecordingsCleanup,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
@@ -1413,6 +1414,7 @@ internal fun AppearanceCategoryContent(
     val themeMode by viewModel.themeMode.collectAsState()
     val themePaletteId by viewModel.themePaletteId.collectAsState()
     val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
+    val motionPreference by viewModel.motionPreference.collectAsState()
     val systemDark = isSystemInDarkTheme()
     val previewDark = when (themeMode) {
         "LIGHT" -> false
@@ -1490,6 +1492,44 @@ internal fun AppearanceCategoryContent(
                 onCheckedChange = { viewModel.setDynamicColorEnabled(it) }
             )
         }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = S.settings.motionPreferenceTitle,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = S.settings.motionPreferenceSubtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val motionOptions = listOf(
+                    Triple(com.example.ui.components.MotionPreference.SYSTEM, S.settings.motionOptSystem, "motion_pref_system"),
+                    Triple(com.example.ui.components.MotionPreference.REDUCED, S.settings.motionOptReduced, "motion_pref_reduced"),
+                    Triple(com.example.ui.components.MotionPreference.FULL, S.settings.motionOptFull, "motion_pref_full")
+                )
+                motionOptions.forEach { (pref, label, tag) ->
+                    StudioFilterChip(
+                        selected = motionPreference == pref,
+                        onClick = { viewModel.setMotionPreference(pref) },
+                        labelText = label,
+                        modifier = Modifier.testTag(tag)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1537,7 +1577,7 @@ private fun ThemePaletteSwatchCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, cardBorder),
         shadowElevation = 0.dp,
@@ -1546,12 +1586,12 @@ private fun ThemePaletteSwatchCard(
             .width(104.dp)
             .height(72.dp)
             .studioTactile(interactionSource, pressScale = 0.96f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.medium,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag("settings_palette_${palette.id.lowercase()}")
@@ -1633,7 +1673,7 @@ fun SettingsGroupCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1810,7 +1850,7 @@ private fun SettingsModeOptionCard(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.18f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "ModeCardBg"
     )
     val borderColor by animateColorAsState(
@@ -1819,18 +1859,18 @@ private fun SettingsModeOptionCard(
             isHovered -> colorScheme.primary.copy(alpha = 0.55f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.65f)
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "ModeCardBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "ModeCardScale"
     )
     val accentGlowColor = colorScheme.primary.copy(alpha = if (selected) 0.08f else 0f)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = containerColor,
         border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderColor),
         shadowElevation = 0.dp,
@@ -1841,7 +1881,7 @@ private fun SettingsModeOptionCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .drawBehind {
                 if (selected) {
                     drawRect(
@@ -1855,7 +1895,7 @@ private fun SettingsModeOptionCard(
             }
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
@@ -1880,7 +1920,7 @@ private fun SettingsModeOptionCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (selected) {
                                 colorScheme.primary
                             } else {
@@ -1971,7 +2011,7 @@ private fun SettingsModeOptionCard(
             ) {
                 features.forEach { feat ->
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = if (selected) {
                             colorScheme.surface.copy(alpha = 0.82f)
                         } else {
@@ -2127,7 +2167,7 @@ fun QuickNoteCustomizationScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("quick_note_editor_back_button")
                     ) {
@@ -2156,7 +2196,7 @@ fun QuickNoteCustomizationScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onResetDefaults,
                         modifier = Modifier.testTag("quick_note_reset_defaults_button")
                     ) {
@@ -2168,9 +2208,9 @@ fun QuickNoteCustomizationScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(S.settings.restoreDefaultItemsBtn, fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
+                    StudioButton(
                         onClick = onBack,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("quick_note_done_button")
                     ) {
@@ -2201,7 +2241,7 @@ fun QuickNoteCustomizationScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2215,7 +2255,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2264,10 +2304,10 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newToneInput = it },
                                 placeholder = { Text(S.settings.addSymbolPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newToneInput.isNotBlank()) {
                                         onAddToneSymbol(newToneInput)
@@ -2275,7 +2315,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newToneInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2285,7 +2325,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2332,10 +2372,10 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newInitialInput = it },
                                 placeholder = { Text(S.settings.addIpaInitialPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newInitialInput.isNotBlank()) {
                                         onAddIpaInitial(newInitialInput)
@@ -2343,7 +2383,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newInitialInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2353,7 +2393,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2400,10 +2440,10 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newFinalInput = it },
                                 placeholder = { Text(S.settings.addIpaFinalPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newFinalInput.isNotBlank()) {
                                         onAddIpaFinal(newFinalInput)
@@ -2411,7 +2451,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newFinalInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2421,7 +2461,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2469,10 +2509,10 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newTagInput = it },
                                 placeholder = { Text(S.settings.addTagPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     if (newTagInput.isNotBlank()) {
                                         onAddFieldTag(newTagInput)
@@ -2480,7 +2520,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newTagInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2494,3 +2534,33 @@ fun QuickNoteCustomizationScreen(
         }
     }
 }
+
+@Composable
+internal fun SilenceDelayBadge(
+    silenceDelayMs: Float,
+    modifier: Modifier = Modifier
+) {
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val badgeMinWidth = (44f * fontScale).dp + 16.dp
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        modifier = modifier.defaultMinSize(minWidth = badgeMinWidth)
+    ) {
+        Text(
+            text = buildTabularNumericText(
+                S.settings.silenceDelaySecFormat,
+                "sec" to String.format(Locale.US, "%.1f", silenceDelayMs / 1000f)
+            ),
+            style = LocalTextStyle.current.tabularNumbers(),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+

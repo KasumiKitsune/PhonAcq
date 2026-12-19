@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -14,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -48,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.example.ui.components.StudioCheckbox
+import com.example.ui.components.studioCombinedClickable
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +67,15 @@ import com.example.viewmodel.RecordingViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.ui.theme.LocalPhonAcqExtendedShapes
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private enum class StatsSortOrder {
     BY_SIZE_DESC,
@@ -166,7 +174,7 @@ fun GlobalManagementDialog(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (isSelectionMode) {
                                 selectedProjectIds.clear()
@@ -187,7 +195,7 @@ fun GlobalManagementDialog(
                     val projects by viewModel.allProjects.collectAsState()
                     if (projects.isNotEmpty()) {
                         if (isSelectionMode) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = {
                                     if (selectedProjectIds.size == projects.size) {
                                         selectedProjectIds.clear()
@@ -207,12 +215,12 @@ fun GlobalManagementDialog(
                                 )
                             }
                         } else {
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     isSelectionMode = true
                                     selectedProjectIds.clear()
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.padding(end = 8.dp)
                             ) {
@@ -276,7 +284,7 @@ fun GlobalManagementPane(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
+                        StudioTextButton(
                             onClick = {
                                 if (selectedProjectIds.size == projects.size) {
                                     selectedProjectIds.clear()
@@ -293,7 +301,7 @@ fun GlobalManagementPane(
                                 softWrap = false
                             )
                         }
-                        TextButton(
+                        StudioTextButton(
                             onClick = {
                                 selectedProjectIds.clear()
                                 isSelectionMode = false
@@ -327,7 +335,7 @@ fun GlobalManagementPane(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (projects.isNotEmpty()) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = {
                                     isSelectionMode = true
                                     selectedProjectIds.clear()
@@ -336,7 +344,7 @@ fun GlobalManagementPane(
                                 Text(S.management.multiSelectManage, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        StudioIconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.Close, contentDescription = S.common.close, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -518,11 +526,11 @@ private fun RecordingStatsAndCleanupBody(
 
                     if (projects.size > 1) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
+                                .clip(MaterialTheme.shapes.medium)
+                                .studioClickable {
                                     sortOrder = if (sortOrder == StatsSortOrder.BY_SIZE_DESC) {
                                         StatsSortOrder.BY_TIME_DESC
                                     } else {
@@ -558,7 +566,7 @@ private fun RecordingStatsAndCleanupBody(
             if (sortedProjects.isEmpty()) {
                 item(key = "empty_projects_placeholder", contentType = "empty_state") {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -662,7 +670,7 @@ private fun RecordingStatsAndCleanupBody(
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                    shape = LocalPhonAcqExtendedShapes.current.topExtraLarge
                 ) {
                 Row(
                     modifier = Modifier
@@ -698,12 +706,12 @@ private fun RecordingStatsAndCleanupBody(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = {
                                 selectedProjectIds.clear()
                                 onSelectionModeChange(false)
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             modifier = Modifier.height(40.dp)
                         ) {
@@ -715,7 +723,7 @@ private fun RecordingStatsAndCleanupBody(
                                 softWrap = false
                             )
                         }
-                        Button(
+                        StudioButton(
                             onClick = {
                                 if (selectedProjectIds.isNotEmpty()) {
                                     pendingBatchDeleteCount = selectedProjectIds.size
@@ -728,7 +736,7 @@ private fun RecordingStatsAndCleanupBody(
                                 containerColor = MaterialTheme.colorScheme.error,
                                 contentColor = MaterialTheme.colorScheme.onError
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             modifier = Modifier.height(40.dp)
                         ) {
@@ -773,7 +781,7 @@ private fun RecordingStatsAndCleanupBody(
                         fontSize = 14.sp
                     )
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                     ) {
                         Text(
@@ -787,7 +795,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         showGlobalCleanBackupsConfirm = false
                         viewModel.cleanBackupTakes(targetProjectId = null) { freedBytes, count ->
@@ -802,13 +810,13 @@ private fun RecordingStatsAndCleanupBody(
                             ).show()
                         }
                     },
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text(S.management.confirmCleanButton, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showGlobalCleanBackupsConfirm = false }) {
+                StudioTextButton(onClick = { showGlobalCleanBackupsConfirm = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -838,7 +846,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val pid = stat.project.id
                         projectForBackupClean = null
@@ -854,13 +862,13 @@ private fun RecordingStatsAndCleanupBody(
                             ).show()
                         }
                     },
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text(S.management.confirmCleanButton, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { projectForBackupClean = null }) {
+                StudioTextButton(onClick = { projectForBackupClean = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -892,7 +900,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         speakerRecordingsToDelete = null
                         viewModel.deleteSpeakerRecordingsInProject(proj.id, spkStat.speaker.id) {
@@ -908,13 +916,13 @@ private fun RecordingStatsAndCleanupBody(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text(S.management.confirmClearSpeakerBtn, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { speakerRecordingsToDelete = null }) {
+                StudioTextButton(onClick = { speakerRecordingsToDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -945,7 +953,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         if (project.id !in pendingDeletedProjectIds) {
                             pendingDeletedProjectIds.add(project.id)
@@ -954,13 +962,13 @@ private fun RecordingStatsAndCleanupBody(
                         projectToDeleteSingle = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text(S.management.confirmDeleteProjectBtn, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { projectToDeleteSingle = null }) {
+                StudioTextButton(onClick = { projectToDeleteSingle = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -993,7 +1001,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val toDelete = projects.filter { it.id in selectedProjectIds }
                         toDelete.forEach { proj ->
@@ -1007,13 +1015,13 @@ private fun RecordingStatsAndCleanupBody(
                         showBatchDeleteConfirm = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text(S.management.confirmBatchDeleteBtn, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBatchDeleteConfirm = false }) {
+                StudioTextButton(onClick = { showBatchDeleteConfirm = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -1037,7 +1045,7 @@ private fun GlobalCorpusStorageHeroCard(
     val cacheColor = colorScheme.outline
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.18f)),
         modifier = Modifier.fillMaxWidth()
@@ -1103,7 +1111,7 @@ private fun GlobalCorpusStorageHeroCard(
 
                     // Right: Corpus Scale
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = colorScheme.surface.copy(alpha = 0.75f),
                         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f))
                     ) {
@@ -1169,7 +1177,7 @@ private fun GlobalCorpusStorageHeroCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .background(colorScheme.surfaceContainerHighest)
                     ) {
                         if (report.totalStorageBytes > 0L) {
@@ -1276,7 +1284,7 @@ private fun SafeStorageSlimmingSection(
     ) {
         // Card 1: Clean Temp Export Cache & Orphans
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = if (hasCacheToClean) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
             } else {
@@ -1289,8 +1297,8 @@ private fun SafeStorageSlimmingSection(
             ),
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onCleanTempAndOrphan)
+                .clip(MaterialTheme.shapes.large)
+                .studioClickable(onClick = onCleanTempAndOrphan)
                 .testTag("clean_temp_cache_card")
         ) {
             Column(
@@ -1309,7 +1317,7 @@ private fun SafeStorageSlimmingSection(
                         modifier = Modifier.size(20.dp)
                     )
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = if (hasCacheToClean) {
                             MaterialTheme.colorScheme.secondary
                         } else {
@@ -1356,7 +1364,7 @@ private fun SafeStorageSlimmingSection(
 
         // Card 2: Clean Backup Takes (Keep Active Recordings)
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = if (hasBackupsToClean) {
                 MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
             } else {
@@ -1369,8 +1377,8 @@ private fun SafeStorageSlimmingSection(
             ),
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onRequestCleanAllBackups)
+                .clip(MaterialTheme.shapes.large)
+                .studioClickable(onClick = onRequestCleanAllBackups)
                 .testTag("clean_backup_takes_card")
         ) {
             Column(
@@ -1389,7 +1397,7 @@ private fun SafeStorageSlimmingSection(
                         modifier = Modifier.size(20.dp)
                     )
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = if (hasBackupsToClean) {
                             MaterialTheme.colorScheme.tertiary
                         } else {
@@ -1487,7 +1495,7 @@ private fun ProjectStorageExpandableCard(
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(project.createdAt))
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = MaterialTheme.shapes.extraLarge
     val headerInteractionSource = remember { MutableInteractionSource() }
 
     Surface(
@@ -1514,9 +1522,9 @@ private fun ProjectStorageExpandableCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
+                    .studioCombinedClickable(
+                        shape = if (expanded) LocalPhonAcqExtendedShapes.current.topExtraLarge else cardShape,
                         interactionSource = headerInteractionSource,
-                        indication = null,
                         onClick = {
                             if (isSelectionMode) {
                                 onSelectedChange(!isSelected)
@@ -1561,7 +1569,7 @@ private fun ProjectStorageExpandableCard(
                             ) {
                                 if (project.speakerGroupName.isNotBlank()) {
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = MaterialTheme.shapes.extraSmall,
                                         color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
                                         Text(
@@ -1604,7 +1612,7 @@ private fun ProjectStorageExpandableCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (totalBytes > 0L) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
@@ -1642,7 +1650,7 @@ private fun ProjectStorageExpandableCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(MaterialTheme.shapes.extraSmall),
                     color = if (overallProgress >= 1f) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     gapSize = 0.dp,
@@ -1659,7 +1667,7 @@ private fun ProjectStorageExpandableCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
+                        .clip(LocalPhonAcqExtendedShapes.current.bottomExtraLarge)
                         .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.55f))
                 ) {
                     HorizontalDivider(
@@ -1687,9 +1695,9 @@ private fun ProjectStorageExpandableCard(
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.outline
                                 )
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = { onOpenProjectWithSpeaker(null) },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                                 ) {
@@ -1714,7 +1722,7 @@ private fun ProjectStorageExpandableCard(
                                 val isCompleted = totalWords > 0 && spkStat.recordedCount >= totalWords
 
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     border = BorderStroke(
                                         1.dp,
@@ -1780,7 +1788,7 @@ private fun ProjectStorageExpandableCard(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                FilledTonalIconButton(
+                                                StudioFilledTonalIconButton(
                                                     onClick = { onOpenProjectWithSpeaker(spk) },
                                                     modifier = Modifier.size(34.dp)
                                                 ) {
@@ -1791,7 +1799,7 @@ private fun ProjectStorageExpandableCard(
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
-                                                IconButton(
+                                                StudioIconButton(
                                                     onClick = { onRequestDeleteSpeakerRecordings(spkStat) },
                                                     modifier = Modifier.size(34.dp)
                                                 ) {
@@ -1810,7 +1818,7 @@ private fun ProjectStorageExpandableCard(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(4.dp)
-                                                .clip(RoundedCornerShape(2.dp)),
+                                                .clip(MaterialTheme.shapes.extraSmall),
                                             color = if (isCompleted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                             gapSize = 0.dp,
@@ -1834,9 +1842,9 @@ private fun ProjectStorageExpandableCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (backupCount > 0 && projectStat != null) {
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = { onRequestCleanProjectBackups(projectStat) },
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         colors = ButtonDefaults.filledTonalButtonColors(
                                             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1865,7 +1873,7 @@ private fun ProjectStorageExpandableCard(
                                     Spacer(Modifier.width(1.dp))
                                 }
 
-                                TextButton(
+                                StudioTextButton(
                                     onClick = onRequestDeleteProject,
                                     colors = ButtonDefaults.textButtonColors(
                                         contentColor = MaterialTheme.colorScheme.error

@@ -12,13 +12,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +50,7 @@ import com.example.ui.theme.LocalPhoneticFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import com.example.ui.components.StudioIconButton
 
 /**
  * Compact read-only mini preview strip for Export, Smart Import, and Desktop File Inspector.
@@ -91,7 +90,7 @@ fun TextGridMiniStrip(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = palette.surfaceBg,
         border = BorderStroke(0.75.dp, palette.cardBorder),
         tonalElevation = 0.dp
@@ -135,7 +134,7 @@ fun TextGridMiniStrip(
                 )
 
                 if (onOpenFullViewer != null) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenFullViewer,
                         modifier = Modifier.size(28.dp)
                     ) {

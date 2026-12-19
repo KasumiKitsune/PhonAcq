@@ -5,11 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -18,13 +15,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -61,6 +56,10 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -326,7 +325,7 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                                         ) {
                                             Text(
@@ -340,7 +339,7 @@ fun SettingsScreen(
                                     }
                                 },
                                 navigationIcon = {
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = onBack,
                                         modifier = Modifier.testTag("settings_back_button")
                                     ) {
@@ -348,7 +347,7 @@ fun SettingsScreen(
                                     }
                                 },
                                 actions = {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = { showResetConfirm = true },
                                         modifier = Modifier.testTag("settings_reset_all_button")
                                     ) {
@@ -448,16 +447,22 @@ fun SettingsScreen(
                                 .testTag("settings_desktop_detail_pane"),
                             contentAlignment = Alignment.TopCenter
                         ) {
+                            val detailReducedMotion = com.example.ui.components.LocalReducedMotion.current
                             AnimatedContent(
                                 targetState = desktopSelectedCategory,
                                 transitionSpec = {
-                                    val forward = targetState.ordinal >= initialState.ordinal
-                                    (androidx.compose.animation.slideInVertically(StudioMotion.mediumInTween()) { fullH ->
-                                        if (forward) fullH / 18 else -fullH / 18
-                                    } + fadeIn(StudioMotion.shortInTween())) togetherWith
-                                        (androidx.compose.animation.slideOutVertically(StudioMotion.mediumOutTween()) { fullH ->
-                                            if (forward) -fullH / 22 else fullH / 22
-                                        } + fadeOut(StudioMotion.shortOutTween()))
+                                    if (detailReducedMotion) {
+                                        androidx.compose.animation.EnterTransition.None togetherWith
+                                            androidx.compose.animation.ExitTransition.None
+                                    } else {
+                                        val forward = targetState.ordinal >= initialState.ordinal
+                                        (androidx.compose.animation.slideInVertically(StudioMotion.mediumInTween(false)) { fullH ->
+                                            if (forward) fullH / 18 else -fullH / 18
+                                        } + fadeIn(StudioMotion.shortInTween(false))) togetherWith
+                                            (androidx.compose.animation.slideOutVertically(StudioMotion.mediumOutTween(false)) { fullH ->
+                                                if (forward) -fullH / 22 else fullH / 22
+                                            } + fadeOut(StudioMotion.shortOutTween(false)))
+                                    }
                                 },
                                 label = "DesktopSettingsDetailSwitch",
                                 modifier = Modifier.fillMaxSize()
@@ -494,14 +499,14 @@ fun SettingsScreen(
                     transitionSpec = {
                         if (targetState != null && initialState == null) {
                             // Entering secondary page from main menu
-                            (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(180))) togetherWith
-                                (slideOutHorizontally(tween(180)) { -it / 6 } + fadeOut(tween(140)))
+                            (slideInHorizontally(StudioMotion.pageInTween()) { it / 4 } + fadeIn(StudioMotion.mediumInTween())) togetherWith
+                                (slideOutHorizontally(StudioMotion.pageOutTween()) { -it / 6 } + fadeOut(StudioMotion.mediumOutTween()))
                         } else if (targetState == null && initialState != null) {
                             // Returning to main menu from secondary page
-                            (slideInHorizontally(tween(200)) { -it / 6 } + fadeIn(tween(160))) togetherWith
-                                (slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(130)))
+                            (slideInHorizontally(StudioMotion.mediumInTween()) { -it / 6 } + fadeIn(StudioMotion.shortInTween())) togetherWith
+                                (slideOutHorizontally(StudioMotion.pageOutTween()) { it / 4 } + fadeOut(StudioMotion.shortOutTween()))
                         } else {
-                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                            StudioMotion.shortFadeContent()
                         }
                     },
                     label = "MobileSettingsHierarchyTransition",
@@ -520,7 +525,7 @@ fun SettingsScreen(
                                         )
                                     },
                                     navigationIcon = {
-                                        IconButton(
+                                        StudioIconButton(
                                             onClick = onBack,
                                             modifier = Modifier.testTag("settings_back_button")
                                         ) {
@@ -528,7 +533,7 @@ fun SettingsScreen(
                                         }
                                     },
                                     actions = {
-                                        TextButton(
+                                        StudioTextButton(
                                             onClick = { showResetConfirm = true },
                                             modifier = Modifier.testTag("settings_reset_all_button")
                                         ) {
@@ -571,7 +576,7 @@ fun SettingsScreen(
                                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                                 ),
                                                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = MaterialTheme.shapes.extraLarge,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -621,7 +626,7 @@ fun SettingsScreen(
                                         }
                                     },
                                     navigationIcon = {
-                                        IconButton(
+                                        StudioIconButton(
                                             onClick = { mobileActiveCategoryId = null },
                                             modifier = Modifier.testTag("settings_subpage_back_button")
                                         ) {
@@ -669,7 +674,7 @@ fun SettingsScreen(
                         Text(S.settings.resetConfirmBody)
                     },
                     confirmButton = {
-                        Button(
+                        StudioButton(
                             onClick = {
                                 viewModel.resetAllSettingsToDefault()
                                 showResetConfirm = false
@@ -680,7 +685,7 @@ fun SettingsScreen(
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showResetConfirm = false }) {
+                        StudioTextButton(onClick = { showResetConfirm = false }) {
                             Text(S.common.cancel)
                         }
                     }
@@ -937,12 +942,12 @@ private fun SettingsMobileMenuRow(
         } else {
             colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "mobileMenuRowBg"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.99f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "mobileMenuRowScale"
     )
 
@@ -957,7 +962,7 @@ private fun SettingsMobileMenuRow(
             .background(rowBg)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick
@@ -973,7 +978,7 @@ private fun SettingsMobileMenuRow(
             modifier = Modifier.weight(1f).padding(end = 10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = iconBg,
                 modifier = Modifier.size(40.dp)
             ) {

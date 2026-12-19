@@ -3,12 +3,9 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
@@ -17,7 +14,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -61,14 +57,20 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.StudioActionPill
+import com.example.ui.components.StudioActionPillStyle
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioMotion
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.studioClickable
 
 private const val ELLIPSE_SEGMENTS = 40
 private val VOWEL_LABEL_TEXT_STYLE = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -202,7 +204,7 @@ internal fun EnhancedMacroVowelSpaceCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -228,20 +230,16 @@ internal fun EnhancedMacroVowelSpaceCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                MacroSegmentedTrack {
-                    MacroSegmentedItem(
-                        selected = useBarkScale,
-                        onClick = { useBarkScale = true },
-                        label = if (isDesktopExpanded) "Bark 感知" else "Bark",
-                        compact = true
-                    )
-                    MacroSegmentedItem(
-                        selected = !useBarkScale,
-                        onClick = { useBarkScale = false },
-                        label = if (isDesktopExpanded) "Hz 物理" else "Hz",
-                        compact = true
-                    )
-                }
+                StudioSegmentedControl(
+                    options = listOf(
+                        if (isDesktopExpanded) "Bark 感知" else "Bark",
+                        if (isDesktopExpanded) "Hz 物理" else "Hz"
+                    ),
+                    selectedIndex = if (useBarkScale) 0 else 1,
+                    onOptionSelected = { idx -> useBarkScale = idx == 0 },
+                    compact = true,
+                    fillMaxWidth = false
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -262,28 +260,19 @@ internal fun EnhancedMacroVowelSpaceCard(
                             .testTag("vowel_toggle_ellipse_mode")
                     )
                 }
-                MacroSegmentedTrack(modifier = Modifier.align(Alignment.CenterVertically)) {
-                    MacroSegmentedItem(
-                        selected = glideFilter == 0,
-                        onClick = { glideFilter = 0 },
-                        label = S.acoustics.chipAllTokens.withArgs("count" to allTokens.size),
-                        compact = true
-                    )
-                    MacroSegmentedItem(
-                        selected = glideFilter == 1,
-                        onClick = { glideFilter = 1 },
-                        label = S.acoustics.chipMonophthongs.withArgs("count" to monoCount),
-                        compact = true,
-                        modifier = Modifier.testTag("vowel_filter_monophthong")
-                    )
-                    MacroSegmentedItem(
-                        selected = glideFilter == 2,
-                        onClick = { glideFilter = 2 },
-                        label = S.acoustics.chipDiphthongs.withArgs("count" to glideCount),
-                        compact = true,
-                        modifier = Modifier.testTag("vowel_filter_diphthong")
-                    )
-                }
+                StudioSegmentedControl(
+                    options = listOf(
+                        S.acoustics.chipAllTokens.withArgs("count" to allTokens.size),
+                        S.acoustics.chipMonophthongs.withArgs("count" to monoCount),
+                        S.acoustics.chipDiphthongs.withArgs("count" to glideCount)
+                    ),
+                    selectedIndex = glideFilter.coerceIn(0, 2),
+                    onOptionSelected = { idx -> glideFilter = idx },
+                    optionTestTags = listOf(null, "vowel_filter_monophthong", "vowel_filter_diphthong"),
+                    compact = true,
+                    fillMaxWidth = false,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
                 if (polysyllabicWordCount > 0) {
                     StudioFilterChip(
                         selected = showPolysyllableLinks,
@@ -317,7 +306,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(if (isDesktopExpanded) 396.dp else 292.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surface)
             ) {
                 Canvas(
@@ -665,7 +654,7 @@ internal fun EnhancedMacroVowelSpaceCard(
 
                 // Accessible Zoom Controls (+ / - / Reset) for both Touch & Desktop Mouse
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHigh, 0.92f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                     shadowElevation = 0.dp,
@@ -678,7 +667,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                     ) {
-                        IconButton(
+                        StudioIconButton(
                             onClick = {
                                 val nz = (zoomScale / 1.35f).coerceAtLeast(1f)
                                 zoomScale = nz
@@ -692,12 +681,12 @@ internal fun EnhancedMacroVowelSpaceCard(
                             Icon(Icons.Default.Remove, contentDescription = S.acoustics.zoomOutVowelDesc, modifier = Modifier.size(15.dp))
                         }
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = if (zoomScale > 1.03f) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                .clickable {
+                                .studioClickable {
                                     zoomScale = 1f
                                     panOffset = Offset.Zero
                                 }
@@ -711,7 +700,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
-                        IconButton(
+                        StudioIconButton(
                             onClick = {
                                 val nz = (zoomScale * 1.35f).coerceAtMost(3.5f)
                                 zoomScale = nz
@@ -744,7 +733,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                         VowelGlideOverrideStore.getWordSyllableOverride(context, displaySel.word.id, displaySel.syllableIndex)
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primaryContainer, 0.28f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)),
                         shadowElevation = 0.dp,
@@ -787,9 +776,9 @@ internal fun EnhancedMacroVowelSpaceCard(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
-                                MacroStudioActionButton(
+                                StudioActionPill(
                                     onClick = { onPlayWord(displaySel.word) },
-                                    isPrimary = isPlaying
+                                    style = if (isPlaying) StudioActionPillStyle.Primary else StudioActionPillStyle.Tonal
                                 ) {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
@@ -922,7 +911,7 @@ private fun MacroRhymeGroupChip(
             isHovered -> lerp(cs.surface, accentColor, 0.08f)
             else -> cs.surface
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RhymeChipBg"
     )
     val borderCol by animateColorAsState(
@@ -931,7 +920,7 @@ private fun MacroRhymeGroupChip(
             isHovered -> accentColor.copy(alpha = 0.65f)
             else -> cs.outlineVariant.copy(alpha = 0.55f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "RhymeChipBorder"
     )
     val scale by animateFloatAsState(
@@ -940,12 +929,12 @@ private fun MacroRhymeGroupChip(
             isHovered && isDesktop -> 1.015f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 640f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "RhymeChipScale"
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = bgColor,
         border = BorderStroke(if (selected) 1.4.dp else 1.dp, borderCol),
         shadowElevation = 0.dp,
@@ -955,12 +944,12 @@ private fun MacroRhymeGroupChip(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
+            .studioClickable(
+                shape = MaterialTheme.shapes.small,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {
@@ -980,7 +969,7 @@ private fun MacroRhymeGroupChip(
             )
             if (overrideBadge != null) {
                 Surface(
-                    shape = RoundedCornerShape(5.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = lerp(cs.surface, accentColor, 0.22f)
                 ) {
                     Text(

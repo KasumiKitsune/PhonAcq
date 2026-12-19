@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,11 +39,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import com.example.ui.components.StudioFilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,6 +86,9 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
 
 /**
  * Pure read-only full-screen Dual-Scale TextGrid viewer (mobile portrait/landscape + desktop).
@@ -205,7 +205,7 @@ fun TextGridFullViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = {
+                StudioIconButton(onClick = {
                     onStopPlayback()
                     onClose()
                 }) {
@@ -244,7 +244,7 @@ fun TextGridFullViewerScreen(
                     palette = palette
                 )
 
-                IconButton(
+                StudioIconButton(
                     onClick = { showQuickSettings = true },
                     modifier = Modifier.size(36.dp)
                 ) {
@@ -257,7 +257,7 @@ fun TextGridFullViewerScreen(
                 }
 
                 Box {
-                    IconButton(
+                    StudioIconButton(
                         onClick = { showMoreMenu = true },
                         modifier = Modifier.size(36.dp)
                     ) {
@@ -275,6 +275,7 @@ fun TextGridFullViewerScreen(
                         DropdownMenuItem(
                             text = { Text(str.copySource) },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                            modifier = Modifier.desktopHandCursor(),
                             onClick = {
                                 showMoreMenu = false
                                 if (useRawOverride && rawSourceOverride != null) {
@@ -299,6 +300,7 @@ fun TextGridFullViewerScreen(
                             DropdownMenuItem(
                                 text = { Text(str.exportTextGrid) },
                                 leadingIcon = { Icon(Icons.Default.Download, null, modifier = Modifier.size(18.dp)) },
+                                modifier = Modifier.desktopHandCursor(),
                                 onClick = {
                                     showMoreMenu = false
                                     if (useRawOverride && rawSourceOverride != null) {
@@ -322,6 +324,7 @@ fun TextGridFullViewerScreen(
                             DropdownMenuItem(
                                 text = { Text(str.exportSvg) },
                                 leadingIcon = { Icon(Icons.Default.Image, null, modifier = Modifier.size(18.dp)) },
+                                modifier = Modifier.desktopHandCursor(),
                                 onClick = {
                                     showMoreMenu = false
                                     scope.launch {
@@ -392,7 +395,7 @@ fun TextGridFullViewerScreen(
                     if (activeAnomalies.isNotEmpty()) {
                         item {
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
+                                shape = CircleShape,
                                 color = palette.gapBg,
                                 border = BorderStroke(0.75.dp, palette.gapStroke.copy(alpha = 0.6f))
                             ) {
@@ -571,7 +574,7 @@ fun TextGridFullViewerScreen(
                         val iv = (activeDoc.tiers.getOrNull(selection!!.tierIndexOrNull ?: -1) as? TextGridTier.IntervalTier)
                             ?.intervals?.getOrNull((selection as TextGridSelection.Interval).itemIndex)
                         if (iv != null && iv.xmax > iv.xmin) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = {
                                     val pad = max(0.05, (iv.xmax - iv.xmin) * 0.35)
                                     val s = max(activeDoc.xmin, iv.xmin - pad)
@@ -612,7 +615,7 @@ fun TextGridFullViewerScreen(
                     },
                     modifier = Modifier.size(36.dp)
                 ) {
-                    IconButton(
+                    StudioIconButton(
                         enabled = hasAudio,
                         onClick = {
                             if (isPlaying) {
@@ -656,7 +659,7 @@ fun TextGridFullViewerScreen(
                 }
 
                 if (viewDomain != null) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = { viewDomain = null },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
@@ -681,7 +684,7 @@ fun TextGridFullViewerScreen(
                     )
 
                     // Loop toggle button
-                    IconButton(
+                    StudioIconButton(
                         onClick = { loopEnabled = !loopEnabled },
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -769,31 +772,17 @@ private fun FullViewerSourceTabContent(
 
     val sourceText = sourcePair.first
     val spanMap = sourcePair.second
-    val playhead = playheadTimeProvider()?.takeIf { it.isFinite() }
-
-    val highlightResult = remember(playhead, selection, activeDoc, spanMap) {
-        val set = LinkedHashSet<Int>()
-        var primary: Int? = null
-        if (playhead != null) {
-            val playLines = spanMap.linesForTime(playhead, activeDoc, selection?.tierIndexOrNull)
-            if (playLines.isNotEmpty()) {
-                primary = playLines.first()
-                set.addAll(playLines)
-            }
-        }
-        val selSpan = spanMap.spanForSelection(selection, activeDoc)
-        if (selSpan != null) {
-            if (primary == null) primary = selSpan.startLine
-            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
-        }
-        set to primary
-    }
+    val highlightState by rememberSourceHighlightState(
+        spanMap = spanMap,
+        doc = activeDoc,
+        selection = selection,
+        playheadTimeProvider = playheadTimeProvider
+    )
 
     TextGridSourceViewer(
         sourceText = sourceText,
         palette = palette,
-        highlightedLines = highlightResult.first,
-        scrollToLine = highlightResult.second,
+        highlightState = highlightState,
         maxHeight = Dp.Unspecified,
         modifier = modifier
     )

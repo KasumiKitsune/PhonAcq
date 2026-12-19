@@ -421,7 +421,8 @@ object CorpusPhonologyAnalyzer {
                 pitchRange = effectivePitchRange,
                 segmentLabels = parts,
                 speakerMedianVoicedMs = medianVoicedMs,
-                engineMode = engineMode
+                engineMode = engineMode,
+                deferFlush = true
             )
             if (checkCancelled()) return null
             val done = completedCounter.incrementAndGet()
