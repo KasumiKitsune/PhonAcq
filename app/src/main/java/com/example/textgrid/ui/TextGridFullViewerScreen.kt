@@ -769,31 +769,17 @@ private fun FullViewerSourceTabContent(
 
     val sourceText = sourcePair.first
     val spanMap = sourcePair.second
-    val playhead = playheadTimeProvider()?.takeIf { it.isFinite() }
-
-    val highlightResult = remember(playhead, selection, activeDoc, spanMap) {
-        val set = LinkedHashSet<Int>()
-        var primary: Int? = null
-        if (playhead != null) {
-            val playLines = spanMap.linesForTime(playhead, activeDoc, selection?.tierIndexOrNull)
-            if (playLines.isNotEmpty()) {
-                primary = playLines.first()
-                set.addAll(playLines)
-            }
-        }
-        val selSpan = spanMap.spanForSelection(selection, activeDoc)
-        if (selSpan != null) {
-            if (primary == null) primary = selSpan.startLine
-            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
-        }
-        set to primary
-    }
+    val highlightState by rememberSourceHighlightState(
+        spanMap = spanMap,
+        doc = activeDoc,
+        selection = selection,
+        playheadTimeProvider = playheadTimeProvider
+    )
 
     TextGridSourceViewer(
         sourceText = sourceText,
         palette = palette,
-        highlightedLines = highlightResult.first,
-        scrollToLine = highlightResult.second,
+        highlightState = highlightState,
         maxHeight = Dp.Unspecified,
         modifier = modifier
     )

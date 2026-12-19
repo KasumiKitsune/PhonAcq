@@ -1,5 +1,6 @@
 package com.example.textgrid.model
 
+import androidx.compose.runtime.Immutable
 import kotlin.math.abs
 
 /**
@@ -202,6 +203,20 @@ data class TierSpanEntry(
 )
 
 /**
+ * Immutable highlight snapshot for [com.example.textgrid.ui.TextGridSourceViewer].
+ * Wrapping [lines] in an `@Immutable` holder lets Compose skip unchanged playback ticks.
+ */
+@Immutable
+data class SourceHighlightState(
+    val lines: Set<Int> = emptySet(),
+    val scrollToLine: Int? = null
+) {
+    companion object {
+        val EMPTY: SourceHighlightState = SourceHighlightState()
+    }
+}
+
+/**
  * Bidirectional source-to-model mapping used for cursor synchronization and playback line highlighting.
  */
 data class SourceSpanMap(
@@ -284,6 +299,43 @@ data class SourceSpanMap(
             }
         }
         return null
+    }
+
+    /**
+     * Resolves active playback lines (via binary search) and selection lines in a single pass
+     * without intermediate list allocations.
+     */
+    fun highlightStateFor(
+        playheadSec: Double?,
+        selection: TextGridSelection?,
+        doc: TextGridDocument
+    ): SourceHighlightState {
+        if (tiers.isEmpty()) return SourceHighlightState.EMPTY
+        val lines = LinkedHashSet<Int>()
+        var primary: Int? = null
+        val effectivePlayhead = playheadSec?.takeIf { it.isFinite() }
+        if (effectivePlayhead != null) {
+            val activeTierIndex = selection?.tierIndexOrNull
+            if (activeTierIndex != null && activeTierIndex in doc.tiers.indices) {
+                appendTierLinesForTime(activeTierIndex, effectivePlayhead, doc.tiers[activeTierIndex], lines)
+            }
+            for (ti in doc.tiers.indices) {
+                if (ti != activeTierIndex) {
+                    appendTierLinesForTime(ti, effectivePlayhead, doc.tiers[ti], lines)
+                }
+            }
+            primary = lines.firstOrNull()
+        }
+        val selSpan = spanForSelection(selection, doc)
+        if (selSpan != null) {
+            if (primary == null) primary = selSpan.startLine
+            for (ln in selSpan.startLine..selSpan.endLine) lines.add(ln)
+        }
+        return if (lines.isEmpty() && primary == null) {
+            SourceHighlightState.EMPTY
+        } else {
+            SourceHighlightState(lines = lines, scrollToLine = primary)
+        }
     }
 
     /**

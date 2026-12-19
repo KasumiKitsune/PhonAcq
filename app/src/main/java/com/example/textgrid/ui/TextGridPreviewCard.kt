@@ -604,31 +604,17 @@ private fun PreviewSourceTabContent(
 
     val sourceText = sourcePair.first
     val spanMap = sourcePair.second
-    val effectivePlayhead = playheadTimeProvider()?.takeIf { it.isFinite() }
-
-    val highlightResult = remember(effectivePlayhead, selection, doc, spanMap) {
-        val set = LinkedHashSet<Int>()
-        var primary: Int? = null
-        if (effectivePlayhead != null) {
-            val playLines = spanMap.linesForTime(effectivePlayhead, doc, selection?.tierIndexOrNull)
-            if (playLines.isNotEmpty()) {
-                primary = playLines.first()
-                set.addAll(playLines)
-            }
-        }
-        val selSpan = spanMap.spanForSelection(selection, doc)
-        if (selSpan != null) {
-            if (primary == null) primary = selSpan.startLine
-            for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
-        }
-        set to primary
-    }
+    val highlightState by rememberSourceHighlightState(
+        spanMap = spanMap,
+        doc = doc,
+        selection = selection,
+        playheadTimeProvider = playheadTimeProvider
+    )
 
     TextGridSourceViewer(
         sourceText = sourceText,
         palette = palette,
-        highlightedLines = highlightResult.first,
-        scrollToLine = highlightResult.second,
+        highlightState = highlightState,
         maxHeight = maxHeight
     )
 }
