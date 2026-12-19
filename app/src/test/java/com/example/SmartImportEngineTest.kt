@@ -114,6 +114,87 @@ class SmartImportEngineTest {
         target.writeBytes(buf.array())
     }
 
+    private fun encodeIeeeExtended80(value: Double): ByteArray {
+        val out = ByteArray(10)
+        if (value == 0.0 || !value.isFinite()) return out
+        val absVal = kotlin.math.abs(value)
+        val expUnbiased = kotlin.math.floor(kotlin.math.ln(absVal) / kotlin.math.ln(2.0)).toInt()
+        val expon = (expUnbiased + 16383) and 0x7FFF
+        val signBit = if (value < 0.0) 0x80 else 0
+        out[0] = (signBit or ((expon shr 8) and 0x7F)).toByte()
+        out[1] = (expon and 0xFF).toByte()
+        val norm = absVal / Math.pow(2.0, expUnbiased.toDouble())
+        val hiMant = kotlin.math.floor(norm * Math.pow(2.0, 31.0)).toLong()
+        val rem = norm * Math.pow(2.0, 31.0) - hiMant.toDouble()
+        val loMant = kotlin.math.round(rem * Math.pow(2.0, 32.0)).toLong()
+        for (i in 0 until 4) {
+            out[2 + i] = ((hiMant ushr ((3 - i) * 8)) and 0xFFL).toByte()
+            out[6 + i] = ((loMant ushr ((3 - i) * 8)) and 0xFFL).toByte()
+        }
+        return out
+    }
+
+    private fun writePcm16MonoAiff(target: File, sampleRate: Double, frames: Int) {
+        target.parentFile?.mkdirs()
+        val pcmBytes = frames * 2
+        val commChunkSize = 18
+        val ssndChunkSize = 8 + pcmBytes
+        val formSize = 4 + (8 + commChunkSize) + (8 + ssndChunkSize)
+        val buf = ByteBuffer.allocate(8 + formSize).order(ByteOrder.BIG_ENDIAN)
+        buf.put("FORM".toByteArray(Charsets.US_ASCII))
+        buf.putInt(formSize)
+        buf.put("AIFF".toByteArray(Charsets.US_ASCII))
+        buf.put("COMM".toByteArray(Charsets.US_ASCII))
+        buf.putInt(commChunkSize)
+        buf.putShort(1) // mono
+        buf.putInt(frames)
+        buf.putShort(16) // bits per sample
+        buf.put(encodeIeeeExtended80(sampleRate))
+        buf.put("SSND".toByteArray(Charsets.US_ASCII))
+        buf.putInt(ssndChunkSize)
+        buf.putInt(0) // offset
+        buf.putInt(0) // blockSize
+        for (i in 0 until frames) {
+            buf.putShort(0)
+        }
+        target.writeBytes(buf.array())
+    }
+
+    @Test
+    fun `audioWavNormalizer enforces aiff sample rate bounds without coercing invalid or valid ultra high rates`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val tmpDir = File(app.cacheDir, "aiff_bounds_test_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            for (invalidRate in listOf(0.0, 3999.0, 384001.0)) {
+                val tag = invalidRate.toInt()
+                val inFile = File(tmpDir, "aiff_${tag}hz.aiff")
+                val outFile = File(tmpDir, "aiff_${tag}hz_out.wav")
+                writePcm16MonoAiff(inFile, sampleRate = invalidRate, frames = 200)
+                assertFalse(
+                    "Expected AIFF with rate $invalidRate Hz to be rejected",
+                    AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(inFile, outFile)
+                )
+                assertTrue(!outFile.exists() || outFile.length() == 0L)
+            }
+
+            // Valid 384000 Hz AIFF must be accepted (and resampled to canonical target rate, not coerced to 192k)
+            val valid384kIn = File(tmpDir, "aiff_384000hz.aiff")
+            val valid384kOut = File(tmpDir, "aiff_384000hz_out.wav")
+            writePcm16MonoAiff(valid384kIn, sampleRate = 384000.0, frames = 3840) // 10 ms at 384 kHz
+            assertTrue(AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(valid384kIn, valid384kOut))
+            val info384k = AudioWavNormalizer.inspectWavHeader(valid384kOut)
+            assertNotNull(info384k)
+            assertTrue(info384k!!.isCanonicalMono16Pcm)
+            // If wrongly coerced to 192 kHz, duration would be 20 ms instead of ~10 ms
+            assertTrue(
+                "Expected ~10ms output for 3840 frames @ 384kHz, got ${info384k.durationMs}ms",
+                info384k.durationMs in 8L..12L
+            )
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
     @Test
     fun `audioWavNormalizer rejects out of bounds sample rates without amplification`() {
         val app = ApplicationProvider.getApplicationContext<Application>()

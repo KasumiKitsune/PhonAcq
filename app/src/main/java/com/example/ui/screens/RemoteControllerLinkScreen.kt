@@ -337,11 +337,11 @@ fun RemoteControllerLinkScreen(
                         } else {
                             earMonitorStartJob?.cancel()
                             earMonitorStartJob = coroutineScope.launch {
-                                val ok = wireless.earMonitor.setMonitoringEnabledAsync(
+                                val result = wireless.earMonitor.setMonitoringEnabledWithResultAsync(
                                     enabled = true,
                                     forceSpeakerOverride = false
                                 )
-                                if (isActive && !ok) {
+                                if (isActive && result == com.example.link.LiveEarMonitorPlayer.MonitoringStartResult.HEADPHONES_REQUIRED) {
                                     showHeadphoneGuardDialog = true
                                 }
                             }

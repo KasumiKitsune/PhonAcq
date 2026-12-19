@@ -949,14 +949,14 @@ class LiveEarMonitorPlayer internal constructor(
         }
         val startEpoch = lifecycleEpoch.incrementAndGet()
         val future = try {
-            lifecycleExecutor.submit<Boolean> {
+            lifecycleExecutor.submit<MonitoringStartResult> {
                 startMonitoringOnLifecycleExecutor(startEpoch, forceSpeakerOverride)
             }
         } catch (_: RejectedExecutionException) {
             return false
         }
         return try {
-            future.get()
+            future.get() == MonitoringStartResult.STARTED
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             lifecycleEpoch.compareAndSet(startEpoch, startEpoch + 1L)
@@ -964,6 +964,12 @@ class LiveEarMonitorPlayer internal constructor(
         } catch (_: Throwable) {
             false
         }
+    }
+
+    enum class MonitoringStartResult {
+        STARTED,
+        HEADPHONES_REQUIRED,
+        FAILED
     }
 
     /**
@@ -975,11 +981,18 @@ class LiveEarMonitorPlayer internal constructor(
         enabled: Boolean,
         forceSpeakerOverride: Boolean = false
     ): Boolean {
+        return setMonitoringEnabledWithResultAsync(enabled, forceSpeakerOverride) == MonitoringStartResult.STARTED
+    }
+
+    suspend fun setMonitoringEnabledWithResultAsync(
+        enabled: Boolean,
+        forceSpeakerOverride: Boolean = false
+    ): MonitoringStartResult {
         if (!enabled) {
-            return setMonitoringEnabled(false)
+            return if (setMonitoringEnabled(false)) MonitoringStartResult.STARTED else MonitoringStartResult.FAILED
         }
         if (released.get() || lifecycleExecutor.isShutdown) {
-            return false
+            return MonitoringStartResult.FAILED
         }
         val startEpoch = lifecycleEpoch.incrementAndGet()
         return suspendCancellableCoroutine { cont ->
@@ -987,17 +1000,17 @@ class LiveEarMonitorPlayer internal constructor(
                 lifecycleEpoch.compareAndSet(startEpoch, startEpoch + 1L)
             }
             val submitted = submitLifecycleTask {
-                val ok = try {
+                val result = try {
                     startMonitoringOnLifecycleExecutor(startEpoch, forceSpeakerOverride)
                 } catch (_: Throwable) {
-                    false
+                    MonitoringStartResult.FAILED
                 }
                 if (cont.isActive) {
-                    cont.resume(ok)
+                    cont.resume(result)
                 }
             }
             if (!submitted && cont.isActive) {
-                cont.resume(false)
+                cont.resume(MonitoringStartResult.FAILED)
             }
         }
     }
@@ -1008,12 +1021,12 @@ class LiveEarMonitorPlayer internal constructor(
     private fun startMonitoringOnLifecycleExecutor(
         startEpoch: Long,
         forceSpeakerOverride: Boolean
-    ): Boolean {
-        if (isStartupStale(startEpoch)) return false
+    ): MonitoringStartResult {
+        if (isStartupStale(startEpoch)) return MonitoringStartResult.FAILED
         val hasHeadphones = refreshHeadphoneState()
-        if (isStartupStale(startEpoch)) return false
+        if (isStartupStale(startEpoch)) return MonitoringStartResult.FAILED
         if (!hasHeadphones && !forceSpeakerOverride && !_allowSpeakerOverride.value) {
-            return false
+            return MonitoringStartResult.HEADPHONES_REQUIRED
         }
         if (hasHeadphones) {
             _allowSpeakerOverride.value = false
@@ -1025,19 +1038,25 @@ class LiveEarMonitorPlayer internal constructor(
         if (isStartupStale(startEpoch)) {
             _allowSpeakerOverride.value = false
             unregisterDisconnectGuards()
-            return false
+            return MonitoringStartResult.FAILED
         }
         if (!ensureTrackStarted()) {
             _isMonitoringEnabled.value = false
             _allowSpeakerOverride.value = false
             unregisterDisconnectGuards()
-            return false
+            return MonitoringStartResult.FAILED
         }
-        if (isStartupStale(startEpoch) || (!forceSpeakerOverride && !_allowSpeakerOverride.value && !cachedHeadphoneConnected)) {
+        val staleAfterStart = isStartupStale(startEpoch)
+        val unprotectedAfterStart = !forceSpeakerOverride && !_allowSpeakerOverride.value && !cachedHeadphoneConnected
+        if (staleAfterStart || unprotectedAfterStart) {
             _isMonitoringEnabled.value = false
             _allowSpeakerOverride.value = false
             performStopTrackOnLifecycleExecutor()
-            return false
+            return if (!staleAfterStart && unprotectedAfterStart) {
+                MonitoringStartResult.HEADPHONES_REQUIRED
+            } else {
+                MonitoringStartResult.FAILED
+            }
         }
         resetDenoiseFailureBackoff()
         _isMonitoringEnabled.value = true
@@ -1045,7 +1064,7 @@ class LiveEarMonitorPlayer internal constructor(
             _isMonitoringEnabled.value = false
             _allowSpeakerOverride.value = false
             performStopTrackOnLifecycleExecutor()
-            return false
+            return MonitoringStartResult.FAILED
         }
         if (audioWriter == null) {
             ensurePlaybackWorkerStarted()
@@ -1057,9 +1076,9 @@ class LiveEarMonitorPlayer internal constructor(
             _isMonitoringEnabled.value = false
             _allowSpeakerOverride.value = false
             performStopTrackOnLifecycleExecutor()
-            return false
+            return MonitoringStartResult.FAILED
         }
-        return true
+        return MonitoringStartResult.STARTED
     }
 
     private fun resetTrackFailureBackoff() {

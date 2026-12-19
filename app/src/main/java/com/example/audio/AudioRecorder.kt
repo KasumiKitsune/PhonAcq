@@ -409,7 +409,17 @@ internal class BufferedAsyncWavWriter(
             failureRef.compareAndSet(null, e)
             channel.close(e)
             channel.cancel(CancellationException("WAV writer I/O failure: ${e.message}", e))
+        } catch (ce: CancellationException) {
+            channel.close(ce)
+            throw ce
+        } catch (t: Throwable) {
+            val wrapped = IOException("WAV writer failure: ${t.message}", t)
+            failureRef.compareAndSet(null, wrapped)
+            channel.close(t)
+            channel.cancel(CancellationException("WAV writer failure: ${t.message}", t))
+            if (t is Error) throw t
         } finally {
+            channel.close(failureRef.get())
             if (bufferedOut != null) {
                 if (failureRef.get() == null) {
                     try {

@@ -705,15 +705,24 @@ object AudioWavNormalizer {
     }
 
     private fun parseIeeeExtended80BitSampleRate(bytes: ByteArray): Int {
-        if (bytes.size < 10) return 44100
+        if (bytes.size < 10) return 0
+        val sign = (bytes[0].toInt() and 0x80) != 0
+        if (sign) return 0
         val expon = ((bytes[0].toInt() and 0x7F) shl 8) or (bytes[1].toInt() and 0xFF)
         var hiMant = 0L
         for (i in 2..5) {
             hiMant = (hiMant shl 8) or (bytes[i].toLong() and 0xFFL)
         }
-        if (expon == 0 && hiMant == 0L) return 44100
-        val value = hiMant.toDouble() * 2.0.pow((expon - 16383 - 31).toDouble())
-        return if (value.isFinite()) value.coerceIn(4000.0, 192000.0).roundToInt() else 44100
+        var loMant = 0L
+        for (i in 6..9) {
+            loMant = (loMant shl 8) or (bytes[i].toLong() and 0xFFL)
+        }
+        if (expon == 0 && hiMant == 0L && loMant == 0L) return 0
+        if (expon == 0x7FFF) return 0 // Inf / NaN
+        val mantissa = hiMant.toDouble() + (loMant.toDouble() / 4294967296.0)
+        val value = mantissa * 2.0.pow((expon - 16383 - 31).toDouble())
+        if (!value.isFinite() || value <= 0.0 || value > Int.MAX_VALUE.toDouble()) return 0
+        return value.roundToInt()
     }
 
     fun resampleIfOutOfBounds(samples: FloatArray, srcRate: Int): Pair<FloatArray, Int> {

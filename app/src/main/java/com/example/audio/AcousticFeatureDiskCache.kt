@@ -108,6 +108,8 @@ object AcousticFeatureDiskCache {
     private const val MAX_QUICK_PITCH_ENTRIES_PER_PROJECT = 5000
     private const val MAX_CACHED_PROJECT_STORES = 8
     private const val AUTO_FLUSH_DIRTY_THRESHOLD = 24L
+    private const val FLUSH_RETRY_BASE_BACKOFF_MS = 2_000L
+    private const val FLUSH_RETRY_MAX_BACKOFF_MS = 60_000L
 
     // Symmetric serialization/deserialization bounds (prevents stream misalignment & OOM on corrupt files)
     private const val MAX_FLOAT_LIST_SIZE = 1_000_000
@@ -129,6 +131,10 @@ object AcousticFeatureDiskCache {
         @Volatile
         var deleted: Boolean = false
         val flushScheduled = AtomicBoolean(false)
+        @Volatile
+        var consecutiveFlushFailures: Int = 0
+        @Volatile
+        var nextFlushRetryAtMs: Long = 0L
         val mapLock = Any()
         val ioLock = Any()
     }
@@ -226,6 +232,7 @@ object AcousticFeatureDiskCache {
 
     private fun scheduleAsyncFlush(store: ProjectCacheStore) {
         if (store.deleted) return
+        if (System.currentTimeMillis() < store.nextFlushRetryAtMs) return
         if (!store.flushScheduled.compareAndSet(false, true)) return
         try {
             flushExecutor.execute {
@@ -321,8 +328,17 @@ object AcousticFeatureDiskCache {
                 }
                 atomicWriteFile(targetFile, tmpFile)
                 store.flushedVersion = snapVersion
+                store.consecutiveFlushFailures = 0
+                store.nextFlushRetryAtMs = 0L
                 diskFlushCountForTest.incrementAndGet()
             } catch (_: Exception) {
+                val failures = (store.consecutiveFlushFailures + 1).coerceAtMost(30)
+                store.consecutiveFlushFailures = failures
+                val backoffMs = minOf(
+                    FLUSH_RETRY_MAX_BACKOFF_MS,
+                    FLUSH_RETRY_BASE_BACKOFF_MS shl (failures - 1).coerceAtMost(5)
+                )
+                store.nextFlushRetryAtMs = System.currentTimeMillis() + backoffMs
                 try {
                     tmpFile.delete()
                 } catch (_: Exception) {
