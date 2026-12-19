@@ -11,7 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Size
@@ -26,7 +29,18 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.LocalReducedMotion
+import com.example.ui.components.MotionPreference
 import com.example.ui.components.StudioMotion
+import androidx.compose.runtime.DisposableEffect
+import java.awt.KeyboardFocusManager
+import java.beans.PropertyChangeListener
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -59,25 +73,27 @@ internal fun resolveDesktopFallbackShape(size: Size, density: Density): Shape {
  * - Crisp `2.dp` keyboard focus ring (`primary.copy(alpha = 0.72f)`) for accessible Tab navigation
  */
 private class StudioDesktopIndication(
-    private val tintColor: Color
+    private val tintColor: Color,
+    private val reducedMotion: Boolean = false
 ) : IndicationNodeFactory {
 
     override fun create(interactionSource: InteractionSource): DelegatableNode {
-        return StudioDesktopIndicationNode(interactionSource, tintColor)
+        return StudioDesktopIndicationNode(interactionSource, tintColor, reducedMotion)
     }
 
-    override fun hashCode(): Int = tintColor.hashCode()
+    override fun hashCode(): Int = 31 * tintColor.hashCode() + reducedMotion.hashCode()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is StudioDesktopIndication) return false
-        return tintColor == other.tintColor
+        return tintColor == other.tintColor && reducedMotion == other.reducedMotion
     }
 }
 
 private class StudioDesktopIndicationNode(
     private val interactionSource: InteractionSource,
-    private val tintColor: Color
+    private val tintColor: Color,
+    private val reducedMotion: Boolean
 ) : Modifier.Node(), DrawModifierNode {
 
     private val animatedAlpha = Animatable(0f)
@@ -112,11 +128,19 @@ private class StudioDesktopIndicationNode(
 
                 fillJob?.cancel()
                 fillJob = launch {
-                    animatedAlpha.animateTo(targetFill, StudioMotion.microTween())
+                    if (reducedMotion) {
+                        animatedAlpha.snapTo(targetFill)
+                    } else {
+                        animatedAlpha.animateTo(targetFill, StudioMotion.microTween())
+                    }
                 }
                 focusJob?.cancel()
                 focusJob = launch {
-                    animatedFocusAlpha.animateTo(targetFocus, StudioMotion.microTween())
+                    if (reducedMotion) {
+                        animatedFocusAlpha.snapTo(targetFocus)
+                    } else {
+                        animatedFocusAlpha.animateTo(targetFocus, StudioMotion.microTween())
+                    }
                 }
             }
         }
@@ -162,11 +186,128 @@ private class StudioDesktopIndicationNode(
     }
 }
 
+private fun runShortCommandOutput(vararg command: String, timeoutMs: Long = 1500L): String? =
+    runCatching {
+        val proc = ProcessBuilder(*command)
+            .redirectErrorStream(true)
+            .start()
+        val outputBuffer = StringBuilder()
+        val readerThread = Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().use { reader ->
+                    val chunk = CharArray(1024)
+                    while (true) {
+                        val n = reader.read(chunk)
+                        if (n <= 0) break
+                        if (outputBuffer.length < 16_384) {
+                            outputBuffer.append(chunk, 0, n.coerceAtMost(16_384 - outputBuffer.length))
+                        }
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "PhonAcqReducedMotionCmdReader"
+            start()
+        }
+        val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            readerThread.join(200L)
+            return null
+        }
+        readerThread.join(300L)
+        if (proc.exitValue() != 0) return null
+        outputBuffer.toString()
+    }.getOrNull()
+
+internal fun parseWindowsUserPreferencesMaskReducedMotion(regQueryOutput: String): Boolean {
+    val match = Regex("""UserPreferencesMask\s+REG_BINARY\s+([0-9A-Fa-f]+)""").find(regQueryOutput)
+        ?: return false
+    val hex = match.groupValues[1]
+    // Byte 4 (0-indexed, chars 8..9), bit 1 (0x02) corresponds to SPI_GETCLIENTAREAANIMATION
+    // (Windows 10/11 "Animation effects" / "Animate controls and elements inside windows").
+    if (hex.length < 10) return false
+    val byte4 = hex.substring(8, 10).toIntOrNull(16) ?: return false
+    return (byte4 and 0x02) == 0
+}
+
+private fun queryDesktopSystemReducedMotion(): Boolean = runCatching {
+    val osName = System.getProperty("os.name", "").lowercase(Locale.ROOT)
+    when {
+        osName.contains("win") -> {
+            val minAnimateOut = runShortCommandOutput(
+                "reg", "query", "HKCU\\Control Panel\\Desktop\\WindowMetrics", "/v", "MinAnimate"
+            )
+            if (minAnimateOut != null && Regex("""MinAnimate\s+REG_SZ\s+0\b""").containsMatchIn(minAnimateOut)) {
+                return@runCatching true
+            }
+            val prefMaskOut = runShortCommandOutput(
+                "reg", "query", "HKCU\\Control Panel\\Desktop", "/v", "UserPreferencesMask"
+            )
+            if (prefMaskOut != null && parseWindowsUserPreferencesMaskReducedMotion(prefMaskOut)) {
+                return@runCatching true
+            }
+            false
+        }
+        osName.contains("mac") -> {
+            val out = runShortCommandOutput(
+                "defaults", "read", "com.apple.universalaccess", "reduceMotion"
+            )?.trim()?.lowercase(Locale.ROOT)
+            out == "1" || out == "true"
+        }
+        else -> {
+            if (System.getenv("GTK_ENABLE_ANIMATIONS") == "0") return@runCatching true
+            val out = runShortCommandOutput(
+                "gsettings", "get", "org.gnome.desktop.interface", "enable-animations"
+            )?.trim()?.lowercase(Locale.ROOT)
+            out == "false"
+        }
+    }
+}.getOrDefault(false)
+
+@Composable
+private fun rememberDesktopSystemReducedMotion(): Boolean {
+    var systemReduced by remember { mutableStateOf(false) }
+    var refreshTrigger by remember { mutableStateOf(0L) }
+
+    DisposableEffect(Unit) {
+        val kfm = runCatching { KeyboardFocusManager.getCurrentKeyboardFocusManager() }.getOrNull()
+        val listener = PropertyChangeListener { evt ->
+            if (evt.newValue != null) {
+                refreshTrigger = System.nanoTime()
+            }
+        }
+        runCatching { kfm?.addPropertyChangeListener("activeWindow", listener) }
+        onDispose {
+            runCatching { kfm?.removePropertyChangeListener("activeWindow", listener) }
+        }
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        systemReduced = withContext(Dispatchers.IO) {
+            queryDesktopSystemReducedMotion()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(5000L)
+            systemReduced = withContext(Dispatchers.IO) {
+                queryDesktopSystemReducedMotion()
+            }
+        }
+    }
+
+    return systemReduced
+}
+
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = false,
     @Suppress("UNUSED_PARAMETER") dynamicColor: Boolean = false,
     themePaletteId: String = PhonAcqThemePalette.STUDIO_BLUE.id,
+    motionPreference: String = MotionPreference.SYSTEM,
     content: @Composable () -> Unit,
 ) {
     val fontFamilyResolver = LocalFontFamilyResolver.current
@@ -177,6 +318,11 @@ fun MyApplicationTheme(
     LaunchedEffect(fontFamilyResolver) {
         DesktopTypographyChain.prewarmExtensions(fontFamilyResolver)
     }
+    val systemReducedMotion = rememberDesktopSystemReducedMotion()
+    val effectiveReducedMotion = MotionPreference.resolveReducedMotion(
+        preference = motionPreference,
+        systemReducedMotion = systemReducedMotion
+    )
     val palette = PhonAcqThemePalette.fromId(themePaletteId)
     val colorScheme = remember(palette, darkTheme) {
         buildPhonAcqColorScheme(palette = palette, darkTheme = darkTheme)
@@ -185,8 +331,8 @@ fun MyApplicationTheme(
         buildPhonAcqExtendedColors(darkTheme = darkTheme)
     }
 
-    val studioIndication = remember(colorScheme.primary) {
-        StudioDesktopIndication(colorScheme.primary)
+    val studioIndication = remember(colorScheme.primary, effectiveReducedMotion) {
+        StudioDesktopIndication(colorScheme.primary, effectiveReducedMotion)
     }
 
     MaterialTheme(
@@ -199,6 +345,7 @@ fun MyApplicationTheme(
             LocalPhoneticFontFamily provides DesktopTypographyChain.activePhoneticFontFamily,
             LocalPhonAcqExtendedColors provides extendedColors,
             LocalPhonAcqExtendedShapes provides DefaultPhonAcqExtendedShapes,
+            LocalReducedMotion provides effectiveReducedMotion,
             content = content
         )
     }

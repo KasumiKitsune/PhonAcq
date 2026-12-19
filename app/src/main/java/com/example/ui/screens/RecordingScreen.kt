@@ -955,10 +955,11 @@ fun RecordingScreen(
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            val reducedMotion = com.example.ui.components.LocalReducedMotion.current
                             AnimatedContent(
                                 targetState = isWideWorkspace,
                                 transitionSpec = {
-                                    StudioMotion.pageFadeScale()
+                                    StudioMotion.pageFadeScale(reducedMotion)
                                 },
                                 label = "RecordingWideModeTransition",
                                 modifier = Modifier.fillMaxSize()

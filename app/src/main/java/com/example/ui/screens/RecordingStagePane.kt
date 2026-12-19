@@ -949,9 +949,10 @@ internal fun HandheldSessionToolbar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (unrecordedCount > 0 || totalCount > 0) {
+                    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
                     AnimatedContent(
                         targetState = unrecordedCount > 0,
-                        transitionSpec = { StudioMotion.subtleFadeScale() },
+                        transitionSpec = { StudioMotion.subtleFadeScale(reducedMotion) },
                         label = "HandheldProgressChipTransition"
                     ) { hasUnrecorded ->
                         if (hasUnrecorded) {

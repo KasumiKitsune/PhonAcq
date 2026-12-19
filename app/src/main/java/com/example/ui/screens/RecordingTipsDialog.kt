@@ -1005,7 +1005,8 @@ private fun AnimatedTipPageCanvas(
         else -> 5000
     }
 
-    val tState: State<Float>? = if (isPageActive) {
+    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+    val tState: State<Float>? = if (isPageActive && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "TipPageClock_$pageIndex")
         transition.animateFloat(
             initialValue = 0f,
@@ -1020,11 +1021,11 @@ private fun AnimatedTipPageCanvas(
     } else {
         null
     }
-    val tProvider: () -> Float = remember(tState) {
-        if (tState != null) {
-            { tState.value }
-        } else {
-            { 0f }
+    val tProvider: () -> Float = remember(tState, reducedMotion) {
+        when {
+            tState != null -> { { tState.value } }
+            reducedMotion -> { { 0.5f } }
+            else -> { { 0f } }
         }
     }
 

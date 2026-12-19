@@ -395,13 +395,19 @@ fun WirelessLinkPairingDialog(
 
                                 // Subtle auto-scan indicator when no peer has appeared yet
                                 if (discoveredPeers.isEmpty()) {
-                                    val scanTransition = rememberInfiniteTransition(label = "PeerScanPulse")
-                                    val scanAlpha by scanTransition.animateFloat(
-                                        initialValue = 0.35f,
-                                        targetValue = 1f,
-                                        animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
-                                        label = "PeerScanDotAlpha"
-                                    )
+                                    val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                                    val scanAlpha = if (reducedMotion) {
+                                        0.85f
+                                    } else {
+                                        val scanTransition = rememberInfiniteTransition(label = "PeerScanPulse")
+                                        val animatedAlpha by scanTransition.animateFloat(
+                                            initialValue = 0.35f,
+                                            targetValue = 1f,
+                                            animationSpec = StudioMotion.loopingSpec(durationMillis = 850),
+                                            label = "PeerScanDotAlpha"
+                                        )
+                                        animatedAlpha
+                                    }
                                     Surface(
                                         shape = MaterialTheme.shapes.medium,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -508,19 +514,29 @@ fun WirelessLinkPairingDialog(
                                 }
                             } else {
                                 // PIN-authenticated waiting card
-                                val pulseTransition = rememberInfiniteTransition(label = "WaitingPeerPulse")
-                                val pulseScale by pulseTransition.animateFloat(
-                                    initialValue = 0.85f,
-                                    targetValue = 1.25f,
-                                    animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
-                                    label = "WaitingPeerDotScale"
-                                )
-                                val pulseAlpha by pulseTransition.animateFloat(
-                                    initialValue = 0.45f,
-                                    targetValue = 1f,
-                                    animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
-                                    label = "WaitingPeerDotAlpha"
-                                )
+                                val reducedMotion = com.example.ui.components.LocalReducedMotion.current
+                                val pulseScale: Float
+                                val pulseAlpha: Float
+                                if (reducedMotion) {
+                                    pulseScale = 1f
+                                    pulseAlpha = 0.90f
+                                } else {
+                                    val pulseTransition = rememberInfiniteTransition(label = "WaitingPeerPulse")
+                                    val animatedScale by pulseTransition.animateFloat(
+                                        initialValue = 0.85f,
+                                        targetValue = 1.25f,
+                                        animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
+                                        label = "WaitingPeerDotScale"
+                                    )
+                                    val animatedAlpha by pulseTransition.animateFloat(
+                                        initialValue = 0.45f,
+                                        targetValue = 1f,
+                                        animationSpec = StudioMotion.loopingSpec(durationMillis = 900),
+                                        label = "WaitingPeerDotAlpha"
+                                    )
+                                    pulseScale = animatedScale
+                                    pulseAlpha = animatedAlpha
+                                }
                                 Surface(
                                     shape = MaterialTheme.shapes.extraLarge,
                                     color = lerp(

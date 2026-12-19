@@ -126,9 +126,12 @@ object DesktopModalManager {
         }
     }
 
-    internal fun beginUnmount(entry: DesktopModalEntry) {
+    internal fun beginUnmount(entry: DesktopModalEntry, immediate: Boolean = false) {
         if (entries.any { it.id == entry.id }) {
             entry.isExiting = true
+            if (immediate) {
+                entries.removeAll { it.id == entry.id }
+            }
         }
     }
 
@@ -174,20 +177,27 @@ private fun DesktopModalLayer(
     entry: DesktopModalEntry,
     isNestedModal: Boolean
 ) {
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        entered = true
+    val reducedMotion = LocalReducedMotion.current
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            entered = true
+        } else if (!entered) {
+            withFrameNanos { }
+            entered = true
+        }
     }
 
-    LaunchedEffect(entry.isExiting) {
+    LaunchedEffect(entry.isExiting, reducedMotion) {
         if (entry.isExiting) {
-            delay(StudioMotion.MODAL_EXIT_MS.toLong() + 12L)
+            if (!reducedMotion) {
+                delay(StudioMotion.MODAL_EXIT_MS.toLong() + 12L)
+            }
             DesktopModalManager.completeRemoval(entry)
         }
     }
 
-    val isVisibleTarget = entered && !entry.isExiting
+    val isVisibleTarget = (entered || reducedMotion) && !entry.isExiting
     SuspendDesktopShortcutsWhen(!entry.isExiting)
 
     BackHandler(enabled = !entry.isExiting && entry.dismissOnBackPress) {
@@ -198,23 +208,24 @@ private fun DesktopModalLayer(
     val scrimAlpha by animateFloatAsState(
         targetValue = if (isVisibleTarget) maxScrimAlpha else 0f,
         animationSpec = if (isVisibleTarget) {
-            StudioMotion.modalScrimEnterTween()
+            StudioMotion.modalScrimEnterTween(reducedMotion)
         } else {
-            StudioMotion.modalScrimExitTween()
+            StudioMotion.modalScrimExitTween(reducedMotion)
         },
         label = "DesktopModalScrimAlpha"
     )
 
     val cardScale by animateFloatAsState(
         targetValue = when {
+            reducedMotion -> 1f
             entry.isExiting -> StudioMotion.MODAL_EXIT_TARGET_SCALE
             entered -> 1f
             else -> StudioMotion.MODAL_ENTER_INITIAL_SCALE
         },
         animationSpec = if (!entry.isExiting) {
-            StudioMotion.modalScaleSpring()
+            StudioMotion.modalScaleSpring(reducedMotion)
         } else {
-            StudioMotion.modalExitTween()
+            StudioMotion.modalExitTween(reducedMotion)
         },
         label = "DesktopModalCardScale"
     )
@@ -222,9 +233,9 @@ private fun DesktopModalLayer(
     val cardAlpha by animateFloatAsState(
         targetValue = if (isVisibleTarget) 1f else 0f,
         animationSpec = if (isVisibleTarget) {
-            StudioMotion.modalEnterTween()
+            StudioMotion.modalEnterTween(reducedMotion)
         } else {
-            StudioMotion.modalExitTween()
+            StudioMotion.modalExitTween(reducedMotion)
         },
         label = "DesktopModalCardAlpha"
     )
@@ -234,14 +245,15 @@ private fun DesktopModalLayer(
     val exitOffsetPx = with(density) { StudioMotion.MODAL_EXIT_SETTLE_DP.toPx() }
     val cardTranslationY by animateFloatAsState(
         targetValue = when {
+            reducedMotion -> 0f
             entry.isExiting -> exitOffsetPx
             entered -> 0f
             else -> enterOffsetPx
         },
         animationSpec = if (!entry.isExiting) {
-            StudioMotion.modalEnterTween()
+            StudioMotion.modalEnterTween(reducedMotion)
         } else {
-            StudioMotion.modalExitTween()
+            StudioMotion.modalExitTween(reducedMotion)
         },
         label = "DesktopModalCardTranslateY"
     )
@@ -308,9 +320,12 @@ fun AnimatedDialogVisibility(
     visible: Boolean,
     content: @Composable () -> Unit
 ) {
-    if (DesktopModalManager.isOverlayHostActive) {
+    val reducedMotion = LocalReducedMotion.current
+    if (DesktopModalManager.isOverlayHostActive || reducedMotion) {
         if (visible) {
-            content()
+            CompositionLocalProvider(LocalStudioDialogVisible provides true) {
+                content()
+            }
         }
         return
     }
@@ -341,9 +356,12 @@ fun <T : Any> AnimatedNullableDialogVisibility(
     value: T?,
     content: @Composable (T) -> Unit
 ) {
-    if (DesktopModalManager.isOverlayHostActive) {
+    val reducedMotion = LocalReducedMotion.current
+    if (DesktopModalManager.isOverlayHostActive || reducedMotion) {
         if (value != null) {
-            content(value)
+            CompositionLocalProvider(LocalStudioDialogVisible provides true) {
+                content(value)
+            }
         }
         return
     }
@@ -407,10 +425,11 @@ fun StudioModalDialog(
             entry.content = content
         }
 
+        val latestReducedMotion by rememberUpdatedState(LocalReducedMotion.current)
         DisposableEffect(entry) {
             DesktopModalManager.mount(entry)
             onDispose {
-                DesktopModalManager.beginUnmount(entry)
+                DesktopModalManager.beginUnmount(entry, immediate = latestReducedMotion)
             }
         }
     } else {
@@ -559,31 +578,37 @@ fun StudioAlertDialog(
         }
     } else {
         val visible = LocalStudioDialogVisible.current
-        var entered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            withFrameNanos { }
-            entered = true
+        val reducedMotion = LocalReducedMotion.current
+        var entered by remember { mutableStateOf(reducedMotion) }
+        LaunchedEffect(reducedMotion) {
+            if (reducedMotion) {
+                entered = true
+            } else if (!entered) {
+                withFrameNanos { }
+                entered = true
+            }
         }
-        val showTarget = entered && visible
+        val showTarget = (entered || reducedMotion) && visible
         val scale by animateFloatAsState(
             targetValue = when {
+                reducedMotion -> 1f
                 !visible -> StudioMotion.MODAL_EXIT_TARGET_SCALE
                 entered -> 1f
                 else -> StudioMotion.MODAL_ENTER_INITIAL_SCALE
             },
             animationSpec = if (visible) {
-                StudioMotion.modalScaleSpring()
+                StudioMotion.modalScaleSpring(reducedMotion)
             } else {
-                StudioMotion.modalExitTween()
+                StudioMotion.modalExitTween(reducedMotion)
             },
             label = "AndroidAlertScale"
         )
         val alpha by animateFloatAsState(
             targetValue = if (showTarget) 1f else 0f,
             animationSpec = if (visible) {
-                StudioMotion.modalEnterTween()
+                StudioMotion.modalEnterTween(reducedMotion)
             } else {
-                StudioMotion.modalExitTween()
+                StudioMotion.modalExitTween(reducedMotion)
             },
             label = "AndroidAlertAlpha"
         )
@@ -592,14 +617,15 @@ fun StudioAlertDialog(
         val exitOffsetPx = with(density) { StudioMotion.MODAL_EXIT_SETTLE_DP.toPx() }
         val translationY by animateFloatAsState(
             targetValue = when {
+                reducedMotion -> 0f
                 !visible -> exitOffsetPx
                 entered -> 0f
                 else -> enterOffsetPx
             },
             animationSpec = if (visible) {
-                StudioMotion.modalEnterTween()
+                StudioMotion.modalEnterTween(reducedMotion)
             } else {
-                StudioMotion.modalExitTween()
+                StudioMotion.modalExitTween(reducedMotion)
             },
             label = "AndroidAlertLift"
         )
@@ -663,32 +689,38 @@ fun StudioDialogEnterAnimation(
     }
 
     val isVisible = LocalStudioDialogVisible.current
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        entered = true
+    val reducedMotion = LocalReducedMotion.current
+    var entered by remember { mutableStateOf(reducedMotion) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            entered = true
+        } else if (!entered) {
+            withFrameNanos { }
+            entered = true
+        }
     }
 
-    val showTarget = entered && isVisible
+    val showTarget = (entered || reducedMotion) && isVisible
     val scale by animateFloatAsState(
         targetValue = when {
+            reducedMotion -> 1f
             !isVisible -> StudioMotion.MODAL_EXIT_TARGET_SCALE
             entered -> 1f
             else -> StudioMotion.MODAL_ENTER_INITIAL_SCALE
         },
         animationSpec = if (isVisible) {
-            StudioMotion.modalScaleSpring()
+            StudioMotion.modalScaleSpring(reducedMotion)
         } else {
-            StudioMotion.modalExitTween()
+            StudioMotion.modalExitTween(reducedMotion)
         },
         label = "StudioDialogScale"
     )
     val alpha by animateFloatAsState(
         targetValue = if (showTarget) 1f else 0f,
         animationSpec = if (isVisible) {
-            StudioMotion.modalEnterTween()
+            StudioMotion.modalEnterTween(reducedMotion)
         } else {
-            StudioMotion.modalExitTween()
+            StudioMotion.modalExitTween(reducedMotion)
         },
         label = "StudioDialogAlpha"
     )
@@ -697,14 +729,15 @@ fun StudioDialogEnterAnimation(
     val exitSettlePx = with(density) { StudioMotion.MODAL_EXIT_SETTLE_DP.toPx() }
     val translationY by animateFloatAsState(
         targetValue = when {
+            reducedMotion -> 0f
             !isVisible -> exitSettlePx
             entered -> 0f
             else -> liftPx
         },
         animationSpec = if (isVisible) {
-            StudioMotion.modalEnterTween()
+            StudioMotion.modalEnterTween(reducedMotion)
         } else {
-            StudioMotion.modalExitTween()
+            StudioMotion.modalExitTween(reducedMotion)
         },
         label = "StudioDialogLift"
     )

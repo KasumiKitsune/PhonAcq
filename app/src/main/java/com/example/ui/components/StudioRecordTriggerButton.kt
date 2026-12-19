@@ -176,20 +176,25 @@ fun StudioRecordTriggerButton(
     val currentDbfs by rememberUpdatedState(dbfs)
     val resolveDbfs = dbfsProvider ?: { currentDbfs }
 
+    val reducedMotion = LocalReducedMotion.current
     val voiceBoostAnim = remember { Animatable(0f) }
     val voiceBoostSpec = remember { StudioMotion.linearProgressTween<Float>(durationMillis = 90) }
-    LaunchedEffect(isRecording) {
+    LaunchedEffect(isRecording, reducedMotion) {
         if (!isRecording) {
             voiceBoostAnim.snapTo(0f)
             return@LaunchedEffect
         }
         snapshotFlow { ((resolveDbfs() + 56f) / 50f).coerceIn(0f, 1f) }
             .collectLatest { target ->
-                voiceBoostAnim.animateTo(target, animationSpec = voiceBoostSpec)
+                if (reducedMotion) {
+                    voiceBoostAnim.snapTo(target)
+                } else {
+                    voiceBoostAnim.animateTo(target, animationSpec = voiceBoostSpec)
+                }
             }
     }
 
-    val breathingPhaseState: State<Float>? = if (isRecording) {
+    val breathingPhaseState: State<Float>? = if (isRecording && !reducedMotion) {
         rememberStudioRecordBreathingPhaseState()
     } else {
         null
@@ -224,7 +229,7 @@ fun StudioRecordTriggerButton(
             val socketR = maxR * 0.90f
 
             if (isRecording) {
-                val breathingPhase = breathingPhaseState?.value ?: 0f
+                val breathingPhase = breathingPhaseState?.value ?: if (reducedMotion) 0.45f else 0f
                 val smoothedVoiceBoost = voiceBoostAnim.value
                 // Outer breathing aura
                 val outerR = socketR * (1.02f + 0.11f * breathingPhase)

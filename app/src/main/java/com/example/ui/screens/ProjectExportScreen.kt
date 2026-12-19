@@ -1423,9 +1423,10 @@ private fun ExportDetailedOptionsCard(
                 }
             }
 
+            val reducedMotion = com.example.ui.components.LocalReducedMotion.current
             AnimatedContent(
                 targetState = modeKey,
-                transitionSpec = { StudioMotion.subtleFadeScale() },
+                transitionSpec = { StudioMotion.subtleFadeScale(reducedMotion) },
                 label = "ExportOptionsAnimatedSwitch"
             ) { key ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

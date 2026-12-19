@@ -68,6 +68,8 @@ fun ActiveMicEdgeGlowOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val reducedMotion = LocalReducedMotion.current
+    val staticMode = eInkCrispMode || reducedMotion
     var isOverlayMounted by remember { mutableStateOf(false) }
     var showEdgeGlow by remember { mutableStateOf(false) }
     val glowAlpha = remember { Animatable(0f) }
@@ -76,7 +78,7 @@ fun ActiveMicEdgeGlowOverlay(
     var prevEpoch by remember { mutableStateOf(-1) }
     var prevWasActiveMic by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isConnected, connectionEpoch, isThisDeviceActiveMic, eInkCrispMode) {
+    LaunchedEffect(isConnected, connectionEpoch, isThisDeviceActiveMic, staticMode) {
         if (!isConnected || connectionEpoch <= 0) {
             showEdgeGlow = false
             glowAlpha.snapTo(0f)
@@ -101,7 +103,7 @@ fun ActiveMicEdgeGlowOverlay(
 
             isOverlayMounted = true
             showEdgeGlow = true
-            if (eInkCrispMode) {
+            if (staticMode) {
                 glowAlpha.snapTo(1f)
                 delay(3800L)
                 showEdgeGlow = false
@@ -123,7 +125,7 @@ fun ActiveMicEdgeGlowOverlay(
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            if (isOverlayMounted && !eInkCrispMode && glowAlpha.value > 0.01f) {
+            if (isOverlayMounted && !staticMode && glowAlpha.value > 0.01f) {
                 glowAlpha.animateTo(0f, animationSpec = StudioMotion.pageOutTween())
             } else {
                 glowAlpha.snapTo(0f)
@@ -133,7 +135,7 @@ fun ActiveMicEdgeGlowOverlay(
     }
 
     if (isOverlayMounted) {
-        val breathState: State<Float>? = if (!eInkCrispMode) {
+        val breathState: State<Float>? = if (!staticMode) {
             rememberActiveMicEdgeBreathState()
         } else {
             null
@@ -204,8 +206,8 @@ fun ActiveMicEdgeGlowOverlay(
 
             AnimatedVisibility(
                 visible = showEdgeGlow,
-                enter = StudioMotion.overlayFadeEnter,
-                exit = StudioMotion.overlayFadeExit,
+                enter = StudioMotion.overlayFadeEnter(staticMode),
+                exit = StudioMotion.overlayFadeExit(staticMode),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()

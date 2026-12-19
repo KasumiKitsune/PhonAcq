@@ -703,37 +703,41 @@ fun MainScreen(
                                     Modifier.navigationBarsPadding()
                                 }
 
+                                val workspaceReducedMotion = com.example.ui.components.LocalReducedMotion.current
                                 AnimatedContent(
                                     targetState = activeWorkspaceKey,
                                     transitionSpec = {
-                                        if (isCompactWidth) {
+                                        if (workspaceReducedMotion) {
+                                            androidx.compose.animation.EnterTransition.None togetherWith
+                                                androidx.compose.animation.ExitTransition.None
+                                        } else if (isCompactWidth) {
                                             val leavingRootTabs = initialState == "COMPACT_TABS"
                                             val enteringRootTabs = targetState == "COMPACT_TABS"
                                             when {
                                                 leavingRootTabs -> {
                                                     // Entering full-screen subpage (Settings, WordEditor, Manual, etc.) from bottom-tab root
-                                                    (slideInHorizontally(StudioMotion.pageInTween()) { it / 4 } +
-                                                        fadeIn(StudioMotion.pageInTween())) togetherWith
-                                                        (slideOutHorizontally(StudioMotion.pageOutTween()) { -it / 8 } +
-                                                            fadeOut(StudioMotion.pageOutTween()))
+                                                    (slideInHorizontally(StudioMotion.pageInTween(false)) { it / 4 } +
+                                                        fadeIn(StudioMotion.pageInTween(false))) togetherWith
+                                                        (slideOutHorizontally(StudioMotion.pageOutTween(false)) { -it / 8 } +
+                                                            fadeOut(StudioMotion.pageOutTween(false)))
                                                 }
                                                 enteringRootTabs -> {
                                                     // Returning from full-screen subpage back to bottom-tab root
-                                                    (slideInHorizontally(StudioMotion.pageInTween()) { -it / 8 } +
-                                                        fadeIn(StudioMotion.pageInTween())) togetherWith
-                                                        (slideOutHorizontally(StudioMotion.pageOutTween()) { it / 4 } +
-                                                            fadeOut(StudioMotion.pageOutTween()))
+                                                    (slideInHorizontally(StudioMotion.pageInTween(false)) { -it / 8 } +
+                                                        fadeIn(StudioMotion.pageInTween(false))) togetherWith
+                                                        (slideOutHorizontally(StudioMotion.pageOutTween(false)) { it / 4 } +
+                                                            fadeOut(StudioMotion.pageOutTween(false)))
                                                 }
                                                 else -> {
-                                                    fadeIn(StudioMotion.pageInTween()) togetherWith
-                                                        fadeOut(StudioMotion.pageOutTween())
+                                                    fadeIn(StudioMotion.pageInTween(false)) togetherWith
+                                                        fadeOut(StudioMotion.pageOutTween(false))
                                                 }
                                             }.using(SizeTransform(clip = false))
                                         } else {
                                             // Desktop / Tablet: calm cross-fade with subtle scale (no vertical bobbing)
-                                            (fadeIn(StudioMotion.pageInTween()) +
-                                                scaleIn(initialScale = 0.99f, animationSpec = StudioMotion.pageInTween())) togetherWith
-                                                fadeOut(StudioMotion.pageOutTween())
+                                            (fadeIn(StudioMotion.pageInTween(false)) +
+                                                scaleIn(initialScale = 0.99f, animationSpec = StudioMotion.pageInTween(false))) togetherWith
+                                                fadeOut(StudioMotion.pageOutTween(false))
                                         }
                                     },
                                     label = "UnifiedMainWorkspaceTransition",
@@ -1161,15 +1165,19 @@ fun MainScreen(
                                                         val leftSidebarMode = if (showQuickRecordingSettingsInSidebar) 1 else 0
                                                         val leftSidebarWidth = if (windowMetrics.widthDp >= 1200.dp) 348.dp else 320.dp
 
+                                                        val sidebarReducedMotion = com.example.ui.components.LocalReducedMotion.current
                                                         AnimatedContent(
                                                             targetState = leftSidebarMode,
                                                             transitionSpec = {
-                                                                if (targetState > initialState) {
-                                                                    (slideInHorizontally(StudioMotion.mediumInTween()) { it / 5 } + fadeIn(StudioMotion.shortInTween())) togetherWith
-                                                                        (slideOutHorizontally(StudioMotion.mediumOutTween()) { -it / 6 } + fadeOut(StudioMotion.shortOutTween()))
+                                                                if (sidebarReducedMotion) {
+                                                                    androidx.compose.animation.EnterTransition.None togetherWith
+                                                                        androidx.compose.animation.ExitTransition.None
+                                                                } else if (targetState > initialState) {
+                                                                    (slideInHorizontally(StudioMotion.mediumInTween(false)) { it / 5 } + fadeIn(StudioMotion.shortInTween(false))) togetherWith
+                                                                        (slideOutHorizontally(StudioMotion.mediumOutTween(false)) { -it / 6 } + fadeOut(StudioMotion.shortOutTween(false)))
                                                                 } else {
-                                                                    (slideInHorizontally(StudioMotion.mediumInTween()) { -it / 6 } + fadeIn(StudioMotion.shortInTween())) togetherWith
-                                                                        (slideOutHorizontally(StudioMotion.mediumOutTween()) { it / 5 } + fadeOut(StudioMotion.shortOutTween()))
+                                                                    (slideInHorizontally(StudioMotion.mediumInTween(false)) { -it / 6 } + fadeIn(StudioMotion.shortInTween(false))) togetherWith
+                                                                        (slideOutHorizontally(StudioMotion.mediumOutTween(false)) { it / 5 } + fadeOut(StudioMotion.shortOutTween(false)))
                                                                 }
                                                             },
                                                             label = "LeftSidebarAnimatedTransition",

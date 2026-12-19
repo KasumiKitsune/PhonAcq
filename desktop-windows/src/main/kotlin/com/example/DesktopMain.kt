@@ -714,6 +714,7 @@ fun main(args: Array<String>) = application {
 
         val themeMode by viewModel.themeMode.collectAsState()
         val themePaletteId by viewModel.themePaletteId.collectAsState()
+        val motionPreference by viewModel.motionPreference.collectAsState()
         val systemInDark = isSystemInDarkTheme()
         val useDarkTheme = when (themeMode) {
             "LIGHT" -> false
@@ -804,7 +805,8 @@ fun main(args: Array<String>) = application {
         MyApplicationTheme(
             darkTheme = useDarkTheme,
             dynamicColor = false,
-            themePaletteId = themePaletteId
+            themePaletteId = themePaletteId,
+            motionPreference = motionPreference
         ) {
             Box(
                 modifier = Modifier
