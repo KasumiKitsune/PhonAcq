@@ -37,6 +37,7 @@ import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioMotion
+import com.example.ui.components.StudioSegmentedControl
 import com.example.ui.components.studioRotateOn
 import com.example.ui.theme.LocalPhonAcqExtendedColors
 import java.util.Locale
@@ -113,28 +114,21 @@ internal fun EnhancedMacroToneSystemCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (report.hasCustomWordGroups && report.mergedToneClusters.isNotEmpty()) {
-                    MacroSegmentedTrack(modifier = Modifier.align(Alignment.CenterVertically)) {
-                        MacroSegmentedItem(
-                            selected = clusterSourceMode == 0,
-                            onClick = {
-                                onClusterSourceModeChange(0)
-                                highlightedClusterId = null
-                            },
-                            label = S.acoustics.chipPureAcousticClusters.withArgs("count" to report.pureAcousticToneClusters.size),
-                            compact = true,
-                            modifier = Modifier.testTag("tone_mode_acoustic_cluster")
-                        )
-                        MacroSegmentedItem(
-                            selected = clusterSourceMode == 1,
-                            onClick = {
-                                onClusterSourceModeChange(1)
-                                highlightedClusterId = null
-                            },
-                            label = S.acoustics.chipWordlistGroups.withArgs("count" to report.mergedToneClusters.size),
-                            compact = true,
-                            modifier = Modifier.testTag("tone_mode_word_group")
-                        )
-                    }
+                    StudioSegmentedControl(
+                        options = listOf(
+                            S.acoustics.chipPureAcousticClusters.withArgs("count" to report.pureAcousticToneClusters.size),
+                            S.acoustics.chipWordlistGroups.withArgs("count" to report.mergedToneClusters.size)
+                        ),
+                        selectedIndex = clusterSourceMode.coerceIn(0, 1),
+                        onOptionSelected = { idx ->
+                            onClusterSourceModeChange(idx)
+                            highlightedClusterId = null
+                        },
+                        optionTestTags = listOf("tone_mode_acoustic_cluster", "tone_mode_word_group"),
+                        compact = true,
+                        fillMaxWidth = false,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
                 } else {
                     StudioFilterChip(
                         selected = true,

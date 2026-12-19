@@ -70,6 +70,7 @@ import com.example.textgrid.ui.TextGridMiniStrip
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
+import com.example.ui.components.StudioSelectableCard
 import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.rememberStudioInteraction
@@ -870,54 +871,14 @@ private fun ExportFormatCard(
     isStacked: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val (interactionSource, isHoveredState) = rememberStudioInteraction()
-    val isHovered by isHoveredState
-    val isPressed by interactionSource.collectIsPressedAsState()
     val colorScheme = MaterialTheme.colorScheme
 
-    val cardBg by animateColorAsState(
-        targetValue = when {
-            selected -> lerp(colorScheme.surface, colorScheme.primaryContainer, if (isHovered) 0.72f else 0.58f)
-            isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.28f)
-            else -> colorScheme.surfaceContainerLow
-        },
-        animationSpec = tween(150),
-        label = "FormatCardBg"
-    )
-    val borderCol by animateColorAsState(
-        targetValue = when {
-            selected -> colorScheme.primary
-            isHovered -> colorScheme.primary.copy(alpha = 0.55f)
-            else -> colorScheme.outlineVariant.copy(alpha = 0.65f)
-        },
-        animationSpec = tween(150),
-        label = "FormatCardBorder"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.98f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 580f),
-        label = "FormatCardScale"
-    )
-
-    Surface(
+    StudioSelectableCard(
+        selected = selected,
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = cardBg,
-        border = BorderStroke(if (selected) 1.8.dp else 1.dp, borderCol),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+        selectedBorderWidth = 1.8.dp,
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(16.dp))
-            .hoverable(interactionSource)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
     ) {
         Column(
             modifier = Modifier
@@ -1128,37 +1089,14 @@ private fun ScopeChoiceTile(
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
-    val (interactionSource, isHoveredState) = rememberStudioInteraction()
-    val isHovered by isHoveredState
     val colorScheme = MaterialTheme.colorScheme
 
-    val bg by animateColorAsState(
-        targetValue = when {
-            selected -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.50f)
-            isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.24f)
-            else -> colorScheme.surfaceContainerLow
-        },
-        animationSpec = tween(140),
-        label = "ScopeTileBg"
-    )
-
-    Surface(
+    StudioSelectableCard(
+        selected = selected,
+        onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = bg,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.55f)
-        ),
-        shadowElevation = 0.dp,
+        selectedBorderWidth = 1.5.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .hoverable(interactionSource)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
@@ -1845,68 +1783,20 @@ private fun ExportOptionItemCard(
     spec: ExportOptionSpec,
     modifier: Modifier = Modifier
 ) {
-    val (interactionSource, isHoveredState) = rememberStudioInteraction()
-    val isHovered by isHoveredState
-    val isPressed by interactionSource.collectIsPressedAsState()
     val colorScheme = MaterialTheme.colorScheme
-
-    val cardBg by animateColorAsState(
-        targetValue = when {
-            spec.selected && !spec.enabled -> lerp(colorScheme.surfaceContainerLow, colorScheme.secondaryContainer, 0.38f)
-            spec.selected -> lerp(colorScheme.surface, colorScheme.primaryContainer, if (isHovered) 0.56f else 0.42f)
-            isHovered && spec.enabled -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.22f)
-            else -> colorScheme.surfaceContainerLow
-        },
-        animationSpec = tween(140),
-        label = "ExportOptCardBg"
-    )
-    val borderCol by animateColorAsState(
-        targetValue = when {
-            spec.selected && !spec.enabled -> colorScheme.secondary.copy(alpha = 0.42f)
-            spec.selected -> colorScheme.primary.copy(alpha = 0.85f)
-            isHovered && spec.enabled -> colorScheme.primary.copy(alpha = 0.45f)
-            else -> colorScheme.outlineVariant.copy(alpha = 0.55f)
-        },
-        animationSpec = tween(140),
-        label = "ExportOptCardBorder"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && spec.enabled) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 620f),
-        label = "ExportOptCardScale"
-    )
-
     val taggedModifier = if (spec.testTag != null) {
         modifier.testTag(spec.testTag)
     } else {
         modifier
     }
 
-    val clickableModifier = if (spec.enabled && spec.onToggle != null) {
-        taggedModifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(13.dp))
-            .hoverable(interactionSource)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = spec.onToggle
-            )
-    } else {
-        taggedModifier.clip(RoundedCornerShape(13.dp))
-    }
-
-    Surface(
+    StudioSelectableCard(
+        selected = spec.selected,
+        onClick = spec.onToggle,
+        enabled = spec.enabled,
         shape = RoundedCornerShape(13.dp),
-        color = cardBg,
-        border = BorderStroke(if (spec.selected) 1.4.dp else 1.dp, borderCol),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-        modifier = clickableModifier
+        selectedBorderWidth = 1.4.dp,
+        modifier = taggedModifier
     ) {
         Column(
             modifier = Modifier
