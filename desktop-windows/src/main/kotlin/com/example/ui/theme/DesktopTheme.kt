@@ -180,6 +180,7 @@ fun MyApplicationTheme(
             LocalIndication provides studioIndication,
             LocalPhoneticFontFamily provides DesktopTypographyChain.activePhoneticFontFamily,
             LocalPhonAcqExtendedColors provides extendedColors,
+            LocalPhonAcqExtendedShapes provides DefaultPhonAcqExtendedShapes,
             content = content
         )
     }

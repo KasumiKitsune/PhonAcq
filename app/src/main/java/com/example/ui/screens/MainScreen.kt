@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -1424,7 +1423,7 @@ fun MainScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = MaterialTheme.shapes.extraLarge,
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
                                 tonalElevation = 0.dp,
@@ -1498,7 +1497,7 @@ private fun AppNavigationDrawerContent(
         ) {
             // Drawer Header
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1536,7 +1535,7 @@ private fun AppNavigationDrawerContent(
                         FilledTonalButton(
                             onClick = onCycleTheme,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 36.dp)
                                 .testTag("drawer_theme_toggle_button")
@@ -1739,7 +1738,7 @@ fun NoProjectPlaceholder(
 
         Button(
             onClick = onNavigateToProjects,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary

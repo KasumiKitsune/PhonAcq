@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material3.Icon
@@ -43,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -60,6 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+import androidx.compose.foundation.shape.CircleShape
 
 private class ZoomAnimJobHolder(var job: Job? = null)
 
@@ -79,7 +80,7 @@ fun ZoomableWordImage(
     modifier: Modifier = Modifier,
     minScale: Float = 1f,
     maxScale: Float = 4.5f,
-    cornerRadius: Dp = 12.dp,
+    shape: Shape = MaterialTheme.shapes.medium,
     showZoomBadge: Boolean = true,
     onZoomActiveChanged: ((Boolean) -> Unit)? = null
 ) {
@@ -164,8 +165,6 @@ fun ZoomableWordImage(
     fun animateResetZoom() {
         animateTransformTo(targetScale = 1f, targetOffset = Offset.Zero, dampingRatio = 0.78f)
     }
-
-    val shape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
@@ -294,7 +293,7 @@ fun ZoomableWordImage(
                     .padding(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.78f),
                     border = BorderStroke(
                         0.8.dp,
@@ -302,7 +301,7 @@ fun ZoomableWordImage(
                     ),
                     shadowElevation = 2.dp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(CircleShape)
                         .clickable { animateResetZoom() }
                         .testTag("reset_word_image_zoom_chip")
                 ) {

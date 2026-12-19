@@ -16,7 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -464,10 +463,10 @@ fun PhoneticDetailsContent(
                             )
                             Surface(
                                 color = qualityChipBg,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .studioAnimateSize()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable {
                                         viewModel.toggleManualQualityFlag(word)
@@ -509,7 +508,7 @@ fun PhoneticDetailsContent(
                         } else {
                             Surface(
                                 color = if (analysis.isValidVoiced) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 Text(
                                     text = if (analysis.isValidVoiced) {
@@ -617,7 +616,7 @@ fun PhoneticDetailsContent(
                 ) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -642,7 +641,7 @@ fun PhoneticDetailsContent(
                     }
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -674,7 +673,7 @@ fun PhoneticDetailsContent(
                 ) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -699,7 +698,7 @@ fun PhoneticDetailsContent(
                     }
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -760,7 +759,7 @@ fun PhoneticDetailsContent(
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -789,11 +788,11 @@ fun PhoneticDetailsContent(
                                             label = "calibratedPitchPillBg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(6.dp),
+                                            shape = MaterialTheme.shapes.extraSmall,
                                             color = calibratedBg,
                                             modifier = Modifier
                                                 .studioAnimateSize()
-                                                .clip(RoundedCornerShape(6.dp))
+                                                .clip(MaterialTheme.shapes.extraSmall)
                                                 .then(
                                                     if (viewModel != null && speaker != null) {
                                                         Modifier.pointerHoverIcon(PointerIcon.Hand)
@@ -835,11 +834,11 @@ fun PhoneticDetailsContent(
                                             label = "calibratePitchPillFg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(6.dp),
+                                            shape = MaterialTheme.shapes.extraSmall,
                                             color = calibrateBtnBg,
                                             modifier = Modifier
                                                 .studioAnimateSize()
-                                                .clip(RoundedCornerShape(6.dp))
+                                                .clip(MaterialTheme.shapes.extraSmall)
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable(enabled = !isCalibratingPitch) {
                                                     isCalibratingPitch = true
@@ -871,11 +870,11 @@ fun PhoneticDetailsContent(
                                             )
                                         }
                                         Surface(
-                                            shape = RoundedCornerShape(6.dp),
+                                            shape = MaterialTheme.shapes.extraSmall,
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             modifier = Modifier
                                                 .studioAnimateSize()
-                                                .clip(RoundedCornerShape(6.dp))
+                                                .clip(MaterialTheme.shapes.extraSmall)
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable { showManualPitchDialog = true }
                                         ) {
@@ -1025,7 +1024,7 @@ fun PhoneticDetailsContent(
                                         else -> ""
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(7.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         color = col.copy(alpha = 0.11f),
                                         border = BorderStroke(1.dp, col.copy(alpha = 0.34f)),
                                         modifier = Modifier.weight(wWeight)
@@ -1083,7 +1082,7 @@ fun PhoneticDetailsContent(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .background(plotSurfaceBg, shape = RoundedCornerShape(10.dp)),
+                                    .background(plotSurfaceBg, shape = MaterialTheme.shapes.medium),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1379,7 +1378,7 @@ fun PhoneticDetailsContent(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clip(MaterialTheme.shapes.extraSmall)
                                                     .clickable { toggleOtherSpeakerVisibility(entry.speaker.id) }
                                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                                             ) {
@@ -1482,7 +1481,7 @@ fun PhoneticDetailsContent(
 
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1505,7 +1504,7 @@ fun PhoneticDetailsContent(
                                 val isPlayingThis = playingWordId == tagId
                                 val primaryTraj = item.analysis.formantTrajectories.firstOrNull()
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = if (isCurrentSpk) {
                                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                     } else {
@@ -1641,7 +1640,7 @@ fun PhoneticDetailsContent(
                     )
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1656,7 +1655,7 @@ fun PhoneticDetailsContent(
                                 val isPlayingTake = playingWordId == takePlayId
                                 val durSec = takeMeta.exactDurationSec
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = if (isCurrentTake) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(
                                         1.dp,
@@ -1797,7 +1796,7 @@ fun PhoneticDetailsContent(
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2144,7 +2143,7 @@ fun PhoneticDetailsContent(
                 val loadedPayload = loadedWordTextGrid
                 if (loadedPayload == null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
                         modifier = Modifier.fillMaxWidth()
                     ) {

@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -374,7 +373,7 @@ internal fun QuickRemarkEditorDialog(
                         exit = StudioMotion.verticalPanelExit
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -509,7 +508,7 @@ internal fun MultiTakeSwitcherDialog(
                         val virtualPlayId = -(word.id * 100 + idx + 1)
                         val isPlayingThis = playingWordId == virtualPlayId
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (isCurrentActive) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                             } else {
@@ -546,7 +545,7 @@ internal fun MultiTakeSwitcherDialog(
                                         if (isCurrentActive) {
                                             Surface(
                                                 color = MaterialTheme.colorScheme.primary,
-                                                shape = RoundedCornerShape(6.dp)
+                                                shape = MaterialTheme.shapes.extraSmall
                                             ) {
                                                 Text(
                                                     text = S.recording.currentTakeBadge,
@@ -683,7 +682,7 @@ fun SpeakerSelectionAndManagementDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = 560.dp,
                 maxHeightFraction = 0.88f,
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.testTag("speaker_manager_dialog")
             ) {
@@ -727,7 +726,7 @@ fun SpeakerSelectionAndManagementDialog(
                                     dialect = ""
                                 },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -752,7 +751,7 @@ fun SpeakerSelectionAndManagementDialog(
                                 onValueChange = { name = it },
                                 label = { Text(S.recording.speakerNameReqLabel) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             if (!isSimpleMode) {
@@ -769,7 +768,7 @@ fun SpeakerSelectionAndManagementDialog(
                                     label = { Text(S.speaker.dialectLabel) },
                                     placeholder = { Text(S.speaker.dialectPlaceholder) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.weight(1f)
                                 )
                                 OutlinedTextField(
@@ -777,7 +776,7 @@ fun SpeakerSelectionAndManagementDialog(
                                     onValueChange = { ageText = it.filter { c -> c.isDigit() } },
                                     label = { Text(S.speaker.ageLabel, maxLines = 1, softWrap = false) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.width(104.dp)
                                 )
                             }
@@ -821,7 +820,7 @@ fun SpeakerSelectionAndManagementDialog(
                                     )
                                 },
                                 maxLines = 2,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.fillMaxWidth()
                             )
 
@@ -859,7 +858,7 @@ fun SpeakerSelectionAndManagementDialog(
                                         editingSpeaker = null
                                     },
                                     enabled = name.isNotBlank(),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = MaterialTheme.shapes.medium
                                 ) {
                                     Text(S.common.save)
                                 }
@@ -933,11 +932,11 @@ fun SpeakerSelectionAndManagementDialog(
                                         MaterialTheme.colorScheme.surfaceContainerLow
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = MaterialTheme.shapes.large,
                                         color = cardBg,
                                         modifier = studioAnimateItem()
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .clip(MaterialTheme.shapes.large)
                                             .clickable { onSelectSpeaker(speaker) }
                                     ) {
                                     Row(
@@ -963,7 +962,7 @@ fun SpeakerSelectionAndManagementDialog(
                                                 )
                                                 if (totalWords > 0) {
                                                     Surface(
-                                                        shape = RoundedCornerShape(6.dp),
+                                                        shape = MaterialTheme.shapes.extraSmall,
                                                         color = if (isDone) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
                                                     ) {
                                                         Text(
@@ -1008,7 +1007,7 @@ fun SpeakerSelectionAndManagementDialog(
                                                 if (!isSimpleMode) {
                                                     speaker.groupList.forEach { grp ->
                                                         Surface(
-                                                            shape = RoundedCornerShape(6.dp),
+                                                            shape = MaterialTheme.shapes.extraSmall,
                                                             color = MaterialTheme.colorScheme.tertiaryContainer,
                                                             modifier = Modifier.align(Alignment.CenterVertically)
                                                         ) {
@@ -1051,11 +1050,11 @@ fun SpeakerSelectionAndManagementDialog(
                                                         modifier = Modifier.align(Alignment.CenterVertically)
                                                     )
                                                     Surface(
-                                                        shape = RoundedCornerShape(6.dp),
+                                                        shape = MaterialTheme.shapes.extraSmall,
                                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                                                         modifier = Modifier
                                                             .align(Alignment.CenterVertically)
-                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clip(MaterialTheme.shapes.extraSmall)
                                                             .clickable(enabled = estimatingSpeakerId != speaker.id) {
                                                                 estimatingSpeakerId = speaker.id
                                                                 viewModel.estimatePitchRangeForSpeaker(speaker) { res ->
@@ -1097,11 +1096,11 @@ fun SpeakerSelectionAndManagementDialog(
                                                         )
                                                     }
                                                     Surface(
-                                                        shape = RoundedCornerShape(6.dp),
+                                                        shape = MaterialTheme.shapes.extraSmall,
                                                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                                         modifier = Modifier
                                                             .align(Alignment.CenterVertically)
-                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clip(MaterialTheme.shapes.extraSmall)
                                                             .clickable { speakerForManualPitch = speaker }
                                                             .testTag("manual_pitch_range_button_${speaker.id}")
                                                     ) {

@@ -69,6 +69,7 @@ fun MyApplicationTheme(
     CompositionLocalProvider(
       LocalPhoneticFontFamily provides AndroidPhonAcqIpaFontFamily,
       LocalPhonAcqExtendedColors provides extendedColors,
+      LocalPhonAcqExtendedShapes provides DefaultPhonAcqExtendedShapes,
       content = content
     )
   }

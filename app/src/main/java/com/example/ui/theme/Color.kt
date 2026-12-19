@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
@@ -8,6 +9,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /**
@@ -150,6 +152,44 @@ val PhonAcqShapes = Shapes(
     large = RoundedCornerShape(16.dp),
     extraLarge = RoundedCornerShape(20.dp)
 )
+
+/**
+ * Derived partial-corner shape tokens for sheets, headers, and footers that round only
+ * top or bottom corners while staying synchronized with [PhonAcqShapes].
+ */
+@Immutable
+data class PhonAcqExtendedShapes(
+    val topMedium: CornerBasedShape,
+    val bottomMedium: CornerBasedShape,
+    val topLarge: CornerBasedShape,
+    val bottomLarge: CornerBasedShape,
+    val topExtraLarge: CornerBasedShape,
+    val bottomExtraLarge: CornerBasedShape
+)
+
+val DefaultPhonAcqExtendedShapes = PhonAcqExtendedShapes(
+    topMedium = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+    bottomMedium = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
+    topLarge = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    bottomLarge = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
+    topExtraLarge = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+    bottomExtraLarge = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+)
+
+val LocalPhonAcqExtendedShapes = staticCompositionLocalOf { DefaultPhonAcqExtendedShapes }
+
+/**
+ * Preallocated corner shapes (0dp..36dp) for GPU predictive-back gesture transforms.
+ */
+val PhonAcqPredictiveBackCornerShapes: Array<Shape> = Array(37) { idx ->
+    RoundedCornerShape(idx.dp)
+}
+
+/**
+ * Animated record trigger shape morphing smoothly between circular (50%) and squircle corners.
+ */
+fun morphingRecordButtonShape(cornerPercent: Int): Shape =
+    RoundedCornerShape(percent = cornerPercent.coerceIn(0, 50))
 
 private data class PaletteAccentTokens(
     val primary: Color,

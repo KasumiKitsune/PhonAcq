@@ -25,7 +25,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -165,9 +165,9 @@ fun PromptDisplayLinkScreen(
     }
 
     val cardShape = when (policy.visualPreset) {
-        PromptVisualPreset.INK_EBOOK -> RoundedCornerShape(10.dp)
-        PromptVisualPreset.WARM_PAPER -> RoundedCornerShape(16.dp)
-        else -> RoundedCornerShape(28.dp)
+        PromptVisualPreset.INK_EBOOK -> MaterialTheme.shapes.medium
+        PromptVisualPreset.WARM_PAPER -> MaterialTheme.shapes.large
+        else -> MaterialTheme.shapes.extraLarge
     }
 
     Box(
@@ -227,7 +227,7 @@ fun PromptDisplayLinkScreen(
 
                 if (policy.showProgressCounter && snapshot.totalWords > 0 && !policy.isIntermissionBreak) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = colors.cardBg,
                         border = BorderStroke(1.dp, colors.secondaryText.copy(alpha = 0.22f)),
                         modifier = Modifier.testTag("prompt_progress_badge")
@@ -258,7 +258,7 @@ fun PromptDisplayLinkScreen(
                         label = "PromptToggleChipBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = toggleChipBg,
                         border = BorderStroke(
                             1.dp,
@@ -267,7 +267,7 @@ fun PromptDisplayLinkScreen(
                         ),
                         modifier = Modifier
                             .studioTactile(toggleTextInteraction, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
                             .hoverable(toggleTextInteraction)
                             .clickable(
                                 interactionSource = toggleTextInteraction,
@@ -363,7 +363,7 @@ fun PromptDisplayLinkScreen(
                                     color = colors.primaryText
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     color = colors.halo.copy(alpha = 0.55f),
                                     border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f))
                                 ) {
@@ -614,7 +614,7 @@ fun PromptDisplayLinkScreen(
                                             .border(
                                                 0.8.dp,
                                                 Color(0xFFD8C8B0).copy(alpha = 0.7f),
-                                                RoundedCornerShape(12.dp)
+                                                MaterialTheme.shapes.medium
                                             )
                                     } else Modifier
                                 )
@@ -677,7 +677,7 @@ fun PromptDisplayLinkScreen(
                                 ) {
                                     if (reserveImageSlot) {
                                         Surface(
-                                            shape = RoundedCornerShape(18.dp),
+                                            shape = MaterialTheme.shapes.large,
                                             color = colors.screenBg.copy(alpha = 0.55f),
                                             border = BorderStroke(1.dp, colors.secondaryText.copy(alpha = 0.18f)),
                                             modifier = Modifier
@@ -698,14 +698,14 @@ fun PromptDisplayLinkScreen(
                                                         bitmap = bmp,
                                                         contentDescription = wordItem.text,
                                                         resetKey = "${snapshot.projectId}_${wordItem.wordId}_${wordItem.imageToken}_$imageCacheVersion",
-                                                        cornerRadius = 12.dp,
+                                                        shape = MaterialTheme.shapes.medium,
                                                         modifier = Modifier
                                                             .fillMaxSize()
                                                             .padding(8.dp)
                                                     )
                                                 } else {
                                                     Surface(
-                                                        shape = RoundedCornerShape(12.dp),
+                                                        shape = MaterialTheme.shapes.medium,
                                                         color = colors.secondaryText.copy(alpha = 0.08f),
                                                         modifier = Modifier
                                                             .fillMaxSize()
@@ -765,7 +765,7 @@ fun PromptDisplayLinkScreen(
                                         wordItem.remark.isNotBlank()
                                     if (shouldShowRemark) {
                                         Surface(
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             color = colors.halo.copy(alpha = 0.5f),
                                             modifier = Modifier.testTag("prompt_remark_chip")
                                         ) {
@@ -802,7 +802,7 @@ fun PromptDisplayLinkScreen(
                                     ) {
                                         val hintMsg = visibleCoachingText.orEmpty()
                                         Surface(
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = MaterialTheme.shapes.large,
                                             color = colors.halo.copy(alpha = 0.72f),
                                             border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)),
                                             modifier = Modifier
@@ -936,7 +936,7 @@ fun PromptDisplayLinkScreen(
                     .padding(top = if (isShortWindow) 48.dp else 64.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colors.cardBg,
                     border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f))
                 ) {
@@ -981,7 +981,7 @@ private fun PromptSoftActionButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(if (compactIconOnly) 14.dp else 18.dp),
+        shape = if (compactIconOnly) MaterialTheme.shapes.medium else MaterialTheme.shapes.large,
         colors = ButtonDefaults.buttonColors(
             containerColor = bg,
             contentColor = fg,
@@ -1131,7 +1131,7 @@ private fun PromptExitControlButton(
 private fun PromptBreathingHaloContainer(
     showHalo: Boolean,
     haloColor: Color,
-    shape: RoundedCornerShape,
+    shape: Shape,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {

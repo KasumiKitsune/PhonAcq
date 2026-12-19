@@ -22,7 +22,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -219,7 +218,7 @@ internal fun CategoryDetailHeaderCard(
     val colorScheme = MaterialTheme.colorScheme
     val (iconBg, iconFg) = categoryIconTintPair(category)
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.18f),
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
@@ -237,7 +236,7 @@ internal fun CategoryDetailHeaderCard(
                 modifier = Modifier.weight(1f)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = iconBg,
                     modifier = Modifier.size(46.dp)
                 ) {
@@ -357,7 +356,7 @@ internal fun RecordingControlCategoryContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { showFineSwitchDetails = !showFineSwitchDetails }
                     .padding(vertical = 4.dp),
@@ -827,7 +826,7 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newToneInput = it },
                 placeholder = { Text(S.settings.addSymbolPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
             FilledTonalButton(
@@ -838,7 +837,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newToneInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -886,7 +885,7 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newInitialInput = it },
                 placeholder = { Text(S.settings.addIpaInitialPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
             FilledTonalButton(
@@ -897,7 +896,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newInitialInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -945,7 +944,7 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newFinalInput = it },
                 placeholder = { Text(S.settings.addIpaFinalPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
             FilledTonalButton(
@@ -956,7 +955,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newFinalInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1005,7 +1004,7 @@ internal fun QuickNotesCategoryContent(
                 onValueChange = { newTagInput = it },
                 placeholder = { Text(S.settings.addTagPlaceholder, fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f)
             )
             FilledTonalButton(
@@ -1016,7 +1015,7 @@ internal fun QuickNotesCategoryContent(
                     }
                 },
                 enabled = newTagInput.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1098,7 +1097,7 @@ internal fun AudioHardwareCategoryContent(
             ) {
                 Text(S.settings.autoNextVadSensitivityTitle, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                 ) {
                     Text(
@@ -1153,7 +1152,7 @@ internal fun AudioHardwareCategoryContent(
             ) {
                 Text(S.settings.lowVolumeThresholdTitle, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                 ) {
                     Text(
@@ -1533,7 +1532,7 @@ private fun ThemePaletteSwatchCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, cardBorder),
         shadowElevation = 0.dp,
@@ -1542,7 +1541,7 @@ private fun ThemePaletteSwatchCard(
             .width(104.dp)
             .height(72.dp)
             .studioTactile(interactionSource, pressScale = 0.96f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -1629,7 +1628,7 @@ fun SettingsGroupCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1826,7 +1825,7 @@ private fun SettingsModeOptionCard(
     val accentGlowColor = colorScheme.primary.copy(alpha = if (selected) 0.08f else 0f)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = containerColor,
         border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderColor),
         shadowElevation = 0.dp,
@@ -1837,7 +1836,7 @@ private fun SettingsModeOptionCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .drawBehind {
                 if (selected) {
                     drawRect(
@@ -1876,7 +1875,7 @@ private fun SettingsModeOptionCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (selected) {
                                 colorScheme.primary
                             } else {
@@ -1967,7 +1966,7 @@ private fun SettingsModeOptionCard(
             ) {
                 features.forEach { feat ->
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = if (selected) {
                             colorScheme.surface.copy(alpha = 0.82f)
                         } else {
@@ -2166,7 +2165,7 @@ fun QuickNoteCustomizationScreen(
                     }
                     Button(
                         onClick = onBack,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
                         modifier = Modifier.testTag("quick_note_done_button")
                     ) {
@@ -2197,7 +2196,7 @@ fun QuickNoteCustomizationScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2211,7 +2210,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2260,7 +2259,7 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newToneInput = it },
                                 placeholder = { Text(S.settings.addSymbolPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalButton(
@@ -2271,7 +2270,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newToneInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2281,7 +2280,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2328,7 +2327,7 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newInitialInput = it },
                                 placeholder = { Text(S.settings.addIpaInitialPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalButton(
@@ -2339,7 +2338,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newInitialInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2349,7 +2348,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2396,7 +2395,7 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newFinalInput = it },
                                 placeholder = { Text(S.settings.addIpaFinalPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalButton(
@@ -2407,7 +2406,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newFinalInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2417,7 +2416,7 @@ fun QuickNoteCustomizationScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2465,7 +2464,7 @@ fun QuickNoteCustomizationScreen(
                                 onValueChange = { newTagInput = it },
                                 placeholder = { Text(S.settings.addTagPlaceholder, fontSize = 13.sp) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalButton(
@@ -2476,7 +2475,7 @@ fun QuickNoteCustomizationScreen(
                                     }
                                 },
                                 enabled = newTagInput.isNotBlank(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(S.common.add, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -2499,7 +2498,7 @@ internal fun SilenceDelayBadge(
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val badgeMinWidth = (44f * fontScale).dp + 16.dp
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
         modifier = modifier.defaultMinSize(minWidth = badgeMinWidth)
     ) {

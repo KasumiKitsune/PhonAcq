@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
@@ -309,7 +308,7 @@ fun UserManualScreen(
                                 OutlinedButton(
                                     onClick = onOpenEncyclopedia,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .padding(end = if (isTwoPaneLayout) 12.dp else 6.dp)
                                         .height(34.dp)
@@ -340,7 +339,7 @@ fun UserManualScreen(
                                         }
                                     },
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .padding(end = 8.dp)
                                         .height(34.dp)
@@ -577,7 +576,7 @@ private fun ManualReaderChapterHeaderCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = cs.surfaceContainerLow,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
@@ -588,7 +587,7 @@ private fun ManualReaderChapterHeaderCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.primaryContainer,
                 modifier = Modifier.size(46.dp)
             ) {
@@ -636,7 +635,7 @@ private fun ManualChapterPrevNextBar(
         if (prevChapter != null) {
             OutlinedButton(
                 onClick = { onSelectChapter(prevChapter) },
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .weight(1f)
                     .pointerHoverIcon(PointerIcon.Hand)
@@ -656,7 +655,7 @@ private fun ManualChapterPrevNextBar(
         if (nextChapter != null) {
             FilledTonalButton(
                 onClick = { onSelectChapter(nextChapter) },
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .weight(1f)
                     .pointerHoverIcon(PointerIcon.Hand)
@@ -702,7 +701,7 @@ private fun ExpandableManualChapterCard(
     }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(if (expanded || isHeaderHovered) 1.4.dp else 1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -733,7 +732,7 @@ private fun ExpandableManualChapterCard(
                         .padding(end = 8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = if (expanded) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
@@ -832,7 +831,7 @@ internal fun ManualKeySummaryBanner(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.primaryContainer.copy(alpha = 0.36f),
         border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth()
@@ -883,7 +882,7 @@ internal fun ExpandableDeepDiveNote(
     )
 
     Surface(
-        shape = RoundedCornerShape(13.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLowest,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
@@ -892,7 +891,7 @@ internal fun ExpandableDeepDiveNote(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .clickable { open = !open }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -962,7 +961,7 @@ internal fun RecordingModeMiniCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = modifier
@@ -985,7 +984,7 @@ internal fun RecordingModeMiniCard(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(MaterialTheme.shapes.extraSmall)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
@@ -1024,7 +1023,7 @@ internal fun ManualFeatureRow(
     text: String
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
@@ -1056,7 +1055,7 @@ internal fun ExportFileTypeRow(
     desc: String
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
@@ -1072,12 +1071,12 @@ internal fun ExportFileTypeRow(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .width(78.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f))
                     .border(
                         width = 0.7.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(7.dp)
+                        shape = MaterialTheme.shapes.small
                     )
                     .padding(vertical = 6.dp, horizontal = 4.dp)
             ) {
@@ -1122,7 +1121,7 @@ internal fun ManualStepCard(
     points: List<String>
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
@@ -1195,7 +1194,7 @@ internal fun ManualQaCard(
     points: List<String>
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
@@ -1302,9 +1301,9 @@ internal fun UiButtonPill(
     Row(
         modifier = Modifier
             .height(22.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
             .background(bgColor)
-            .border(0.7.dp, borderColor, RoundedCornerShape(6.dp))
+            .border(0.7.dp, borderColor, MaterialTheme.shapes.extraSmall)
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1401,12 +1400,12 @@ internal fun RichManualText(
                                 modifier = Modifier
                                     .height(19.dp)
                                     .wrapContentWidth(unbounded = true)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(MaterialTheme.shapes.extraSmall)
                                     .background(lerp(colorScheme.surface, colorScheme.surfaceContainerHighest, 0.8f))
                                     .border(
                                         width = 0.8.dp,
                                         color = colorScheme.outlineVariant,
-                                        shape = RoundedCornerShape(5.dp)
+                                        shape = MaterialTheme.shapes.extraSmall
                                     )
                                     .padding(horizontal = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,

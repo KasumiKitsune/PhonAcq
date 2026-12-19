@@ -19,7 +19,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
@@ -147,7 +146,7 @@ fun MultiDeviceLinkCategoryContent(
 
         if (!isConnected && pendingSyncCount > 0) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -189,7 +188,7 @@ fun MultiDeviceLinkCategoryContent(
                             }
                         },
                         interactionSource = rescueInteraction,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .studioTactile(rescueInteraction, pressScale = 0.96f)
@@ -398,7 +397,7 @@ fun MultiDeviceLinkCategoryContent(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
@@ -605,7 +604,7 @@ private fun WirelessCapsuleItemCard(
     val cs = MaterialTheme.colorScheme
     val sizeMb = String.format(Locale.US, "%.1f MB", capsule.totalBytes / (1024.0 * 1024.0))
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLowest,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
@@ -644,7 +643,7 @@ private fun WirelessCapsuleItemCard(
                 FilledTonalButton(
                     onClick = onExportZip,
                     interactionSource = exportInteraction,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
@@ -658,7 +657,7 @@ private fun WirelessCapsuleItemCard(
                 OutlinedButton(
                     onClick = onImportAsProject,
                     interactionSource = importInteraction,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
@@ -704,7 +703,7 @@ private fun LinkConnectionOverviewCard(
     val micDesc = if (isLocalMic) S.wireless.localMicDesc else S.wireless.peerMicDesc
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = if (isConnected) {
             lerp(cs.surfaceContainerLow, cs.primaryContainer, 0.36f)
         } else {
@@ -772,7 +771,7 @@ private fun LinkConnectionOverviewCard(
                 Button(
                     onClick = onOpenPairingDialog,
                     interactionSource = openLinkInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
@@ -793,7 +792,7 @@ private fun LinkConnectionOverviewCard(
                     OutlinedButton(
                         onClick = onDisconnect,
                         interactionSource = disconnectInteraction,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
                             .studioTactile(disconnectInteraction, pressScale = 0.96f)
@@ -846,7 +845,7 @@ fun PromptVisualPresetGrid(
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = presetBg,
                         border = BorderStroke(
                             width = if (isSelected) 2.dp else 1.dp,
@@ -855,7 +854,7 @@ fun PromptVisualPresetGrid(
                         modifier = Modifier
                             .weight(1f)
                             .studioTactile(presetInteraction, pressScale = 0.975f, hoverScale = 1.015f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(MaterialTheme.shapes.large)
                             .hoverable(presetInteraction)
                             .clickable(
                                 interactionSource = presetInteraction,
@@ -871,7 +870,7 @@ fun PromptVisualPresetGrid(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .background(previewBg)
                                     .padding(8.dp),
                                 contentAlignment = Alignment.Center
@@ -879,12 +878,12 @@ fun PromptVisualPresetGrid(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clip(RoundedCornerShape(7.dp))
+                                        .clip(MaterialTheme.shapes.small)
                                         .background(previewCardBg)
                                         .border(
                                             width = 1.dp,
                                             color = accentCol.copy(alpha = 0.55f),
-                                            shape = RoundedCornerShape(7.dp)
+                                            shape = MaterialTheme.shapes.small
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {

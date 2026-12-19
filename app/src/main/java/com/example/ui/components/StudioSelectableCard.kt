@@ -27,7 +27,7 @@ fun StudioSelectableCard(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = MaterialTheme.shapes.medium,
     showBorder: Boolean = true,
     selectedBorderWidth: Dp = 1.5.dp,
     content: @Composable () -> Unit

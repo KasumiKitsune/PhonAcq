@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -385,10 +384,10 @@ fun RecordingScreen(
                                                 label = "shortCleanTextChipBg"
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = MaterialTheme.shapes.small,
                                                 color = textChipBg,
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clip(MaterialTheme.shapes.small)
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .clickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
                                                     .testTag("clean_mode_toggle_word_text_chip")
@@ -419,10 +418,10 @@ fun RecordingScreen(
                                             label = "shortCleanRemarkChipBg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             color = remarkChipBg,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(MaterialTheme.shapes.small)
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
                                                 .testTag("clean_mode_toggle_remark_chip")
@@ -453,12 +452,12 @@ fun RecordingScreen(
                                     label = "shortCleanPillBg"
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = shortCleanBg,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 34.dp)
                                         .studioAnimateSize()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
                                         .testTag("participant_clean_mode_button")
@@ -626,11 +625,11 @@ fun RecordingScreen(
                                             label = "cleanTextChipBg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             color = textChipBg,
                                             modifier = Modifier
                                                 .padding(end = 6.dp)
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(MaterialTheme.shapes.medium)
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable { viewModel.setHideTextInCleanMode(!hideTextInCleanMode) }
                                                 .testTag("clean_mode_toggle_word_text_chip")
@@ -661,11 +660,11 @@ fun RecordingScreen(
                                         label = "cleanRemarkChipBg"
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = remarkChipBg,
                                         modifier = Modifier
                                             .padding(end = 6.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(MaterialTheme.shapes.medium)
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .clickable { viewModel.setHideRemarkInCleanMode(!hideRemarkInCleanMode) }
                                             .testTag("clean_mode_toggle_remark_chip")
@@ -697,13 +696,13 @@ fun RecordingScreen(
                                 label = "cleanPillBg"
                             )
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = cleanPillBg,
                                 modifier = Modifier
                                     .padding(end = if (participantCleanMode) 4.dp else 2.dp)
                                     .defaultMinSize(minHeight = 36.dp)
                                     .studioAnimateSize()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { viewModel.setParticipantCleanMode(!participantCleanMode) }
                                     .testTag("participant_clean_mode_button")

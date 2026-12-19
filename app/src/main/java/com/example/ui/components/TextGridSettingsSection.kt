@@ -17,7 +17,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -137,7 +136,7 @@ fun TextGridSettingsSection(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colorScheme.primaryContainer.copy(alpha = 0.35f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -445,7 +444,7 @@ fun TextGridSettingsSection(
 
             // 1.3 Custom Tier Builder & Tier Renaming
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colorScheme.surface,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 shadowElevation = 0.dp,
@@ -864,7 +863,7 @@ private fun TextGridPresetCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(if (selected) 1.6.dp else 1.dp, borderCol),
         shadowElevation = 0.dp,
@@ -874,7 +873,7 @@ private fun TextGridPresetCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -904,7 +903,7 @@ private fun TextGridPresetCard(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .background(if (selected) colorScheme.primary else colorScheme.secondaryContainer)
                     ) {
                         Icon(
@@ -924,7 +923,7 @@ private fun TextGridPresetCard(
                             color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface
                         )
                         Surface(
-                            shape = RoundedCornerShape(5.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = if (selected) {
                                 colorScheme.primary.copy(alpha = 0.14f)
                             } else {
@@ -972,7 +971,7 @@ private fun TextGridPresetCard(
             ) {
                 tierPreviewNames.forEachIndexed { idx, tName ->
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = if (selected) {
                             colorScheme.surface.copy(alpha = 0.82f)
                         } else {
@@ -1027,7 +1026,7 @@ private fun CustomTierConfigRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = if (checked) {
             lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.25f)
         } else {
@@ -1052,7 +1051,7 @@ private fun CustomTierConfigRow(
                     .then(
                         if (canUncheck) {
                             Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .clickable { onCheckedChange(!checked) }
                         } else {
                             Modifier
@@ -1097,7 +1096,7 @@ private fun CustomTierConfigRow(
                         label = { Text(S.textGrid.tierNameFieldLabel.withArgs("name" to defaultTierName), fontSize = 12.sp) },
                         placeholder = { Text(defaultTierName, fontSize = 12.sp) },
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     )
                     extraContent?.invoke()

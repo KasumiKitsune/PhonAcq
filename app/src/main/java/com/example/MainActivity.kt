@@ -18,7 +18,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
@@ -130,7 +129,7 @@ class MainActivity : ComponentActivity() {
               contentAlignment = Alignment.Center
             ) {
               Card(
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()
@@ -172,7 +171,7 @@ class MainActivity : ComponentActivity() {
                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                       }
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                   ) {
                     Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -182,7 +181,7 @@ class MainActivity : ComponentActivity() {
                   Spacer(modifier = Modifier.height(10.dp))
                   OutlinedButton(
                     onClick = { openAppSettings() },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().height(46.dp)
                   ) {
                     Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))

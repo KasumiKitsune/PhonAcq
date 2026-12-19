@@ -44,7 +44,7 @@ fun StudioActionPill(
     enabled: Boolean = true,
     style: StudioActionPillStyle = StudioActionPillStyle.Tonal,
     selected: Boolean = false,
-    shape: Shape = RoundedCornerShape(10.dp),
+    shape: Shape = MaterialTheme.shapes.small,
     minHeight: Dp = 36.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
     horizontalArrangement: Arrangement.Horizontal = Arrangement.Center,

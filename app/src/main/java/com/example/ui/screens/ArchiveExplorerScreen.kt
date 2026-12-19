@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -77,6 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import com.example.ui.theme.LocalPhonAcqExtendedShapes
 
 private val ILLEGAL_EXPORT_FILENAME_REGEX = Regex("""[/\\:*?"<>|\p{Cntrl}\s]+""")
 
@@ -629,7 +629,7 @@ fun ArchiveExplorerScreen(
                                         } else {
                                             FilledTonalButton(
                                                 onClick = { showMacroSummarySheet = true },
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                                 modifier = Modifier
                                                     .padding(end = 6.dp)
@@ -676,7 +676,7 @@ fun ArchiveExplorerScreen(
                                                 showExportPage = true
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             modifier = Modifier
                                                 .padding(end = 8.dp)
@@ -890,7 +890,7 @@ fun ArchiveExplorerScreen(
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = MaterialTheme.shapes.large,
                                 modifier = Modifier
                                     .width(animatedSidebarWidth)
                                     .fillMaxHeight()
@@ -930,7 +930,7 @@ fun ArchiveExplorerScreen(
                                             }
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(12.dp)
+                                        shape = MaterialTheme.shapes.medium
                                     )
 
                                     // 2. Speaker Selector
@@ -944,11 +944,11 @@ fun ArchiveExplorerScreen(
                                         Box(modifier = Modifier.fillMaxWidth()) {
                                             var showSpeakerDropdown by remember { mutableStateOf(false) }
                                             Surface(
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(MaterialTheme.shapes.medium)
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .clickable { showSpeakerDropdown = true }
                                                     .testTag("speaker_filter_chip")
@@ -1006,7 +1006,7 @@ fun ArchiveExplorerScreen(
                                             DropdownMenu(
                                                 expanded = showSpeakerDropdown,
                                                 onDismissRequest = { showSpeakerDropdown = false },
-                                                shape = RoundedCornerShape(16.dp)
+                                                shape = MaterialTheme.shapes.large
                                             ) {
                                                 sortedSpeakers.forEach { s ->
                                                     val grpTag = if (!isSimpleMode && s.groupName.isNotBlank()) {
@@ -1066,7 +1066,7 @@ fun ArchiveExplorerScreen(
                                                     containerColor = sidebarContBtnBg,
                                                     contentColor = sidebarContBtnFg
                                                 ),
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1113,7 +1113,7 @@ fun ArchiveExplorerScreen(
                                             val displayPlayingWord = currentPlayingWord ?: lastPlayingWord
                                             if (displayPlayingWord != null) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(10.dp),
+                                                    shape = MaterialTheme.shapes.medium,
                                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                                     modifier = Modifier.fillMaxWidth()
@@ -1153,7 +1153,7 @@ fun ArchiveExplorerScreen(
                                         if (!isSimpleMode) {
                                             OutlinedButton(
                                                 onClick = { viewModel.setShowGlobalManagement(true) },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                 modifier = Modifier
@@ -1243,7 +1243,7 @@ fun ArchiveExplorerScreen(
                                                         DropdownMenu(
                                                             expanded = showGroupMenu,
                                                             onDismissRequest = { showGroupMenu = false },
-                                                            shape = RoundedCornerShape(14.dp)
+                                                            shape = MaterialTheme.shapes.medium
                                                         ) {
                                                             DropdownMenuItem(
                                                                 text = { Text("全部分组 (${words.size})") },
@@ -1311,7 +1311,7 @@ fun ArchiveExplorerScreen(
                                         draggedElevation = 0.dp,
                                         disabledElevation = 0.dp
                                     ),
-                                    shape = RoundedCornerShape(16.dp)
+                                    shape = MaterialTheme.shapes.large
                                 ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -1339,7 +1339,7 @@ fun ArchiveExplorerScreen(
                                             }
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = MaterialTheme.shapes.medium
                                     )
 
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -1352,10 +1352,10 @@ fun ArchiveExplorerScreen(
                                             Box(modifier = Modifier.weight(1f, fill = false)) {
                                                 var showSpeakerDropdown by remember { mutableStateOf(false) }
                                                 Surface(
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = MaterialTheme.shapes.medium,
                                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clip(MaterialTheme.shapes.medium)
                                                         .clickable { showSpeakerDropdown = true }
                                                         .testTag("speaker_filter_chip")
                                                 ) {
@@ -1410,7 +1410,7 @@ fun ArchiveExplorerScreen(
                                                 DropdownMenu(
                                                     expanded = showSpeakerDropdown,
                                                     onDismissRequest = { showSpeakerDropdown = false },
-                                                    shape = RoundedCornerShape(16.dp)
+                                                    shape = MaterialTheme.shapes.large
                                                 ) {
                                                     sortedSpeakers.forEach { s ->
                                                         val grpTag = if (!isSimpleMode && s.groupName.isNotBlank()) {
@@ -1567,7 +1567,7 @@ fun ArchiveExplorerScreen(
                                                         DropdownMenu(
                                                             expanded = showGroupMenu,
                                                             onDismissRequest = { showGroupMenu = false },
-                                                            shape = RoundedCornerShape(14.dp)
+                                                            shape = MaterialTheme.shapes.medium
                                                         ) {
                                                             DropdownMenuItem(
                                                                 text = { Text("全部分组 (${words.size})") },
@@ -1727,7 +1727,7 @@ fun ArchiveWordItemRow(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (isDesktop) {
                     Modifier
@@ -1753,7 +1753,7 @@ fun ArchiveWordItemRow(
             draggedElevation = 0.dp,
             disabledElevation = 0.dp
         ),
-        shape = RoundedCornerShape(14.dp)
+        shape = MaterialTheme.shapes.medium
     ) {
         Column {
             Row(
@@ -1886,7 +1886,7 @@ fun ArchiveWordItemRow(
                                     softWrap = false,
                                     modifier = if (onToggleQualityFlag != null) {
                                         Modifier
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .clip(MaterialTheme.shapes.extraSmall)
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .clickable { onToggleQualityFlag() }
                                     } else {
@@ -1919,7 +1919,7 @@ fun ArchiveWordItemRow(
                                 }
                                 if (startedSpeakersCount >= 2 && multiSpeakerRecordedCount >= 2) {
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = MaterialTheme.shapes.extraSmall,
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                     ) {
                                         Text(
@@ -1948,7 +1948,7 @@ fun ArchiveWordItemRow(
                                 )
                                 if (startedSpeakersCount >= 2 && multiSpeakerRecordedCount >= 1) {
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = MaterialTheme.shapes.extraSmall,
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
                                     ) {
                                         Text(
@@ -2101,7 +2101,7 @@ private fun ActiveWordPlaybackProgressBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(heightDp)
-            .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)),
+            .clip(LocalPhonAcqExtendedShapes.current.bottomMedium),
         color = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
         gapSize = 0.dp,

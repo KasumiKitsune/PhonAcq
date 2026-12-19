@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -107,7 +106,7 @@ fun AboutPhonAcqDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = 580.dp,
                 maxHeightFraction = 0.88f,
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.testTag("about_phonacq_dialog")
@@ -176,7 +175,7 @@ fun AboutPhonAcqDialog(
                     ) {
                         Button(
                             onClick = onDismiss,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 40.dp)
@@ -229,7 +228,7 @@ fun AboutPhonAcqContent(
     ) {
         // 1. Identity & Positioning Overview Card
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.20f),
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
@@ -243,7 +242,7 @@ fun AboutPhonAcqContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = colorScheme.surface,
                         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         modifier = Modifier.size(48.dp)
@@ -264,7 +263,7 @@ fun AboutPhonAcqContent(
                                 color = colorScheme.onSurface
                             )
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = MaterialTheme.shapes.extraSmall,
                                 color = colorScheme.primaryContainer
                             ) {
                                 Text(
@@ -319,7 +318,7 @@ fun AboutPhonAcqContent(
 
         // 2. Developer & Repository Section
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
@@ -359,7 +358,7 @@ fun AboutPhonAcqContent(
 
         // 3. Companion Open-Source Phonetics Ecosystem
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.large,
             color = colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
@@ -385,7 +384,7 @@ fun AboutPhonAcqContent(
 
                 // Workflow pill banner
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colorScheme.surface,
                     border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
@@ -425,7 +424,7 @@ fun AboutPhonAcqContent(
 
         // 4. Local Offline & Data Privacy
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             color = colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
@@ -485,12 +484,12 @@ private fun AboutLinkItemCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colorScheme.surface,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onOpen)
             .testTag(testTag)
@@ -510,7 +509,7 @@ private fun AboutLinkItemCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = colorScheme.primaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -538,7 +537,7 @@ private fun AboutLinkItemCard(
                             )
                             if (!roleBadge.isNullOrBlank()) {
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = MaterialTheme.shapes.extraSmall,
                                     color = colorScheme.tertiaryContainer.copy(alpha = 0.8f)
                                 ) {
                                     Text(
@@ -617,7 +616,7 @@ private fun AboutUpdatePanel(
     val currentVer = AppUpdateManager.normalizeVersion(BuildConfig.VERSION_NAME)
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colorScheme.surface.copy(alpha = 0.90f),
         border = BorderStroke(
             1.dp,
@@ -661,7 +660,7 @@ private fun AboutUpdatePanel(
                         }
                         FilledTonalButton(
                             onClick = onCheckUpdates,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 34.dp)
@@ -810,7 +809,7 @@ private fun AboutUpdatePanel(
 
                     if (release.releaseNotes.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = colorScheme.surfaceContainerLow,
                             border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
@@ -847,7 +846,7 @@ private fun AboutUpdatePanel(
                         if (asset != null) {
                             Button(
                                 onClick = onStartDownload,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -870,7 +869,7 @@ private fun AboutUpdatePanel(
                             }
                             OutlinedButton(
                                 onClick = { onOpenReleasePage(release.htmlUrl) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -892,7 +891,7 @@ private fun AboutUpdatePanel(
                         } else {
                             Button(
                                 onClick = { onOpenReleasePage(release.htmlUrl) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -962,14 +961,14 @@ private fun AboutUpdatePanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                         )
                     } else {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                         )
                     }
 
@@ -1048,7 +1047,7 @@ private fun AboutUpdatePanel(
                         }
                         if (state.sha256Verified) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = MaterialTheme.shapes.extraSmall,
                                 color = colorScheme.primaryContainer
                             ) {
                                 Text(
@@ -1078,7 +1077,7 @@ private fun AboutUpdatePanel(
                     ) {
                         Button(
                             onClick = onInstallDownloaded,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 36.dp)
@@ -1096,7 +1095,7 @@ private fun AboutUpdatePanel(
                         if (AppUpdatePlatformBridge.supportsRevealFolder()) {
                             OutlinedButton(
                                 onClick = onOpenFolder,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -1154,7 +1153,7 @@ private fun AboutUpdatePanel(
                                     onCheckUpdates()
                                 }
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 34.dp)
@@ -1177,7 +1176,7 @@ private fun AboutUpdatePanel(
                         }
                         OutlinedButton(
                             onClick = { onOpenReleasePage(state.releaseUrl) },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 34.dp)

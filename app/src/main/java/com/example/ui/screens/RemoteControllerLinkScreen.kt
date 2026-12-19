@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -369,7 +368,7 @@ fun RemoteControllerLinkScreen(
                 ) {
                     val bannerText = statusBanner.orEmpty()
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                         modifier = Modifier
@@ -418,7 +417,7 @@ fun RemoteControllerLinkScreen(
                     exit = StudioMotion.verticalPanelExit
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                         modifier = Modifier
@@ -460,7 +459,7 @@ fun RemoteControllerLinkScreen(
                                             initialMicOwner = activeMicOwner
                                         )
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_reconnect_button")
                                 ) {
                                     Icon(
@@ -473,7 +472,7 @@ fun RemoteControllerLinkScreen(
                                 }
                                 OutlinedButton(
                                     onClick = onExitSession,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_exit_button")
                                 ) {
                                     Text("退出遥控端", maxLines = 1, softWrap = false)
@@ -499,7 +498,7 @@ fun RemoteControllerLinkScreen(
                         ) {
                         // Left: Wordlist Navigator
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -577,7 +576,7 @@ fun RemoteControllerLinkScreen(
 
                         // Right: Quick IPA / Tone / Fieldwork Shorthand
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -659,7 +658,7 @@ fun RemoteControllerLinkScreen(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
@@ -832,7 +831,7 @@ private fun ControllerTopBar(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = if (isConnected) cs.primaryContainer else cs.secondaryContainer,
                         modifier = Modifier.testTag("controller_status_capsule")
                     ) {
@@ -1050,7 +1049,7 @@ private fun ControllerCenterStageCard(
     val cs = MaterialTheme.colorScheme
     var isHoldingRecord by remember { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = cs.surfaceContainerLow,
         border = BorderStroke(
             width = if (snapshot.isRecording) 2.dp else 1.dp,
@@ -1156,7 +1155,7 @@ private fun ControllerCenterStageCard(
 
             if (isIntermission) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.tertiaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1173,7 +1172,7 @@ private fun ControllerCenterStageCard(
             when {
                 !snapshot.hasSnapshotArrived && isConnected -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1197,7 +1196,7 @@ private fun ControllerCenterStageCard(
 
                 snapshot.projectId <= 0L -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -1247,7 +1246,7 @@ private fun ControllerCenterStageCard(
                                 Button(
                                     onClick = onOpenProjectSwitcher,
                                     interactionSource = pickProjInteraction,
-                                    shape = RoundedCornerShape(13.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .studioTactile(pickProjInteraction, pressScale = 0.965f)
@@ -1264,7 +1263,7 @@ private fun ControllerCenterStageCard(
 
                 currentWord == null -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1283,7 +1282,7 @@ private fun ControllerCenterStageCard(
                             )
                             OutlinedButton(
                                 onClick = onOpenProjectSwitcher,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 Text(S.wireless.switchOtherWordlistBtn, maxLines = 1, softWrap = false)
                             }
@@ -1320,7 +1319,7 @@ private fun ControllerCenterStageCard(
                             ) {
                                 if (word.imageToken.isNotBlank()) {
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = cs.surfaceContainerHighest,
                                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                                         modifier = Modifier
@@ -1335,7 +1334,7 @@ private fun ControllerCenterStageCard(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .clip(MaterialTheme.shapes.medium)
                                                 )
                                             } else {
                                                 Icon(
@@ -1429,7 +1428,7 @@ private fun ControllerCenterStageCard(
                                 val isWarn = status != "正常"
                                 val statusDisplay = S.quality.displayStatus(status, simpleMode = false)
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = CircleShape,
                                     color = if (isWarn) cs.errorContainer else cs.primaryContainer.copy(alpha = 0.72f)
                                 ) {
                                     Text(
@@ -1496,7 +1495,7 @@ private fun ControllerCenterStageCard(
                         onClick = onPrev,
                         enabled = canPrev,
                         interactionSource = prevInteraction,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = cs.surfaceContainerHighest,
                             contentColor = cs.onSurface
@@ -1545,7 +1544,7 @@ private fun ControllerCenterStageCard(
                         onClick = onNext,
                         enabled = canNext,
                         interactionSource = nextInteraction,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = cs.surfaceContainerHighest,
                             contentColor = cs.onSurface
@@ -1636,7 +1635,7 @@ private fun ControllerCenterStageCard(
                     onClick = onAudition,
                     enabled = auditionEnabled,
                     interactionSource = auditionInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1.15f)
@@ -1665,7 +1664,7 @@ private fun ControllerCenterStageCard(
                     onClick = onToggleFlag,
                     enabled = flagEnabled,
                     interactionSource = flagInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1690,7 +1689,7 @@ private fun ControllerCenterStageCard(
                     onClick = onJumpNextUnrecorded,
                     enabled = jumpEnabled,
                     interactionSource = jumpInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(0.85f)
@@ -1743,7 +1742,7 @@ private fun ControllerProjectSpeakerDialog(
     ) {
         StudioDialogEnterAnimation {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = cs.surface,
                 tonalElevation = 6.dp,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
@@ -1848,7 +1847,7 @@ private fun ControllerProjectSpeakerDialog(
                         ) {
                             OutlinedButton(
                                 onClick = { showCreateSpeakerForm = !showCreateSpeakerForm },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 44.dp)
@@ -1874,7 +1873,7 @@ private fun ControllerProjectSpeakerDialog(
                                 exit = StudioMotion.verticalPanelExit
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     color = cs.surfaceContainerLow,
                                     border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
@@ -1889,7 +1888,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 onValueChange = { newSpkName = it },
                                                 label = { Text(S.wireless.speakerNameCodeLabel) },
                                                 singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .weight(1.2f)
                                                     .testTag("controller_new_speaker_name_input")
@@ -1900,7 +1899,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 label = { Text(S.speaker.ageLabel) },
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier.width(86.dp)
                                             )
                                         }
@@ -1921,7 +1920,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 onValueChange = { newSpkDialect = it },
                                                 label = { Text(S.wireless.dialectOptionalLabel) },
                                                 singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -1941,7 +1940,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 }
                                             },
                                             enabled = newSpkName.isNotBlank(),
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 44.dp)
@@ -1983,7 +1982,7 @@ private fun RemoteProjectOptionItem(
     StudioSelectableCard(
         selected = isCurrent,
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         selectedBorderWidth = 1.8.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -2035,7 +2034,7 @@ private fun RemoteSpeakerOptionItem(
     StudioSelectableCard(
         selected = isCurrent,
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         selectedBorderWidth = 1.8.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -2160,7 +2159,7 @@ internal fun RecordingElapsedStatusPill(
     val pillMinWidth = (156f * fontScale).dp + 34.dp
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = if (isRecording) {
             cs.errorContainer
         } else {
@@ -2246,7 +2245,7 @@ private fun ControllerMeterProgressBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(8.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
     )
 }
 
@@ -2268,7 +2267,7 @@ private fun ControllerLiveMeterBox(
     val waveformState = remoteWaveformFlow.collectAsState()
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLowest,
         border = BorderStroke(1.dp, if (isClipping) cs.error else cs.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
@@ -2406,7 +2405,7 @@ private fun ControllerShorthandPane(
             placeholder = { Text(S.wireless.fieldNotePlaceholder) },
             minLines = 2,
             maxLines = 4,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { onNoteFocusChanged(it.isFocused) }
@@ -2583,7 +2582,7 @@ private fun ControllerWordListPane(
                     StudioSelectableCard(
                         selected = isCurrent,
                         onClick = { onSelectSeqPos(item.seqPos) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         showBorder = false,
                         modifier = Modifier.fillMaxWidth()
                     ) {

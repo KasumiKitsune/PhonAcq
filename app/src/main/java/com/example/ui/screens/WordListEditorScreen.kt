@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -810,7 +809,7 @@ fun WordListEditorScreen(
                         Button(
                             onClick = { handleSave(openRecordingAfterSave = true) },
                             enabled = !isSaving,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .padding(end = 8.dp)
@@ -827,7 +826,7 @@ fun WordListEditorScreen(
                         Button(
                             onClick = { handleSave(openRecordingAfterSave = true) },
                             enabled = !isSaving,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .padding(end = 8.dp)
@@ -915,7 +914,7 @@ fun WordListEditorScreen(
                 // 2. Project Metadata Card (Collapsible on mobile, always expanded on desktop sidebar)
                 val expanded = alwaysExpanded || showProjectInfoExpanded
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1036,7 +1035,7 @@ fun WordListEditorScreen(
                                     label = { Text(S.wordEditor.nameInputLabel) },
                                     placeholder = { Text(S.wordEditor.nameInputPlaceholder) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("editor_project_name_input")
@@ -1052,7 +1051,7 @@ fun WordListEditorScreen(
                                     placeholder = { Text(S.wordEditor.descInputPlaceholder) },
                                     singleLine = !alwaysExpanded,
                                     maxLines = if (alwaysExpanded) 2 else 1,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
@@ -1088,7 +1087,7 @@ fun WordListEditorScreen(
                                         label = "EditorPictureToggleTitleColor"
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = picRowBg,
                                         border = BorderStroke(1.dp, picRowBorder),
                                         shadowElevation = 0.dp,
@@ -1096,7 +1095,7 @@ fun WordListEditorScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(MaterialTheme.shapes.medium)
                                             .hoverable(picRowInteraction)
                                             .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                                             .clickable(
@@ -1271,7 +1270,7 @@ fun WordListEditorScreen(
                             ) {
                                 // Compact custom search box with zero vertical truncation
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier
@@ -1338,7 +1337,7 @@ fun WordListEditorScreen(
                                         wordDialogSessionSeq++
                                         showAddOrEditWordDialog = true
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .height(44.dp)
@@ -1447,7 +1446,7 @@ fun WordListEditorScreen(
                             ) { isEmptyList ->
                                 if (isEmptyList) {
                                     Card(
-                                        shape = RoundedCornerShape(20.dp),
+                                        shape = MaterialTheme.shapes.extraLarge,
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1520,7 +1519,7 @@ fun WordListEditorScreen(
                                                 ) {
                                                     Button(
                                                         onClick = { showTemplateDialog = true },
-                                                        shape = RoundedCornerShape(12.dp),
+                                                        shape = MaterialTheme.shapes.medium,
                                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                                         modifier = Modifier.defaultMinSize(minHeight = 42.dp)
                                                     ) {
@@ -1530,7 +1529,7 @@ fun WordListEditorScreen(
                                                     }
                                                     OutlinedButton(
                                                         onClick = { handlePasteFromClipboard() },
-                                                        shape = RoundedCornerShape(12.dp),
+                                                        shape = MaterialTheme.shapes.medium,
                                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                                         modifier = Modifier.defaultMinSize(minHeight = 42.dp)
                                                     ) {
@@ -1554,7 +1553,7 @@ fun WordListEditorScreen(
                                                                 )
                                                             },
                                                             enabled = !isBatchImportingImages,
-                                                            shape = RoundedCornerShape(12.dp),
+                                                            shape = MaterialTheme.shapes.medium,
                                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                                             modifier = Modifier
                                                                 .defaultMinSize(minHeight = 42.dp)
@@ -1962,7 +1961,7 @@ fun WordListEditorScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -2020,7 +2019,7 @@ fun WordListEditorScreen(
                                         Toast.makeText(context, S.wordEditor.pastedToTextBoxToast, Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                             ) {
@@ -2040,7 +2039,7 @@ fun WordListEditorScreen(
                                         Toast.makeText(context, S.wordEditor.copiedTxtToClipboardToast, Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                             ) {
@@ -2060,7 +2059,7 @@ fun WordListEditorScreen(
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
                                     modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                                 ) {
@@ -2090,7 +2089,7 @@ fun WordListEditorScreen(
                                 fontSize = 14.sp,
                                 lineHeight = 21.sp
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = MaterialTheme.shapes.large,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
@@ -2134,7 +2133,7 @@ fun WordListEditorScreen(
                                     )
                                 },
                                 enabled = !isBatchImportingImages,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -2160,7 +2159,7 @@ fun WordListEditorScreen(
                     ) {
                         FilledTonalButton(
                             onClick = { showTemplateDialog = true },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -2181,7 +2180,7 @@ fun WordListEditorScreen(
 
                         FilledTonalButton(
                             onClick = { handlePasteFromClipboard() },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1.1f)
@@ -2202,7 +2201,7 @@ fun WordListEditorScreen(
 
                         OutlinedButton(
                             onClick = { txtFileLauncher.launch("*/*") },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -2247,7 +2246,7 @@ fun WordListEditorScreen(
                             ProjectSelectorAndMetaSection(alwaysExpanded = true)
 
                             Card(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -2273,7 +2272,7 @@ fun WordListEditorScreen(
                                                 )
                                             },
                                             enabled = !isBatchImportingImages,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 42.dp)
@@ -2297,7 +2296,7 @@ fun WordListEditorScreen(
                                     }
                                     FilledTonalButton(
                                         onClick = { showTemplateDialog = true },
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .defaultMinSize(minHeight = 42.dp)
@@ -2309,7 +2308,7 @@ fun WordListEditorScreen(
                                     }
                                     FilledTonalButton(
                                         onClick = { handlePasteFromClipboard() },
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .defaultMinSize(minHeight = 42.dp)
@@ -2321,7 +2320,7 @@ fun WordListEditorScreen(
                                     }
                                     OutlinedButton(
                                         onClick = { txtFileLauncher.launch("*/*") },
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .defaultMinSize(minHeight = 42.dp)
@@ -2396,11 +2395,11 @@ fun WordListEditorScreen(
                     )
                     S.wordEditor.builtinTemplates.forEach { tpl ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .clickable {
                                     showTemplateDialog = false
                                     val parsed = viewModel.parseImportTextToParsedWords(tpl.rawContent)
@@ -2607,7 +2606,7 @@ fun WordListEditorScreen(
                         }
                         val dialogBitmap by rememberWordImageBitmap(dialogImgFile, maxEdgePx = 512)
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                             modifier = Modifier.fillMaxWidth()
@@ -2620,7 +2619,7 @@ fun WordListEditorScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                     modifier = Modifier.size(56.dp)
                                 ) {
@@ -2658,7 +2657,7 @@ fun WordListEditorScreen(
                                         FilledTonalButton(
                                             onClick = { launchSinglePhotoPick { wordImagePath = it } },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             modifier = Modifier.defaultMinSize(minHeight = 34.dp)
                                         ) {
                                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -2669,7 +2668,7 @@ fun WordListEditorScreen(
                                             OutlinedButton(
                                                 onClick = { launchCameraPhotoCapture { wordImagePath = it } },
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                                                shape = RoundedCornerShape(8.dp),
+                                                shape = MaterialTheme.shapes.small,
                                                 modifier = Modifier.defaultMinSize(minHeight = 34.dp)
                                             ) {
                                                 Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -2772,13 +2771,13 @@ fun WordListEditorScreen(
                 ) {
                     if (rowBitmap != null) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(170.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .clickable {
                                     activeImageMenuRowKey = null
                                     previewImageTarget = rowItem.text to rowItem.imagePath
@@ -2813,7 +2812,7 @@ fun WordListEditorScreen(
                                 }
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -2839,7 +2838,7 @@ fun WordListEditorScreen(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -2861,7 +2860,7 @@ fun WordListEditorScreen(
                                     activeImageMenuRowKey = null
                                     previewImageTarget = rowItem.text to rowItem.imagePath
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
@@ -2880,7 +2879,7 @@ fun WordListEditorScreen(
                                     activeImageMenuRowKey = null
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
@@ -2914,7 +2913,7 @@ fun WordListEditorScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2925,7 +2924,7 @@ fun WordListEditorScreen(
                                 bitmap = fullBitmap!!,
                                 contentDescription = S.wordEditor.previewOriginalImageDesc.withArgs("word" to titleText),
                                 resetKey = imgPath,
-                                cornerRadius = 12.dp,
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(6.dp)
@@ -2965,7 +2964,7 @@ fun WordListEditorScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -3163,7 +3162,7 @@ private fun WordEditorGroupPinDivider(
         )
 
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = MaterialTheme.shapes.extraSmall,
             color = cs.surfaceContainerHigh
         ) {
             Text(
@@ -3257,14 +3256,14 @@ private fun WordEditorDraftRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(13.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(if (isDragging) 1.5.dp else 1.dp, cardBorder),
         shadowElevation = if (isDragging) 6.dp else 0.dp,
         tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(13.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(cardInteraction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -3296,7 +3295,7 @@ private fun WordEditorDraftRow(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = if (isDragging) cs.primary else cs.primaryContainer,
                     modifier = Modifier.size(if (compactGridCard) 24.dp else 26.dp)
                 ) {
@@ -3320,7 +3319,7 @@ private fun WordEditorDraftRow(
                     val thumbBitmap by rememberWordImageBitmap(imgFile, maxEdgePx = 256)
                     val imgSize = if (compactGridCard) 40.dp else 46.dp
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = if (thumbBitmap != null) {
                             cs.surfaceContainerHighest
                         } else {
@@ -3336,7 +3335,7 @@ private fun WordEditorDraftRow(
                         ),
                         modifier = Modifier
                             .size(imgSize)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onClickImageSlot(item.localKey) }
                             .testTag("word_row_image_slot_$realIndex")
@@ -3410,7 +3409,7 @@ private fun WordEditorDraftRow(
                         ) {
                             if (showInlineGroupBadge && item.groupName.isNotBlank()) {
                                 Surface(
-                                    shape = RoundedCornerShape(5.dp),
+                                    shape = MaterialTheme.shapes.extraSmall,
                                     color = cs.secondaryContainer
                                 ) {
                                     Text(

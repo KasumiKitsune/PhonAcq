@@ -15,7 +15,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -203,7 +202,7 @@ internal fun EnhancedMacroVowelSpaceCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -305,7 +304,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(if (isDesktopExpanded) 396.dp else 292.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surface)
             ) {
                 Canvas(
@@ -653,7 +652,7 @@ internal fun EnhancedMacroVowelSpaceCard(
 
                 // Accessible Zoom Controls (+ / - / Reset) for both Touch & Desktop Mouse
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHigh, 0.92f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                     shadowElevation = 0.dp,
@@ -680,10 +679,10 @@ internal fun EnhancedMacroVowelSpaceCard(
                             Icon(Icons.Default.Remove, contentDescription = S.acoustics.zoomOutVowelDesc, modifier = Modifier.size(15.dp))
                         }
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = if (zoomScale > 1.03f) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                                 .clickable {
                                     zoomScale = 1f
@@ -732,7 +731,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                         VowelGlideOverrideStore.getWordSyllableOverride(context, displaySel.word.id, displaySel.syllableIndex)
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primaryContainer, 0.28f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)),
                         shadowElevation = 0.dp,
@@ -933,7 +932,7 @@ private fun MacroRhymeGroupChip(
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = bgColor,
         border = BorderStroke(if (selected) 1.4.dp else 1.dp, borderCol),
         shadowElevation = 0.dp,
@@ -943,7 +942,7 @@ private fun MacroRhymeGroupChip(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
@@ -968,7 +967,7 @@ private fun MacroRhymeGroupChip(
             )
             if (overrideBadge != null) {
                 Surface(
-                    shape = RoundedCornerShape(5.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = lerp(cs.surface, accentColor, 0.22f)
                 ) {
                     Text(

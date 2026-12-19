@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -80,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import androidx.compose.foundation.shape.CircleShape
 
 /**
  * Refined, pure read-only TextGrid card with single-row header and seamless `[Score | Source]` toggle.
@@ -175,7 +175,7 @@ fun TextGridPreviewCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = palette.surfaceBg,
         border = BorderStroke(0.75.dp, palette.cardBorder),
         tonalElevation = 0.dp
@@ -454,7 +454,7 @@ fun TextGridModePillToggle(
     modifier: Modifier = Modifier
 ) {
     val isDesktop = DesktopAdaptiveState.isDesktopPlatform
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = CircleShape
     val hPad = if (compact) 8.dp else 10.dp
     val vPad = if (compact) 3.dp else 4.dp
     val fontSize = if (compact) 11.sp else 11.5.sp

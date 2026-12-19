@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -242,7 +241,7 @@ internal fun StagedImportFileRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(
             1.dp,
@@ -266,7 +265,7 @@ internal fun StagedImportFileRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(9.dp),
+                shape = MaterialTheme.shapes.small,
                 color = style.containerColor,
                 modifier = Modifier.size(34.dp)
             ) {
@@ -295,7 +294,7 @@ internal fun StagedImportFileRow(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        shape = RoundedCornerShape(5.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = style.containerColor.copy(alpha = 0.75f)
                     ) {
                         Text(
@@ -358,7 +357,7 @@ internal fun TextGridQueuePreviewCard(
             val pairedAudio = pair.pairedAudioFile
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 color = cs.surface,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
@@ -375,7 +374,7 @@ internal fun TextGridQueuePreviewCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = cs.primaryContainer
                         ) {
                             Row(
@@ -400,7 +399,7 @@ internal fun TextGridQueuePreviewCard(
 
                         if (pairedAudio != null) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = cs.secondaryContainer
                             ) {
                                 Text(
@@ -423,7 +422,7 @@ internal fun TextGridQueuePreviewCard(
                             FilledTonalButton(
                                 onClick = { onOpenVisualViewer(openTargetFile, pairedAudio) },
                                 enabled = enabled,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
@@ -479,7 +478,7 @@ internal fun TextGridQueuePreviewCard(
 
                     if (inspect.anomalyCount > 0) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = cs.errorContainer.copy(alpha = 0.5f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -584,7 +583,7 @@ private fun SingleArchivePreviewCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
@@ -606,7 +605,7 @@ private fun SingleArchivePreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = cs.primaryContainer
                     ) {
                         Row(
@@ -632,7 +631,7 @@ private fun SingleArchivePreviewCard(
 
                     if (inspect?.usesLongAudioSlicing == true) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = cs.secondaryContainer
                         ) {
                             Text(
@@ -731,7 +730,7 @@ private fun SingleArchivePreviewCard(
                                 )
                                 inspect.speakerNames.forEach { spkName ->
                                     Surface(
-                                        shape = RoundedCornerShape(7.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         color = cs.surface.copy(alpha = 0.85f),
                                         border = BorderStroke(0.8.dp, cs.outlineVariant.copy(alpha = 0.55f))
                                     ) {
@@ -864,7 +863,7 @@ private fun SingleArchivePreviewCard(
                                     }
                                 }
                             } else null,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -901,7 +900,7 @@ private fun SingleArchivePreviewCard(
                     // Word items list with comfortable vertical rhythm
                     if (indexedFilteredWords.isEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = cs.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -952,7 +951,7 @@ private fun SingleArchivePreviewCard(
                                                 visibleLimit + nextStep
                                             }
                                         },
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier
                                             .weight(1f)
@@ -1014,7 +1013,7 @@ private fun SingleArchivePreviewCard(
                     }
                 } else if (!inspect?.parseErrorHint.isNullOrBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = cs.errorContainer.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1045,7 +1044,7 @@ private fun ArchiveMetricPill(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.small,
         color = if (accent) cs.primaryContainer.copy(alpha = 0.85f) else cs.surface.copy(alpha = 0.9f),
         border = BorderStroke(
             0.8.dp,
@@ -1100,7 +1099,7 @@ private fun ArchiveWordPreviewItemRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(
             0.9.dp,
@@ -1114,7 +1113,7 @@ private fun ArchiveWordPreviewItemRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(11.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (hasExpandableRemark) {
                     Modifier
@@ -1156,7 +1155,7 @@ private fun ArchiveWordPreviewItemRow(
                 Spacer(modifier = Modifier.weight(1f))
                 if (groupName.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = cs.secondaryContainer.copy(alpha = 0.78f)
                     ) {
                         Text(
@@ -1221,7 +1220,7 @@ internal fun WordlistOnlyPreviewCard(
     val expandedRemarkKeys = remember(newWords.size) { mutableStateMapOf<String, Boolean>() }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
         modifier = modifier
@@ -1248,7 +1247,7 @@ internal fun WordlistOnlyPreviewCard(
                 }
                 if (groupCount > 0) {
                     Surface(
-                        shape = RoundedCornerShape(7.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = cs.primaryContainer
                     ) {
                         Text(
@@ -1295,7 +1294,7 @@ internal fun WordlistOnlyPreviewCard(
                             onClick = {
                                 visibleLimit = if (remaining <= 100) newWords.size else visibleLimit + nextStep
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -1417,7 +1416,7 @@ internal fun AudioPairingPreviewRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(
             1.dp,
@@ -1426,7 +1425,7 @@ internal fun AudioPairingPreviewRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled) {
                     Modifier
@@ -1477,7 +1476,7 @@ internal fun AudioPairingPreviewRow(
                 // Target word pill
                 val targetWord = row.targetWord
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = if (targetWord != null) cs.surfaceContainerHigh else cs.errorContainer.copy(alpha = 0.5f),
                     border = BorderStroke(
                         1.dp,
@@ -1530,7 +1529,7 @@ internal fun AudioPairingPreviewRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(5.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = badgeBg
                 ) {
                     Text(
@@ -1544,7 +1543,7 @@ internal fun AudioPairingPreviewRow(
 
                 if (row.totalTakesForTarget > 1 && row.targetWordKey != null) {
                     Surface(
-                        shape = RoundedCornerShape(5.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = cs.secondaryContainer
                     ) {
                         Text(
@@ -1559,7 +1558,7 @@ internal fun AudioPairingPreviewRow(
 
                 if (row.audioItem.needsAudioTranscode && row.targetWordKey != null) {
                     Surface(
-                        shape = RoundedCornerShape(5.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = cs.surfaceContainerHighest
                     ) {
                         Text(
@@ -1622,7 +1621,7 @@ internal fun WordRebindPickerDialog(
         AdaptiveModalSurface(
             targetMaxWidth = 480.dp,
             maxHeightFraction = 0.88f,
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             containerColor = cs.surface,
             border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
         ) {
@@ -1653,7 +1652,7 @@ internal fun WordRebindPickerDialog(
                         Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1663,12 +1662,12 @@ internal fun WordRebindPickerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = cs.tertiaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable {
                                 onSelectOverride(SmartImportEngine.OVERRIDE_AUTO_CREATE)
@@ -1697,11 +1696,11 @@ internal fun WordRebindPickerDialog(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = cs.surfaceContainerHigh,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable {
                                 onSelectOverride(SmartImportEngine.OVERRIDE_SKIP)
@@ -1747,12 +1746,12 @@ internal fun WordRebindPickerDialog(
                         items(items = selectableWords, key = { it.key }) { cw ->
                             val isCurrent = cw.key == row.targetWordKey
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = if (isCurrent) cs.primaryContainer else cs.surfaceContainerLow,
                                 modifier = studioAnimateItem()
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable { onSelectOverride(cw.key) }
                             ) {

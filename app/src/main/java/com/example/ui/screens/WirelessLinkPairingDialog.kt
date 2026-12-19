@@ -18,7 +18,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -192,7 +191,7 @@ fun WirelessLinkPairingDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = 540.dp,
                 maxHeightFraction = 0.88f,
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.testTag("wireless_pairing_dialog")
@@ -398,7 +397,7 @@ fun WirelessLinkPairingDialog(
                                         label = "PeerScanDotAlpha"
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -447,7 +446,7 @@ fun WirelessLinkPairingDialog(
                                         },
                                         enabled = !isConnecting,
                                         interactionSource = startHostInteraction,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -478,7 +477,7 @@ fun WirelessLinkPairingDialog(
                                                 onOpenLinkSettings()
                                             },
                                             interactionSource = linkSettingsInteraction,
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -517,7 +516,7 @@ fun WirelessLinkPairingDialog(
                                     label = "WaitingPeerDotAlpha"
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
+                                    shape = MaterialTheme.shapes.extraLarge,
                                     color = lerp(
                                         MaterialTheme.colorScheme.surfaceContainerLow,
                                         MaterialTheme.colorScheme.primaryContainer,
@@ -555,7 +554,7 @@ fun WirelessLinkPairingDialog(
                                             )
                                         }
                                         Surface(
-                                            shape = RoundedCornerShape(16.dp),
+                                            shape = MaterialTheme.shapes.large,
                                             color = MaterialTheme.colorScheme.surface,
                                             border = BorderStroke(
                                                 1.5.dp,
@@ -637,7 +636,7 @@ fun WirelessLinkPairingDialog(
                                             FilledTonalButton(
                                                 onClick = onDismiss,
                                                 interactionSource = enterScreenInteraction,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .defaultMinSize(minHeight = 46.dp)
@@ -649,7 +648,7 @@ fun WirelessLinkPairingDialog(
                                             OutlinedButton(
                                                 onClick = { wireless.cancelOrDisconnect() },
                                                 interactionSource = cancelHostInteraction,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .defaultMinSize(minHeight = 46.dp)
                                                     .studioTactile(cancelHostInteraction, pressScale = 0.96f)
@@ -725,7 +724,7 @@ fun WirelessLinkPairingDialog(
                                                 )
                                             },
                                             singleLine = true,
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("pair_manual_ip_input")
@@ -765,7 +764,7 @@ fun WirelessLinkPairingDialog(
                                             },
                                             enabled = canManualConnect,
                                             interactionSource = connectInteraction,
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = 52.dp)
@@ -785,7 +784,7 @@ fun WirelessLinkPairingDialog(
 
                             // Helpful hotspot tip
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -878,7 +877,7 @@ private fun PairingPinInputField(
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("pair_pin_input")
@@ -905,13 +904,13 @@ private fun DiscoveredPeerOneTapCard(
         label = "DiscoveredPeerOneTapBg"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cardBg,
         border = BorderStroke(1.5.dp, cs.primary.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
             .studioTactile(peerInteraction, enabled = enabled && !isConnecting, pressScale = 0.985f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .hoverable(peerInteraction)
             .clickable(
                 interactionSource = peerInteraction,
@@ -966,7 +965,7 @@ private fun DiscoveredPeerOneTapCard(
             Button(
                 onClick = onConnect,
                 enabled = enabled && !isConnecting,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier.defaultMinSize(minHeight = 40.dp)
             ) {
@@ -1013,7 +1012,7 @@ private fun RoleOptionCard(
         label = "RoleCardBorder"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cardBg,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
@@ -1022,7 +1021,7 @@ private fun RoleOptionCard(
         modifier = Modifier
             .fillMaxWidth()
             .studioTactile(interactionSource, pressScale = 0.985f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.large)
             .hoverable(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -1037,7 +1036,7 @@ private fun RoleOptionCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = if (selected) cs.primary else cs.secondaryContainer,
                 modifier = Modifier.size(38.dp)
             ) {

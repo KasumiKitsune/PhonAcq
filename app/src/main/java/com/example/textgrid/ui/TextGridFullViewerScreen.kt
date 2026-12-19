@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -392,7 +391,7 @@ fun TextGridFullViewerScreen(
                     if (activeAnomalies.isNotEmpty()) {
                         item {
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
+                                shape = CircleShape,
                                 color = palette.gapBg,
                                 border = BorderStroke(0.75.dp, palette.gapStroke.copy(alpha = 0.6f))
                             ) {

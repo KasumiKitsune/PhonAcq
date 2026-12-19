@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -489,7 +488,7 @@ private fun EncyclopediaSearchAndVolumeBar(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     textStyle = LocalTextStyle.current.copy(fontSize = 12.5.sp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = cs.surfaceContainerLowest,
@@ -546,7 +545,7 @@ private fun EncyclopediaSearchAndVolumeBar(
                         }
                     }
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = cs.surfaceContainerLowest,
@@ -643,7 +642,7 @@ private fun VolumeFilterChip(
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = chipBg,
         border = BorderStroke(
             width = if (selected) 1.2.dp else 1.dp,
@@ -651,7 +650,7 @@ private fun VolumeFilterChip(
         ),
         modifier = modifier
             .height(32.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
@@ -722,7 +721,7 @@ private fun EncyclopediaSidebarItem(
 private fun EncyclopediaDesktopHeaderCard(entry: EncyclopediaEntry) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = cs.surfaceContainerLow,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
@@ -783,7 +782,7 @@ private fun EncyclopediaEntryBodyContent(
 
     // 3. Body Card
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
@@ -803,7 +802,7 @@ private fun EncyclopediaEntryBodyContent(
 
     // 4. 田野与实验提示
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.secondaryContainer.copy(alpha = 0.45f),
         border = BorderStroke(1.dp, cs.secondary.copy(alpha = 0.3f)),
         modifier = Modifier.fillMaxWidth()
@@ -854,11 +853,11 @@ private fun EncyclopediaEntryBodyContent(
             ) {
                 relatedEntries.forEach { rel ->
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = cs.surfaceContainerLow,
                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onClickRelated(rel.id) }
                     ) {
@@ -904,7 +903,7 @@ private fun ExpandableEncyclopediaCard(
     )
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = if (expanded) cs.surfaceContainerLow else cs.surfaceContainerLowest
         ),
@@ -1025,7 +1024,7 @@ private fun EncyclopediaPrevNextBar(
         if (prevEntry != null) {
             OutlinedButton(
                 onClick = { onSelectEntry(prevEntry) },
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .pointerHoverIcon(PointerIcon.Hand)
@@ -1047,7 +1046,7 @@ private fun EncyclopediaPrevNextBar(
         if (nextEntry != null) {
             FilledTonalButton(
                 onClick = { onSelectEntry(nextEntry) },
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .pointerHoverIcon(PointerIcon.Hand)
@@ -1106,14 +1105,14 @@ private fun EncyclopediaEmptySearchView(
             if (selectedVolume != null) {
                 FilledTonalButton(
                     onClick = onSearchAllVolumes,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text("在全部五大卷中查找", fontWeight = FontWeight.Bold)
                 }
             }
             OutlinedButton(
                 onClick = onClearSearch,
-                shape = RoundedCornerShape(12.dp)
+                shape = MaterialTheme.shapes.medium
             ) {
                 Text("查看全部词条")
             }

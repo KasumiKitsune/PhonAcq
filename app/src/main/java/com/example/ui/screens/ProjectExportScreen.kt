@@ -14,7 +14,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -210,7 +209,7 @@ fun ProjectExportScreen(
                 },
                 actions = {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = colorScheme.secondaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier.padding(end = 12.dp)
                     ) {
@@ -288,7 +287,7 @@ fun ProjectExportScreen(
                                             softWrap = false
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             color = colorScheme.surfaceContainerHigh,
                                             modifier = Modifier.weight(1f, fill = false)
                                         ) {
@@ -313,7 +312,7 @@ fun ProjectExportScreen(
                                 ) {
                                     OutlinedButton(
                                         onClick = onBack,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = if (showDesktopFileNamePill) 16.dp else 12.dp, vertical = 8.dp),
                                         modifier = Modifier
                                             .then(if (!showDesktopFileNamePill) Modifier.weight(0.85f) else Modifier)
@@ -330,7 +329,7 @@ fun ProjectExportScreen(
                                     Button(
                                         onClick = { triggerExportGuarded(onSaveLocal) },
                                         enabled = canExportNow,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = if (showDesktopFileNamePill) 18.dp else 12.dp, vertical = 8.dp),
                                         modifier = Modifier
                                             .then(if (!showDesktopFileNamePill) Modifier.weight(1.35f) else Modifier)
@@ -368,7 +367,7 @@ fun ProjectExportScreen(
                                 OutlinedButton(
                                     onClick = { triggerExportGuarded(onSaveLocal) },
                                     enabled = canExportNow,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -381,7 +380,7 @@ fun ProjectExportScreen(
                                 Button(
                                     onClick = { triggerExportGuarded(onShareExport) },
                                     enabled = canExportNow,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .weight(1.25f)
                                         .height(48.dp)
@@ -773,7 +772,7 @@ private fun ExportStatusBanner(
     val contentCol = if (hasRecordings) colorScheme.onPrimaryContainer else colorScheme.onErrorContainer
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = bannerBg,
         border = BorderStroke(1.dp, bannerBorder),
         shadowElevation = 0.dp,
@@ -790,7 +789,7 @@ private fun ExportStatusBanner(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(if (hasRecordings) colorScheme.primary else colorScheme.error)
             ) {
                 Icon(
@@ -825,7 +824,7 @@ private fun ExportStatusBanner(
                     )
                     if (!DesktopAdaptiveState.isDesktopPlatform && isWideLayout) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = colorScheme.surface.copy(alpha = 0.65f)
                         ) {
                             Text(
@@ -874,7 +873,7 @@ private fun ExportFormatCard(
     StudioSelectableCard(
         selected = selected,
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         selectedBorderWidth = 1.8.dp,
         modifier = modifier
     ) {
@@ -897,7 +896,7 @@ private fun ExportFormatCard(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(if (isWideLayout) 38.dp else 30.dp)
-                            .clip(RoundedCornerShape(if (isWideLayout) 11.dp else 9.dp))
+                            .clip(if (isWideLayout) MaterialTheme.shapes.medium else MaterialTheme.shapes.small)
                             .background(
                                 if (selected) colorScheme.primary else colorScheme.secondaryContainer
                             )
@@ -976,7 +975,7 @@ private fun ExportFormatCard(
 private fun ExtensionPill(extensionBadge: String, selected: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = MaterialTheme.shapes.extraSmall,
         color = if (selected) {
             colorScheme.primary.copy(alpha = 0.14f)
         } else {
@@ -1008,7 +1007,7 @@ private fun SpeakerScopeSectionCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = colorScheme.surface,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
         shadowElevation = 0.dp,
@@ -1092,7 +1091,7 @@ private fun ScopeChoiceTile(
     StudioSelectableCard(
         selected = selected,
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         selectedBorderWidth = 1.5.dp,
         modifier = modifier
     ) {
@@ -1188,7 +1187,7 @@ private fun ExportStructurePreviewCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
         shadowElevation = 0.dp,
@@ -1323,7 +1322,7 @@ private fun ExportDetailedOptionsCard(
     val colorScheme = MaterialTheme.colorScheme
     val tgSummary = textGridConfig.shortSummaryLabel()
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = colorScheme.surface,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
         shadowElevation = 0.dp,
@@ -1370,11 +1369,11 @@ private fun ExportDetailedOptionsCard(
                 exit = StudioMotion.verticalPanelExit
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colorScheme.secondaryContainer.copy(alpha = 0.45f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = onOpenTextGridSettings)
                         .testTag("export_tg_format_summary_link")
@@ -1796,7 +1795,7 @@ private fun ExportOptionItemCard(
         selected = spec.selected,
         onClick = spec.onToggle,
         enabled = spec.enabled,
-        shape = RoundedCornerShape(13.dp),
+        shape = MaterialTheme.shapes.medium,
         selectedBorderWidth = 1.4.dp,
         modifier = taggedModifier
     ) {
@@ -1820,7 +1819,7 @@ private fun ExportOptionItemCard(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .background(
                                 when {
                                     spec.selected && !spec.enabled -> colorScheme.secondaryContainer
@@ -1852,7 +1851,7 @@ private fun ExportOptionItemCard(
 
                 if (spec.lockedBadgeText != null) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = colorScheme.secondaryContainer
                     ) {
                         Text(
@@ -1866,7 +1865,7 @@ private fun ExportOptionItemCard(
                         )
                     }
                 } else {
-                    val indicatorShape = if (spec.isRadioChoice) CircleShape else RoundedCornerShape(6.dp)
+                    val indicatorShape = if (spec.isRadioChoice) CircleShape else MaterialTheme.shapes.extraSmall
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier

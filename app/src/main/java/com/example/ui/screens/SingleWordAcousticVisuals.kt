@@ -12,7 +12,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
@@ -90,7 +89,7 @@ fun SingleWordCanonicalToneBanner(
     val isOutlier = canonicalMember?.isOutlier ?: analysis.isToneOutlier
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
         modifier = modifier.fillMaxWidth()
@@ -106,7 +105,7 @@ fun SingleWordCanonicalToneBanner(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.primary
                     ) {
                         Text(
@@ -133,7 +132,7 @@ fun SingleWordCanonicalToneBanner(
                             else -> ""
                         }
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = when {
                                 isNeutral -> MaterialTheme.colorScheme.secondaryContainer
                                 isChecked -> MaterialTheme.colorScheme.tertiaryContainer
@@ -163,7 +162,7 @@ fun SingleWordCanonicalToneBanner(
                 ) {
                     if (canonicalChao.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.primary
                         ) {
                             Text(
@@ -180,7 +179,7 @@ fun SingleWordCanonicalToneBanner(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surface
                     ) {
                         val durType = if (analysis.isCheckedTone) S.acoustics.checkedShortToneTag else S.acoustics.smoothToneTag
@@ -201,7 +200,7 @@ fun SingleWordCanonicalToneBanner(
                     }
                     if (analysis.isCheckedTone) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.tertiaryContainer
                         ) {
                             Text(
@@ -215,7 +214,7 @@ fun SingleWordCanonicalToneBanner(
                     }
                     if (isOutlier) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer
                         ) {
                             Row(
@@ -385,7 +384,7 @@ fun SingleWordWidebandSpectrogramCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = modifier
             .fillMaxWidth()
@@ -567,8 +566,8 @@ fun SingleWordWidebandSpectrogramCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(168.dp)
-                        .background(specBg, RoundedCornerShape(10.dp))
-                        .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                        .background(specBg, MaterialTheme.shapes.medium)
+                        .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f), MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
                     if (audioFile == null || audioMeta?.exists == false) {
@@ -644,9 +643,9 @@ fun SingleWordWidebandSpectrogramCard(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .background(specBg)
-                            .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .border(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f), MaterialTheme.shapes.medium)
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             if (size.width < 8f || size.height < 8f || !size.width.isFinite() || !size.height.isFinite()) {
@@ -1098,7 +1097,7 @@ fun SingleWordDynamicVowelCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = modifier
             .fillMaxWidth()
@@ -1381,7 +1380,7 @@ fun SingleWordDynamicVowelCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(212.dp)
-                    .background(vowelPlotBg, shape = RoundedCornerShape(12.dp))
+                    .background(vowelPlotBg, shape = MaterialTheme.shapes.medium)
                     .padding(10.dp)
             ) {
                 Text(S.acoustics.cornerFrontHighI, fontSize = 10.sp, color = textHintColor, modifier = Modifier.align(Alignment.TopStart))
@@ -1587,7 +1586,7 @@ fun SingleWordDynamicVowelCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(7.dp))
+                            .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Box(modifier = Modifier.size(8.dp).background(sylPalette[0], CircleShape))
@@ -1605,11 +1604,11 @@ fun SingleWordDynamicVowelCard(
                             " ${t0.vowelType.chineseLabel.substringBefore(' ')} ${t0.nucleusF1}/${t0.nucleusF2}Hz"
                         } else ""
                         Surface(
-                            shape = RoundedCornerShape(7.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = if (isHidden) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f) else col.copy(alpha = 0.12f),
                             border = BorderStroke(1.dp, if (isHidden) MaterialTheme.colorScheme.outlineVariant else col.copy(alpha = 0.55f)),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .clickable {
                                     if (onToggleOtherSpeakerVisibility != null) {
                                         onToggleOtherSpeakerVisibility(entry.speaker.id)
@@ -1722,7 +1721,7 @@ private fun FormantMetricBox(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = if (highlight) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
