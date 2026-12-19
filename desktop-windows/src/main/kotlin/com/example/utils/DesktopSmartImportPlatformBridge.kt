@@ -240,7 +240,18 @@ object SmartImportPlatformBridge {
         return try {
             AudioSystem.getAudioInputStream(inputFile).use { srcStream ->
                 val baseFormat = srcStream.format
-                val sampleRate = if (baseFormat.sampleRate > 0f) baseFormat.sampleRate else 44100f
+                val rawSampleRate = baseFormat.sampleRate
+                val sampleRate = if (rawSampleRate == AudioSystem.NOT_SPECIFIED.toFloat()) {
+                    44100f
+                } else {
+                    if (!rawSampleRate.isFinite() ||
+                        rawSampleRate < AudioWavNormalizer.MIN_INPUT_SAMPLE_RATE.toFloat() ||
+                        rawSampleRate > AudioWavNormalizer.MAX_INPUT_SAMPLE_RATE.toFloat()
+                    ) {
+                        return false
+                    }
+                    rawSampleRate
+                }
                 val pcmMonoFormat = AudioFormat(
                     AudioFormat.Encoding.PCM_SIGNED,
                     sampleRate,
@@ -261,7 +272,10 @@ object SmartImportPlatformBridge {
                     }
                     val raw = baos.toByteArray()
                     if (raw.size < 4) return false
-                    val rateInt = sampleRate.toInt().coerceIn(8000, 192000)
+                    val rateInt = sampleRate.toInt()
+                    if (rateInt !in AudioWavNormalizer.MIN_INPUT_SAMPLE_RATE..AudioWavNormalizer.MAX_INPUT_SAMPLE_RATE) {
+                        return false
+                    }
                     val parent = outputWavFile.parentFile
                     parent?.mkdirs()
                     val tmp = File.createTempFile("phonacq_js_", ".wav", parent)

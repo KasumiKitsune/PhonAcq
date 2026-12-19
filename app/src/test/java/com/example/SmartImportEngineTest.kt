@@ -24,7 +24,9 @@ import kotlin.math.sin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +89,103 @@ class SmartImportEngineTest {
             buf.putShort(s)
         }
         target.writeBytes(buf.array())
+    }
+
+    private fun writePcm16MonoWav(target: File, sampleRate: Int, frames: Int) {
+        target.parentFile?.mkdirs()
+        val dataSize = frames * 2
+        val buf = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+        buf.putInt(36 + dataSize)
+        buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buf.putInt(16)
+        buf.putShort(1) // PCM
+        buf.putShort(1) // Mono
+        buf.putInt(sampleRate)
+        buf.putInt(sampleRate * 2)
+        buf.putShort(2)
+        buf.putShort(16)
+        buf.put("data".toByteArray(Charsets.US_ASCII))
+        buf.putInt(dataSize)
+        for (i in 0 until frames) {
+            buf.putShort(0)
+        }
+        target.writeBytes(buf.array())
+    }
+
+    @Test
+    fun `audioWavNormalizer rejects out of bounds sample rates without amplification`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val tmpDir = File(app.cacheDir, "wav_bounds_test_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            // 244-byte 1 Hz mono 16-bit PCM WAV (44-byte header + 200 zero bytes)
+            val lowRate1HzIn = File(tmpDir, "rate_1hz.wav")
+            val lowRate1HzOut = File(tmpDir, "rate_1hz_out.wav")
+            writePcm16MonoWav(lowRate1HzIn, sampleRate = 1, frames = 100)
+            assertEquals(244L, lowRate1HzIn.length())
+            assertFalse(AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(lowRate1HzIn, lowRate1HzOut))
+            assertTrue(!lowRate1HzOut.exists() || lowRate1HzOut.length() == 0L)
+
+            // 3999 Hz (just below 4000 Hz lower bound)
+            val lowRate3999In = File(tmpDir, "rate_3999hz.wav")
+            val lowRate3999Out = File(tmpDir, "rate_3999hz_out.wav")
+            writePcm16MonoWav(lowRate3999In, sampleRate = 3999, frames = 100)
+            assertFalse(AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(lowRate3999In, lowRate3999Out))
+            assertTrue(!lowRate3999Out.exists() || lowRate3999Out.length() == 0L)
+
+            // 384001 Hz (just above 384000 Hz upper bound)
+            val highRateIn = File(tmpDir, "rate_384001hz.wav")
+            val highRateOut = File(tmpDir, "rate_384001hz_out.wav")
+            writePcm16MonoWav(highRateIn, sampleRate = 384001, frames = 100)
+            assertFalse(AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(highRateIn, highRateOut))
+            assertTrue(!highRateOut.exists() || highRateOut.length() == 0L)
+
+            // Valid 8000 Hz WAV still normalizes (upsampled to 44100 Hz)
+            val valid8kIn = File(tmpDir, "rate_8000hz.wav")
+            val valid8kOut = File(tmpDir, "rate_8000hz_out.wav")
+            writePcm16MonoWav(valid8kIn, sampleRate = 8000, frames = 100)
+            assertTrue(AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(valid8kIn, valid8kOut))
+            val info8k = AudioWavNormalizer.inspectWavHeader(valid8kOut)
+            assertNotNull(info8k)
+            assertTrue(info8k!!.isCanonicalMono16Pcm)
+            assertEquals(44100, info8k.sampleRate)
+
+            // Valid 48000 Hz WAV still normalizes directly
+            val valid48kIn = File(tmpDir, "rate_48000hz.wav")
+            val valid48kOut = File(tmpDir, "rate_48000hz_out.wav")
+            writeCanonicalMono16Wav(valid48kIn, sampleRate = 48000, durationMs = 100)
+            assertTrue(AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(valid48kIn, valid48kOut))
+            val info48k = AudioWavNormalizer.inspectWavHeader(valid48kOut)
+            assertNotNull(info48k)
+            assertTrue(info48k!!.isCanonicalMono16Pcm)
+            assertEquals(48000, info48k.sampleRate)
+
+            // Direct StreamingMono16WavWriter and resampleIfOutOfBounds reject out-of-bounds rates
+            val directOut = File(tmpDir, "direct_out.wav")
+            assertThrows(IllegalArgumentException::class.java) {
+                AudioWavNormalizer.StreamingMono16WavWriter(directOut, 1)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                AudioWavNormalizer.StreamingMono16WavWriter(directOut, 3999)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                AudioWavNormalizer.StreamingMono16WavWriter(directOut, 384001)
+            }
+            assertFalse(directOut.exists())
+
+            assertThrows(IllegalArgumentException::class.java) {
+                AudioWavNormalizer.resampleIfOutOfBounds(FloatArray(100), 1)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                AudioWavNormalizer.resampleIfOutOfBounds(FloatArray(100), 3999)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                AudioWavNormalizer.resampleIfOutOfBounds(FloatArray(100), 384001)
+            }
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 
     @Test
