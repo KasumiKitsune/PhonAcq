@@ -536,8 +536,24 @@
       visibility: hidden;
     }
 
+    .media-slot.no-image .slot-img {
+      display: none;
+    }
+
     .media-slot:not(.has-image) .slot-img {
       pointer-events: none;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
 
     .slot-schematic {
@@ -2362,7 +2378,7 @@
   <!-- 极简固定顶栏 -->
   <header class="site-header">
     <div class="header-inner">
-      <a href="#sec-01" class="brand-group" aria-label="PhonAcq 首页">
+      <a href="#sec-01" class="brand-group">
         <svg class="brand-logo" viewBox="0 0 108 108" fill="none" aria-hidden="true">
           <path d="M54 4.32C89.27 4.32 103.68 18.73 103.68 54C103.68 89.27 89.27 103.68 54 103.68C18.73 103.68 4.32 89.27 4.32 54C4.32 18.73 18.73 4.32 54 4.32Z" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.2" />
           <g transform="translate(14.15, 14.15) scale(0.074) translate(-1661, -699)">
@@ -2382,6 +2398,7 @@
         </svg>
         <span class="brand-name">PhonAcq</span>
         <span class="version-tag js-version-badge">v2.0.5</span>
+        <span class="sr-only"> 首页</span>
       </a>
 
       <nav class="site-nav" aria-label="主导航">
@@ -2401,7 +2418,7 @@
         </a>
         <a href="#sec-06" class="btn btn-primary">立即下载</a>
         <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="展开菜单" aria-expanded="false">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <line x1="4" y1="7" x2="20" y2="7" />
             <line x1="4" y1="12" x2="20" y2="12" />
             <line x1="4" y1="17" x2="20" y2="17" />
@@ -2496,7 +2513,7 @@
             </div>
 
             <div class="dl-grid-hero">
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn is-primary-os js-dl-btn js-dl-win" data-os="win" aria-label="下载 Windows 安装包（.exe）">
+              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn is-primary-os js-dl-btn js-dl-win" data-os="win">
                 <div class="dl-card-top">
                   <span class="dl-os-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
@@ -2514,10 +2531,11 @@
                     </svg>
                   </div>
                   <span class="dl-os-sub">Win 10 / 11 · 64 位</span>
+                  <span class="sr-only"> 下载安装包</span>
                 </div>
               </a>
 
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/download/v2.0.5/PhonAcq-v2.0.5-macos-arm64.dmg" class="dl-card-btn js-dl-btn js-dl-mac" data-os="mac" aria-label="下载 macOS 安装包（.dmg）">
+              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/download/v2.0.5/PhonAcq-v2.0.5-macos-arm64.dmg" class="dl-card-btn js-dl-btn js-dl-mac" data-os="mac">
                 <div class="dl-card-top">
                   <span class="dl-os-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2534,10 +2552,11 @@
                     </svg>
                   </div>
                   <span class="dl-os-sub" id="hero-mac-sub">Apple M 系列芯片</span>
+                  <span class="sr-only"> 下载安装包</span>
                 </div>
               </a>
 
-              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn js-dl-btn js-dl-android" data-os="android" aria-label="下载 Android 安装包（.apk）">
+              <a href="https://github.com/KasumiKitsune/PhonAcq/releases/latest" class="dl-card-btn js-dl-btn js-dl-android" data-os="android">
                 <div class="dl-card-top">
                   <span class="dl-os-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2554,6 +2573,7 @@
                     </svg>
                   </div>
                   <span class="dl-os-sub">Android 7.0+ 通用</span>
+                  <span class="sr-only"> 下载安装包</span>
                 </div>
               </a>
             </div>
@@ -3011,6 +3031,7 @@
                     />
                     <div class="slot-schematic">
                       <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>看图发音「上图下字」引导界面交互示意图</title>
                       <defs>
                         <filter id="wf0-card-shadow" x="32" y="6" width="496" height="380" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.05" />
@@ -3020,6 +3041,7 @@
                         </clipPath>
                       </defs>
 
+                      <g role="img" aria-label="看图发音「上图下字」引导界面示意图：展示「回䵑」配图与纯净无字看读卡片">
                       <!-- Material You 柔和色调画布与氛围色晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="492" cy="56" r="76" fill="#DFEAFF" opacity="0.55" />
@@ -3033,8 +3055,9 @@
                       <path d="M95 52C98 47.5 106 47.5 109 52C106 56.5 98 56.5 95 52Z" stroke="#0D6E5B" stroke-width="1.6" stroke-linejoin="round" />
                       <circle cx="102" cy="52" r="2.2" fill="#0D6E5B" />
                       <text x="115" y="56" font-size="11.5" font-weight="600" fill="#0D6E5B">上图下字看读</text>
+                      </g>
 
-                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false" aria-label="切换隐去汉字状态">
+                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-capsule-bg" x="322" y="38" width="154" height="28" rx="14" fill="#DFEAFF" />
                         <text class="js-wf0-capsule-text" x="336" y="56" font-size="11" font-weight="600" fill="#1D4ED8">可一键隐去汉字</text>
                         <!-- M3 标志性带勾圆筒微开关（初始未开启隐去，点击滑向右并亮蓝打勾） -->
@@ -3514,7 +3537,7 @@
                       </g>
 
                       <!-- 右下角双指缩放微提示胶囊（独立于裁剪层，始终清晰可点） -->
-                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false" aria-label="切换画幅双指缩放演示">
+                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-zoom-pill-bg" x="354" y="218" width="110" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.92" stroke="#DCE6F5" />
                         <circle class="js-wf0-zoom-icon-circle" cx="369" cy="230" r="4.5" stroke="#1D4ED8" stroke-width="1.4" />
                         <line class="js-wf0-zoom-icon-handle" x1="372.5" y1="233.5" x2="376" y2="237" stroke="#1D4ED8" stroke-width="1.4" stroke-linecap="round" />
@@ -3547,12 +3570,14 @@
                     />
                     <div class="slot-schematic">
                       <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>双机无线联动遥控端与发音人宣纸看读牌交互示意图</title>
                       <defs>
                         <filter id="wf1-soft-shadow" x="12" y="8" width="536" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="双机无线联动示意图：左侧为调查人遥控与实时监听端，右侧为发音人宣纸看读牌，通过局域网六位码同步">
                       <!-- 背景画布与局域网同心波纹底纹 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="270" cy="212" r="64" stroke="#DCE6F5" stroke-width="1" stroke-dasharray="4 4" />
@@ -3608,6 +3633,7 @@
                         <line x1="194" y1="264" x2="194" y2="264.1" />
                         <line x1="203" y1="264" x2="203" y2="264.1" />
                       </g>
+                      </g>
 
                       <!-- 底部经典三圆钮遥控栏（左上一词 + 中麦克风 + 右下一词） -->
                       <g class="wf-btn js-wf1-prev" role="button" tabindex="0" aria-label="上一词">
@@ -3660,12 +3686,14 @@
                 <div class="workflow-slide" data-slide="2">
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>多遍录音对比择优与文白异读派生交互示意图</title>
                       <defs>
                         <filter id="wf2-soft-shadow" x="8" y="8" width="544" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="多遍录音对比择优与文白异读派生示意图：左侧展示「日头」白读与文读紧邻派生，右侧展示三遍录音历史对比择优">
                       <!-- Material You 柔和画布与氛围光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="68" cy="56" r="68" fill="#D3F8EA" opacity="0.45" />
@@ -3678,9 +3706,10 @@
                       <rect x="46" y="44" width="114" height="26" rx="13" fill="#DFEAFF" />
                       <path d="M58 52V62M58 57C61 57 62 54 65 54M58 57C61 57 62 60 65 60" stroke="#1D4ED8" stroke-width="1.5" stroke-linecap="round" />
                       <text x="71" y="61" font-size="11" font-weight="600" fill="#1D4ED8">文白异读派生</text>
+                      </g>
 
                       <!-- 原词条卡片（#042 口语白读） -->
-                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false" aria-label="高亮选中 #042 口语白读">
+                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-variant-bg" x="46" y="84" width="200" height="102" rx="18" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2" />
                         <rect x="60" y="96" width="42" height="20" rx="10" fill="#D1FAE5" />
                         <text x="81" y="110" text-anchor="middle" font-size="10" font-weight="600" fill="#0D6E5B" font-family="JetBrains Mono, monospace">#042</text>
@@ -3695,7 +3724,7 @@
 
                       <!-- 中间紧邻派生连接线与可点击胶囊 -->
                       <line x1="146" y1="186" x2="146" y2="222" stroke="#93C5FD" stroke-width="1.8" stroke-dasharray="3 3" />
-                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true" aria-label="一键派生或折叠紧邻异读项">
+                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf2-derive-pill-bg" x="84" y="193" width="124" height="22" rx="11" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
                         <circle class="js-wf2-derive-icon-bg" cx="97" cy="204" r="6" fill="#DFEAFF" />
                         <path class="js-wf2-derive-icon" d="M94.5 204H99.5M97 201.5V206.5" stroke="#1D4ED8" stroke-width="1.3" stroke-linecap="round" />
@@ -3703,7 +3732,7 @@
                       </g>
 
                       <!-- 折叠时显示的占位提示 -->
-                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0" aria-label="重新展开派生文读项">
+                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0">
                         <rect x="46" y="226" width="200" height="72" rx="16" fill="#F8FAFC" stroke="#93C5FD" stroke-width="1.3" stroke-dasharray="5 4" />
                         <text x="146" y="257" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1D4ED8">点击恢复派生紧邻项</text>
                         <text x="146" y="277" text-anchor="middle" font-size="10" fill="#64748B">自动紧邻生成 #042-B（读书文读）</text>
@@ -3711,7 +3740,7 @@
 
                       <!-- 派生词条卡片（#042-B 字面文读） -->
                       <g class="js-wf2-derived-wrap">
-                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true" aria-label="高亮选中 #042-B 读书文读">
+                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true">
                           <rect class="js-wf2-variant-bg" x="46" y="222" width="200" height="116" rx="18" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.6" />
                           <rect x="60" y="236" width="54" height="20" rx="10" fill="#DBEAFE" />
                           <text x="87" y="250" text-anchor="middle" font-size="10" font-weight="600" fill="#1D4ED8" font-family="JetBrains Mono, monospace">#042-B</text>
@@ -3739,7 +3768,7 @@
                       <text x="512" y="61" text-anchor="end" font-size="10.5" fill="#64748B">历史自动留存</text>
 
                       <!-- 第 1 遍：可点击选中或试听 -->
-                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
+                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
                         <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
                           <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
@@ -3765,7 +3794,7 @@
                       </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
-                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
+                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
                         <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
                           <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
@@ -3797,7 +3826,7 @@
                       </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
-                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
+                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
                         <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
                           <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
@@ -3842,6 +3871,7 @@
                     />
                     <div class="slot-schematic">
                       <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>全表五度声调走势图与元音格局动程交互示意图</title>
                       <defs>
                         <filter id="wf3-soft-shadow" x="8" y="6" width="544" height="374" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
@@ -3861,6 +3891,7 @@
                         </marker>
                       </defs>
 
+                      <g role="img" aria-label="全表五度声调走势与元音格局动程示意图：左侧展示阴平、阳平、去声五度曲线，右侧展示单元音聚类、复元音动程与双发音人叠合比对">
                       <!-- 背景与柔和双色光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="84" cy="332" r="76" fill="#DFEAFF" opacity="0.52" />
@@ -3868,14 +3899,15 @@
 
                       <!-- 顶部居中控制条：双发音人叠合 + 复元音动程 + 多音节虚线连线 -->
                       <rect x="32" y="15" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      </g>
 
-                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A 实线叠合图层">
+                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-legend-bg" x="38" y="20" width="106" height="24" rx="12" fill="#DFEAFF" />
                         <circle class="js-wf3-legend-dot" cx="51" cy="32" r="3.4" fill="#1D4ED8" />
                         <text class="js-wf3-legend-text" x="96" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
                       </g>
 
-                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B 叠合图层">
+                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-legend-bg" x="150" y="20" width="106" height="24" rx="12" fill="#D3F8EA" />
                         <circle class="js-wf3-legend-dot" cx="163" cy="32" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
                         <text class="js-wf3-legend-text" x="208" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
@@ -3883,14 +3915,14 @@
 
                       <line x1="264" y1="24" x2="264" y2="40" stroke="#E2E8F0" stroke-width="1.2" />
 
-                      <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换复元音动程箭头图层">
+                      <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-glide-bg" x="272" y="20" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
                         <circle class="js-wf3-glide-ico" cx="285" cy="32" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
                         <path class="js-wf3-glide-ico" d="M288 32H297M294.5 29.5L297.5 32L294.5 34.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
                         <text class="js-wf3-glide-text" x="342" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
                       </g>
 
-                      <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换多音节虚线连线图层">
+                      <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-link-bg" x="396" y="20" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
                         <line class="js-wf3-link-ico" x1="408" y1="32" x2="421" y2="32" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
                         <circle class="js-wf3-link-ico-dot" cx="422" cy="32" r="2.2" fill="#475569" />
@@ -3986,7 +4018,7 @@
                       <line x1="372" y1="234" x2="482" y2="234" stroke="#EEF2F6" />
 
                       <!-- 多音节虚线连线示例（后半高 -> 前高，柔和弧线不交叉） -->
-                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="查看多音节虚线连线示例">
+                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="音节₁⇢₂ 多音节虚线连线示例">
                         <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="12" />
                         <path d="M 476 174 Q 414 156, 353 151" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#wf3-arrow-dash)" />
                         <circle cx="476" cy="174" r="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" />
@@ -4075,6 +4107,7 @@
                   <img src="images/feature-picture-card.png" alt="看图发音引导界面" class="slot-img" onload="this.parentElement.classList.add('has-image')" onerror="this.parentElement.classList.add('no-image')" />
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>看图发音「上图下字」引导界面交互示意图</title>
                       <defs>
                         <filter id="wf0-card-shadow-m" x="32" y="6" width="496" height="380" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.05" />
@@ -4084,6 +4117,7 @@
                         </clipPath>
                       </defs>
 
+                      <g role="img" aria-label="看图发音「上图下字」引导界面示意图：展示「回䵑」配图与纯净无字看读卡片">
                       <!-- Material You 柔和色调画布与氛围色晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="492" cy="56" r="76" fill="#DFEAFF" opacity="0.55" />
@@ -4097,8 +4131,9 @@
                       <path d="M95 52C98 47.5 106 47.5 109 52C106 56.5 98 56.5 95 52Z" stroke="#0D6E5B" stroke-width="1.6" stroke-linejoin="round" />
                       <circle cx="102" cy="52" r="2.2" fill="#0D6E5B" />
                       <text x="115" y="56" font-size="11.5" font-weight="600" fill="#0D6E5B">上图下字看读</text>
+                      </g>
 
-                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false" aria-label="切换隐去汉字状态">
+                      <g class="wf-btn js-wf0-hide-toggle" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-capsule-bg" x="322" y="38" width="154" height="28" rx="14" fill="#DFEAFF" />
                         <text class="js-wf0-capsule-text" x="336" y="56" font-size="11" font-weight="600" fill="#1D4ED8">可一键隐去汉字</text>
                         <!-- M3 标志性带勾圆筒微开关（初始未开启隐去，点击滑向右并亮蓝打勾） -->
@@ -4578,7 +4613,7 @@
                       </g>
 
                       <!-- 右下角双指缩放微提示胶囊（独立于裁剪层，始终清晰可点） -->
-                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false" aria-label="切换画幅双指缩放演示">
+                      <g class="wf-btn js-wf0-zoom-pill" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf0-zoom-pill-bg" x="354" y="218" width="110" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.92" stroke="#DCE6F5" />
                         <circle class="js-wf0-zoom-icon-circle" cx="369" cy="230" r="4.5" stroke="#1D4ED8" stroke-width="1.4" />
                         <line class="js-wf0-zoom-icon-handle" x1="372.5" y1="233.5" x2="376" y2="237" stroke="#1D4ED8" stroke-width="1.4" stroke-linecap="round" />
@@ -4648,12 +4683,14 @@
                   <img src="images/feature-wireless-pair.png" alt="双机无线联动遥控与看读端界面" class="slot-img" onload="this.parentElement.classList.add('has-image')" onerror="this.parentElement.classList.add('no-image')" />
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>双机无线联动遥控端与发音人宣纸看读牌交互示意图</title>
                       <defs>
                         <filter id="wf1-soft-shadow-m" x="12" y="8" width="536" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="双机无线联动示意图：左侧为调查人遥控与实时监听端，右侧为发音人宣纸看读牌，通过局域网六位码同步">
                       <!-- 背景画布与局域网同心波纹底纹 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="270" cy="212" r="64" stroke="#DCE6F5" stroke-width="1" stroke-dasharray="4 4" />
@@ -4708,6 +4745,7 @@
                         <line x1="185" y1="264" x2="185" y2="264.1" />
                         <line x1="194" y1="264" x2="194" y2="264.1" />
                         <line x1="203" y1="264" x2="203" y2="264.1" />
+                      </g>
                       </g>
 
                       <!-- 底部经典三圆钮遥控栏（左上一词 + 中麦克风 + 右下一词） -->
@@ -4781,12 +4819,14 @@
               <div class="wf-mobile-inline-media">
                 <div class="slot-schematic">
                   <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>多遍录音对比择优与文白异读派生交互示意图</title>
                       <defs>
                         <filter id="wf2-soft-shadow-m" x="8" y="8" width="544" height="372" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
                         </filter>
                       </defs>
 
+                      <g role="img" aria-label="多遍录音对比择优与文白异读派生示意图：左侧展示「日头」白读与文读紧邻派生，右侧展示三遍录音历史对比择优">
                       <!-- Material You 柔和画布与氛围光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="68" cy="56" r="68" fill="#D3F8EA" opacity="0.45" />
@@ -4799,9 +4839,10 @@
                       <rect x="46" y="44" width="114" height="26" rx="13" fill="#DFEAFF" />
                       <path d="M58 52V62M58 57C61 57 62 54 65 54M58 57C61 57 62 60 65 60" stroke="#1D4ED8" stroke-width="1.5" stroke-linecap="round" />
                       <text x="71" y="61" font-size="11" font-weight="600" fill="#1D4ED8">文白异读派生</text>
+                      </g>
 
                       <!-- 原词条卡片（#042 口语白读） -->
-                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false" aria-label="高亮选中 #042 口语白读">
+                      <g class="wf-btn js-wf2-variant" data-variant="bai" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-variant-bg" x="46" y="84" width="200" height="102" rx="18" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2" />
                         <rect x="60" y="96" width="42" height="20" rx="10" fill="#D1FAE5" />
                         <text x="81" y="110" text-anchor="middle" font-size="10" font-weight="600" fill="#0D6E5B" font-family="JetBrains Mono, monospace">#042</text>
@@ -4816,7 +4857,7 @@
 
                       <!-- 中间紧邻派生连接线与可点击胶囊 -->
                       <line x1="146" y1="186" x2="146" y2="222" stroke="#93C5FD" stroke-width="1.8" stroke-dasharray="3 3" />
-                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true" aria-label="一键派生或折叠紧邻异读项">
+                      <g class="wf-btn js-wf2-derive-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf2-derive-pill-bg" x="84" y="193" width="124" height="22" rx="11" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" />
                         <circle class="js-wf2-derive-icon-bg" cx="97" cy="204" r="6" fill="#DFEAFF" />
                         <path class="js-wf2-derive-icon" d="M94.5 204H99.5M97 201.5V206.5" stroke="#1D4ED8" stroke-width="1.3" stroke-linecap="round" />
@@ -4824,7 +4865,7 @@
                       </g>
 
                       <!-- 折叠时显示的占位提示 -->
-                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0" aria-label="重新展开派生文读项">
+                      <g class="wf-btn js-wf2-folded-hint" role="button" tabindex="0">
                         <rect x="46" y="226" width="200" height="72" rx="16" fill="#F8FAFC" stroke="#93C5FD" stroke-width="1.3" stroke-dasharray="5 4" />
                         <text x="146" y="257" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1D4ED8">点击恢复派生紧邻项</text>
                         <text x="146" y="277" text-anchor="middle" font-size="10" fill="#64748B">自动紧邻生成 #042-B（读书文读）</text>
@@ -4832,7 +4873,7 @@
 
                       <!-- 派生词条卡片（#042-B 字面文读） -->
                       <g class="js-wf2-derived-wrap">
-                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true" aria-label="高亮选中 #042-B 读书文读">
+                        <g class="wf-btn js-wf2-variant" data-variant="wen" role="button" tabindex="0" aria-pressed="true">
                           <rect class="js-wf2-variant-bg" x="46" y="222" width="200" height="116" rx="18" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.6" />
                           <rect x="60" y="236" width="54" height="20" rx="10" fill="#DBEAFE" />
                           <text x="87" y="250" text-anchor="middle" font-size="10" font-weight="600" fill="#1D4ED8" font-family="JetBrains Mono, monospace">#042-B</text>
@@ -4860,7 +4901,7 @@
                       <text x="512" y="61" text-anchor="end" font-size="10.5" fill="#64748B">历史自动留存</text>
 
                       <!-- 第 1 遍：可点击选中或试听 -->
-                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
+                      <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
                         <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
                           <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
@@ -4886,7 +4927,7 @@
                       </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
-                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
+                      <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
                         <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
                           <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
@@ -4918,7 +4959,7 @@
                       </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
-                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
+                      <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false">
                         <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
                         <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
                           <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
@@ -4968,6 +5009,7 @@
                   <img src="images/feature-macro-chart.png" alt="声调走势与元音分布图" class="slot-img" onload="this.parentElement.classList.add('has-image')" onerror="this.parentElement.classList.add('no-image')" />
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
+                      <title>全表五度声调走势图与元音格局动程交互示意图</title>
                       <defs>
                         <filter id="wf3-soft-shadow-m" x="8" y="6" width="544" height="374" filterUnits="userSpaceOnUse">
                           <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.05" />
@@ -4987,6 +5029,7 @@
                         </marker>
                       </defs>
 
+                      <g role="img" aria-label="全表五度声调走势与元音格局动程示意图：左侧展示阴平、阳平、去声五度曲线，右侧展示单元音聚类、复元音动程与双发音人叠合比对">
                       <!-- 背景与柔和双色光晕 -->
                       <rect width="560" height="385" fill="#F4F7FC" />
                       <circle cx="84" cy="332" r="76" fill="#DFEAFF" opacity="0.52" />
@@ -4994,14 +5037,15 @@
 
                       <!-- 顶部居中控制条：双发音人叠合 + 复元音动程 + 多音节虚线连线 -->
                       <rect x="32" y="15" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      </g>
 
-                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A 实线叠合图层">
+                      <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-legend-bg" x="38" y="20" width="106" height="24" rx="12" fill="#DFEAFF" />
                         <circle class="js-wf3-legend-dot" cx="51" cy="32" r="3.4" fill="#1D4ED8" />
                         <text class="js-wf3-legend-text" x="96" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
                       </g>
 
-                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B 叠合图层">
+                      <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-legend-bg" x="150" y="20" width="106" height="24" rx="12" fill="#D3F8EA" />
                         <circle class="js-wf3-legend-dot" cx="163" cy="32" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
                         <text class="js-wf3-legend-text" x="208" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
@@ -5009,14 +5053,14 @@
 
                       <line x1="264" y1="24" x2="264" y2="40" stroke="#E2E8F0" stroke-width="1.2" />
 
-                      <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换复元音动程箭头图层">
+                      <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-glide-bg" x="272" y="20" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
                         <circle class="js-wf3-glide-ico" cx="285" cy="32" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
                         <path class="js-wf3-glide-ico" d="M288 32H297M294.5 29.5L297.5 32L294.5 34.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
                         <text class="js-wf3-glide-text" x="342" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
                       </g>
 
-                      <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换多音节虚线连线图层">
+                      <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true">
                         <rect class="js-wf3-link-bg" x="396" y="20" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
                         <line class="js-wf3-link-ico" x1="408" y1="32" x2="421" y2="32" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
                         <circle class="js-wf3-link-ico-dot" cx="422" cy="32" r="2.2" fill="#475569" />
@@ -5112,7 +5156,7 @@
                       <line x1="372" y1="234" x2="482" y2="234" stroke="#EEF2F6" />
 
                       <!-- 多音节虚线连线示例（后半高 -> 前高，柔和弧线不交叉） -->
-                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="查看多音节虚线连线示例">
+                      <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="音节₁⇢₂ 多音节虚线连线示例">
                         <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="12" />
                         <path d="M 476 174 Q 414 156, 353 151" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#wf3-arrow-dash-m)" />
                         <circle cx="476" cy="174" r="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" />
@@ -5205,7 +5249,7 @@
               <button type="button" class="archive-row is-active" data-export-key="xlsx">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
                     <span>字表与发音人记音汇总表.xlsx</span>
                   </span>
                   <span class="archive-brief">原生双页签表格，国际音标与生僻字零乱码</span>
@@ -5216,7 +5260,7 @@
               <button type="button" class="archive-row" data-export-key="wav">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
                     <span>audio/老男_0042_日头.wav</span>
                   </span>
                   <span class="archive-brief">按自定义规则批量命名的无损单字词音频</span>
@@ -5227,7 +5271,7 @@
               <button type="button" class="archive-row" data-export-key="praat">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                     <span>同名 .TextGrid 与 .Collection 集合</span>
                   </span>
                   <span class="archive-brief">拖入 Praat 一次性成对载入全部声音与标注</span>
@@ -5238,7 +5282,7 @@
               <button type="button" class="archive-row" data-export-key="teproj">
                 <div class="archive-row-main">
                   <span class="archive-filename">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                     <span>声学批量精修工程包.teproj</span>
                   </span>
                   <span class="archive-brief">预置分组与起止边界，直通下游提取声学参数</span>
@@ -5268,7 +5312,7 @@
                   onerror="this.parentElement.classList.add('no-image')"
                 />
                 <div class="slot-schematic">
-                  <svg viewBox="0 0 520 280" width="100%" height="100%" fill="none" font-family="Noto Sans SC, sans-serif">
+                  <svg viewBox="0 0 520 280" width="100%" height="100%" fill="none" font-family="Noto Sans SC, sans-serif" role="img" aria-label="归档汇总表（.xlsx）字段对齐与音频命名导出示意图">
                     <rect width="520" height="280" fill="#FFFFFF" />
                     <rect x="0" y="0" width="520" height="32" fill="#F1F5F9" />
                     <line x1="0" y1="32" x2="520" y2="32" stroke="#CBD5E1" />
@@ -5353,7 +5397,7 @@
               </div>
               <div class="companion-links">
                 <a href="https://kasumikitsune.github.io/tgrid/" target="_blank" rel="noopener">打开 T·Grid 在线版 →</a>
-                <a href="https://kasumikitsune.github.io/tgrid/guide.html" target="_blank" rel="noopener">使用指南 →</a>
+                <a href="https://kasumikitsune.github.io/tgrid/guide.html" target="_blank" rel="noopener">使用指南<span class="sr-only">（T·Grid）</span> →</a>
               </div>
             </article>
 
@@ -5385,8 +5429,8 @@
                 </p>
               </div>
               <div class="companion-links">
-                <a href="https://kasumikitsune.github.io/praat-simplified-chinese/" target="_blank" rel="noopener">项目主页与下载 →</a>
-                <a href="https://github.com/KasumiKitsune/praat-simplified-chinese" target="_blank" rel="noopener">GitHub 页面 →</a>
+                <a href="https://kasumikitsune.github.io/praat-simplified-chinese/" target="_blank" rel="noopener">项目主页与下载<span class="sr-only">（Praat 汉化版）</span> →</a>
+                <a href="https://github.com/KasumiKitsune/praat-simplified-chinese" target="_blank" rel="noopener">GitHub 页面<span class="sr-only">（Praat 汉化版）</span> →</a>
               </div>
             </article>
           </div>
@@ -5413,15 +5457,15 @@
 
           <div class="privacy-badges">
             <div class="privacy-badge-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span>免注册登录，装好打开即可开始采录</span>
             </div>
             <div class="privacy-badge-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span>深山乡村无网络信号，照常双机互联与分析</span>
             </div>
             <div class="privacy-badge-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
               <span>导出通用 WAV / Excel / TextGrid，方便长期保存</span>
             </div>
           </div>
@@ -5450,9 +5494,9 @@
               </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iDemf4gfjfdi" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云下载 →</span>
+                  <span>蓝奏云下载<span class="sr-only">（Windows 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="c0uo" data-default-label="密码 c0uo" title="点击复制提取密码">密码 c0uo</button>
+                <button type="button" class="dl-copy-code" data-copy-code="c0uo" data-default-label="密码 c0uo" title="点击复制提取密码"><span class="dl-copy-label">密码 c0uo</span><span class="sr-only">，复制 Windows 版蓝奏云提取密码</span></button>
               </div>
             </div>
           </div>
@@ -5478,15 +5522,15 @@
               </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/itGeE4gfj3xg" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云 (M 芯片) →</span>
+                  <span>蓝奏云 (M 芯片)<span class="sr-only">（macOS 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="3cip" data-default-label="密码 3cip" title="点击复制提取密码">密码 3cip</button>
+                <button type="button" class="dl-copy-code" data-copy-code="3cip" data-default-label="密码 3cip" title="点击复制提取密码"><span class="dl-copy-label">密码 3cip</span><span class="sr-only">，复制 macOS M 芯片版蓝奏云提取密码</span></button>
               </div>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iPyMq4gfja5a" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云 (Intel) →</span>
+                  <span>蓝奏云 (Intel)<span class="sr-only">（macOS 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="eakf" data-default-label="密码 eakf" title="点击复制提取密码">密码 eakf</button>
+                <button type="button" class="dl-copy-code" data-copy-code="eakf" data-default-label="密码 eakf" title="点击复制提取密码"><span class="dl-copy-label">密码 eakf</span><span class="sr-only">，复制 macOS Intel 芯片版蓝奏云提取密码</span></button>
               </div>
             </div>
           </div>
@@ -5507,9 +5551,9 @@
               </a>
               <div class="dl-mirror-box">
                 <a href="https://kasumikitsune.lanzoul.com/iUopG4gfiywf" target="_blank" rel="noopener" class="dl-mirror-link">
-                  <span>蓝奏云下载 →</span>
+                  <span>蓝奏云下载<span class="sr-only">（Android 版）</span> →</span>
                 </a>
-                <button type="button" class="dl-copy-code" data-copy-code="1s6w" data-default-label="密码 1s6w" title="点击复制提取密码">密码 1s6w</button>
+                <button type="button" class="dl-copy-code" data-copy-code="1s6w" data-default-label="密码 1s6w" title="点击复制提取密码"><span class="dl-copy-label">密码 1s6w</span><span class="sr-only">，复制 Android 版蓝奏云提取密码</span></button>
               </div>
             </div>
           </div>
@@ -5603,17 +5647,18 @@
 
       document.querySelectorAll('.dl-copy-code').forEach(function (btn) {
         let timerId = null;
+        const labelEl = btn.querySelector('.dl-copy-label') || btn;
         btn.addEventListener('click', function () {
           const code = btn.getAttribute('data-copy-code') || '';
           const fallback = btn.getAttribute('data-default-label') || code;
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(code).catch(function () {});
           }
-          btn.textContent = '已复制 ' + code;
+          labelEl.textContent = '已复制 ' + code;
           btn.classList.add('is-copied');
           clearTimeout(timerId);
           timerId = setTimeout(function () {
-            btn.textContent = fallback;
+            labelEl.textContent = fallback;
             btn.classList.remove('is-copied');
           }, 1600);
         });
