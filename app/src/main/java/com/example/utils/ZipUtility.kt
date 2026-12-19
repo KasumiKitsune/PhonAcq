@@ -13,6 +13,8 @@ import com.example.data.ParsedWord
 import com.example.data.Project
 import com.example.data.ProjectRepository
 import com.example.data.Speaker
+import com.example.data.SpeakerRecording
+import com.example.data.SpeakerWordNote
 import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
@@ -3004,8 +3006,10 @@ object ZipUtility {
             val importedSpeakerIds = LinkedHashSet<Long>()
             val consumedStagedFiles = HashSet<File>()
             val claimedWordForSpeaker = HashSet<Pair<Long, Long>>()
+            val stagedRecordings = ArrayList<SpeakerRecording>()
+            val stagedNotes = ArrayList<SpeakerWordNote>()
 
-            suspend fun persistImportedWav(
+            fun persistImportedWav(
                 destFile: File,
                 destFileName: String,
                 targetWord: Word,
@@ -3024,17 +3028,27 @@ object ZipUtility {
                 val peakAmp = report?.peakAmplitude?.coerceIn(0, 32767) ?: 0
                 val qualityStatus = explicitQualityStatus.ifBlank { report?.primaryStatus ?: "正常" }
 
-                repository.saveSpeakerRecording(
-                    wordId = targetWord.id,
-                    speakerId = spkId,
-                    recordingFile = destFileName,
-                    durationMs = durMs,
-                    qualityStatus = qualityStatus,
-                    avgRms = avgRms,
-                    peakAmplitude = peakAmp
+                stagedRecordings.add(
+                    SpeakerRecording(
+                        wordId = targetWord.id,
+                        speakerId = spkId,
+                        recordingFile = destFileName,
+                        durationMs = durMs,
+                        qualityStatus = qualityStatus,
+                        avgRms = avgRms,
+                        peakAmplitude = peakAmp
+                    )
                 )
-                if (speakerNote.isNotBlank()) {
-                    repository.saveSpeakerWordNote(targetWord.id, spkId, speakerNote)
+                val cleanNote = speakerNote.trim()
+                if (cleanNote.isNotEmpty()) {
+                    stagedNotes.add(
+                        SpeakerWordNote(
+                            wordId = targetWord.id,
+                            speakerId = spkId,
+                            note = cleanNote,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
                 }
                 claimedWordForSpeaker.add(spkId to targetWord.id)
                 importedWavCount++
@@ -3231,9 +3245,16 @@ object ZipUtility {
                 importedSpeakerIds.isNotEmpty() -> importedSpeakerIds.first()
                 else -> defaultSpeakerId
             }
-            if (resolvedPrimarySpeakerId != defaultSpeakerId) {
-                repository.getProjectById(newProjectId)?.let { proj ->
-                    repository.updateProject(proj.copy(speakerId = resolvedPrimarySpeakerId))
+            val needsPrimarySpeakerUpdate = resolvedPrimarySpeakerId != defaultSpeakerId
+            if (stagedRecordings.isNotEmpty() || stagedNotes.isNotEmpty() || needsPrimarySpeakerUpdate) {
+                currentCoroutineContext().ensureActive()
+                repository.runInTransaction {
+                    repository.saveSpeakerRecordingsAndNotesBatch(stagedRecordings, stagedNotes)
+                    if (needsPrimarySpeakerUpdate) {
+                        repository.getProjectById(newProjectId)?.let { proj ->
+                            repository.updateProject(proj.copy(speakerId = resolvedPrimarySpeakerId))
+                        }
+                    }
                 }
             }
 

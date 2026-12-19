@@ -7,6 +7,8 @@ import androidx.compose.runtime.Immutable
 import com.example.audio.SpeechQualityEvaluator
 import com.example.data.ParsedWord
 import com.example.data.ProjectRepository
+import com.example.data.SpeakerRecording
+import com.example.data.SpeakerWordNote
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.utils.XlsxSpreadsheetWriter
@@ -788,14 +790,24 @@ object WirelessSessionArchiveManager {
                 list
             }
 
+            val now = System.currentTimeMillis()
+            val stagedNotes = ArrayList<SpeakerWordNote>()
             snap.entries.forEachIndexed { idx, entry ->
                 val wordEntity = createdWords.getOrNull(idx) ?: return@forEachIndexed
-                if (entry.speakerNote.isNotBlank()) {
-                    repository.saveSpeakerWordNote(wordEntity.id, targetSpeakerId, entry.speakerNote)
+                val cleanNote = entry.speakerNote.trim()
+                if (cleanNote.isNotEmpty()) {
+                    stagedNotes.add(
+                        SpeakerWordNote(
+                            wordId = wordEntity.id,
+                            speakerId = targetSpeakerId,
+                            note = cleanNote,
+                            updatedAt = now
+                        )
+                    )
                 }
             }
-            for (rec in copiedRecordings) {
-                repository.saveSpeakerRecording(
+            val stagedRecordings = copiedRecordings.map { rec ->
+                SpeakerRecording(
                     wordId = rec.wordId,
                     speakerId = targetSpeakerId,
                     recordingFile = rec.dstName,
@@ -804,6 +816,11 @@ object WirelessSessionArchiveManager {
                     avgRms = rec.avgRms,
                     peakAmplitude = rec.peakAmplitude
                 )
+            }
+            if (stagedRecordings.isNotEmpty() || stagedNotes.isNotEmpty()) {
+                repository.runInTransaction {
+                    repository.saveSpeakerRecordingsAndNotesBatch(stagedRecordings, stagedNotes)
+                }
             }
 
             Result.success(newProjectId)

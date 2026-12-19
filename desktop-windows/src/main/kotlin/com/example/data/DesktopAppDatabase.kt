@@ -44,6 +44,8 @@ abstract class AppDatabase : RoomDatabase() {
                 instance
             }
         }
+
+        internal fun createForTest(dbFile: File): AppDatabase = DesktopSqliteAppDatabase(dbFile)
     }
 }
 
@@ -1071,6 +1073,60 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             return id
         }
 
+        override suspend fun insertRecordings(recordings: List<SpeakerRecording>) {
+            if (recordings.isEmpty()) return
+            val withoutId = recordings.filter { it.id <= 0L }
+            val withId = recordings.filter { it.id > 0L }
+            withDbAccess {
+                inTransaction {
+                    if (withoutId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_recordings (wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (recording in withoutId) {
+                                ps.setLong(1, recording.wordId)
+                                ps.setLong(2, recording.speakerId)
+                                ps.setString(3, recording.recordingFile)
+                                ps.setLong(4, recording.recordedAt)
+                                ps.setLong(5, recording.durationMs)
+                                ps.setString(6, recording.qualityStatus)
+                                ps.setFloat(7, recording.avgRms)
+                                ps.setInt(8, recording.peakAmplitude)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                    if (withId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_recordings (id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (recording in withId) {
+                                ps.setLong(1, recording.id)
+                                ps.setLong(2, recording.wordId)
+                                ps.setLong(3, recording.speakerId)
+                                ps.setString(4, recording.recordingFile)
+                                ps.setLong(5, recording.recordedAt)
+                                ps.setLong(6, recording.durationMs)
+                                ps.setString(7, recording.qualityStatus)
+                                ps.setFloat(8, recording.avgRms)
+                                ps.setInt(9, recording.peakAmplitude)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                }
+            }
+            markWriteChanged(DbTable.SPEAKER_RECORDINGS)
+        }
+
         override suspend fun deleteRecording(wordId: Long, speakerId: Long) {
             withDbAccess {
                 connection.prepareStatement("DELETE FROM speaker_recordings WHERE wordId = ? AND speakerId = ?").use { ps ->
@@ -1271,6 +1327,52 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             }
             markWriteChanged(DbTable.SPEAKER_WORD_NOTES)
             return id
+        }
+
+        override suspend fun upsertNotes(notes: List<SpeakerWordNote>) {
+            if (notes.isEmpty()) return
+            val withoutId = notes.filter { it.id <= 0L }
+            val withId = notes.filter { it.id > 0L }
+            withDbAccess {
+                inTransaction {
+                    if (withoutId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_word_notes (wordId, speakerId, note, updatedAt)
+                            VALUES (?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (note in withoutId) {
+                                ps.setLong(1, note.wordId)
+                                ps.setLong(2, note.speakerId)
+                                ps.setString(3, note.note)
+                                ps.setLong(4, note.updatedAt)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                    if (withId.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            INSERT OR REPLACE INTO speaker_word_notes (id, wordId, speakerId, note, updatedAt)
+                            VALUES (?, ?, ?, ?, ?)
+                            """.trimIndent()
+                        ).use { ps ->
+                            for (note in withId) {
+                                ps.setLong(1, note.id)
+                                ps.setLong(2, note.wordId)
+                                ps.setLong(3, note.speakerId)
+                                ps.setString(4, note.note)
+                                ps.setLong(5, note.updatedAt)
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
+                        }
+                    }
+                }
+            }
+            markWriteChanged(DbTable.SPEAKER_WORD_NOTES)
         }
 
         override suspend fun deleteNote(wordId: Long, speakerId: Long) {
