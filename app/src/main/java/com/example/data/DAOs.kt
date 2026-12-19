@@ -190,8 +190,20 @@ interface SpeakerRecordingDao {
     @Query("SELECT * FROM speaker_recordings WHERE wordId = :wordId")
     suspend fun getRecordingsForWord(wordId: Long): List<SpeakerRecording>
 
+    @Query("""
+        SELECT r.id, r.wordId, r.speakerId, r.recordingFile, r.recordedAt,
+               r.durationMs, r.qualityStatus, r.avgRms, r.peakAmplitude
+        FROM speaker_recordings r
+        JOIN words w ON r.wordId = w.id
+        WHERE w.projectId = :projectId
+    """)
+    suspend fun getRecordingsForProject(projectId: Long): List<SpeakerRecording>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecording(recording: SpeakerRecording): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecordings(recordings: List<SpeakerRecording>)
 
     @Query("DELETE FROM speaker_recordings WHERE wordId = :wordId AND speakerId = :speakerId")
     suspend fun deleteRecording(wordId: Long, speakerId: Long)

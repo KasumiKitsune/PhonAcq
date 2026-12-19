@@ -1,8 +1,10 @@
 package com.example
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.ProjectRepository
@@ -17,6 +19,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
+import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.PI
@@ -277,6 +283,330 @@ class SmartImportEngineTest {
                 File(app.getExternalFilesDir(null), "project_$pid").deleteRecursively()
             }
             SmartImportEngine.cleanupSessionStagingDir(sessionDir)
+            sourceDir.deleteRecursively()
+            db.close()
+        }
+    }
+
+    private fun writeTinyPng(target: File) {
+        target.parentFile?.mkdirs()
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        target.outputStream().use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+    }
+
+    private fun writeSimpleTextGrid(target: File, label: String) {
+        target.parentFile?.mkdirs()
+        target.writeText(
+            """
+            File type = "ooTextFile"
+            Object class = "TextGrid"
+
+            xmin = 0
+            xmax = 0.16
+            tiers? <exists>
+            size = 1
+            item []:
+                item [1]:
+                    class = "IntervalTier"
+                    name = "word"
+                    xmin = 0
+                    xmax = 0.16
+                    intervals: size = 1
+                    intervals [1]:
+                        xmin = 0
+                        xmax = 0.16
+                        text = "$label"
+            """.trimIndent() + "\n",
+            Charsets.UTF_8
+        )
+    }
+
+    @Test
+    fun `smartImportEngine merge executes constant SQLite queries across updated words new words recordings and textgrids`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val capturedSql = Collections.synchronizedList(mutableListOf<String>())
+        val recordingSql = AtomicBoolean(false)
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (recordingSql.get()) {
+                        capturedSql.add(sqlQuery.replace(Regex("\\s+"), " ").trim())
+                    }
+                },
+                Executor { it.run() }
+            )
+            .build()
+
+        val sourceDir = File(app.cacheDir, "smart_batch_merge_src_${System.currentTimeMillis()}").apply { mkdirs() }
+        val createdProjectIds = mutableListOf<Long>()
+
+        suspend fun runBatchMergeScenario(
+            batchLabel: String,
+            itemCount: Int,
+            mergeAudioPolicy: MergeAudioPolicy
+        ): List<String> {
+            val repo = ProjectRepository(db)
+            val spkDefaultId = repo.createSpeaker("主发_$batchLabel", "男", 40, "官话", "", "")
+            val spkOtherId = repo.createSpeaker("副发_$batchLabel", "女", 38, "官话", "", "")
+
+            // Use clean CJK+letter word names (no underscores or trailing digits that parseAudioTokens treats as take suffixes)
+            fun makeWordName(prefix: String, idx: Int): String {
+                val c1 = ('A' + (idx / 26))
+                val c2 = ('A' + (idx % 26))
+                return "$prefix$c1$c2"
+            }
+
+            // Existing words:
+            //   0 until itemCount       -> will have updated prompt images + existing recordings (for default speaker)
+            //   itemCount until 2*item  -> will have existing recordings for spkOtherId only (for TextGrid fallback pairing)
+            val existingNames = (0 until itemCount * 2).map { idx -> makeWordName("旧词", idx) }
+            val newNames = (0 until itemCount).map { idx -> makeWordName("新词", idx) }
+            val projectId = repo.createProject(
+                name = "目标项目_$batchLabel",
+                description = "",
+                wordTexts = existingNames,
+                speakerId = spkDefaultId,
+                enablePicturePrompts = false
+            )
+            createdProjectIds.add(projectId)
+            val existingWords = repo.getWordsForProjectSync(projectId)
+            val projDir = File(app.getExternalFilesDir(null), "project_$projectId").apply { mkdirs() }
+
+            // Seed existing recordings:
+            // - First half recorded by spkDefaultId using a custom filename (to verify custom-recording backup on overwrite)
+            // - Second half recorded by spkOtherId only (to verify TextGrid pairing via preloaded project recordings)
+            for (i in 0 until itemCount) {
+                val w = existingWords[i]
+                val customName = "custom_${batchLabel}_${i}.wav"
+                writeCanonicalMono16Wav(File(projDir, customName))
+                repo.saveSpeakerRecording(w.id, spkDefaultId, customName, 160L, "正常", 1000f, 12000)
+            }
+            for (i in itemCount until itemCount * 2) {
+                val w = existingWords[i]
+                val otherName = "word_${w.id}_speaker_${spkOtherId}_1000.wav"
+                writeCanonicalMono16Wav(File(projDir, otherName))
+                repo.saveSpeakerRecording(w.id, spkOtherId, otherName, 160L, "正常", 1000f, 12000)
+            }
+
+            val mergeSession = SmartImportEngine.createSessionStagingDir(app)
+            val batchDir = File(sourceDir, batchLabel).apply { mkdirs() }
+            try {
+                val uris = mutableListOf<Uri>()
+
+                // 1. Wordlist CSV containing existing words (matching empty remark) + itemCount brand-new words
+                val csvLines = StringBuilder("序号,分组,词条,提示\n")
+                for (i in 0 until itemCount * 2) {
+                    csvLines.append("${i + 1},,${existingNames[i]},\n")
+                }
+                for (i in 0 until itemCount) {
+                    csvLines.append("${itemCount * 2 + i + 1},新组,${newNames[i]},new_hint_$i\n")
+                }
+                val csvFile = File(batchDir, "merge_$batchLabel.csv").apply {
+                    writeText(csvLines.toString(), Charsets.UTF_8)
+                }
+                uris.add(Uri.fromFile(csvFile))
+
+                // 2. Updated prompt images for the first itemCount existing words
+                for (i in 0 until itemCount) {
+                    val img = File(batchDir, "${existingNames[i]}.png").also { writeTinyPng(it) }
+                    uris.add(Uri.fromFile(img))
+                }
+
+                // 3. Audio for first itemCount existing words (hits existing recording policy)
+                //    + Audio for itemCount new words (newly inserted recordings)
+                for (i in 0 until itemCount) {
+                    val wavExisting = File(batchDir, "${existingNames[i]}.wav").also { writeCanonicalMono16Wav(it) }
+                    uris.add(Uri.fromFile(wavExisting))
+                }
+                for (i in 0 until itemCount) {
+                    val wavNew = File(batchDir, "${newNames[i]}.wav").also { writeCanonicalMono16Wav(it) }
+                    uris.add(Uri.fromFile(wavNew))
+                }
+
+                // 4. TextGrids:
+                //    - paired with existing recordings of spkDefaultId
+                //    - paired with existing recordings of spkOtherId (no speaker hint -> exercises project-wide fallback)
+                //    - paired with newly imported audio for new words
+                for (i in 0 until itemCount) {
+                    val tgExisting = File(batchDir, "${existingNames[i]}.TextGrid")
+                        .also { writeSimpleTextGrid(it, "existing_$i") }
+                    uris.add(Uri.fromFile(tgExisting))
+                }
+                for (i in itemCount until itemCount * 2) {
+                    val tgOther = File(batchDir, "${existingNames[i]}.TextGrid")
+                        .also { writeSimpleTextGrid(it, "other_$i") }
+                    uris.add(Uri.fromFile(tgOther))
+                }
+                for (i in 0 until itemCount) {
+                    val tgNew = File(batchDir, "${newNames[i]}.TextGrid")
+                        .also { writeSimpleTextGrid(it, "new_$i") }
+                    uris.add(Uri.fromFile(tgNew))
+                }
+
+                val staged = SmartImportEngine.stageUrisIntoPool(
+                    context = app,
+                    sessionDir = mergeSession,
+                    existingStaged = emptyList(),
+                    uris = uris
+                )
+                val allSpeakers = db.speakerDao().getAllSpeakers().first()
+                val allProjects = db.projectDao().getAllProjects().first()
+                val config = SmartImportPlanConfig(
+                    targetMode = ImportTargetMode.MERGE_EXISTING_PROJECT,
+                    mergeTargetProjectId = projectId,
+                    defaultSpeakerName = "主发_$batchLabel",
+                    mergeAudioPolicy = mergeAudioPolicy,
+                    autoCreateWordsForUnmatchedAudio = true
+                )
+                val plan = SmartImportEngine.buildImportPlan(
+                    stagedItems = staged,
+                    existingWordsInMergeTarget = existingWords,
+                    knownSpeakers = allSpeakers,
+                    config = config
+                )
+
+                capturedSql.clear()
+                recordingSql.set(true)
+                val result = try {
+                    SmartImportEngine.executeImportPlan(
+                        context = app,
+                        repository = repo,
+                        plan = plan,
+                        config = config,
+                        existingProjects = allProjects,
+                        existingSpeakers = allSpeakers,
+                        defaultSpeakerId = spkDefaultId
+                    )
+                } finally {
+                    recordingSql.set(false)
+                }
+
+                assertTrue(result.summaryMessage, result.success)
+                assertEquals(itemCount, result.createdOrAddedWordCount)
+                val expectedImportedAudio = if (mergeAudioPolicy == MergeAudioPolicy.ONLY_FILL_UNRECORDED) {
+                    itemCount
+                } else {
+                    itemCount * 2
+                }
+                assertEquals(expectedImportedAudio, result.importedAudioCount)
+                assertEquals(itemCount * 3, result.importedTextGridCount)
+
+                // Verify sequential originalIndex ordering and updated prompt images
+                val wordsAfter = repo.getWordsForProjectSync(projectId)
+                assertEquals(itemCount * 3, wordsAfter.size)
+                assertEquals((0 until itemCount * 3).toList(), wordsAfter.map { it.originalIndex })
+                for (i in 0 until itemCount) {
+                    assertTrue(
+                        "Expected updated prompt image on existing word $i",
+                        wordsAfter[i].imagePath.isNotBlank()
+                    )
+                }
+                val updatedProject = db.projectDao().getProjectById(projectId)
+                assertNotNull(updatedProject)
+                assertTrue(updatedProject!!.enablePicturePrompts)
+
+                // Verify recordings & sidecar TextGrid files
+                val recsAfter = repo.getRecordingsForProject(projectId)
+                assertEquals(itemCount * 3, recsAfter.size)
+                for (rec in recsAfter) {
+                    val stem = rec.recordingFile.substringBeforeLast('.')
+                    val tgSidecar = File(projDir, "$stem.TextGrid")
+                    assertTrue("Expected sidecar TextGrid for ${rec.recordingFile}", tgSidecar.isFile && tgSidecar.length() > 0L)
+                }
+
+                // Verify custom-named recording backup was preserved on SAVE_AS_NEW_TAKE policy
+                if (mergeAudioPolicy == MergeAudioPolicy.SAVE_AS_NEW_TAKE) {
+                    for (i in 0 until itemCount) {
+                        val w = wordsAfter[i]
+                        val backupFiles = projDir.listFiles()?.filter {
+                            it.name.startsWith("word_${w.id}_speaker_${spkDefaultId}_") && it.name.endsWith(".wav")
+                        }.orEmpty()
+                        assertTrue("Expected backup + new take for word ${w.id}", backupFiles.size >= 2)
+                    }
+                } else {
+                    // ONLY_FILL_UNRECORDED must keep original custom filename untouched
+                    for (i in 0 until itemCount) {
+                        val w = wordsAfter[i]
+                        val rec = repo.getSpeakerRecording(w.id, spkDefaultId)
+                        assertEquals("custom_${batchLabel}_${i}.wav", rec?.recordingFile)
+                    }
+                }
+
+                return capturedSql.toList()
+            } finally {
+                SmartImportEngine.cleanupSessionStagingDir(mergeSession)
+            }
+        }
+
+        try {
+            val smallSql = runBatchMergeScenario(
+                batchLabel = "small",
+                itemCount = 3,
+                mergeAudioPolicy = MergeAudioPolicy.ONLY_FILL_UNRECORDED
+            )
+            val largerSql = runBatchMergeScenario(
+                batchLabel = "large",
+                itemCount = 10,
+                mergeAudioPolicy = MergeAudioPolicy.SAVE_AS_NEW_TAKE
+            )
+
+            fun assertNoPerItemSelects(sqlLog: List<String>, label: String) {
+                val lowerLog = sqlLog.map { it.lowercase(Locale.ROOT) }
+                val perItemWordSelects = lowerLog.count {
+                    it.startsWith("select ") && it.contains("from words") && it.contains("where id =")
+                }
+                val maxIndexSelects = lowerLog.count {
+                    it.startsWith("select ") && it.contains("max(originalindex)")
+                }
+                val perPairRecSelects = lowerLog.count {
+                    it.startsWith("select ") && it.contains("from speaker_recordings") &&
+                        it.contains("wordid =") && it.contains("speakerid =")
+                }
+                val perWordRecSelects = lowerLog.count {
+                    it.startsWith("select ") && it.contains("from speaker_recordings") &&
+                        it.contains("where wordid =") && !it.contains("speakerid =")
+                }
+                assertEquals("[$label] getWordById must not be called during merge", 0, perItemWordSelects)
+                assertEquals("[$label] getMaxOriginalIndex must not be called during merge", 0, maxIndexSelects)
+                assertEquals("[$label] getSpeakerRecording must not be called during merge", 0, perPairRecSelects)
+                assertEquals("[$label] getRecordingsForWord must not be called during merge", 0, perWordRecSelects)
+
+                val projectWordPreloads = lowerLog.count {
+                    it.startsWith("select ") && it.contains("from words") && it.contains("where projectid =")
+                }
+                val projectRecPreloads = lowerLog.count {
+                    it.startsWith("select ") && it.contains("from speaker_recordings") && it.contains("where w.projectid =")
+                }
+                assertEquals("[$label] Expected exactly 2 project word reads (preload + ID resolve)", 2, projectWordPreloads)
+                assertEquals("[$label] Expected exactly 1 project recording preload", 1, projectRecPreloads)
+            }
+
+            assertNoPerItemSelects(smallSql, "small")
+            assertNoPerItemSelects(largerSql, "large")
+
+            fun appSelects(sqlLog: List<String>): List<String> = sqlLog.filter { raw ->
+                val lower = raw.lowercase(Locale.ROOT)
+                lower.startsWith("select ") &&
+                    lower != "select changes()" &&
+                    !lower.contains("room_table_modification_log")
+            }
+
+            val smallSelects = appSelects(smallSql)
+            val largerSelects = appSelects(largerSql)
+            assertEquals(
+                "Total application SELECT query count must remain constant regardless of merge batch size.\nsmall=$smallSelects\nlarge=$largerSelects",
+                smallSelects.size,
+                largerSelects.size
+            )
+            assertEquals("Unexpected application SELECTs: $smallSelects", 3, smallSelects.size)
+        } finally {
+            createdProjectIds.forEach { pid ->
+                File(app.getExternalFilesDir(null), "project_$pid").deleteRecursively()
+            }
             sourceDir.deleteRecursively()
             db.close()
         }

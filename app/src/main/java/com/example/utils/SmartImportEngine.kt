@@ -1869,27 +1869,52 @@ object SmartImportEngine {
 
             if (hasMergeDbWrites) {
                 repository.runInTransaction {
+                    val existingWords = repository.getWordsForProjectSync(targetProjectId)
+                    val existingById = existingWords.associateBy { it.id }
+                    var nextOriginalIndex = (existingWords.maxOfOrNull { it.originalIndex } ?: -1) + 1
+                    val wordsToUpdate = ArrayList<Word>()
+                    val newWordsToInsert = ArrayList<Word>()
+                    val newWordKeyByOriginalIndex = HashMap<Int, String>()
+
                     for ((cw, committedImagePath) in preparedMergeWords) {
                         if (cw.existingWordId != null) {
                             wordIdByCandidateKey[cw.key] = cw.existingWordId
                             if (committedImagePath != cw.existingImagePath && committedImagePath.isNotBlank()) {
-                                val existingEntity = repository.getWordById(cw.existingWordId)
+                                val existingEntity = existingById[cw.existingWordId]
                                 if (existingEntity != null) {
-                                    repository.updateWord(existingEntity.copy(imagePath = committedImagePath))
-                                    anyExistingWordUpdated = true
+                                    wordsToUpdate.add(existingEntity.copy(imagePath = committedImagePath))
                                 }
                             }
                         } else {
-                            val insertedId = repository.addWordToProject(
-                                projectId = targetProjectId,
-                                text = cw.text,
-                                remark = cw.remark,
-                                groupName = cw.groupName,
-                                imagePath = committedImagePath,
-                                context = null
+                            val assignedIndex = nextOriginalIndex++
+                            newWordsToInsert.add(
+                                Word(
+                                    projectId = targetProjectId,
+                                    text = cw.text.trim(),
+                                    originalIndex = assignedIndex,
+                                    remark = cw.remark.trim(),
+                                    groupName = cw.groupName.trim(),
+                                    imagePath = committedImagePath.trim()
+                                )
                             )
-                            wordIdByCandidateKey[cw.key] = insertedId
-                            newlyCreatedOrAddedWords++
+                            newWordKeyByOriginalIndex[assignedIndex] = cw.key
+                        }
+                    }
+
+                    if (wordsToUpdate.isNotEmpty()) {
+                        repository.updateWords(wordsToUpdate)
+                        anyExistingWordUpdated = true
+                    }
+
+                    if (newWordsToInsert.isNotEmpty()) {
+                        repository.insertWords(newWordsToInsert)
+                        newlyCreatedOrAddedWords = newWordsToInsert.size
+                        val refreshedWords = repository.getWordsForProjectSync(targetProjectId)
+                        for (w in refreshedWords) {
+                            val key = newWordKeyByOriginalIndex[w.originalIndex]
+                            if (key != null) {
+                                wordIdByCandidateKey[key] = w.id
+                            }
                         }
                     }
 
@@ -1953,21 +1978,14 @@ object SmartImportEngine {
         val handledPriorCustomRecording = HashSet<Pair<Long, Long>>()
         val initiallyRecordedByPair = HashMap<Pair<Long, Long>, SpeakerRecording>()
         val initiallyRecordedPairs = HashSet<Pair<Long, Long>>()
-        if (mergeTargetProject != null && activeRows.isNotEmpty()) {
-            val candidatePairs = LinkedHashSet<Pair<Long, Long>>()
-            for (row in activeRows) {
-                val wordId = row.targetWordKey?.let { wordIdByCandidateKey[it] } ?: continue
-                val srcTemp = row.audioItem.localTempFile
-                if (srcTemp == null || !srcTemp.exists()) continue
-                val speakerId = resolveSpeakerIdForName(row.resolvedSpeakerName)
-                candidatePairs.add(wordId to speakerId)
-            }
-            for (pair in candidatePairs) {
-                val rec = repository.getSpeakerRecording(pair.first, pair.second)
-                if (rec != null) {
-                    initiallyRecordedByPair[pair] = rec
-                    initiallyRecordedPairs.add(pair)
-                }
+        val initialRecordingsByWordId = HashMap<Long, MutableList<SpeakerRecording>>()
+        if (mergeTargetProject != null && (activeRows.isNotEmpty() || plan.textGridPairings.isNotEmpty())) {
+            val existingRecordings = repository.getRecordingsForProject(targetProjectId)
+            for (rec in existingRecordings) {
+                val pair = rec.wordId to rec.speakerId
+                initiallyRecordedByPair[pair] = rec
+                initiallyRecordedPairs.add(pair)
+                initialRecordingsByWordId.getOrPut(rec.wordId) { ArrayList() }.add(rec)
             }
         }
         val pendingRecordings = ArrayList<PendingImportedRecording>(activeRows.size)
@@ -2074,19 +2092,20 @@ object SmartImportEngine {
         val importedWavByWordId = HashMap<Long, String>(pendingRecordings.size * 2)
 
         if (pendingRecordings.isNotEmpty()) {
+            val recordingsToInsert = pendingRecordings.map { rec ->
+                SpeakerRecording(
+                    wordId = rec.wordId,
+                    speakerId = rec.speakerId,
+                    recordingFile = rec.recordingFile,
+                    durationMs = rec.durationMs,
+                    qualityStatus = rec.qualityStatus,
+                    avgRms = rec.avgRms,
+                    peakAmplitude = rec.peakAmplitude
+                )
+            }
             try {
                 repository.runInTransaction {
-                    for (rec in pendingRecordings) {
-                        repository.saveSpeakerRecording(
-                            wordId = rec.wordId,
-                            speakerId = rec.speakerId,
-                            recordingFile = rec.recordingFile,
-                            durationMs = rec.durationMs,
-                            qualityStatus = rec.qualityStatus,
-                            avgRms = rec.avgRms,
-                            peakAmplitude = rec.peakAmplitude
-                        )
-                    }
+                    repository.insertRecordings(recordingsToInsert)
                 }
                 pendingRecordings.forEachIndexed { i, rec ->
                     importedWavByStagedAudioId[pendingAudioIds[i]] = rec.recordingFile
@@ -2112,7 +2131,6 @@ object SmartImportEngine {
             }
             val sortedKnownSpeakersDesc = speakerIdByName.keys.sortedByDescending { it.length }
             val knownSpeakersByLower = speakerIdByName.keys.associateWith { it }
-            val wordRecordingsCache = HashMap<Long, List<SpeakerRecording>>()
 
             for (tgRow in plan.textGridPairings) {
                 currentCoroutineContext().ensureActive()
@@ -2146,7 +2164,6 @@ object SmartImportEngine {
                         if (resolvedWavName == null && targetWordId != null) {
                             val spkId = speakerIdByStagedAudioId[pairedStagedAudio.id] ?: resolvedDefaultSpeakerId
                             resolvedWavName = initiallyRecordedByPair[targetWordId to spkId]?.recordingFile
-                                ?: repository.getSpeakerRecording(targetWordId, spkId)?.recordingFile
                         }
                     }
                 } else if (targetWordId != null) {
@@ -2163,10 +2180,9 @@ object SmartImportEngine {
                     if (resolvedWavName == null) {
                         val spkToCheck = preferredSpeakerId ?: resolvedDefaultSpeakerId
                         resolvedWavName = initiallyRecordedByPair[targetWordId to spkToCheck]?.recordingFile
-                            ?: repository.getSpeakerRecording(targetWordId, spkToCheck)?.recordingFile
-                            ?: wordRecordingsCache.getOrPut(targetWordId) {
-                                repository.getRecordingsForWord(targetWordId)
-                            }.firstOrNull { it.recordingFile.isNotBlank() }?.recordingFile
+                            ?: initialRecordingsByWordId[targetWordId]
+                                ?.firstOrNull { it.recordingFile.isNotBlank() }
+                                ?.recordingFile
                     }
                 }
 

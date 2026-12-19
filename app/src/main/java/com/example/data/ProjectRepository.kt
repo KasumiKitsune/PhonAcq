@@ -291,6 +291,16 @@ class ProjectRepository(private val database: AppDatabase) {
         wordDao.updateWord(word)
     }
 
+    suspend fun updateWords(words: List<Word>) {
+        if (words.isEmpty()) return
+        wordDao.updateWords(words)
+    }
+
+    suspend fun insertWords(words: List<Word>) {
+        if (words.isEmpty()) return
+        wordDao.insertWords(words)
+    }
+
     suspend fun addWordToProject(
         projectId: Long,
         text: String,
@@ -726,6 +736,15 @@ class ProjectRepository(private val database: AppDatabase) {
 
     suspend fun getRecordingsForWord(wordId: Long): List<SpeakerRecording> {
         return speakerRecordingDao.getRecordingsForWord(wordId)
+    }
+
+    suspend fun getRecordingsForProject(projectId: Long): List<SpeakerRecording> {
+        return speakerRecordingDao.getRecordingsForProject(projectId)
+    }
+
+    suspend fun insertRecordings(recordings: List<SpeakerRecording>) {
+        if (recordings.isEmpty()) return
+        speakerRecordingDao.insertRecordings(recordings)
     }
 
     suspend fun saveSpeakerWordNote(wordId: Long, speakerId: Long, note: String) {
