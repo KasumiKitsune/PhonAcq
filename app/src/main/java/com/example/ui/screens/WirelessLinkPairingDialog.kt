@@ -428,7 +428,7 @@ fun WirelessLinkPairingDialog(
                                     }
                                     Button(
                                         onClick = {
-                                            wireless.startHostingSession(
+                                            wireless.launchHostingSession(
                                                 hostRole = chosenRole,
                                                 initialMicOwner = chosenMicOwner
                                             )

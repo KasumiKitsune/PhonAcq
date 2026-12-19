@@ -242,6 +242,10 @@ class WirelessLinkCoordinator(
     private val connectJobLock = Any()
     private var activeConnectJob: Deferred<Result<LinkRole>>? = null
 
+    private val hostStartLock = Any()
+    private var hostStartGeneration: Long = 0L
+    private var activeHostStartJob: Job? = null
+
     private val pendingSyncMutex = Mutex()
     private val inFlightSyncFiles = HashSet<String>()
     private val sendingSyncFiles = HashSet<String>()
@@ -541,6 +545,21 @@ class WirelessLinkCoordinator(
         jobToCancel?.cancel()
     }
 
+    private fun cancelActiveHostStartJob(): Long {
+        val (jobToCancel, nextGen) = synchronized(hostStartLock) {
+            hostStartGeneration++
+            val prev = activeHostStartJob
+            activeHostStartJob = null
+            prev to hostStartGeneration
+        }
+        jobToCancel?.cancel()
+        return nextGen
+    }
+
+    private fun isHostStartGenerationCurrent(gen: Long): Boolean = synchronized(hostStartLock) {
+        hostStartGeneration == gen
+    }
+
     private fun prepareHostSessionState(
         hostRole: LinkRole,
         initialMicOwner: ActiveMicOwner,
@@ -560,6 +579,7 @@ class WirelessLinkCoordinator(
         _isProjectHost.value = true
         _isConnected.value = false
         _isHostingWaiting.value = true
+        _hostingTcpPort.value = 0
         _statusBanner.value = null
         refreshLocalAddresses()
 
@@ -589,7 +609,7 @@ class WirelessLinkCoordinator(
     }
 
     /**
-     * Starts hosting on the Project Host device.
+     * Starts hosting on the Project Host device (blocking; kept for unit tests).
      * [hostRole] can be either `LinkRole.CONTROLLER` ("本机作遥控端") or `LinkRole.PROMPT_DISPLAY` ("本机作看读端").
      */
     fun startHostingSession(
@@ -597,6 +617,7 @@ class WirelessLinkCoordinator(
         initialMicOwner: ActiveMicOwner = ActiveMicOwner.PROMPT_DISPLAY_MIC,
         preferredPort: Int = 0
     ): Int {
+        cancelActiveHostStartJob()
         val pin = prepareHostSessionState(hostRole, initialMicOwner)
         val port = transport.startHosting(
             deviceName = defaultDeviceName(),
@@ -616,11 +637,72 @@ class WirelessLinkCoordinator(
         return finalizeHostStartResult(hostRole, port)
     }
 
+    /**
+     * Non-blocking host-start entry point for UI callers.
+     * Prepares the waiting state immediately on the caller thread, binds TCP/UDP sockets on [Dispatchers.IO],
+     * and guards completion with a host-start generation so [cancelOrDisconnect] cancels stale startups cleanly.
+     */
+    fun launchHostingSession(
+        hostRole: LinkRole,
+        initialMicOwner: ActiveMicOwner = ActiveMicOwner.PROMPT_DISPLAY_MIC,
+        preferredPort: Int = 0
+    ) {
+        val myGen = cancelActiveHostStartJob()
+        val pin = prepareHostSessionState(hostRole, initialMicOwner)
+        if (!scope.isActive) {
+            finalizeHostStartResult(hostRole, 0)
+            return
+        }
+        val job = scope.launch(Dispatchers.IO) {
+            val myJob = coroutineContext[Job]
+            try {
+                if (!isHostStartGenerationCurrent(myGen)) return@launch
+                val port = transport.startHostingAsync(
+                    deviceName = defaultDeviceName(),
+                    role = hostRole,
+                    pin = pin,
+                    projectNameProvider = {
+                        bridge.buildCurrentSessionSnapshot(
+                            activeMicOwner = _activeMicOwner.value,
+                            policy = _promptPolicy.value,
+                            sessionCode = currentSessionCode,
+                            latestCoaching = latestCoachingState
+                        ).projectName
+                    },
+                    preferredPort = preferredPort,
+                    hasActiveProjectProvider = { hasLocalActiveProjects() },
+                    shouldCancel = { !isHostStartGenerationCurrent(myGen) }
+                )
+                if (isHostStartGenerationCurrent(myGen)) {
+                    finalizeHostStartResult(hostRole, port)
+                }
+            } finally {
+                synchronized(hostStartLock) {
+                    if (activeHostStartJob === myJob) {
+                        activeHostStartJob = null
+                    }
+                }
+            }
+        }
+        val superseded = synchronized(hostStartLock) {
+            if (hostStartGeneration == myGen) {
+                activeHostStartJob = job
+                false
+            } else {
+                true
+            }
+        }
+        if (superseded) {
+            job.cancel()
+        }
+    }
+
     private suspend fun startHostingSessionAsync(
         hostRole: LinkRole,
         initialMicOwner: ActiveMicOwner = ActiveMicOwner.PROMPT_DISPLAY_MIC,
         preferredPort: Int = 0
     ): Int {
+        val myGen = cancelActiveHostStartJob()
         val pin = prepareHostSessionState(hostRole, initialMicOwner, cancelPendingConnect = false)
         val port = transport.startHostingAsync(
             deviceName = defaultDeviceName(),
@@ -635,8 +717,12 @@ class WirelessLinkCoordinator(
                 ).projectName
             },
             preferredPort = preferredPort,
-            hasActiveProjectProvider = { hasLocalActiveProjects() }
+            hasActiveProjectProvider = { hasLocalActiveProjects() },
+            shouldCancel = { !isHostStartGenerationCurrent(myGen) }
         )
+        if (!isHostStartGenerationCurrent(myGen)) {
+            return 0
+        }
         return finalizeHostStartResult(hostRole, port)
     }
 
@@ -692,6 +778,7 @@ class WirelessLinkCoordinator(
     }
 
     private suspend fun joinPeerSessionInternal(ip: String, port: Int, pin: String = ""): Result<LinkRole> {
+        cancelActiveHostStartJob()
         _statusBanner.value = null
         latestCoachingState = null
         // Clear host role and stale remote snapshot BEFORE calling connectToHost so onPeerConnected
@@ -774,6 +861,7 @@ class WirelessLinkCoordinator(
     @JvmOverloads
     fun cancelOrDisconnect(notifyPeer: Boolean = true) {
         val wasProjectHost = _isProjectHost.value
+        cancelActiveHostStartJob()
         cancelActiveConnectJob()
         stopRemoteAudition()
         earMonitor.setMonitoringEnabled(false)
