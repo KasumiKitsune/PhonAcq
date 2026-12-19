@@ -8,7 +8,6 @@ import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -75,6 +74,11 @@ import com.example.ui.components.rememberStudioInteraction
 import com.example.utils.TextGridFormatConfig
 import com.example.utils.TextGridPreset
 import com.example.viewmodel.RecordingViewModel
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Dedicated full-screen Export Page replacing the cramped modal AlertDialog.
@@ -198,7 +202,7 @@ fun ProjectExportScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("export_page_back_button")
                     ) {
@@ -311,7 +315,7 @@ fun ProjectExportScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = if (!showDesktopFileNamePill) Modifier.fillMaxWidth() else Modifier
                                 ) {
-                                    OutlinedButton(
+                                    StudioOutlinedButton(
                                         onClick = onBack,
                                         shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = if (showDesktopFileNamePill) 16.dp else 12.dp, vertical = 8.dp),
@@ -327,7 +331,7 @@ fun ProjectExportScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = { triggerExportGuarded(onSaveLocal) },
                                         enabled = canExportNow,
                                         shape = MaterialTheme.shapes.medium,
@@ -365,7 +369,7 @@ fun ProjectExportScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = { triggerExportGuarded(onSaveLocal) },
                                     enabled = canExportNow,
                                     shape = MaterialTheme.shapes.medium,
@@ -378,7 +382,7 @@ fun ProjectExportScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(S.export.saveAsLocal, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
-                                Button(
+                                StudioButton(
                                     onClick = { triggerExportGuarded(onShareExport) },
                                     enabled = canExportNow,
                                     shape = MaterialTheme.shapes.medium,
@@ -1210,7 +1214,7 @@ private fun ExportStructurePreviewCard(
                     color = colorScheme.onSurface
                 )
                 if (showTextGridStrip) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = onOpenTextGridSettings,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier
@@ -1376,7 +1380,7 @@ private fun ExportDetailedOptionsCard(
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.medium)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onOpenTextGridSettings)
+                        .studioClickable(onClick = onOpenTextGridSettings)
                         .testTag("export_tg_format_summary_link")
                 ) {
                     Row(

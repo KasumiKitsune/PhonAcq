@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -26,20 +27,26 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.StudioMotion
+import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Resolves the fallback [PhonAcqShapes] token for Desktop controls that rely on [LocalIndication]
+ * Resolves the fallback shape for Desktop controls that rely on [LocalIndication]
  * without specifying an explicit shape via `Modifier.studioClickable`.
  *
- * Square icon tiles up to `52.dp` map to [PhonAcqShapes.small] (rounded-square `8.dp`) rather than
- * a circle, avoiding circular hover/focus artifacts on square tiles.
+ * Compact near-square icon buttons (`<= 52.dp`, aspect delta `<= 8.dp`) map to [CircleShape]
+ * so circular Material icon buttons keep circular hover/focus rings, while wider or larger
+ * surfaces fall back to [PhonAcqShapes] rounded-rectangle tokens.
  */
-internal fun resolveDesktopFallbackShape(minDimensionPx: Float, density: Density): Shape {
+internal fun resolveDesktopFallbackShape(size: Size, density: Density): Shape {
+    val minDimensionPx = size.minDimension
+    val circularMaxPx = with(density) { 52.dp.toPx() }
+    val squareDeltaMaxPx = with(density) { 8.dp.toPx() }
     val extraSmallThresholdPx = with(density) { 28.dp.toPx() }
     val smallThresholdPx = with(density) { 56.dp.toPx() }
     return when {
+        minDimensionPx <= circularMaxPx && abs(size.width - size.height) <= squareDeltaMaxPx -> CircleShape
         minDimensionPx <= extraSmallThresholdPx -> PhonAcqShapes.extraSmall
         minDimensionPx <= smallThresholdPx -> PhonAcqShapes.small
         else -> PhonAcqShapes.medium
@@ -121,7 +128,7 @@ private class StudioDesktopIndicationNode(
 
         val alpha = animatedAlpha.value
         val focusAlpha = animatedFocusAlpha.value
-        val fallbackShape = resolveDesktopFallbackShape(size.minDimension, this)
+        val fallbackShape = resolveDesktopFallbackShape(size, this)
 
         if (alpha > 0.003f) {
             val fillOutline = fallbackShape.createOutline(size, layoutDirection, this)

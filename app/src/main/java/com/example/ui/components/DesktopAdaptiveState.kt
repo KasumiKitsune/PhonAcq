@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -629,7 +630,7 @@ fun StudioSwitchRow(
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .studioClickable(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
@@ -765,7 +766,7 @@ fun StudioRadioRow(
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
             .studioClickable(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.small,
                 interactionSource = interactionSource,
                 onClick = onClick
             )
@@ -869,7 +870,7 @@ fun StudioCheckbox(
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .studioClickable(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
@@ -970,7 +971,7 @@ fun StudioCheckboxRow(
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .studioClickable(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.small,
                             interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
@@ -1338,7 +1339,7 @@ fun Modifier.studioTactile(
         label = "StudioTactileScale"
     )
     return this
-        .then(if (enabled && isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+        .desktopHandCursor(enabled)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale

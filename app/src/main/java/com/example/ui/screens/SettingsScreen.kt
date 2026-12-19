@@ -15,7 +15,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -57,6 +56,10 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -336,7 +339,7 @@ fun SettingsScreen(
                                     }
                                 },
                                 navigationIcon = {
-                                    IconButton(
+                                    StudioIconButton(
                                         onClick = onBack,
                                         modifier = Modifier.testTag("settings_back_button")
                                     ) {
@@ -344,7 +347,7 @@ fun SettingsScreen(
                                     }
                                 },
                                 actions = {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = { showResetConfirm = true },
                                         modifier = Modifier.testTag("settings_reset_all_button")
                                     ) {
@@ -516,7 +519,7 @@ fun SettingsScreen(
                                         )
                                     },
                                     navigationIcon = {
-                                        IconButton(
+                                        StudioIconButton(
                                             onClick = onBack,
                                             modifier = Modifier.testTag("settings_back_button")
                                         ) {
@@ -524,7 +527,7 @@ fun SettingsScreen(
                                         }
                                     },
                                     actions = {
-                                        TextButton(
+                                        StudioTextButton(
                                             onClick = { showResetConfirm = true },
                                             modifier = Modifier.testTag("settings_reset_all_button")
                                         ) {
@@ -617,7 +620,7 @@ fun SettingsScreen(
                                         }
                                     },
                                     navigationIcon = {
-                                        IconButton(
+                                        StudioIconButton(
                                             onClick = { mobileActiveCategoryId = null },
                                             modifier = Modifier.testTag("settings_subpage_back_button")
                                         ) {
@@ -665,7 +668,7 @@ fun SettingsScreen(
                         Text(S.settings.resetConfirmBody)
                     },
                     confirmButton = {
-                        Button(
+                        StudioButton(
                             onClick = {
                                 viewModel.resetAllSettingsToDefault()
                                 showResetConfirm = false
@@ -676,7 +679,7 @@ fun SettingsScreen(
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showResetConfirm = false }) {
+                        StudioTextButton(onClick = { showResetConfirm = false }) {
                             Text(S.common.cancel)
                         }
                     }
@@ -953,7 +956,7 @@ private fun SettingsMobileMenuRow(
             .background(rowBg)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick

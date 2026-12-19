@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -69,6 +68,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.example.ui.theme.LocalPhonAcqExtendedShapes
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private enum class StatsSortOrder {
     BY_SIZE_DESC,
@@ -167,7 +174,7 @@ fun GlobalManagementDialog(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (isSelectionMode) {
                                 selectedProjectIds.clear()
@@ -188,7 +195,7 @@ fun GlobalManagementDialog(
                     val projects by viewModel.allProjects.collectAsState()
                     if (projects.isNotEmpty()) {
                         if (isSelectionMode) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = {
                                     if (selectedProjectIds.size == projects.size) {
                                         selectedProjectIds.clear()
@@ -208,7 +215,7 @@ fun GlobalManagementDialog(
                                 )
                             }
                         } else {
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     isSelectionMode = true
                                     selectedProjectIds.clear()
@@ -277,7 +284,7 @@ fun GlobalManagementPane(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
+                        StudioTextButton(
                             onClick = {
                                 if (selectedProjectIds.size == projects.size) {
                                     selectedProjectIds.clear()
@@ -294,7 +301,7 @@ fun GlobalManagementPane(
                                 softWrap = false
                             )
                         }
-                        TextButton(
+                        StudioTextButton(
                             onClick = {
                                 selectedProjectIds.clear()
                                 isSelectionMode = false
@@ -328,7 +335,7 @@ fun GlobalManagementPane(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (projects.isNotEmpty()) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = {
                                     isSelectionMode = true
                                     selectedProjectIds.clear()
@@ -337,7 +344,7 @@ fun GlobalManagementPane(
                                 Text(S.management.multiSelectManage, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        StudioIconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.Close, contentDescription = S.common.close, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -523,7 +530,7 @@ private fun RecordingStatsAndCleanupBody(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .clip(MaterialTheme.shapes.medium)
-                                .clickable {
+                                .studioClickable {
                                     sortOrder = if (sortOrder == StatsSortOrder.BY_SIZE_DESC) {
                                         StatsSortOrder.BY_TIME_DESC
                                     } else {
@@ -699,7 +706,7 @@ private fun RecordingStatsAndCleanupBody(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = {
                                 selectedProjectIds.clear()
                                 onSelectionModeChange(false)
@@ -716,7 +723,7 @@ private fun RecordingStatsAndCleanupBody(
                                 softWrap = false
                             )
                         }
-                        Button(
+                        StudioButton(
                             onClick = {
                                 if (selectedProjectIds.isNotEmpty()) {
                                     pendingBatchDeleteCount = selectedProjectIds.size
@@ -788,7 +795,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         showGlobalCleanBackupsConfirm = false
                         viewModel.cleanBackupTakes(targetProjectId = null) { freedBytes, count ->
@@ -809,7 +816,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showGlobalCleanBackupsConfirm = false }) {
+                StudioTextButton(onClick = { showGlobalCleanBackupsConfirm = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -839,7 +846,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val pid = stat.project.id
                         projectForBackupClean = null
@@ -861,7 +868,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { projectForBackupClean = null }) {
+                StudioTextButton(onClick = { projectForBackupClean = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -893,7 +900,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         speakerRecordingsToDelete = null
                         viewModel.deleteSpeakerRecordingsInProject(proj.id, spkStat.speaker.id) {
@@ -915,7 +922,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { speakerRecordingsToDelete = null }) {
+                StudioTextButton(onClick = { speakerRecordingsToDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -946,7 +953,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         if (project.id !in pendingDeletedProjectIds) {
                             pendingDeletedProjectIds.add(project.id)
@@ -961,7 +968,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { projectToDeleteSingle = null }) {
+                StudioTextButton(onClick = { projectToDeleteSingle = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -994,7 +1001,7 @@ private fun RecordingStatsAndCleanupBody(
                 )
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         val toDelete = projects.filter { it.id in selectedProjectIds }
                         toDelete.forEach { proj ->
@@ -1014,7 +1021,7 @@ private fun RecordingStatsAndCleanupBody(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBatchDeleteConfirm = false }) {
+                StudioTextButton(onClick = { showBatchDeleteConfirm = false }) {
                     Text(S.common.cancel)
                 }
             }
@@ -1291,7 +1298,7 @@ private fun SafeStorageSlimmingSection(
             modifier = Modifier
                 .weight(1f)
                 .clip(MaterialTheme.shapes.large)
-                .clickable(onClick = onCleanTempAndOrphan)
+                .studioClickable(onClick = onCleanTempAndOrphan)
                 .testTag("clean_temp_cache_card")
         ) {
             Column(
@@ -1371,7 +1378,7 @@ private fun SafeStorageSlimmingSection(
             modifier = Modifier
                 .weight(1f)
                 .clip(MaterialTheme.shapes.large)
-                .clickable(onClick = onRequestCleanAllBackups)
+                .studioClickable(onClick = onRequestCleanAllBackups)
                 .testTag("clean_backup_takes_card")
         ) {
             Column(
@@ -1516,7 +1523,7 @@ private fun ProjectStorageExpandableCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .studioCombinedClickable(
-                        shape = if (expanded) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else cardShape,
+                        shape = if (expanded) LocalPhonAcqExtendedShapes.current.topExtraLarge else cardShape,
                         interactionSource = headerInteractionSource,
                         onClick = {
                             if (isSelectionMode) {
@@ -1688,7 +1695,7 @@ private fun ProjectStorageExpandableCard(
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.outline
                                 )
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = { onOpenProjectWithSpeaker(null) },
                                     shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -1781,7 +1788,7 @@ private fun ProjectStorageExpandableCard(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                FilledTonalIconButton(
+                                                StudioFilledTonalIconButton(
                                                     onClick = { onOpenProjectWithSpeaker(spk) },
                                                     modifier = Modifier.size(34.dp)
                                                 ) {
@@ -1792,7 +1799,7 @@ private fun ProjectStorageExpandableCard(
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
-                                                IconButton(
+                                                StudioIconButton(
                                                     onClick = { onRequestDeleteSpeakerRecordings(spkStat) },
                                                     modifier = Modifier.size(34.dp)
                                                 ) {
@@ -1835,7 +1842,7 @@ private fun ProjectStorageExpandableCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (backupCount > 0 && projectStat != null) {
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = { onRequestCleanProjectBackups(projectStat) },
                                         shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -1866,7 +1873,7 @@ private fun ProjectStorageExpandableCard(
                                     Spacer(Modifier.width(1.dp))
                                 }
 
-                                TextButton(
+                                StudioTextButton(
                                     onClick = onRequestDeleteProject,
                                     colors = ButtonDefaults.textButtonColors(
                                         contentColor = MaterialTheme.colorScheme.error

@@ -32,7 +32,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -77,6 +76,13 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -193,7 +199,7 @@ fun ProjectListScreen(
                 TopAppBar(
                     navigationIcon = {
                         if (onOpenDrawer != null && !isSplitPaneMode) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onOpenDrawer,
                                 modifier = Modifier.testTag("open_drawer_button")
                             ) {
@@ -232,7 +238,7 @@ fun ProjectListScreen(
                         }
                     },
                     actions = {
-                        TextButton(
+                        StudioTextButton(
                             onClick = { launchImportWorkspace() },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
@@ -254,7 +260,7 @@ fun ProjectListScreen(
                             )
                         }
                         if (onOpenWirelessLink != null) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onOpenWirelessLink,
                                 modifier = Modifier.testTag("wireless_link_button")
                             ) {
@@ -265,7 +271,7 @@ fun ProjectListScreen(
                             }
                         }
                         if (onOpenSettings != null && !isSplitPaneMode) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onOpenSettings,
                                 modifier = Modifier.testTag("top_settings_button")
                             ) {
@@ -296,7 +302,9 @@ fun ProjectListScreen(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         shape = MaterialTheme.shapes.extraLarge,
-                        modifier = Modifier.testTag("create_project_fab")
+                        modifier = Modifier
+                            .desktopHandCursor()
+                            .testTag("create_project_fab")
                     )
                 },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -390,7 +398,7 @@ fun ProjectListScreen(
                                     color = MaterialTheme.colorScheme.outline
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = { launchImportWorkspace() },
                                     shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
@@ -517,7 +525,7 @@ fun ProjectListScreen(
                                                         .clip(MaterialTheme.shapes.extraLarge)
                                                         .hoverable(speakerCardSrc)
                                                         .pointerHoverIcon(PointerIcon.Hand)
-                                                        .clickable(
+                                                        .studioClickable(
                                                             interactionSource = speakerCardSrc,
                                                             indication = LocalIndication.current
                                                         ) {
@@ -600,7 +608,7 @@ fun ProjectListScreen(
                                                             .clip(MaterialTheme.shapes.extraLarge)
                                                             .hoverable(statsCardSrc)
                                                             .pointerHoverIcon(PointerIcon.Hand)
-                                                            .clickable(
+                                                            .studioClickable(
                                                                 interactionSource = statsCardSrc,
                                                                 indication = LocalIndication.current
                                                             ) {
@@ -849,7 +857,7 @@ fun ProjectListScreen(
                 title = { Text(S.project.deleteProjectDialogTitle, fontWeight = FontWeight.Bold) },
                 text = { Text(S.project.deleteProjectDialogBody.withArgs("name" to liveDeleteProj.name)) },
                 confirmButton = {
-                    TextButton(
+                    StudioTextButton(
                         onClick = {
                             viewModel.deleteProject(liveDeleteProj)
                             projectPendingDelete = null
@@ -860,7 +868,7 @@ fun ProjectListScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { projectPendingDelete = null }) {
+                    StudioTextButton(onClick = { projectPendingDelete = null }) {
                         Text(S.common.cancel)
                     }
                 }
@@ -881,7 +889,7 @@ fun ProjectListScreen(
                     )
                 },
                 confirmButton = {
-                    Button(
+                    StudioButton(
                         onClick = {
                             val dir = targetCap.capsuleDir
                             homeCapsulePendingDelete = null
@@ -896,7 +904,7 @@ fun ProjectListScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { homeCapsulePendingDelete = null }) {
+                    StudioTextButton(onClick = { homeCapsulePendingDelete = null }) {
                         Text(S.common.cancel)
                     }
                 }
@@ -1069,7 +1077,7 @@ fun ProjectItemCard(
             }
             .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(cardHoverSrc)
-            .pointerHoverIcon(PointerIcon.Hand)
+            .desktopHandCursor()
             .combinedClickable(
                 interactionSource = cardHoverSrc,
                 indication = LocalIndication.current,
@@ -1174,7 +1182,7 @@ fun ProjectItemCard(
                         animationSpec = StudioMotion.microTween(),
                         label = "ProjManageSpkIconTint"
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = onManageGroupSpeakers,
                         interactionSource = manageSpkSrc,
                         modifier = Modifier
@@ -1197,7 +1205,7 @@ fun ProjectItemCard(
                         animationSpec = StudioMotion.microTween(),
                         label = "ProjEditIconTint"
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = onEditDetails,
                         interactionSource = editSrc,
                         modifier = Modifier
@@ -1220,7 +1228,7 @@ fun ProjectItemCard(
                         animationSpec = StudioMotion.microTween(),
                         label = "ProjDelIconTint"
                     )
-                    IconButton(
+                    StudioIconButton(
                         onClick = onDelete,
                         interactionSource = delSrc,
                         modifier = Modifier
@@ -1289,7 +1297,7 @@ fun ProjectItemCard(
                             .hoverable(addSpkSrc)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .studioClickable(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.small,
                                 interactionSource = addSpkSrc
                             ) { onManageGroupSpeakers() }
                     ) {
@@ -1363,7 +1371,7 @@ fun ProjectItemCard(
                                     .hoverable(chipSrc)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .studioClickable(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         interactionSource = chipSrc
                                     ) { onSpeakerChipClick(spkInfo.speaker) }
                             ) {
@@ -1442,7 +1450,7 @@ fun ProjectItemCard(
                                         .hoverable(moreSrc)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .studioClickable(
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             interactionSource = moreSrc
                                         ) { showAllSpeakersPopover = true }
                                         .testTag("project_more_speakers_${project.id}")
@@ -1547,7 +1555,7 @@ fun ProjectItemCard(
                                                     .hoverable(rowSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .studioClickable(
-                                                        shape = RoundedCornerShape(9.dp),
+                                                        shape = MaterialTheme.shapes.small,
                                                         interactionSource = rowSrc
                                                     ) {
                                                         showAllSpeakersPopover = false
@@ -1641,7 +1649,7 @@ fun ProjectItemCard(
                                             .hoverable(mgrRowSrc)
                                             .pointerHoverIcon(PointerIcon.Hand)
                                             .studioClickable(
-                                                shape = RoundedCornerShape(9.dp),
+                                                shape = MaterialTheme.shapes.small,
                                                 interactionSource = mgrRowSrc
                                             ) {
                                                 showAllSpeakersPopover = false
@@ -1829,7 +1837,7 @@ fun SpeakerManagerPage(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (isFormOpen) {
                                 showCreateSpeakerForm = false
@@ -1869,7 +1877,9 @@ fun SpeakerManagerPage(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.testTag("add_speaker_fab")
+                    modifier = Modifier
+                            .desktopHandCursor()
+                            .testTag("add_speaker_fab")
                 )
             }
         },
@@ -2020,7 +2030,7 @@ fun SpeakerManagerPage(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(
+                                StudioTextButton(
                                     onClick = {
                                         showCreateSpeakerForm = false
                                         speakerToEdit = null
@@ -2029,9 +2039,9 @@ fun SpeakerManagerPage(
                                     Text(S.common.cancel, maxLines = 1, softWrap = false)
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Button(
+                                StudioButton(
                                     onClick = {
-                                        if (isSavingSpeaker || formMode == SpeakerFormMode.Closed) return@Button
+                                        if (isSavingSpeaker || formMode == SpeakerFormMode.Closed) return@StudioButton
                                         isSavingSpeaker = true
                                         val ageVal = (ageFieldText.toIntOrNull() ?: 25).coerceIn(1, 120)
                                         val resolvedDialect = dialectField.trim().ifBlank { S.speaker.defaultDialectMandarin }
@@ -2235,7 +2245,7 @@ fun SpeakerManagerPage(
             title = { Text(S.speaker.deleteSpeakerTitle, fontWeight = FontWeight.Bold) },
             text = { Text(S.speaker.deleteSpeakerBody.withArgs("name" to targetSpeaker.name)) },
             confirmButton = {
-                TextButton(
+                StudioTextButton(
                     onClick = {
                         if (speakers.size > 1) {
                             viewModel.deleteSpeaker(targetSpeaker)
@@ -2248,7 +2258,7 @@ fun SpeakerManagerPage(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { speakerPendingDelete = null }) {
+                StudioTextButton(onClick = { speakerPendingDelete = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -2634,7 +2644,7 @@ private fun SpeakerCardIconAction(
             .hoverable(src)
             .studioTactile(src, pressScale = 0.92f)
             .pointerHoverIcon(PointerIcon.Hand)
-            .studioClickable(shape = RoundedCornerShape(9.dp), interactionSource = src, onClick = onClick)
+            .studioClickable(shape = MaterialTheme.shapes.small, interactionSource = src, onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2689,7 +2699,7 @@ private fun SpeakerPitchMiniPill(
             .clip(MaterialTheme.shapes.small)
             .hoverable(src, enabled = enabled)
             .studioTactile(src, enabled = enabled, pressScale = 0.96f)
-            .studioClickable(shape = RoundedCornerShape(8.dp), interactionSource = src, enabled = enabled, onClick = onClick)
+            .studioClickable(shape = MaterialTheme.shapes.small, interactionSource = src, enabled = enabled, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2766,7 +2776,7 @@ fun MultiSelectSpeakerGroupField(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.extraSmall)
-                            .clickable { onGroupFieldChange("") }
+                            .studioClickable { onGroupFieldChange("") }
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -2840,7 +2850,7 @@ internal fun ProjectAssignedSpeakersActionRow(
             .hoverable(rowSrc)
             .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .studioClickable(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 interactionSource = rowSrc,
                 onClick = onClick
             )
@@ -3029,11 +3039,11 @@ fun ProjectDetailEditDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { isEditingMode = false }) {
+                        StudioTextButton(onClick = { isEditingMode = false }) {
                             Text(S.project.backToDetailButton, maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Button(
+                        StudioButton(
                             onClick = {
                                 if (edtName.isNotBlank()) {
                                     onUpdate(edtName.trim(), edtDesc.trim(), project.speakerGroupName)
@@ -3111,7 +3121,7 @@ fun ProjectDetailEditDialog(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (onOpenInWordEditor != null) {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = onOpenInWordEditor,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
@@ -3121,7 +3131,7 @@ fun ProjectDetailEditDialog(
                                         Text(S.project.openWordListEditor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                     }
                                 }
-                                TextButton(
+                                StudioTextButton(
                                     onClick = { showAddWordRow = !showAddWordRow },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
@@ -3153,7 +3163,7 @@ fun ProjectDetailEditDialog(
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         if (newWordText.isNotBlank()) {
                                             viewModel.addWordToProject(project.id, newWordText, newWordRemark)
@@ -3222,7 +3232,7 @@ fun ProjectDetailEditDialog(
                                                 modifier = studioAnimateItem()
                                                     .fillMaxWidth()
                                                     .clip(MaterialTheme.shapes.small)
-                                                    .clickable {
+                                                    .studioClickable {
                                                         wordBeingEdited = word
                                                     }
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -3269,7 +3279,7 @@ fun ProjectDetailEditDialog(
                                                             tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
                                                             modifier = Modifier
                                                                 .size(16.dp)
-                                                                .clickable {
+                                                                .studioClickable {
                                                                     viewModel.deleteWordItem(word)
                                                                 }
                                                         )
@@ -3292,7 +3302,7 @@ fun ProjectDetailEditDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                                 val clip = android.content.ClipData.newPlainText("word_list", wordsTextToCopy)
@@ -3309,7 +3319,7 @@ fun ProjectDetailEditDialog(
                                             Text(S.project.copyFullWordList, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                         }
                                         if (onOpenSmartMergeImport != null) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = onOpenSmartMergeImport,
                                                 shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
@@ -3327,7 +3337,7 @@ fun ProjectDetailEditDialog(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = {
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                                 val clip = android.content.ClipData.newPlainText("word_list", wordsTextToCopy)
@@ -3344,7 +3354,7 @@ fun ProjectDetailEditDialog(
                                             Text(S.project.copyFullWordList, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                         }
                                         if (onOpenSmartMergeImport != null) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = onOpenSmartMergeImport,
                                                 shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
@@ -3367,12 +3377,12 @@ fun ProjectDetailEditDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TextButton(onClick = { isEditingMode = true }) {
+                        StudioTextButton(onClick = { isEditingMode = true }) {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(S.project.modifyProjectInfo, maxLines = 1, softWrap = false)
                         }
-                        Button(onClick = onDismiss, shape = MaterialTheme.shapes.medium) {
+                        StudioButton(onClick = onDismiss, shape = MaterialTheme.shapes.medium) {
                             Text(S.common.close, maxLines = 1, softWrap = false)
                         }
                     }
@@ -3407,7 +3417,7 @@ fun ProjectDetailEditDialog(
                 }
             },
             confirmButton = {
-                Button(
+                StudioButton(
                     onClick = {
                         if (editWText.isNotBlank()) {
                             viewModel.updateWordItem(target, editWText, editWRemark)
@@ -3419,7 +3429,7 @@ fun ProjectDetailEditDialog(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { wordBeingEdited = null }) {
+                StudioTextButton(onClick = { wordBeingEdited = null }) {
                     Text(S.common.cancel)
                 }
             }
@@ -3503,7 +3513,7 @@ private fun WirelessHomeBackupBanner(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onRescuePending,
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -3536,7 +3546,7 @@ private fun WirelessHomeBackupBanner(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(
+                            StudioIconButton(
                                 onClick = { onDeleteCapsule(cap) },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -3554,7 +3564,7 @@ private fun WirelessHomeBackupBanner(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Button(
+                            StudioButton(
                                 onClick = { onImportCapsule(cap) },
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -3566,7 +3576,7 @@ private fun WirelessHomeBackupBanner(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("归入本机项目", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { onExportCapsuleZip(cap) },
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),

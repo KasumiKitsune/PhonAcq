@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
@@ -53,6 +52,10 @@ import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.rememberStudioInteraction
 import kotlinx.coroutines.delay
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.studioClickable
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -181,7 +184,7 @@ fun FieldworkEncyclopediaScreen(
                             }
                         },
                         navigationIcon = {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onBack,
                                 modifier = Modifier.testTag("encyclopedia_back_button")
                             ) {
@@ -475,7 +478,7 @@ private fun EncyclopediaSearchAndVolumeBar(
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = { onSearchQueryChange("") },
                                 modifier = Modifier
                                     .size(28.dp)
@@ -532,7 +535,7 @@ private fun EncyclopediaSearchAndVolumeBar(
                 },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
-                        IconButton(
+                        StudioIconButton(
                             onClick = { onSearchQueryChange("") },
                             modifier = Modifier
                                 .size(32.dp)
@@ -654,7 +657,7 @@ private fun VolumeFilterChip(
             .clip(MaterialTheme.shapes.medium)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .studioClickable(shape = RoundedCornerShape(10.dp), interactionSource = hoverSrc, onClick = onClick)
+            .studioClickable(shape = MaterialTheme.shapes.small, interactionSource = hoverSrc, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp),
@@ -860,7 +863,7 @@ private fun EncyclopediaEntryBodyContent(
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable { onClickRelated(rel.id) }
+                            .studioClickable { onClickRelated(rel.id) }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -921,7 +924,7 @@ private fun ExpandableEncyclopediaCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggle)
+                    .studioClickable(onClick = onToggle)
                     .padding(horizontal = 15.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1023,7 +1026,7 @@ private fun EncyclopediaPrevNextBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (prevEntry != null) {
-            OutlinedButton(
+            StudioOutlinedButton(
                 onClick = { onSelectEntry(prevEntry) },
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
@@ -1045,7 +1048,7 @@ private fun EncyclopediaPrevNextBar(
         Spacer(modifier = Modifier.width(12.dp))
 
         if (nextEntry != null) {
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = { onSelectEntry(nextEntry) },
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
@@ -1104,14 +1107,14 @@ private fun EncyclopediaEmptySearchView(
         Spacer(modifier = Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (selectedVolume != null) {
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onSearchAllVolumes,
                     shape = MaterialTheme.shapes.medium
                 ) {
                     Text("在全部五大卷中查找", fontWeight = FontWeight.Bold)
                 }
             }
-            OutlinedButton(
+            StudioOutlinedButton(
                 onClick = onClearSearch,
                 shape = MaterialTheme.shapes.medium
             ) {

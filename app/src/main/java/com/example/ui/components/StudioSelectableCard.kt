@@ -68,9 +68,9 @@ fun StudioSelectableCard(
             )
             .clip(shape)
             .hoverable(interactionSource)
-            .clickable(
+            .studioClickable(
+                shape = shape,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     } else {

@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.hoverable
@@ -70,6 +69,8 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.studioClickable
 
 private const val ELLIPSE_SEGMENTS = 40
 private val VOWEL_LABEL_TEXT_STYLE = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -666,7 +667,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                     ) {
-                        IconButton(
+                        StudioIconButton(
                             onClick = {
                                 val nz = (zoomScale / 1.35f).coerceAtLeast(1f)
                                 zoomScale = nz
@@ -685,7 +686,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                             modifier = Modifier
                                 .clip(MaterialTheme.shapes.extraSmall)
                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                .clickable {
+                                .studioClickable {
                                     zoomScale = 1f
                                     panOffset = Offset.Zero
                                 }
@@ -699,7 +700,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
-                        IconButton(
+                        StudioIconButton(
                             onClick = {
                                 val nz = (zoomScale * 1.35f).coerceAtMost(3.5f)
                                 zoomScale = nz
@@ -947,7 +948,7 @@ private fun MacroRhymeGroupChip(
             .hoverable(interactionSource)
             .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .studioClickable(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.small,
                 interactionSource = interactionSource,
                 onClick = onClick
             )

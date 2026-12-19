@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +30,7 @@ import com.example.textgrid.model.TextGridWrapMode
 import com.example.ui.components.StudioAdaptiveSheet
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioSwitchRow
+import com.example.ui.components.StudioIconButton
 
 /**
  * Clean, minimal quick display settings sheet for the full-screen read-only TextGrid viewer.
@@ -72,7 +72,7 @@ fun TextGridQuickSettingsSheet(
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface
                 )
-                IconButton(
+                StudioIconButton(
                     onClick = requestClose,
                     modifier = Modifier.size(32.dp)
                 ) {

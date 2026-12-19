@@ -153,6 +153,11 @@ object StudioMotion {
         easing = FastOutSlowInEasing
     )
 
+    fun <T> pressOverlayTween(): TweenSpec<T> = tween(
+        durationMillis = 60,
+        easing = FastOutSlowInEasing
+    )
+
     fun <T> linearProgressTween(durationMillis: Int = 55): TweenSpec<T> = tween(
         durationMillis = durationMillis.coerceIn(1, MICRO_MS),
         easing = LinearEasing

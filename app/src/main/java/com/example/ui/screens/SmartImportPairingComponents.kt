@@ -5,7 +5,6 @@ import androidx.compose.animation.animateContentSize
 import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,15 +46,12 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +96,10 @@ import com.example.utils.StagedImportItem
 import com.example.utils.TextGridPairingRow
 import java.io.File
 import java.util.Locale
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 internal data class KindVisualStyle(
     val containerColor: Color,
@@ -318,7 +318,7 @@ internal fun StagedImportFileRow(
                 }
             }
 
-            IconButton(
+            StudioIconButton(
                 onClick = onRemove,
                 enabled = enabled,
                 modifier = Modifier
@@ -420,7 +420,7 @@ internal fun TextGridQueuePreviewCard(
                         Spacer(modifier = Modifier.weight(1f))
 
                         if (openTargetFile != null) {
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = { onOpenVisualViewer(openTargetFile, pairedAudio) },
                                 enabled = enabled,
                                 shape = MaterialTheme.shapes.medium,
@@ -786,7 +786,7 @@ private fun SingleArchivePreviewCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (allWords.size > 12) {
-                                IconButton(
+                                StudioIconButton(
                                     onClick = {
                                         showSearchBar = !showSearchBar
                                         if (!showSearchBar) searchQuery = ""
@@ -812,7 +812,7 @@ private fun SingleArchivePreviewCard(
                                     remainingCount > 100 -> SSmartImport.archivePreviewExpandMore
                                     else -> SSmartImport.archivePreviewExpandAll
                                 }
-                                TextButton(
+                                StudioTextButton(
                                     onClick = {
                                         visibleLimit = if (isShowingAll) {
                                             initialLimit
@@ -855,7 +855,7 @@ private fun SingleArchivePreviewCard(
                             },
                             trailingIcon = if (searchQuery.isNotEmpty()) {
                                 {
-                                    IconButton(onClick = { searchQuery = "" }) {
+                                    StudioIconButton(onClick = { searchQuery = "" }) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
                                             contentDescription = S.common.close,
@@ -944,7 +944,7 @@ private fun SingleArchivePreviewCard(
                             ) {
                                 if (remaining > 0) {
                                     val nextStep = minOf(remaining, 100)
-                                    FilledTonalButton(
+                                    StudioFilledTonalButton(
                                         onClick = {
                                             visibleLimit = if (remaining <= 100) {
                                                 indexedFilteredWords.size
@@ -987,7 +987,7 @@ private fun SingleArchivePreviewCard(
                                     }
                                 }
                                 if (visibleLimit > initialLimit) {
-                                    TextButton(
+                                    StudioTextButton(
                                         onClick = { visibleLimit = initialLimit },
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier
@@ -1120,7 +1120,7 @@ private fun ArchiveWordPreviewItemRow(
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .studioClickable(shape = RoundedCornerShape(11.dp), interactionSource = hoverSrc, onClick = onToggleExpand)
+                        .studioClickable(shape = MaterialTheme.shapes.medium, interactionSource = hoverSrc, onClick = onToggleExpand)
                 } else {
                     Modifier
                 }
@@ -1291,7 +1291,7 @@ internal fun WordlistOnlyPreviewCard(
                 ) {
                     if (remaining > 0) {
                         val nextStep = minOf(remaining, 100)
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = {
                                 visibleLimit = if (remaining <= 100) newWords.size else visibleLimit + nextStep
                             },
@@ -1329,7 +1329,7 @@ internal fun WordlistOnlyPreviewCard(
                         }
                     }
                     if (visibleLimit > initialLimit) {
-                        TextButton(
+                        StudioTextButton(
                             onClick = { visibleLimit = initialLimit },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
@@ -1432,7 +1432,7 @@ internal fun AudioPairingPreviewRow(
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .studioClickable(shape = RoundedCornerShape(12.dp), interactionSource = hoverSrc, onClick = onClickRebind)
+                        .studioClickable(shape = MaterialTheme.shapes.medium, interactionSource = hoverSrc, onClick = onClickRebind)
                 } else {
                     Modifier
                 }
@@ -1670,7 +1670,7 @@ internal fun WordRebindPickerDialog(
                             .defaultMinSize(minHeight = 44.dp)
                             .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable {
+                            .studioClickable {
                                 onSelectOverride(SmartImportEngine.OVERRIDE_AUTO_CREATE)
                             }
                     ) {
@@ -1703,7 +1703,7 @@ internal fun WordRebindPickerDialog(
                             .defaultMinSize(minHeight = 44.dp)
                             .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable {
+                            .studioClickable {
                                 onSelectOverride(SmartImportEngine.OVERRIDE_SKIP)
                             }
                     ) {
@@ -1754,7 +1754,7 @@ internal fun WordRebindPickerDialog(
                                     .defaultMinSize(minHeight = 44.dp)
                                     .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable { onSelectOverride(cw.key) }
+                                    .studioClickable { onSelectOverride(cw.key) }
                             ) {
                             Row(
                                 modifier = Modifier
@@ -1810,10 +1810,10 @@ internal fun WordRebindPickerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { onSelectOverride(null) }) {
+                    StudioTextButton(onClick = { onSelectOverride(null) }) {
                         Text(SSmartImport.rebindRestoreAutoAction, fontSize = 12.5.sp)
                     }
-                    TextButton(onClick = onDismiss) {
+                    StudioTextButton(onClick = onDismiss) {
                         Text(S.common.cancel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }

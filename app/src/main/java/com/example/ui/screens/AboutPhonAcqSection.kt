@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,18 +35,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +73,12 @@ import com.example.utils.AppUpdateController
 import com.example.utils.AppUpdateManager
 import com.example.utils.AppUpdatePlatformBridge
 import com.example.utils.AppUpdateUiState
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 private const val URL_AUTHOR_GITHUB = "https://github.com/KasumiKitsune"
 private const val URL_REPO_PHONACQ = "https://github.com/KasumiKitsune/PhonAcq"
@@ -138,7 +138,7 @@ fun AboutPhonAcqDialog(
                                 )
                             }
                         }
-                        IconButton(
+                        StudioIconButton(
                             onClick = onDismiss,
                             modifier = Modifier.testTag("about_dialog_close_icon")
                         ) {
@@ -173,7 +173,7 @@ fun AboutPhonAcqDialog(
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        Button(
+                        StudioButton(
                             onClick = onDismiss,
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
@@ -491,7 +491,7 @@ private fun AboutLinkItemCard(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onOpen)
+            .studioClickable(onClick = onOpen)
             .testTag(testTag)
     ) {
         Column(
@@ -567,7 +567,7 @@ private fun AboutLinkItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onCopy,
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -578,7 +578,7 @@ private fun AboutLinkItemCard(
                             modifier = Modifier.size(15.dp)
                         )
                     }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpen,
                         modifier = Modifier.size(34.dp)
                     ) {
@@ -658,7 +658,7 @@ private fun AboutUpdatePanel(
                                 color = colorScheme.onSurfaceVariant
                             )
                         }
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = onCheckUpdates,
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -734,7 +734,7 @@ private fun AboutUpdatePanel(
                                 )
                             }
                         }
-                        TextButton(
+                        StudioTextButton(
                             onClick = onCheckUpdates,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
@@ -844,7 +844,7 @@ private fun AboutUpdatePanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (asset != null) {
-                            Button(
+                            StudioButton(
                                 onClick = onStartDownload,
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -867,7 +867,7 @@ private fun AboutUpdatePanel(
                                     softWrap = false
                                 )
                             }
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { onOpenReleasePage(release.htmlUrl) },
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -889,7 +889,7 @@ private fun AboutUpdatePanel(
                                 )
                             }
                         } else {
-                            Button(
+                            StudioButton(
                                 onClick = { onOpenReleasePage(release.htmlUrl) },
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -937,7 +937,7 @@ private fun AboutUpdatePanel(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
+                        StudioTextButton(
                             onClick = onCancelDownload,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier
@@ -1075,7 +1075,7 @@ private fun AboutUpdatePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
+                        StudioButton(
                             onClick = onInstallDownloaded,
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -1093,7 +1093,7 @@ private fun AboutUpdatePanel(
                             )
                         }
                         if (AppUpdatePlatformBridge.supportsRevealFolder()) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = onOpenFolder,
                                 shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -1145,7 +1145,7 @@ private fun AboutUpdatePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = {
                                 if (state.pendingRelease != null) {
                                     onStartDownload()
@@ -1174,7 +1174,7 @@ private fun AboutUpdatePanel(
                                 softWrap = false
                             )
                         }
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = { onOpenReleasePage(state.releaseUrl) },
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),

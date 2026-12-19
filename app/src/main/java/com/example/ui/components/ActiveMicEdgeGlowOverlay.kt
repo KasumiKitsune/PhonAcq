@@ -8,7 +8,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import kotlinx.coroutines.delay
+import com.example.ui.components.studioClickable
 
 /**
  * Non-interactive full-screen perimeter edge-glow + Toast notifier triggered on the active microphone
@@ -285,7 +285,7 @@ fun MicEndpointStatusBadge(
         border = BorderStroke(if (isThisDeviceActiveMic) 1.4.dp else 1.dp, borderCol),
         modifier = modifier
             .clip(CircleShape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.studioClickable(onClick = onClick) else Modifier)
             .testTag(testTag)
     ) {
         Row(

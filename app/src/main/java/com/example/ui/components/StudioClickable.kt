@@ -1,8 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -17,14 +17,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -67,6 +71,14 @@ private class StudioShapeIndicationNode(
 
     private val animatedOverlayAlpha = Animatable(0f)
     private val animatedFocusAlpha = Animatable(0f)
+    private var cachedFillSize: Size = Size.Unspecified
+    private var cachedFillLayoutDirection: LayoutDirection? = null
+    private var cachedFillDensity: Float = Float.NaN
+    private var cachedFillOutline: Outline? = null
+    private var cachedFocusSize: Size = Size.Unspecified
+    private var cachedFocusLayoutDirection: LayoutDirection? = null
+    private var cachedFocusDensity: Float = Float.NaN
+    private var cachedFocusOutline: Outline? = null
 
     override fun onAttach() {
         coroutineScope.launch {
@@ -98,12 +110,16 @@ private class StudioShapeIndicationNode(
                 }
                 val targetFocus = if (isFocused) 1f else 0f
 
-                val overlayDurationMs = if (isPressed && showPressOverlay) 60 else StudioMotion.MICRO_MS
+                val overlaySpec = if (isPressed && showPressOverlay) {
+                    StudioMotion.pressOverlayTween<Float>()
+                } else {
+                    StudioMotion.microTween<Float>()
+                }
                 overlayJob?.cancel()
                 overlayJob = launch {
                     animatedOverlayAlpha.animateTo(
                         targetValue = targetOverlay,
-                        animationSpec = tween(durationMillis = overlayDurationMs)
+                        animationSpec = overlaySpec
                     )
                 }
 
@@ -111,7 +127,7 @@ private class StudioShapeIndicationNode(
                 focusJob = launch {
                     animatedFocusAlpha.animateTo(
                         targetValue = targetFocus,
-                        animationSpec = tween(durationMillis = StudioMotion.MICRO_MS)
+                        animationSpec = StudioMotion.microTween<Float>()
                     )
                 }
             }
@@ -124,7 +140,21 @@ private class StudioShapeIndicationNode(
 
         val overlayAlpha = animatedOverlayAlpha.value
         if (overlayAlpha > 0.003f) {
-            val fillOutline = shape.createOutline(size, layoutDirection, this)
+            val fillOutline = if (
+                cachedFillOutline != null &&
+                cachedFillSize == size &&
+                cachedFillLayoutDirection == layoutDirection &&
+                cachedFillDensity == density
+            ) {
+                cachedFillOutline!!
+            } else {
+                shape.createOutline(size, layoutDirection, this).also {
+                    cachedFillSize = size
+                    cachedFillLayoutDirection = layoutDirection
+                    cachedFillDensity = density
+                    cachedFillOutline = it
+                }
+            }
             drawOutline(
                 outline = fillOutline,
                 color = tintColor.copy(alpha = overlayAlpha)
@@ -138,11 +168,26 @@ private class StudioShapeIndicationNode(
             val insetWidth = (size.width - strokePx).coerceAtLeast(0f)
             val insetHeight = (size.height - strokePx).coerceAtLeast(0f)
             if (insetWidth > 0f && insetHeight > 0f) {
-                val focusOutline = shape.createOutline(
-                    size = Size(insetWidth, insetHeight),
-                    layoutDirection = layoutDirection,
-                    density = this
-                )
+                val insetSize = Size(insetWidth, insetHeight)
+                val focusOutline = if (
+                    cachedFocusOutline != null &&
+                    cachedFocusSize == insetSize &&
+                    cachedFocusLayoutDirection == layoutDirection &&
+                    cachedFocusDensity == density
+                ) {
+                    cachedFocusOutline!!
+                } else {
+                    shape.createOutline(
+                        size = insetSize,
+                        layoutDirection = layoutDirection,
+                        density = this
+                    ).also {
+                        cachedFocusSize = insetSize
+                        cachedFocusLayoutDirection = layoutDirection
+                        cachedFocusDensity = density
+                        cachedFocusOutline = it
+                    }
+                }
                 val ringColor = tintColor.copy(alpha = 0.72f * focusAlpha)
                 translate(left = inset, top = inset) {
                     drawOutline(
@@ -177,12 +222,65 @@ fun rememberStudioShapeIndication(
 }
 
 /**
+ * Applies a desktop-only hover pointer icon: [PointerIcon.Hand] when [enabled] is true,
+ * or [PointerIcon.Default] when [enabled] is false. No-op on Android touch devices.
+ */
+fun Modifier.desktopHandCursor(enabled: Boolean = true): Modifier =
+    if (DesktopAdaptiveState.isDesktopPlatform) {
+        this.pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+    } else {
+        this
+    }
+
+/**
+ * Drop-in replacement for [Modifier.clickable] that automatically applies
+ * [Modifier.desktopHandCursor] on desktop platforms while leaving Android touch behavior unchanged.
+ */
+fun Modifier.studioClickable(
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    onClick: () -> Unit
+): Modifier = this
+    .desktopHandCursor(enabled)
+    .clickable(
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick
+    )
+
+/**
+ * Drop-in replacement for [Modifier.clickable] with explicit [interactionSource] and [indication]
+ * that automatically applies [Modifier.desktopHandCursor] on desktop platforms while leaving
+ * Android touch behavior unchanged.
+ */
+fun Modifier.studioClickable(
+    interactionSource: MutableInteractionSource?,
+    indication: Indication?,
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    onClick: () -> Unit
+): Modifier = this
+    .desktopHandCursor(enabled)
+    .clickable(
+        interactionSource = interactionSource,
+        indication = indication,
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick
+    )
+
+/**
  * Shared shape-aware clickable modifier for custom controls across Android and Desktop.
  *
  * Replaces `clickable(interactionSource = ..., indication = null)` so every custom control:
  * 1. Displays a `2.dp` primary keyboard focus ring matching its exact [shape] outline.
  * 2. Provides immediate subtle press feedback without layout shift.
  * 3. Suppresses default hover overlays (`showHoverOverlay = false`) to avoid double hover tints.
+ * 4. Shows [PointerIcon.Hand] on desktop platforms when [enabled] (no-op on Android).
  */
 @Composable
 fun Modifier.studioClickable(
@@ -202,14 +300,16 @@ fun Modifier.studioClickable(
         showHoverOverlay = showHoverOverlay,
         showPressOverlay = showPressOverlay
     )
-    return this.clickable(
-        interactionSource = interactionSource,
-        indication = indication,
-        enabled = enabled,
-        onClickLabel = onClickLabel,
-        role = role,
-        onClick = onClick
-    )
+    return this
+        .desktopHandCursor(enabled)
+        .clickable(
+            interactionSource = interactionSource,
+            indication = indication,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onClick = onClick
+        )
 }
 
 /**
@@ -238,15 +338,17 @@ fun Modifier.studioCombinedClickable(
         showHoverOverlay = showHoverOverlay,
         showPressOverlay = showPressOverlay
     )
-    return this.combinedClickable(
-        interactionSource = interactionSource,
-        indication = indication,
-        enabled = enabled,
-        onClickLabel = onClickLabel,
-        role = role,
-        onLongClickLabel = onLongClickLabel,
-        onLongClick = onLongClick,
-        onDoubleClick = onDoubleClick,
-        onClick = onClick
-    )
+    return this
+        .desktopHandCursor(enabled)
+        .combinedClickable(
+            interactionSource = interactionSource,
+            indication = indication,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onLongClickLabel = onLongClickLabel,
+            onLongClick = onLongClick,
+            onDoubleClick = onDoubleClick,
+            onClick = onClick
+        )
 }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -67,6 +66,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.*
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.studioClickable
 
 /**
  * Dual-layer Tone Summary Banner showing Corpus Canonical Tone Category alongside Raw Token Value,
@@ -421,7 +422,7 @@ fun SingleWordWidebandSpectrogramCard(
                     )
                 }
                 if (onTogglePlay != null && audioMeta?.exists == true) {
-                    FilledTonalIconButton(
+                    StudioFilledTonalIconButton(
                         onClick = onTogglePlay,
                         modifier = Modifier
                             .size(36.dp)
@@ -1609,7 +1610,7 @@ fun SingleWordDynamicVowelCard(
                             border = BorderStroke(1.dp, if (isHidden) MaterialTheme.colorScheme.outlineVariant else col.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .clip(MaterialTheme.shapes.small)
-                                .clickable {
+                                .studioClickable {
                                     if (onToggleOtherSpeakerVisibility != null) {
                                         onToggleOtherSpeakerVisibility(entry.speaker.id)
                                     } else {

@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,6 +50,7 @@ import com.example.ui.theme.LocalPhoneticFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import com.example.ui.components.StudioIconButton
 
 /**
  * Compact read-only mini preview strip for Export, Smart Import, and Desktop File Inspector.
@@ -134,7 +134,7 @@ fun TextGridMiniStrip(
                 )
 
                 if (onOpenFullViewer != null) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenFullViewer,
                         modifier = Modifier.size(28.dp)
                     ) {

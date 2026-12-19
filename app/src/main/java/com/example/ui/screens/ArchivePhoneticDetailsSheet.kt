@@ -11,7 +11,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -81,6 +80,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.studioClickable
 
 private fun crossSpeakerPlayTagId(wordId: Long, speakerId: Long): Long =
     -(2L shl 40) - ((wordId and 0xFFFFL) shl 24) - (speakerId and 0xFF_FFFFL)
@@ -468,7 +472,7 @@ fun PhoneticDetailsContent(
                                     .studioAnimateSize()
                                     .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .clickable {
+                                    .studioClickable {
                                         viewModel.toggleManualQualityFlag(word)
                                         Toast.makeText(
                                             context,
@@ -526,7 +530,7 @@ fun PhoneticDetailsContent(
                             }
                         }
 
-                        FilledTonalIconButton(
+                        StudioFilledTonalIconButton(
                             onClick = onDismiss,
                             modifier = Modifier.size(34.dp),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -800,7 +804,7 @@ fun PhoneticDetailsContent(
                                                         Modifier
                                                     }
                                                 )
-                                                .clickable(enabled = viewModel != null && speaker != null) {
+                                                .studioClickable(enabled = viewModel != null && speaker != null) {
                                                     showManualPitchDialog = true
                                                 }
                                         ) {
@@ -840,7 +844,7 @@ fun PhoneticDetailsContent(
                                                 .studioAnimateSize()
                                                 .clip(MaterialTheme.shapes.extraSmall)
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable(enabled = !isCalibratingPitch) {
+                                                .studioClickable(enabled = !isCalibratingPitch) {
                                                     isCalibratingPitch = true
                                                     viewModel.estimatePitchRangeForSpeaker(speaker) { range ->
                                                         isCalibratingPitch = false
@@ -876,7 +880,7 @@ fun PhoneticDetailsContent(
                                                 .studioAnimateSize()
                                                 .clip(MaterialTheme.shapes.extraSmall)
                                                 .pointerHoverIcon(PointerIcon.Hand)
-                                                .clickable { showManualPitchDialog = true }
+                                                .studioClickable { showManualPitchDialog = true }
                                         ) {
                                             Text(
                                                 text = S.recording.manualPitchButton,
@@ -1379,7 +1383,7 @@ fun PhoneticDetailsContent(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                 modifier = Modifier
                                                     .clip(MaterialTheme.shapes.extraSmall)
-                                                    .clickable { toggleOtherSpeakerVisibility(entry.speaker.id) }
+                                                    .studioClickable { toggleOtherSpeakerVisibility(entry.speaker.id) }
                                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                                             ) {
                                                 Box(
@@ -1438,7 +1442,7 @@ fun PhoneticDetailsContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = {
                                 if (isSequentialPlaying && sequentialPlayJob?.isActive == true) {
                                     stopSequentialPlay(stopAudio = true)
@@ -1595,7 +1599,7 @@ fun PhoneticDetailsContent(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             if (!isCurrentSpk) {
-                                                IconButton(
+                                                StudioIconButton(
                                                     onClick = { toggleOtherSpeakerVisibility(item.speaker.id) },
                                                     modifier = Modifier.size(32.dp)
                                                 ) {
@@ -1607,7 +1611,7 @@ fun PhoneticDetailsContent(
                                                     )
                                                 }
                                             }
-                                            FilledTonalIconButton(
+                                            StudioFilledTonalIconButton(
                                                 onClick = {
                                                     stopSequentialPlay()
                                                     viewModel.playSpecificAudioFile(item.audioFile, tagId)
@@ -1690,7 +1694,7 @@ fun PhoneticDetailsContent(
                                             )
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            FilledTonalIconButton(
+                                            StudioFilledTonalIconButton(
                                                 onClick = {
                                                     stopSequentialPlay()
                                                     viewModel.playSpecificAudioFile(file, takePlayId)
@@ -1704,7 +1708,7 @@ fun PhoneticDetailsContent(
                                                 )
                                             }
                                             if (!isCurrentTake) {
-                                                OutlinedButton(
+                                                StudioOutlinedButton(
                                                     onClick = {
                                                         viewModel.selectTakeForWord(word, file)
                                                         Toast.makeText(context, S.archive.switchedTakeToast, Toast.LENGTH_SHORT).show()
@@ -2065,7 +2069,7 @@ fun PhoneticDetailsContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        StudioOutlinedButton(
                             onClick = { exportOrShareSingleTextGrid(textGridPreview) },
                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                             modifier = Modifier
@@ -2075,7 +2079,7 @@ fun PhoneticDetailsContent(
                             Text(".TextGrid", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                         if (activeAudioExists && activeAudioFile != null) {
-                            FilledTonalButton(
+                            StudioFilledTonalButton(
                                 onClick = {
                                     val spkCode = String.format(java.util.Locale.US, "SPK%02d", speaker?.id ?: 1L)
                                     val idxStr = String.format(java.util.Locale.US, "%03d", word.originalIndex + 1)

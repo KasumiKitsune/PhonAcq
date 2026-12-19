@@ -10,7 +10,6 @@ import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -68,6 +67,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.tan
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 private data class RecordingTipPage(
     val canvasIndex: Int,
@@ -327,7 +331,7 @@ fun RecordingTipsDialog(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             if (!isLastPage) {
-                                TextButton(
+                                StudioTextButton(
                                     onClick = onDismiss,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
@@ -345,7 +349,7 @@ fun RecordingTipsDialog(
                                     )
                                 }
                             }
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier
                                     .size(32.dp)
@@ -440,7 +444,7 @@ fun RecordingTipsDialog(
                                                     .hoverable(hoverSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .studioClickable(
-                                                        shape = RoundedCornerShape(10.dp),
+                                                        shape = MaterialTheme.shapes.small,
                                                         interactionSource = hoverSrc
                                                     ) {
                                                         scope.launch {
@@ -587,7 +591,7 @@ fun RecordingTipsDialog(
                                                         .width(dotWidth)
                                                         .clip(CircleShape)
                                                         .background(dotColor)
-                                                        .clickable {
+                                                        .studioClickable {
                                                             scope.launch { pagerState.animateScrollToPage(index) }
                                                         }
                                                 )
@@ -598,7 +602,7 @@ fun RecordingTipsDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = {
                                                     if (!isFirstPage) {
                                                         scope.launch {
@@ -627,7 +631,7 @@ fun RecordingTipsDialog(
                                                     softWrap = false
                                                 )
                                             }
-                                            Button(
+                                            StudioButton(
                                                 onClick = {
                                                     if (!isLastPage) {
                                                         scope.launch {
@@ -755,7 +759,7 @@ fun RecordingTipsDialog(
                                                         .width(dotWidth)
                                                         .clip(CircleShape)
                                                         .background(dotColor)
-                                                        .clickable {
+                                                        .studioClickable {
                                                             scope.launch { pagerState.animateScrollToPage(index) }
                                                         }
                                                 )
@@ -768,7 +772,7 @@ fun RecordingTipsDialog(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             if (!isFirstPage) {
-                                                OutlinedButton(
+                                                StudioOutlinedButton(
                                                     onClick = {
                                                         scope.launch {
                                                             pagerState.animateScrollToPage(pagerState.currentPage - 1)
@@ -788,7 +792,7 @@ fun RecordingTipsDialog(
                                                 }
                                                 Spacer(modifier = Modifier.width(8.dp))
                                             }
-                                            Button(
+                                            StudioButton(
                                                 onClick = {
                                                     if (!isLastPage) {
                                                         scope.launch {
@@ -916,7 +920,7 @@ fun RecordingTipsDialog(
                                                 .width(dotWidth)
                                                 .clip(CircleShape)
                                                 .background(dotColor)
-                                                .clickable {
+                                                .studioClickable {
                                                     scope.launch {
                                                         pagerState.animateScrollToPage(index)
                                                     }
@@ -930,7 +934,7 @@ fun RecordingTipsDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     if (!isFirstPage) {
-                                        TextButton(
+                                        StudioTextButton(
                                             onClick = {
                                                 scope.launch {
                                                     pagerState.animateScrollToPage(pagerState.currentPage - 1)
@@ -948,7 +952,7 @@ fun RecordingTipsDialog(
                                             )
                                         }
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = {
                                             if (!isLastPage) {
                                                 scope.launch {

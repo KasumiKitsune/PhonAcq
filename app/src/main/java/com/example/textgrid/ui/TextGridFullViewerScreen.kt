@@ -39,11 +39,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import com.example.ui.components.StudioFilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -88,6 +86,9 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.desktopHandCursor
 
 /**
  * Pure read-only full-screen Dual-Scale TextGrid viewer (mobile portrait/landscape + desktop).
@@ -204,7 +205,7 @@ fun TextGridFullViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = {
+                StudioIconButton(onClick = {
                     onStopPlayback()
                     onClose()
                 }) {
@@ -243,7 +244,7 @@ fun TextGridFullViewerScreen(
                     palette = palette
                 )
 
-                IconButton(
+                StudioIconButton(
                     onClick = { showQuickSettings = true },
                     modifier = Modifier.size(36.dp)
                 ) {
@@ -256,7 +257,7 @@ fun TextGridFullViewerScreen(
                 }
 
                 Box {
-                    IconButton(
+                    StudioIconButton(
                         onClick = { showMoreMenu = true },
                         modifier = Modifier.size(36.dp)
                     ) {
@@ -274,6 +275,7 @@ fun TextGridFullViewerScreen(
                         DropdownMenuItem(
                             text = { Text(str.copySource) },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                            modifier = Modifier.desktopHandCursor(),
                             onClick = {
                                 showMoreMenu = false
                                 if (useRawOverride && rawSourceOverride != null) {
@@ -298,6 +300,7 @@ fun TextGridFullViewerScreen(
                             DropdownMenuItem(
                                 text = { Text(str.exportTextGrid) },
                                 leadingIcon = { Icon(Icons.Default.Download, null, modifier = Modifier.size(18.dp)) },
+                                modifier = Modifier.desktopHandCursor(),
                                 onClick = {
                                     showMoreMenu = false
                                     if (useRawOverride && rawSourceOverride != null) {
@@ -321,6 +324,7 @@ fun TextGridFullViewerScreen(
                             DropdownMenuItem(
                                 text = { Text(str.exportSvg) },
                                 leadingIcon = { Icon(Icons.Default.Image, null, modifier = Modifier.size(18.dp)) },
+                                modifier = Modifier.desktopHandCursor(),
                                 onClick = {
                                     showMoreMenu = false
                                     scope.launch {
@@ -570,7 +574,7 @@ fun TextGridFullViewerScreen(
                         val iv = (activeDoc.tiers.getOrNull(selection!!.tierIndexOrNull ?: -1) as? TextGridTier.IntervalTier)
                             ?.intervals?.getOrNull((selection as TextGridSelection.Interval).itemIndex)
                         if (iv != null && iv.xmax > iv.xmin) {
-                            TextButton(
+                            StudioTextButton(
                                 onClick = {
                                     val pad = max(0.05, (iv.xmax - iv.xmin) * 0.35)
                                     val s = max(activeDoc.xmin, iv.xmin - pad)
@@ -611,7 +615,7 @@ fun TextGridFullViewerScreen(
                     },
                     modifier = Modifier.size(36.dp)
                 ) {
-                    IconButton(
+                    StudioIconButton(
                         enabled = hasAudio,
                         onClick = {
                             if (isPlaying) {
@@ -655,7 +659,7 @@ fun TextGridFullViewerScreen(
                 }
 
                 if (viewDomain != null) {
-                    TextButton(
+                    StudioTextButton(
                         onClick = { viewDomain = null },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
@@ -680,7 +684,7 @@ fun TextGridFullViewerScreen(
                     )
 
                     // Loop toggle button
-                    IconButton(
+                    StudioIconButton(
                         onClick = { loopEnabled = !loopEnabled },
                         modifier = Modifier.size(34.dp)
                     ) {

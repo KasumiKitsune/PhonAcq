@@ -44,6 +44,8 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.utils.WordImageManager
 import com.example.viewmodel.RecordingViewModel
 import com.example.viewmodel.RecordingViewModelFactory
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioOutlinedButton
 
 class MainActivity : ComponentActivity() {
   private lateinit var viewModel: RecordingViewModel
@@ -157,7 +159,7 @@ class MainActivity : ComponentActivity() {
                     lineHeight = 22.sp
                   )
                   Spacer(modifier = Modifier.height(28.dp))
-                  Button(
+                  StudioButton(
                     onClick = {
                       val permanentlyDenied = hasRequestedPermissionOnce &&
                         !ActivityCompat.shouldShowRequestPermissionRationale(
@@ -179,7 +181,7 @@ class MainActivity : ComponentActivity() {
                     Text(S.permissions.enableMicButton, fontWeight = FontWeight.Bold)
                   }
                   Spacer(modifier = Modifier.height(10.dp))
-                  OutlinedButton(
+                  StudioOutlinedButton(
                     onClick = { openAppSettings() },
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().height(46.dp)

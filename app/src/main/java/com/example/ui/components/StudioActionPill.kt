@@ -145,9 +145,9 @@ fun StudioActionPill(
                 if (enabled) {
                     Modifier
                         .hoverable(interactionSource)
-                        .clickable(
+                        .studioClickable(
+                            shape = shape,
                             interactionSource = interactionSource,
-                            indication = null,
                             onClick = onClick
                         )
                 } else {

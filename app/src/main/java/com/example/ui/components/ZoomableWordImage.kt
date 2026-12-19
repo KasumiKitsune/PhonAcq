@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -61,6 +60,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.studioClickable
 
 private class ZoomAnimJobHolder(var job: Job? = null)
 
@@ -302,7 +302,7 @@ fun ZoomableWordImage(
                     shadowElevation = 2.dp,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable { animateResetZoom() }
+                        .studioClickable { animateResetZoom() }
                         .testTag("reset_word_image_zoom_chip")
                 ) {
                     Row(

@@ -15,7 +15,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -96,6 +95,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * Investigator-facing 遥控端 (Remote Controller) fieldwork console in Material You style.
@@ -402,7 +407,7 @@ fun RemoteControllerLinkScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(
+                            StudioTextButton(
                                 onClick = { wireless.clearBanner() },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
@@ -453,7 +458,7 @@ fun RemoteControllerLinkScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
+                                StudioButton(
                                     onClick = {
                                         wireless.launchHostingSession(
                                             hostRole = LinkRole.CONTROLLER,
@@ -471,7 +476,7 @@ fun RemoteControllerLinkScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("重新等待连接", maxLines = 1, softWrap = false)
                                 }
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = onExitSession,
                                     shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_exit_button")
@@ -708,7 +713,7 @@ fun RemoteControllerLinkScreen(
                     Text(S.wireless.noHeadphonesBody)
                 },
                 confirmButton = {
-                    Button(
+                    StudioButton(
                         onClick = {
                             showHeadphoneGuardDialog = false
                             earMonitorStartJob?.cancel()
@@ -724,7 +729,7 @@ fun RemoteControllerLinkScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showHeadphoneGuardDialog = false }) {
+                    StudioTextButton(onClick = { showHeadphoneGuardDialog = false }) {
                         Text(S.common.cancel, maxLines = 1, softWrap = false)
                     }
                 }
@@ -876,7 +881,7 @@ private fun ControllerTopBar(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (showWordDrawerAction) {
                         val listInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = onOpenWordDrawer,
                             interactionSource = listInteraction,
                             modifier = Modifier
@@ -888,7 +893,7 @@ private fun ControllerTopBar(
                         }
                     }
                     val policyInteraction = remember { MutableInteractionSource() }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenPolicySheet,
                         interactionSource = policyInteraction,
                         modifier = Modifier
@@ -899,7 +904,7 @@ private fun ControllerTopBar(
                         Icon(Icons.Default.Tune, contentDescription = S.wireless.promptSettingsDesc, modifier = Modifier.size(21.dp))
                     }
                     val disconnectInteraction = remember { MutableInteractionSource() }
-                    IconButton(
+                    StudioIconButton(
                         onClick = onDisconnect,
                         interactionSource = disconnectInteraction,
                         modifier = Modifier
@@ -1244,7 +1249,7 @@ private fun ControllerCenterStageCard(
                             )
                             if (snapshot.availableProjects.isNotEmpty()) {
                                 val pickProjInteraction = remember { MutableInteractionSource() }
-                                Button(
+                                StudioButton(
                                     onClick = onOpenProjectSwitcher,
                                     interactionSource = pickProjInteraction,
                                     shape = MaterialTheme.shapes.medium,
@@ -1281,7 +1286,7 @@ private fun ControllerCenterStageCard(
                                 fontWeight = FontWeight.Bold,
                                 color = cs.onSurface
                             )
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = onOpenProjectSwitcher,
                                 shape = MaterialTheme.shapes.medium
                             ) {
@@ -1492,7 +1497,7 @@ private fun ControllerCenterStageCard(
                 ) {
                     val canPrev = currentWord != null && snapshot.currentSeqPos > 0
                     val prevInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onPrev,
                         enabled = canPrev,
                         interactionSource = prevInteraction,
@@ -1541,7 +1546,7 @@ private fun ControllerCenterStageCard(
 
                     val canNext = currentWord != null && snapshot.currentSeqPos < snapshot.totalWords - 1
                     val nextInteraction = remember { MutableInteractionSource() }
-                    FilledTonalButton(
+                    StudioFilledTonalButton(
                         onClick = onNext,
                         enabled = canNext,
                         interactionSource = nextInteraction,
@@ -1632,7 +1637,7 @@ private fun ControllerCenterStageCard(
             ) {
                 val auditionEnabled = currentWord?.isRecorded == true
                 val auditionInteraction = remember { MutableInteractionSource() }
-                FilledTonalButton(
+                StudioFilledTonalButton(
                     onClick = onAudition,
                     enabled = auditionEnabled,
                     interactionSource = auditionInteraction,
@@ -1661,7 +1666,7 @@ private fun ControllerCenterStageCard(
 
                 val flagEnabled = currentWord?.isRecorded == true
                 val flagInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onToggleFlag,
                     enabled = flagEnabled,
                     interactionSource = flagInteraction,
@@ -1686,7 +1691,7 @@ private fun ControllerCenterStageCard(
 
                 val jumpEnabled = currentWord != null && snapshot.totalWords > snapshot.recordedCount
                 val jumpInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
+                StudioOutlinedButton(
                     onClick = onJumpNextUnrecorded,
                     enabled = jumpEnabled,
                     interactionSource = jumpInteraction,
@@ -1774,7 +1779,7 @@ private fun ControllerProjectSpeakerDialog(
                                 color = cs.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = onDismiss) {
+                        StudioIconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = S.common.close)
                         }
                     }
@@ -1846,7 +1851,7 @@ private fun ControllerProjectSpeakerDialog(
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
+                            StudioOutlinedButton(
                                 onClick = { showCreateSpeakerForm = !showCreateSpeakerForm },
                                 shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
@@ -1925,7 +1930,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 val clean = newSpkName.trim()
                                                 if (clean.isNotEmpty()) {
@@ -2550,7 +2555,7 @@ private fun ControllerWordListPane(
                     )
                 }
                 val changeListInteraction = remember { MutableInteractionSource() }
-                TextButton(
+                StudioTextButton(
                     onClick = onOpenProjectSwitcher,
                     interactionSource = changeListInteraction,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),

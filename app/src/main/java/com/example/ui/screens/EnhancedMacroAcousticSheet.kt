@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -73,6 +72,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.studioClickable
 
 private enum class MacroWorkbenchBodyState {
     LOADING_SINGLE,
@@ -644,7 +646,7 @@ private fun ProjectAcousticSummarySheetContent(
                                         ) {
                                             if (canExportReport) {
                                                 if (isVeryNarrow) {
-                                                    FilledTonalIconButton(
+                                                    StudioFilledTonalIconButton(
                                                         onClick = triggerExportReport,
                                                         enabled = !isExportingReport,
                                                         modifier = Modifier
@@ -663,7 +665,7 @@ private fun ProjectAcousticSummarySheetContent(
                                                         }
                                                     }
                                                 } else {
-                                                    FilledTonalButton(
+                                                    StudioFilledTonalButton(
                                                         onClick = triggerExportReport,
                                                         enabled = !isExportingReport,
                                                         shape = MaterialTheme.shapes.medium,
@@ -700,7 +702,7 @@ private fun ProjectAcousticSummarySheetContent(
                                                     KeycapBadge(keyText = "Esc")
                                                 }
                                             } else {
-                                                FilledTonalIconButton(
+                                                StudioFilledTonalIconButton(
                                                     onClick = onRequestClose,
                                                     modifier = Modifier
                                                         .size(34.dp)
@@ -1046,7 +1048,7 @@ private fun ProjectAcousticSummarySheetContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (canExportReport) {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = triggerExportReport,
                             enabled = !isExportingReport,
                             shape = MaterialTheme.shapes.medium,
@@ -1066,7 +1068,7 @@ private fun ProjectAcousticSummarySheetContent(
                             }
                         }
                     }
-                    FilledTonalIconButton(
+                    StudioFilledTonalIconButton(
                         onClick = onRequestClose,
                         modifier = Modifier
                             .size(36.dp)

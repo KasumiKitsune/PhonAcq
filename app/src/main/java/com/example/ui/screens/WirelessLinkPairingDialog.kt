@@ -11,7 +11,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -64,6 +63,12 @@ import com.example.ui.components.StudioSwitchRow
 import com.example.ui.components.studioTactile
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.launch
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.StudioTextButton
+import com.example.ui.components.studioClickable
 
 /**
  * PIN-authenticated wireless pairing dialog for connecting two PhonAcq devices
@@ -241,7 +246,7 @@ fun WirelessLinkPairingDialog(
                             }
                         }
                         val closeInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = handleCancelAndDismiss,
                             interactionSource = closeInteraction,
                             modifier = Modifier
@@ -422,7 +427,7 @@ fun WirelessLinkPairingDialog(
                                     }
                                 }
 
-                                // Primary Waiting Button (for the first device opened)
+                                // Primary Waiting StudioButton(for the first device opened)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -435,7 +440,7 @@ fun WirelessLinkPairingDialog(
                                     } else {
                                         "准备就绪，等待对面连接"
                                     }
-                                    Button(
+                                    StudioButton(
                                         onClick = {
                                             wireless.launchHostingSession(
                                                 hostRole = chosenRole,
@@ -472,7 +477,7 @@ fun WirelessLinkPairingDialog(
 
                                     if (onOpenLinkSettings != null) {
                                         val linkSettingsInteraction = remember { MutableInteractionSource() }
-                                        FilledTonalButton(
+                                        StudioFilledTonalButton(
                                             onClick = {
                                                 onDismiss()
                                                 onOpenLinkSettings()
@@ -634,7 +639,7 @@ fun WirelessLinkPairingDialog(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             val enterScreenInteraction = remember { MutableInteractionSource() }
-                                            FilledTonalButton(
+                                            StudioFilledTonalButton(
                                                 onClick = onDismiss,
                                                 interactionSource = enterScreenInteraction,
                                                 shape = MaterialTheme.shapes.medium,
@@ -646,7 +651,7 @@ fun WirelessLinkPairingDialog(
                                                 Text("先进入${activeRole.label}", maxLines = 1, softWrap = false)
                                             }
                                             val cancelHostInteraction = remember { MutableInteractionSource() }
-                                            OutlinedButton(
+                                            StudioOutlinedButton(
                                                 onClick = { wireless.cancelOrDisconnect() },
                                                 interactionSource = cancelHostInteraction,
                                                 shape = MaterialTheme.shapes.medium,
@@ -674,7 +679,7 @@ fun WirelessLinkPairingDialog(
 
                             // Collapsible single-field manual IP fallback (for campus Wi-Fi AP isolation)
                             val manualIpToggleInteraction = remember { MutableInteractionSource() }
-                            TextButton(
+                            StudioTextButton(
                                 onClick = { showManualIp = !showManualIp },
                                 interactionSource = manualIpToggleInteraction,
                                 modifier = Modifier
@@ -732,22 +737,22 @@ fun WirelessLinkPairingDialog(
                                         )
                                         val connectInteraction = remember { MutableInteractionSource() }
                                         val canManualConnect = !isConnecting && manualIpInput.isNotBlank()
-                                        Button(
+                                        StudioButton(
                                             onClick = {
                                                 val raw = manualIpInput.trim()
                                                 if (raw.isBlank()) {
                                                     joinErrorText = S.wireless.errSelectDeviceOrIp
-                                                    return@Button
+                                                    return@StudioButton
                                                 }
                                                 val normalizedPin = pinInput.filter(Char::isDigit)
                                                 if (normalizedPin.length != 6) {
                                                     joinErrorText = S.wireless.errEnter6DigitPin
-                                                    return@Button
+                                                    return@StudioButton
                                                 }
                                                 val parsedEndpoint = parseManualHostPort(raw)
                                                 if (parsedEndpoint == null) {
                                                     joinErrorText = "地址或端口格式无效（支持 IPv4[:端口]、[IPv6]:端口 或纯 IPv6，端口范围 1–65535）"
-                                                    return@Button
+                                                    return@StudioButton
                                                 }
                                                 val (hostPart, portPart) = parsedEndpoint
                                                 isManualConnecting = true
@@ -914,7 +919,7 @@ private fun DiscoveredPeerOneTapCard(
             .clip(MaterialTheme.shapes.large)
             .hoverable(peerInteraction)
             .studioClickable(
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 interactionSource = peerInteraction,
                 enabled = enabled && !isConnecting,
                 onClick = onConnect
@@ -963,7 +968,7 @@ private fun DiscoveredPeerOneTapCard(
                     color = cs.onSurfaceVariant
                 )
             }
-            Button(
+            StudioButton(
                 onClick = onConnect,
                 enabled = enabled && !isConnecting,
                 shape = MaterialTheme.shapes.medium,
@@ -1025,7 +1030,7 @@ private fun RoleOptionCard(
             .clip(MaterialTheme.shapes.large)
             .hoverable(interactionSource)
             .studioClickable(
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 interactionSource = interactionSource,
                 onClick = onClick
             )

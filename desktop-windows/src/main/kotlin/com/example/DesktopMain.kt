@@ -16,7 +16,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.defaultScrollbarStyle
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -100,6 +99,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.example.ui.components.StudioButton
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioFilledTonalIconButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.desktopHandCursor
+import com.example.ui.components.studioClickable
 
 private const val MIN_WINDOW_WIDTH = 480
 private const val MIN_WINDOW_HEIGHT = 560
@@ -952,7 +957,7 @@ private fun DesktopTopStudioBar(
                                     .clip(MaterialTheme.shapes.small)
                                     .hoverable(sidebarInteraction)
                                     .studioClickable(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         interactionSource = sidebarInteraction
                                     ) {
                                         DesktopAdaptiveState.isProjectSidebarCollapsed =
@@ -1037,7 +1042,7 @@ private fun DesktopTopStudioBar(
                                     .clip(MaterialTheme.shapes.small)
                                     .hoverable(micInteraction)
                                     .studioClickable(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         interactionSource = micInteraction
                                     ) {
                                         showDeviceMenu = true
@@ -1114,6 +1119,7 @@ private fun DesktopTopStudioBar(
                                             fontWeight = if (selectedDevice == null) FontWeight.Bold else FontWeight.Normal
                                         )
                                     },
+                                    modifier = Modifier.desktopHandCursor(),
                                     onClick = {
                                         DesktopAudioDeviceSelector.selectDevice(null)
                                         showDeviceMenu = false
@@ -1138,6 +1144,7 @@ private fun DesktopTopStudioBar(
                                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
+                                        modifier = Modifier.desktopHandCursor(),
                                         onClick = {
                                             DesktopAudioDeviceSelector.selectDevice(devName)
                                             showDeviceMenu = false
@@ -1153,7 +1160,7 @@ private fun DesktopTopStudioBar(
                         }
 
                         val refreshInteraction = remember { MutableInteractionSource() }
-                        IconButton(
+                        StudioIconButton(
                             onClick = {
                                 DesktopAudioDeviceSelector.refreshDevicesAsync(force = true) { list ->
                                     Toast.makeText(appContext, S.desktop.refreshedSoundcardCountToast.withArgs("count" to list.size), Toast.LENGTH_SHORT).show()
@@ -1218,7 +1225,7 @@ private fun DesktopTopStudioBar(
                                 .clip(MaterialTheme.shapes.small)
                                 .hoverable(shortcutInteraction)
                                 .studioClickable(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = MaterialTheme.shapes.small,
                                     interactionSource = shortcutInteraction
                                 ) { DesktopAdaptiveState.showShortcutCheatSheet = true }
                         ) {
@@ -1328,7 +1335,7 @@ private fun DesktopTopStudioBar(
                             },
                             state = rememberTooltipState()
                         ) {
-                            FilledTonalIconButton(
+                            StudioFilledTonalIconButton(
                                 onClick = openCorpusAction,
                                 interactionSource = corpusInteraction,
                                 shape = MaterialTheme.shapes.small,
@@ -1344,7 +1351,7 @@ private fun DesktopTopStudioBar(
                             }
                         }
                     } else {
-                        FilledTonalButton(
+                        StudioFilledTonalButton(
                             onClick = openCorpusAction,
                             interactionSource = corpusInteraction,
                             shape = MaterialTheme.shapes.small,
@@ -1452,7 +1459,7 @@ private fun DesktopShortcutCheatSheetDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Button(
+                    StudioButton(
                         onClick = onDismiss,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)

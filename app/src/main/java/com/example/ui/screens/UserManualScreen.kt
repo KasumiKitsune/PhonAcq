@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +59,11 @@ import com.example.ui.components.StudioSidebarNavItem
 import com.example.ui.components.predictiveBackLayer
 import com.example.ui.components.rememberPredictiveBackVisualState
 import com.example.ui.components.rememberStudioInteraction
+import com.example.ui.components.StudioFilledTonalButton
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.StudioOutlinedButton
+import com.example.ui.components.studioClickable
+import com.example.ui.theme.LocalPhonAcqExtendedShapes
 
 internal data class ManualChapterMeta(
     val id: Int,
@@ -294,7 +298,7 @@ fun UserManualScreen(
                             }
                         },
                         navigationIcon = {
-                            IconButton(
+                            StudioIconButton(
                                 onClick = onBack,
                                 modifier = Modifier.testTag("user_manual_back_button")
                             ) {
@@ -306,7 +310,7 @@ fun UserManualScreen(
                         },
                         actions = {
                             if (onOpenEncyclopedia != null) {
-                                OutlinedButton(
+                                StudioOutlinedButton(
                                     onClick = onOpenEncyclopedia,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                     shape = MaterialTheme.shapes.medium,
@@ -332,7 +336,7 @@ fun UserManualScreen(
                                 }
                             }
                             if (!isTwoPaneLayout) {
-                                FilledTonalButton(
+                                StudioFilledTonalButton(
                                     onClick = {
                                         val targetState = !allExpanded
                                         chapters.forEach { ch ->
@@ -634,7 +638,7 @@ private fun ManualChapterPrevNextBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (prevChapter != null) {
-            OutlinedButton(
+            StudioOutlinedButton(
                 onClick = { onSelectChapter(prevChapter) },
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
@@ -654,7 +658,7 @@ private fun ManualChapterPrevNextBar(
         }
 
         if (nextChapter != null) {
-            FilledTonalButton(
+            StudioFilledTonalButton(
                 onClick = { onSelectChapter(nextChapter) },
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
@@ -717,7 +721,7 @@ private fun ExpandableManualChapterCard(
                     .hoverable(headerHoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .studioClickable(
-                        shape = if (expanded) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp),
+                        shape = if (expanded) LocalPhonAcqExtendedShapes.current.topExtraLarge else MaterialTheme.shapes.extraLarge,
                         interactionSource = headerHoverSrc,
                         onClick = onToggle
                     )
@@ -893,7 +897,7 @@ internal fun ExpandableDeepDiveNote(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
-                    .clickable { open = !open }
+                    .studioClickable { open = !open }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween

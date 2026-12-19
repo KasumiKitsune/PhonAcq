@@ -3,7 +3,6 @@ package com.example.textgrid.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.ui.graphics.lerp
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -81,6 +79,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.StudioIconButton
+import com.example.ui.components.studioClickable
 
 /**
  * Refined, pure read-only TextGrid card with single-row header and seamless `[Score | Source]` toggle.
@@ -227,7 +227,7 @@ fun TextGridPreviewCard(
 
                 // Minimal icon actions (Play/Stop, Copy, Full Screen)
                 if (hasPairedAudio && onPlayRange != null) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (effectiveIsPlaying) {
                                 demoSweepRange = null
@@ -249,7 +249,7 @@ fun TextGridPreviewCard(
                         )
                     }
                 } else if (enableDemoPlaySweep) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = {
                             if (demoSweepRange != null) {
                                 demoSweepRange = null
@@ -269,7 +269,7 @@ fun TextGridPreviewCard(
                     }
                 }
 
-                IconButton(
+                StudioIconButton(
                     onClick = {
                         if (rawSourceOverride != null) {
                             clipboard.setText(AnnotatedString(rawSourceOverride))
@@ -299,7 +299,7 @@ fun TextGridPreviewCard(
                 }
 
                 if (onOpenFullViewer != null) {
-                    IconButton(
+                    StudioIconButton(
                         onClick = onOpenFullViewer,
                         modifier = Modifier.size(30.dp)
                     ) {
