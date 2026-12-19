@@ -28,8 +28,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 
 /**
  * Unified, restrained studio motion token system shared across Android & Desktop.
@@ -44,6 +46,14 @@ object StudioMotion {
     const val PAGE_IN_MS = 220
     const val PAGE_OUT_MS = 150
     const val THEME_MS = 220
+
+    // Canonical modal & dialog transition tokens (shared across Desktop, Android AlertDialog, and StudioModalDialog)
+    const val MODAL_ENTER_MS = MEDIUM_IN_MS
+    const val MODAL_EXIT_MS = MEDIUM_OUT_MS
+    const val MODAL_ENTER_INITIAL_SCALE = 0.92f
+    const val MODAL_EXIT_TARGET_SCALE = 0.94f
+    val MODAL_ENTER_LIFT_DP: Dp = 12.dp
+    val MODAL_EXIT_SETTLE_DP: Dp = 8.dp
 
     fun <T> microTween(): TweenSpec<T> = tween(
         durationMillis = MICRO_MS,
@@ -94,6 +104,29 @@ object StudioMotion {
     fun <T> listItemSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = 0.88f,
         stiffness = 480f,
+        visibilityThreshold = visibilityThreshold
+    )
+
+    fun <T> modalEnterTween(): TweenSpec<T> = tween(
+        durationMillis = MODAL_ENTER_MS,
+        easing = FastOutSlowInEasing
+    )
+
+    fun <T> modalExitTween(): TweenSpec<T> = tween(
+        durationMillis = MODAL_EXIT_MS,
+        easing = FastOutLinearInEasing
+    )
+
+    fun <T> modalScrimEnterTween(): TweenSpec<T> = tween(
+        durationMillis = MODAL_ENTER_MS,
+        easing = LinearOutSlowInEasing
+    )
+
+    fun <T> modalScrimExitTween(): TweenSpec<T> = modalExitTween()
+
+    fun <T> modalScaleSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = 0.80f,
+        stiffness = 430f,
         visibilityThreshold = visibilityThreshold
     )
 

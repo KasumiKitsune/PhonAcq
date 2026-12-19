@@ -1339,14 +1339,17 @@ fun MainScreen(
                         }
 
                     // Non-docked PhoneticDetails modal (Compact / Medium / <1120dp windows)
-                    if (showPhoneticWord != null && !canDockRightInspector && !hasTextGridViewerOpen) {
-                        PhoneticDetailsBottomSheet(
-                            word = showPhoneticWord!!,
-                            speaker = currentSpeaker,
-                            viewModel = viewModel,
-                            onDismiss = { viewModel.showPhoneticWordDetail(null) }
-                        )
+                    val modalPhoneticWord = if (!canDockRightInspector && !hasTextGridViewerOpen) {
+                        showPhoneticWord
+                    } else {
+                        null
                     }
+                    PhoneticDetailsBottomSheet(
+                        word = modalPhoneticWord,
+                        speaker = currentSpeaker,
+                        viewModel = viewModel,
+                        onDismiss = { viewModel.showPhoneticWordDetail(null) }
+                    )
 
                     // Full-Screen Multi-Device Wireless Collaboration Workspaces (看读端 / 遥控端)
                     androidx.compose.animation.AnimatedVisibility(

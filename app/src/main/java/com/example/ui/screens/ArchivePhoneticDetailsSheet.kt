@@ -116,18 +116,18 @@ private data class ArchiveTakeItemMeta(
 
 @Composable
 fun PhoneticDetailsBottomSheet(
-    word: Word,
+    word: Word?,
     speaker: Speaker?,
     viewModel: RecordingViewModel? = null,
     onDismiss: () -> Unit
 ) {
     StudioAdaptiveSheet(
-        visible = true,
+        value = word,
         onDismissRequest = onDismiss,
         maxWidth = 640.dp
-    ) { onRequestClose ->
+    ) { activeWord, onRequestClose ->
         PhoneticDetailsContent(
-            word = word,
+            word = activeWord,
             speaker = speaker,
             viewModel = viewModel,
             onDismiss = onRequestClose,
