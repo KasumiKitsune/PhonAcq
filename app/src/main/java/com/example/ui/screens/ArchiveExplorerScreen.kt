@@ -58,7 +58,6 @@ import com.example.data.assignedSpeakerIdSet
 import com.example.data.matchesProjectGroup
 import com.example.i18n.S
 import com.example.i18n.withArgs
-import com.example.ui.components.AnimatedDialogVisibility
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.ResponsiveContentContainer
@@ -1622,20 +1621,19 @@ fun ArchiveExplorerScreen(
     if (project != null) {
         cachedMacroProject = project
     }
-    AnimatedDialogVisibility(visible = showMacroSummarySheet && project != null) {
-        val macroProj = project ?: cachedMacroProject
-        if (macroProj != null) {
-            ProjectAcousticSummarySheet(
-                projectId = macroProj.id,
-                projectName = macroProj.name,
-                speaker = currentSpeaker,
-                words = words,
-                viewModel = viewModel,
-                playingWordId = playingWordId,
-                onPlayWord = { viewModel.playWordAudio(it) },
-                onDismiss = { showMacroSummarySheet = false }
-            )
-        }
+    val macroProj = project ?: cachedMacroProject
+    if (macroProj != null) {
+        ProjectAcousticSummarySheet(
+            visible = showMacroSummarySheet && project != null,
+            projectId = macroProj.id,
+            projectName = macroProj.name,
+            speaker = currentSpeaker,
+            words = words,
+            viewModel = viewModel,
+            playingWordId = playingWordId,
+            onPlayWord = { viewModel.playWordAudio(it) },
+            onDismiss = { showMacroSummarySheet = false }
+        )
     }
 
     com.example.ui.components.AnimatedNullableDialogVisibility(value = wordPendingDelete) { targetWord ->

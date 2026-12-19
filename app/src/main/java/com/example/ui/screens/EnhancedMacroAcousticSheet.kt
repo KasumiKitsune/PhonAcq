@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,13 +55,12 @@ import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.KeycapBadge
-import com.example.ui.components.LocalAppWindowMetrics
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.ResponsiveContentContainer
+import com.example.ui.components.StudioAdaptiveSheet
 import com.example.ui.components.StudioHorizontalScrollStrip
-import com.example.ui.components.StudioModalDialog
 import com.example.ui.components.StudioMotion
-import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.shouldUseStudioAdaptiveDialog
 import com.example.utils.MacroReportExporter
 import com.example.viewmodel.RecordingViewModel
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +89,7 @@ private enum class MacroWorkbenchBodyState {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProjectAcousticSummarySheet(
+    visible: Boolean = true,
     projectId: Long = -1L,
     projectName: String,
     speaker: Speaker?,
@@ -99,6 +98,47 @@ fun ProjectAcousticSummarySheet(
     playingWordId: Long?,
     onPlayWord: (Word) -> Unit,
     onDismiss: () -> Unit
+) {
+    val useFullscreenStudio = shouldUseStudioAdaptiveDialog()
+    StudioAdaptiveSheet(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        fullScreenDialog = true,
+        dismissOnClickOutside = false,
+        dialogContainerColor = MaterialTheme.colorScheme.background,
+        sheetContainerColor = MaterialTheme.colorScheme.surface,
+        modifier = if (useFullscreenStudio) {
+            Modifier.testTag("desktop_macro_acoustic_fullscreen")
+        } else {
+            Modifier
+        }
+    ) { onRequestClose ->
+        ProjectAcousticSummarySheetContent(
+            useFullscreenStudio = useFullscreenStudio,
+            projectId = projectId,
+            projectName = projectName,
+            speaker = speaker,
+            words = words,
+            viewModel = viewModel,
+            playingWordId = playingWordId,
+            onPlayWord = onPlayWord,
+            onRequestClose = onRequestClose
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ProjectAcousticSummarySheetContent(
+    useFullscreenStudio: Boolean,
+    projectId: Long,
+    projectName: String,
+    speaker: Speaker?,
+    words: List<Word>,
+    viewModel: RecordingViewModel?,
+    playingWordId: Long?,
+    onPlayWord: (Word) -> Unit,
+    onRequestClose: () -> Unit
 ) {
     val context = LocalContext.current
     val effectiveProjectId = remember(projectId, words) {
@@ -359,26 +399,8 @@ fun ProjectAcousticSummarySheet(
         }
     }
 
-    val windowMetrics = LocalAppWindowMetrics.current
-    val useFullscreenStudio = isDesktop || windowMetrics.widthDp >= 760.dp
-
     if (useFullscreenStudio) {
-        StudioModalDialog(
-            onDismissRequest = onDismiss,
-            properties = DialogProperties(
-                dismissOnBackPress = true,
-                dismissOnClickOutside = false,
-                usePlatformDefaultWidth = false
-            )
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.background,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .consumeDialogCardTaps()
-                    .testTag("desktop_macro_acoustic_fullscreen")
-            ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isWideHeader = maxWidth >= 760.dp
                     val isVeryNarrowHeader = maxWidth < 460.dp
                     val isWideStudio = maxWidth >= 1020.dp
@@ -516,7 +538,7 @@ fun ProjectAcousticSummarySheet(
                                             }
 
                                             MacroStudioActionButton(
-                                                onClick = onDismiss,
+                                                onClick = onRequestClose,
                                                 isPrimary = false,
                                                 modifier = Modifier.testTag("close_macro_report_button")
                                             ) {
@@ -666,7 +688,7 @@ fun ProjectAcousticSummarySheet(
                                             }
                                             if (isDesktop && !isVeryNarrow) {
                                                 MacroStudioActionButton(
-                                                    onClick = onDismiss,
+                                                    onClick = onRequestClose,
                                                     isPrimary = false,
                                                     modifier = Modifier.testTag("close_macro_report_button")
                                                 ) {
@@ -680,7 +702,7 @@ fun ProjectAcousticSummarySheet(
                                                 }
                                             } else {
                                                 FilledTonalIconButton(
-                                                    onClick = onDismiss,
+                                                    onClick = onRequestClose,
                                                     modifier = Modifier
                                                         .size(34.dp)
                                                         .pointerHoverIcon(PointerIcon.Hand)
@@ -989,25 +1011,16 @@ fun ProjectAcousticSummarySheet(
                             }
                         }
                     }
-                }
-            }
         }
         return
     }
 
-    // Android Handheld Presentation: Native ModalBottomSheet
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+    // Android Handheld Presentation: Native ModalBottomSheet body hosted by StudioAdaptiveSheet
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-        ) {
             // Header
             Row(
                 modifier = Modifier
@@ -1059,11 +1072,7 @@ fun ProjectAcousticSummarySheet(
                         }
                     }
                     FilledTonalIconButton(
-                        onClick = {
-                            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                                if (!sheetState.isVisible) onDismiss()
-                            }
-                        },
+                        onClick = onRequestClose,
                         modifier = Modifier
                             .size(36.dp)
                             .testTag("close_macro_report_button")
@@ -1225,7 +1234,6 @@ fun ProjectAcousticSummarySheet(
                 }
             }
         }
-    }
 }
 
 @Composable

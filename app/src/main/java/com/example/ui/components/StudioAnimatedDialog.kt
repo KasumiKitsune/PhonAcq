@@ -64,7 +64,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
-private const val DIALOG_EXIT_DURATION_MS = StudioMotion.MEDIUM_OUT_MS
+val STUDIO_ADAPTIVE_SHEET_BREAKPOINT: Dp = 700.dp
 
 val LocalStudioDialogVisible = compositionLocalOf { true }
 private val LocalInsideStudioModal = compositionLocalOf { false }
@@ -183,7 +183,7 @@ private fun DesktopModalLayer(
 
     LaunchedEffect(entry.isExiting) {
         if (entry.isExiting) {
-            delay(DIALOG_EXIT_DURATION_MS.toLong() + 12L)
+            delay(StudioMotion.MODAL_EXIT_MS.toLong() + 12L)
             DesktopModalManager.completeRemoval(entry)
         }
     }
@@ -199,23 +199,23 @@ private fun DesktopModalLayer(
     val scrimAlpha by animateFloatAsState(
         targetValue = if (isVisibleTarget) maxScrimAlpha else 0f,
         animationSpec = if (isVisibleTarget) {
-            StudioMotion.shortInTween()
+            StudioMotion.modalScrimEnterTween()
         } else {
-            StudioMotion.mediumOutTween()
+            StudioMotion.modalScrimExitTween()
         },
         label = "DesktopModalScrimAlpha"
     )
 
     val cardScale by animateFloatAsState(
         targetValue = when {
-            entry.isExiting -> 0.94f
+            entry.isExiting -> StudioMotion.MODAL_EXIT_TARGET_SCALE
             entered -> 1f
-            else -> 0.92f
+            else -> StudioMotion.MODAL_ENTER_INITIAL_SCALE
         },
         animationSpec = if (!entry.isExiting) {
-            StudioMotion.gentleSpring(dampingRatio = 0.80f)
+            StudioMotion.modalScaleSpring()
         } else {
-            StudioMotion.mediumOutTween()
+            StudioMotion.modalExitTween()
         },
         label = "DesktopModalCardScale"
     )
@@ -223,16 +223,16 @@ private fun DesktopModalLayer(
     val cardAlpha by animateFloatAsState(
         targetValue = if (isVisibleTarget) 1f else 0f,
         animationSpec = if (isVisibleTarget) {
-            StudioMotion.shortInTween()
+            StudioMotion.modalEnterTween()
         } else {
-            StudioMotion.shortOutTween()
+            StudioMotion.modalExitTween()
         },
         label = "DesktopModalCardAlpha"
     )
 
     val density = LocalDensity.current
-    val enterOffsetPx = with(density) { 12.dp.toPx() }
-    val exitOffsetPx = with(density) { 8.dp.toPx() }
+    val enterOffsetPx = with(density) { StudioMotion.MODAL_ENTER_LIFT_DP.toPx() }
+    val exitOffsetPx = with(density) { StudioMotion.MODAL_EXIT_SETTLE_DP.toPx() }
     val cardTranslationY by animateFloatAsState(
         targetValue = when {
             entry.isExiting -> exitOffsetPx
@@ -240,9 +240,9 @@ private fun DesktopModalLayer(
             else -> enterOffsetPx
         },
         animationSpec = if (!entry.isExiting) {
-            StudioMotion.mediumInTween()
+            StudioMotion.modalEnterTween()
         } else {
-            StudioMotion.mediumOutTween()
+            StudioMotion.modalExitTween()
         },
         label = "DesktopModalCardTranslateY"
     )
@@ -300,7 +300,7 @@ private fun DesktopModalLayer(
 }
 
 /**
- * Retains composition of an Android dialog during its exit transition (`148ms`).
+ * Retains composition of an Android dialog during its exit transition ([StudioMotion.MODAL_EXIT_MS]).
  * On Desktop (`DesktopModalManager.isOverlayHostActive == true`), `DesktopModalHost` already
  * retains and animates the exiting snapshot automatically, so we avoid doubling the delay.
  */
@@ -321,7 +321,7 @@ fun AnimatedDialogVisibility(
         if (visible) {
             shouldCompose = true
         } else if (shouldCompose) {
-            delay(DIALOG_EXIT_DURATION_MS.toLong())
+            delay(StudioMotion.MODAL_EXIT_MS.toLong())
             shouldCompose = false
         }
     }
@@ -335,7 +335,7 @@ fun AnimatedDialogVisibility(
 
 /**
  * Nullable-state counterpart to [AnimatedDialogVisibility] that caches the last non-null value
- * so exit animations have valid immutable data throughout their `148ms` fade-out.
+ * so exit animations have valid immutable data throughout their [StudioMotion.MODAL_EXIT_MS] fade-out.
  */
 @Composable
 fun <T : Any> AnimatedNullableDialogVisibility(
@@ -362,7 +362,7 @@ fun <T : Any> AnimatedNullableDialogVisibility(
         if (value != null) {
             isShowing = true
         } else if (isShowing) {
-            delay(DIALOG_EXIT_DURATION_MS.toLong())
+            delay(StudioMotion.MODAL_EXIT_MS.toLong())
             isShowing = false
             cachedValueRef.value = null
         }
@@ -420,10 +420,12 @@ fun StudioModalDialog(
             onDismissRequest = if (isVisible) onDismissRequest else { {} },
             properties = properties
         ) {
-            SuspendDesktopShortcutsWhen(true)
-            StudioDialogEnterAnimation {
-                CompositionLocalProvider(LocalInsideStudioModal provides true) {
-                    content()
+            CompositionLocalProvider(LocalStudioDialogVisible provides isVisible) {
+                SuspendDesktopShortcutsWhen(true)
+                StudioDialogEnterAnimation {
+                    CompositionLocalProvider(LocalInsideStudioModal provides true) {
+                        content()
+                    }
                 }
             }
         }
@@ -566,21 +568,41 @@ fun StudioAlertDialog(
         val showTarget = entered && visible
         val scale by animateFloatAsState(
             targetValue = when {
-                !visible -> 0.94f
+                !visible -> StudioMotion.MODAL_EXIT_TARGET_SCALE
                 entered -> 1f
-                else -> 0.92f
+                else -> StudioMotion.MODAL_ENTER_INITIAL_SCALE
             },
             animationSpec = if (visible) {
-                StudioMotion.gentleSpring(dampingRatio = 0.80f)
+                StudioMotion.modalScaleSpring()
             } else {
-                StudioMotion.mediumOutTween()
+                StudioMotion.modalExitTween()
             },
             label = "AndroidAlertScale"
         )
         val alpha by animateFloatAsState(
             targetValue = if (showTarget) 1f else 0f,
-            animationSpec = if (visible) StudioMotion.shortInTween() else StudioMotion.mediumOutTween(),
+            animationSpec = if (visible) {
+                StudioMotion.modalEnterTween()
+            } else {
+                StudioMotion.modalExitTween()
+            },
             label = "AndroidAlertAlpha"
+        )
+        val density = LocalDensity.current
+        val enterOffsetPx = with(density) { StudioMotion.MODAL_ENTER_LIFT_DP.toPx() }
+        val exitOffsetPx = with(density) { StudioMotion.MODAL_EXIT_SETTLE_DP.toPx() }
+        val translationY by animateFloatAsState(
+            targetValue = when {
+                !visible -> exitOffsetPx
+                entered -> 0f
+                else -> enterOffsetPx
+            },
+            animationSpec = if (visible) {
+                StudioMotion.modalEnterTween()
+            } else {
+                StudioMotion.modalExitTween()
+            },
+            label = "AndroidAlertLift"
         )
         val androidMaxHeight = (windowMetrics.heightDp * 0.88f).coerceAtLeast(220.dp)
 
@@ -593,6 +615,7 @@ fun StudioAlertDialog(
                     scaleX = scale
                     scaleY = scale
                     this.alpha = alpha
+                    this.translationY = translationY
                 }
                 .then(if (!visible) Modifier.consumeAllPointerEvents() else Modifier),
             dismissButton = dismissButton,
@@ -650,32 +673,40 @@ fun StudioDialogEnterAnimation(
     val showTarget = entered && isVisible
     val scale by animateFloatAsState(
         targetValue = when {
-            !isVisible -> 0.94f
+            !isVisible -> StudioMotion.MODAL_EXIT_TARGET_SCALE
             entered -> 1f
-            else -> 0.90f
+            else -> StudioMotion.MODAL_ENTER_INITIAL_SCALE
         },
         animationSpec = if (isVisible) {
-            StudioMotion.gentleSpring(dampingRatio = 0.78f)
+            StudioMotion.modalScaleSpring()
         } else {
-            StudioMotion.mediumOutTween()
+            StudioMotion.modalExitTween()
         },
         label = "StudioDialogScale"
     )
     val alpha by animateFloatAsState(
         targetValue = if (showTarget) 1f else 0f,
-        animationSpec = if (isVisible) StudioMotion.mediumInTween() else StudioMotion.mediumOutTween(),
+        animationSpec = if (isVisible) {
+            StudioMotion.modalEnterTween()
+        } else {
+            StudioMotion.modalExitTween()
+        },
         label = "StudioDialogAlpha"
     )
     val density = LocalDensity.current
-    val liftPx = with(density) { 14.dp.toPx() }
-    val exitSettlePx = with(density) { 8.dp.toPx() }
+    val liftPx = with(density) { StudioMotion.MODAL_ENTER_LIFT_DP.toPx() }
+    val exitSettlePx = with(density) { StudioMotion.MODAL_EXIT_SETTLE_DP.toPx() }
     val translationY by animateFloatAsState(
         targetValue = when {
             !isVisible -> exitSettlePx
             entered -> 0f
             else -> liftPx
         },
-        animationSpec = if (isVisible) StudioMotion.pageInTween() else StudioMotion.mediumOutTween(),
+        animationSpec = if (isVisible) {
+            StudioMotion.modalEnterTween()
+        } else {
+            StudioMotion.modalExitTween()
+        },
         label = "StudioDialogLift"
     )
 
@@ -695,23 +726,22 @@ fun StudioDialogEnterAnimation(
 }
 
 /**
- * Unified adaptive sheet/dialog container:
- * - On Desktop (`DesktopModalManager.isOverlayHostActive`) or wide windows (`>= 700.dp`),
- *   renders as a centered [StudioModalDialog] + [AdaptiveModalSurface] with smooth spring
- *   enter/exit and `Esc` dismissal.
- * - On narrow mobile screens, preserves native Material 3 [ModalBottomSheet].
+ * Returns whether [StudioAdaptiveSheet] should present in dialog mode rather than a narrow
+ * Android [ModalBottomSheet].
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StudioAdaptiveSheet(
-    visible: Boolean,
-    onDismissRequest: () -> Unit,
-    maxWidth: Dp = 560.dp,
-    modifier: Modifier = Modifier,
-    content: @Composable (onRequestClose: () -> Unit) -> Unit
-) {
+fun shouldUseStudioAdaptiveDialog(): Boolean {
     val windowMetrics = LocalAppWindowMetrics.current
-    val useDialog = DesktopModalManager.isOverlayHostActive || windowMetrics.widthDp >= 700.dp
+    return DesktopModalManager.isOverlayHostActive ||
+        DesktopAdaptiveState.isDesktopPlatform ||
+        windowMetrics.widthDp >= STUDIO_ADAPTIVE_SHEET_BREAKPOINT
+}
+
+@Composable
+private fun rememberSafeSheetDismiss(
+    visible: Boolean,
+    onDismissRequest: () -> Unit
+): () -> Unit {
     val currentOnDismiss by rememberUpdatedState(onDismissRequest)
     val dismissedForCurrentShow = remember { AtomicBoolean(false) }
     val prevVisibleRef = remember { NonSnapshotRef(visible) }
@@ -721,46 +751,168 @@ fun StudioAdaptiveSheet(
         }
         prevVisibleRef.value = visible
     }
-    val safeOnDismiss: () -> Unit = remember {
+    return remember {
         {
             if (dismissedForCurrentShow.compareAndSet(false, true)) {
                 currentOnDismiss()
             }
         }
     }
+}
 
-    if (useDialog) {
-        AnimatedDialogVisibility(visible = visible) {
-            StudioModalDialog(
-                onDismissRequest = safeOnDismiss,
-                properties = DialogProperties(usePlatformDefaultWidth = false)
+@Composable
+private fun StudioAdaptiveDialogContainer(
+    onDismissRequest: () -> Unit,
+    maxWidth: Dp,
+    fullScreenDialog: Boolean,
+    dismissOnClickOutside: Boolean,
+    containerColor: Color,
+    modifier: Modifier,
+    content: @Composable () -> Unit
+) {
+    StudioModalDialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = dismissOnClickOutside,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        if (fullScreenDialog) {
+            Surface(
+                color = containerColor,
+                modifier = modifier
+                    .fillMaxSize()
+                    .consumeDialogCardTaps()
             ) {
-                AdaptiveModalSurface(
-                    targetMaxWidth = maxWidth,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    modifier = modifier
-                ) {
-                    content(safeOnDismiss)
+                content()
+            }
+        } else {
+            AdaptiveModalSurface(
+                targetMaxWidth = maxWidth,
+                containerColor = containerColor,
+                modifier = modifier
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StudioAdaptiveModalBottomSheet(
+    onDismissRequest: () -> Unit,
+    containerColor: Color,
+    modifier: Modifier,
+    content: @Composable (onRequestClose: () -> Unit) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = containerColor,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        modifier = modifier
+    ) {
+        content {
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                if (!sheetState.isVisible) {
+                    onDismissRequest()
                 }
             }
         }
-    } else if (visible) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val scope = rememberCoroutineScope()
-        ModalBottomSheet(
-            onDismissRequest = safeOnDismiss,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
-            modifier = modifier
-        ) {
-            content {
-                scope.launch { sheetState.hide() }.invokeOnCompletion {
-                    if (!sheetState.isVisible) {
-                        safeOnDismiss()
-                    }
-                }
+    }
+}
+
+/**
+ * Unified adaptive sheet/dialog container:
+ * - On Desktop (`DesktopModalManager.isOverlayHostActive` / `DesktopAdaptiveState.isDesktopPlatform`)
+ *   or wide windows (`>= 700.dp`), renders as a [StudioModalDialog] (either a centered
+ *   [AdaptiveModalSurface] or full-screen [Surface] when [fullScreenDialog] is true) with smooth
+ *   spring enter/exit and `Esc` dismissal.
+ * - On narrow mobile screens (`< 700.dp`), preserves native Material 3 [ModalBottomSheet] with
+ *   animated `sheetState.hide()` on programmatic close.
+ */
+@Composable
+fun StudioAdaptiveSheet(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    maxWidth: Dp = 560.dp,
+    modifier: Modifier = Modifier,
+    fullScreenDialog: Boolean = false,
+    dismissOnClickOutside: Boolean = !fullScreenDialog,
+    dialogContainerColor: Color = MaterialTheme.colorScheme.surface,
+    sheetContainerColor: Color = MaterialTheme.colorScheme.surface,
+    content: @Composable (onRequestClose: () -> Unit) -> Unit
+) {
+    val useDialog = shouldUseStudioAdaptiveDialog()
+    val safeOnDismiss = rememberSafeSheetDismiss(visible = visible, onDismissRequest = onDismissRequest)
+
+    if (useDialog) {
+        AnimatedDialogVisibility(visible = visible) {
+            StudioAdaptiveDialogContainer(
+                onDismissRequest = safeOnDismiss,
+                maxWidth = maxWidth,
+                fullScreenDialog = fullScreenDialog,
+                dismissOnClickOutside = dismissOnClickOutside,
+                containerColor = dialogContainerColor,
+                modifier = modifier
+            ) {
+                content(safeOnDismiss)
             }
+        }
+    } else if (visible) {
+        StudioAdaptiveModalBottomSheet(
+            onDismissRequest = safeOnDismiss,
+            containerColor = sheetContainerColor,
+            modifier = modifier,
+            content = content
+        )
+    }
+}
+
+/**
+ * Nullable-state counterpart to [StudioAdaptiveSheet] that retains the last non-null [value]
+ * throughout Android dialog exit transitions while preserving immediate native [ModalBottomSheet]
+ * dismissal on narrow handhelds (`< 700.dp`).
+ */
+@Composable
+fun <T : Any> StudioAdaptiveSheet(
+    value: T?,
+    onDismissRequest: () -> Unit,
+    maxWidth: Dp = 560.dp,
+    modifier: Modifier = Modifier,
+    fullScreenDialog: Boolean = false,
+    dismissOnClickOutside: Boolean = !fullScreenDialog,
+    dialogContainerColor: Color = MaterialTheme.colorScheme.surface,
+    sheetContainerColor: Color = MaterialTheme.colorScheme.surface,
+    content: @Composable (item: T, onRequestClose: () -> Unit) -> Unit
+) {
+    val useDialog = shouldUseStudioAdaptiveDialog()
+    val safeOnDismiss = rememberSafeSheetDismiss(visible = value != null, onDismissRequest = onDismissRequest)
+
+    if (useDialog) {
+        AnimatedNullableDialogVisibility(value = value) { item ->
+            StudioAdaptiveDialogContainer(
+                onDismissRequest = safeOnDismiss,
+                maxWidth = maxWidth,
+                fullScreenDialog = fullScreenDialog,
+                dismissOnClickOutside = dismissOnClickOutside,
+                containerColor = dialogContainerColor,
+                modifier = modifier
+            ) {
+                content(item, safeOnDismiss)
+            }
+        }
+    } else if (value != null) {
+        StudioAdaptiveModalBottomSheet(
+            onDismissRequest = safeOnDismiss,
+            containerColor = sheetContainerColor,
+            modifier = modifier
+        ) { onRequestClose ->
+            content(value, onRequestClose)
         }
     }
 }
