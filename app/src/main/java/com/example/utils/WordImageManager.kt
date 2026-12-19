@@ -9,9 +9,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.LruCache
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
@@ -608,6 +610,61 @@ object WordImageManager {
             clearMemoryCache(bumpRevision = false)
         }
     }
+}
+
+/**
+ * Explicit image decode state for picture prompts, separating no-image, async-loading,
+ * decoded, and missing/unreadable states without performing disk I/O on the main thread.
+ */
+sealed interface WordImageLoadState {
+    data object None : WordImageLoadState
+    data object Loading : WordImageLoadState
+    data class Loaded(val bitmap: ImageBitmap) : WordImageLoadState
+    data object MissingOrError : WordImageLoadState
+}
+
+/**
+ * Main-thread-safe Composable image loader that preserves an explicit [WordImageLoadState]
+ * so callers can reserve image layout slots during async decode and fall back on missing/corrupt files.
+ */
+@Composable
+fun rememberWordImageLoadState(
+    file: File?,
+    maxEdgePx: Int = 1280,
+    extraKey: Any? = null
+): State<WordImageLoadState> {
+    val cacheVersion by WordImageManager.cacheVersion.collectAsState()
+    val filePath = file?.absolutePath ?: ""
+    val state = remember(filePath, maxEdgePx, extraKey, cacheVersion) {
+        val initial = if (file == null) {
+            WordImageLoadState.None
+        } else {
+            val hit = WordImageManager.peekCachedBitmap(file, maxEdgePx)
+            if (hit != null) WordImageLoadState.Loaded(hit) else WordImageLoadState.Loading
+        }
+        mutableStateOf<WordImageLoadState>(initial)
+    }
+    LaunchedEffect(filePath, maxEdgePx, extraKey, cacheVersion) {
+        if (file == null) {
+            state.value = WordImageLoadState.None
+        } else {
+            val hit = WordImageManager.peekCachedBitmap(file, maxEdgePx)
+            if (hit != null) {
+                state.value = WordImageLoadState.Loaded(hit)
+            } else {
+                state.value = WordImageLoadState.Loading
+                val decoded = withContext(Dispatchers.IO) {
+                    WordImageManager.loadImageBitmapSync(file, maxEdgePx)
+                }
+                state.value = if (decoded != null) {
+                    WordImageLoadState.Loaded(decoded)
+                } else {
+                    WordImageLoadState.MissingOrError
+                }
+            }
+        }
+    }
+    return state
 }
 
 /**

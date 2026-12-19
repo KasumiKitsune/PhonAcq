@@ -4,6 +4,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -117,8 +118,9 @@ import com.example.ui.components.studioAnimateItem
 import com.example.ui.components.studioAnimateSize
 import com.example.ui.components.studioTactile
 import com.example.ui.theme.LocalPhonAcqExtendedColors
+import com.example.utils.WordImageLoadState
 import com.example.utils.WordImageManager
-import com.example.utils.rememberWordImageBitmap
+import com.example.utils.rememberWordImageLoadState
 import com.example.viewmodel.RecordingViewModel
 import java.io.File
 import java.util.Locale
@@ -946,70 +948,82 @@ internal fun HandheldSessionToolbar(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (unrecordedCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onJumpNextUnrecorded)
-                            .testTag("jump_unrecorded_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.FastForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = S.recording.unrecordedFilterChip.withArgs("count" to unrecordedCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                } else if (totalCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onOpenArchive)
-                            .testTag("all_recorded_export_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = S.recording.allRecordedExportChip,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                if (unrecordedCount > 0 || totalCount > 0) {
+                    AnimatedContent(
+                        targetState = unrecordedCount > 0,
+                        transitionSpec = { StudioMotion.subtleFadeScale() },
+                        label = "HandheldProgressChipTransition"
+                    ) { hasUnrecorded ->
+                        if (hasUnrecorded) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(onClick = onJumpNextUnrecorded)
+                                    .testTag("jump_unrecorded_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.FastForward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = S.recording.unrecordedFilterChip.withArgs("count" to unrecordedCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(onClick = onOpenArchive)
+                                    .testTag("all_recorded_export_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = S.recording.allRecordedExportChip,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                if (flaggedCount > 0) {
+                AnimatedVisibility(
+                    visible = flaggedCount > 0,
+                    enter = StudioMotion.horizontalPaneEnter,
+                    exit = StudioMotion.horizontalPaneExit
+                ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -1041,7 +1055,11 @@ internal fun HandheldSessionToolbar(
                         }
                     }
                 }
-                if ((unrecordedCount + flaggedCount > 0 && recordedCount > 0) || onlyPendingWords) {
+                AnimatedVisibility(
+                    visible = (unrecordedCount + flaggedCount > 0 && recordedCount > 0) || onlyPendingWords,
+                    enter = StudioMotion.horizontalPaneEnter,
+                    exit = StudioMotion.horizontalPaneExit
+                ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (onlyPendingWords) {
@@ -1328,10 +1346,12 @@ internal fun PromptStageLightboxCard(
             null
         }
     }
-    val wordBitmap by rememberWordImageBitmap(wordImgFile, maxEdgePx = 1280)
-    val hasImage = wordBitmap != null
-    // Safety fallback: never hide text on unpictured words in a mixed wordlist
-    val effectiveHideWordText = hasImage && participantCleanMode && hideTextInCleanMode
+    val wordImageState by rememberWordImageLoadState(wordImgFile, maxEdgePx = 1280)
+    val loadedBitmap = (wordImageState as? WordImageLoadState.Loaded)?.bitmap
+    val reserveImageSlot =
+        wordImageState is WordImageLoadState.Loading || wordImageState is WordImageLoadState.Loaded
+    // Safety fallback: never hide text on unpictured words or before an image is actually decoded
+    val effectiveHideWordText = loadedBitmap != null && participantCleanMode && hideTextInCleanMode
 
     val cardBorderColor by animateColorAsState(
         targetValue = when {
@@ -1388,7 +1408,7 @@ internal fun PromptStageLightboxCard(
             val carrierReserveDp = if (carrierSentenceEnabled && !effectiveHideWordText) 26f else 0f
             val rawCenterHeightDp =
                 (maxHeight.value - topRowReserveDp - bottomRowReserveDp - remarkReserveDp - carrierReserveDp - 10f).coerceAtLeast(32f)
-            val availableTextHeightDp = if (hasImage && !effectiveHideWordText) {
+            val availableTextHeightDp = if (reserveImageSlot && !effectiveHideWordText) {
                 (rawCenterHeightDp * 0.36f).coerceAtLeast(28f)
             } else {
                 rawCenterHeightDp
@@ -1399,8 +1419,8 @@ internal fun PromptStageLightboxCard(
                 else -> 3f
             }
             val heightCappedFontSize = (availableTextHeightDp / (1.18f * estimatedLines)).coerceAtLeast(22f)
-            val minFontSize = if (word.text.length > 8) 18f else if (hasImage) 22f else 28f
-            val maxAllowedFontSize = if (hasImage) {
+            val minFontSize = if (word.text.length > 8) 18f else if (reserveImageSlot) 22f else 28f
+            val maxAllowedFontSize = if (reserveImageSlot) {
                 if (participantCleanMode) 64f else 48f
             } else {
                 132f
@@ -1477,8 +1497,7 @@ internal fun PromptStageLightboxCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    val bmp = wordBitmap
-                    if (bmp != null) {
+                    if (reserveImageSlot) {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -1492,16 +1511,44 @@ internal fun PromptStageLightboxCard(
                                 .padding(bottom = if (effectiveHideWordText) 0.dp else 8.dp)
                                 .testTag("active_word_image_box")
                         ) {
-                            ZoomableWordImage(
-                                bitmap = bmp,
-                                contentDescription = word.text,
-                                resetKey = "${word.id}_${word.imagePath}",
-                                cornerRadius = 12.dp,
-                                onZoomActiveChanged = onImageZoomActiveChanged,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp)
-                            )
+                            Crossfade(
+                                targetState = loadedBitmap,
+                                animationSpec = StudioMotion.shortInTween(),
+                                label = "PromptWordImageCrossfade"
+                            ) { bmp ->
+                                if (bmp != null) {
+                                    ZoomableWordImage(
+                                        bitmap = bmp,
+                                        contentDescription = word.text,
+                                        resetKey = "${word.id}_${word.imagePath}",
+                                        cornerRadius = 12.dp,
+                                        onZoomActiveChanged = onImageZoomActiveChanged,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Image,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f),
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1519,11 +1566,11 @@ internal fun PromptStageLightboxCard(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                                modifier = Modifier.padding(bottom = if (isCompactCard || hasImage) 2.dp else 6.dp)
+                                modifier = Modifier.padding(bottom = if (isCompactCard || reserveImageSlot) 2.dp else 6.dp)
                             ) {
                                 Text(
                                     text = renderedCarrier,
-                                    style = if (participantCleanMode && !hasImage) {
+                                    style = if (participantCleanMode && !reserveImageSlot) {
                                         MaterialTheme.typography.titleMedium
                                     } else {
                                         MaterialTheme.typography.labelLarge
@@ -1544,7 +1591,7 @@ internal fun PromptStageLightboxCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center,
                             lineHeight = effectiveFontSize * 1.08f,
-                            maxLines = if (hasImage) 2 else 4,
+                            maxLines = if (reserveImageSlot) 2 else 4,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("current_lexeme_word_display")
                         )

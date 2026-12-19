@@ -381,7 +381,11 @@ internal fun RecordingControlCategoryContent(
             }
         }
 
-        AnimatedVisibility(visible = !isSimpleMode || showFineSwitchDetails) {
+        AnimatedVisibility(
+            visible = !isSimpleMode || showFineSwitchDetails,
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsSwitchRow(
                     title = S.settings.autoNextTitle,
@@ -446,7 +450,11 @@ internal fun RecordingControlCategoryContent(
             onCheckedChange = { viewModel.setAutoAdvanceOnHoldRelease(it) }
         )
 
-        if (!isSimpleMode && autoAdvanceOnHoldRelease) {
+        AnimatedVisibility(
+            visible = !isSimpleMode && autoAdvanceOnHoldRelease,
+            enter = StudioMotion.verticalPanelEnter,
+            exit = StudioMotion.verticalPanelExit
+        ) {
             SettingsSwitchRow(
                 title = S.settings.holdOnQualityTitle,
                 subtitle = S.settings.holdOnQualitySub,
@@ -683,8 +691,8 @@ internal fun DisplayPromptCategoryContent(
 
             AnimatedVisibility(
                 visible = carrierSentenceEnabled,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
