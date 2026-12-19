@@ -118,6 +118,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,6 +126,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.AcousticAnalyzer
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularNumbers
 import com.example.data.Project
 import com.example.data.ShufflingMode
 import com.example.data.Speaker
@@ -378,44 +381,55 @@ internal fun LiveStudioMonitorSection(
 }
 
 @Composable
-private fun RecordingStatusAndTimerText(
+internal fun RecordingStatusAndTimerText(
     isRecording: Boolean,
     wordIsRecorded: Boolean,
     wordDurationMs: Long,
     isPushToTalk: Boolean,
     timerTextColor: Color,
-    elapsedMsProvider: () -> Long
+    elapsedMsProvider: () -> Long,
+    modifier: Modifier = Modifier
 ) {
-    Text(
-        text = if (isRecording) {
-            val elapsedMs = elapsedMsProvider()
-            S.recording.recordingTimerLabel.withArgs(
-                "time" to String.format(
-                    Locale.US,
-                    "%02d:%04.1f",
-                    (elapsedMs / 1000) / 60,
-                    (elapsedMs % 60000) / 1000f
-                )
+    val labelText = if (isRecording) {
+        val elapsedMs = elapsedMsProvider()
+        buildTabularNumericText(
+            S.recording.recordingTimerLabel,
+            "time" to String.format(
+                Locale.US,
+                "%02d:%04.1f",
+                (elapsedMs / 1000) / 60,
+                (elapsedMs % 60000) / 1000f
             )
-        } else if (wordIsRecorded) {
-            val secStr = String.format(Locale.US, "%.1f", wordDurationMs / 1000f)
+        )
+    } else if (wordIsRecorded) {
+        val secStr = String.format(Locale.US, "%.1f", wordDurationMs / 1000f)
+        AnnotatedString(
             if (DesktopAdaptiveState.isDesktopPlatform) {
                 S.recording.desktopRecordedHint.withArgs("sec" to secStr)
             } else {
                 S.recording.mobileRecordedHint.withArgs("sec" to secStr)
             }
-        } else if (isPushToTalk) {
-            S.recording.holdToRecordHint
-        } else if (DesktopAdaptiveState.isDesktopPlatform) {
-            S.recording.desktopReadyHint
+        )
+    } else if (isPushToTalk) {
+        AnnotatedString(S.recording.holdToRecordHint)
+    } else if (DesktopAdaptiveState.isDesktopPlatform) {
+        AnnotatedString(S.recording.desktopReadyHint)
+    } else {
+        AnnotatedString(S.recording.mobileReadyHint)
+    }
+
+    Text(
+        text = labelText,
+        style = if (isRecording) {
+            MaterialTheme.typography.labelMedium.tabularNumbers()
         } else {
-            S.recording.mobileReadyHint
+            MaterialTheme.typography.labelMedium
         },
-        style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        color = timerTextColor
+        color = timerTextColor,
+        modifier = modifier
     )
 }
 

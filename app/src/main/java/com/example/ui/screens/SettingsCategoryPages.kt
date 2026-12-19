@@ -44,8 +44,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -53,6 +55,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.ShufflingMode
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.consumeDialogCardTaps
@@ -410,20 +414,7 @@ internal fun RecordingControlCategoryContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(S.settings.silenceDelayLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        ) {
-                            Text(
-                                S.settings.silenceDelaySecFormat.withArgs(
-                                    "sec" to String.format(Locale.US, "%.1f", silenceDelayDraft / 1000f)
-                                ),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                        SilenceDelayBadge(silenceDelayMs = silenceDelayDraft)
                     }
                     Slider(
                         value = silenceDelayDraft,
@@ -2494,3 +2485,33 @@ fun QuickNoteCustomizationScreen(
         }
     }
 }
+
+@Composable
+internal fun SilenceDelayBadge(
+    silenceDelayMs: Float,
+    modifier: Modifier = Modifier
+) {
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val badgeMinWidth = (44f * fontScale).dp + 16.dp
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        modifier = modifier.defaultMinSize(minWidth = badgeMinWidth)
+    ) {
+        Text(
+            text = buildTabularNumericText(
+                S.settings.silenceDelaySecFormat,
+                "sec" to String.format(Locale.US, "%.1f", silenceDelayMs / 1000f)
+            ),
+            style = LocalTextStyle.current.tabularNumbers(),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
