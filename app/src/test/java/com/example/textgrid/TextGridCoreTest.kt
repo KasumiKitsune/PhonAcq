@@ -3,6 +3,8 @@ package com.example.textgrid
 import com.example.textgrid.codec.TextGridCodec
 import com.example.textgrid.model.DiagnosticCode
 import com.example.textgrid.model.DiagnosticSeverity
+import com.example.textgrid.model.SourceHighlightState
+import com.example.textgrid.model.SourceSpanMap
 import com.example.textgrid.model.TextGridAnomalyKind
 import com.example.textgrid.model.TextGridDocument
 import com.example.textgrid.model.TextGridFormatVariant
@@ -697,5 +699,77 @@ class TextGridCoreTest {
         assertEquals(0.5, ivs[0].xmax, 1e-12)
         assertEquals(0.8, ivs[2].xmin, 1e-12)
         assertEquals(0.8, ivs[2].xmax, 1e-12)
+    }
+
+    @Test
+    fun sourceSpanMap_highlightStateForMatchesLinesForTimeAndSelection() {
+        val doc = buildRichReferenceDocument()
+        val (_, spanMap) = TextGridCodec.serializeWithSpanMap(doc, TextGridFormatVariant.LONG_TEXT)
+
+        fun expectedLegacy(playhead: Double?, selection: TextGridSelection?): SourceHighlightState {
+            val effectivePlayhead = playhead?.takeIf { it.isFinite() }
+            val set = LinkedHashSet<Int>()
+            var primary: Int? = null
+            if (effectivePlayhead != null) {
+                val playLines = spanMap.linesForTime(effectivePlayhead, doc, selection?.tierIndexOrNull)
+                if (playLines.isNotEmpty()) {
+                    primary = playLines.first()
+                    set.addAll(playLines)
+                }
+            }
+            val selSpan = spanMap.spanForSelection(selection, doc)
+            if (selSpan != null) {
+                if (primary == null) primary = selSpan.startLine
+                for (ln in selSpan.startLine..selSpan.endLine) set.add(ln)
+            }
+            return if (set.isEmpty() && primary == null) {
+                SourceHighlightState.EMPTY
+            } else {
+                SourceHighlightState(lines = set, scrollToLine = primary)
+            }
+        }
+
+        // 1. Intervals across multiple tiers, with and without active tier preference
+        val intervalTimes = listOf(-0.5, 0.0, 0.25, 0.5, 1.5, 2.3456789012345)
+        val selections = listOf(
+            null,
+            TextGridSelection.Interval(0, 0),
+            TextGridSelection.Interval(0, 2),
+            TextGridSelection.Interval(1, 0),
+            TextGridSelection.Point(2, 1),
+            TextGridSelection.Tier(2)
+        )
+        for (t in intervalTimes) {
+            for (sel in selections) {
+                val actual = spanMap.highlightStateFor(t, sel, doc)
+                val expected = expectedLegacy(t, sel)
+                assertEquals("Mismatch for t=$t, sel=$sel", expected, actual)
+                assertTrue("Expected non-empty lines for t=$t", actual.lines.isNotEmpty())
+                assertNotNull("Expected non-null scrollToLine for t=$t", actual.scrollToLine)
+            }
+        }
+
+        // 2. Point hit at t=0.90 (within 0.025s tolerance) prefers active point tier when selected
+        val pointSel = TextGridSelection.Point(2, 1)
+        val atPoint = spanMap.highlightStateFor(0.91, pointSel, doc)
+        assertEquals(expectedLegacy(0.91, pointSel), atPoint)
+        val pointSpan = spanMap.spanForItem(2, 1)!!
+        assertEquals(pointSpan.startLine, atPoint.scrollToLine)
+        assertTrue(pointSpan.startLine in atPoint.lines)
+
+        // 3. Non-finite and null playhead values skip playback highlights while preserving selection
+        val activeSel = TextGridSelection.Interval(0, 1)
+        val selSpan = spanMap.spanForSelection(activeSel, doc)!!
+        val expectedSelOnly = SourceHighlightState(
+            lines = (selSpan.startLine..selSpan.endLine).toSet(),
+            scrollToLine = selSpan.startLine
+        )
+        for (badTime in listOf(null, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            assertEquals(expectedSelOnly, spanMap.highlightStateFor(badTime, activeSel, doc))
+            assertEquals(SourceHighlightState.EMPTY, spanMap.highlightStateFor(badTime, null, doc))
+        }
+
+        // 4. Empty span map always returns EMPTY
+        assertEquals(SourceHighlightState.EMPTY, SourceSpanMap.EMPTY.highlightStateFor(0.5, activeSel, doc))
     }
 }
