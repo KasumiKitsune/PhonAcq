@@ -129,12 +129,12 @@ private fun buildDataSpaceEllipsePath(
  */
 @Composable
 fun MacroActiveSpeakerSwitcherStrip(
-    speakerPairs: List<Pair<Speaker, List<Word>>>,
+    speakerCounts: List<Pair<Speaker, Int>>,
     selectedSpeakerId: Long?,
-    onSelectSpeaker: (Speaker, List<Word>) -> Unit,
+    onSelectSpeaker: (Speaker) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (speakerPairs.size < 2) return
+    if (speakerCounts.size < 2) return
     val isDesktop = DesktopAdaptiveState.isDesktopPlatform
     val cs = MaterialTheme.colorScheme
     val chartPalette = LocalPhonAcqExtendedColors.current.chartPalette
@@ -156,8 +156,7 @@ fun MacroActiveSpeakerSwitcherStrip(
                 fontWeight = FontWeight.SemiBold,
                 color = cs.onSurfaceVariant
             )
-            speakerPairs.forEachIndexed { idx, (spk, wList) ->
-                val recCnt = remember(wList) { wList.count { it.isRecorded && !it.recordingFile.isNullOrEmpty() } }
+            speakerCounts.forEachIndexed { idx, (spk, recCnt) ->
                 val isSelected = spk.id == selectedSpeakerId
                 val accent = cohortColor(chartPalette, idx)
                 val interactionSource = remember { MutableInteractionSource() }
@@ -191,7 +190,7 @@ fun MacroActiveSpeakerSwitcherStrip(
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,
-                            onClick = { onSelectSpeaker(spk, wList) }
+                            onClick = { onSelectSpeaker(spk) }
                         )
                         .testTag("macro_quick_speaker_${spk.id}")
                 ) {

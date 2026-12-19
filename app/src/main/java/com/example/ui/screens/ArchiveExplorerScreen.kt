@@ -188,18 +188,7 @@ fun ArchiveExplorerScreen(
         if (pid == null || startedSpeakersCount < 2) {
             value = emptyMap()
         } else {
-            value = withContext(Dispatchers.IO) {
-                val pairs = viewModel.getProjectMultiSpeakerWordPairs(pid)
-                val counts = HashMap<Long, Int>()
-                for ((_, wList) in pairs) {
-                    for (w in wList) {
-                        if (w.isRecorded && !w.recordingFile.isNullOrEmpty()) {
-                            counts[w.id] = (counts[w.id] ?: 0) + 1
-                        }
-                    }
-                }
-                counts
-            }
+            value = viewModel.getRecordedSpeakerCountsByWord(pid)
         }
     }
 

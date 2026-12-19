@@ -73,6 +73,122 @@ class ProjectRepository(private val database: AppDatabase) {
         return LinkedHashSet(speakerRecordingDao.getRecordedSpeakerIdsForProject(projectId))
     }
 
+    /**
+     * Batch-loads all recorded speakers' word lists for a project in at most 3 SQLite queries
+     * (base words, project recordings, project speaker notes) instead of S+1 per-speaker joins.
+     * Preserves exact field values, `originalIndex ASC` word ordering, `speakers` ordering,
+     * non-empty `recordingFile` filtering, and explicit clearing of recording fields for
+     * unrecorded words to match [WordDao.getWordsForProjectWithSpeakerSync].
+     */
+    suspend fun getMultiSpeakerWordPairsForProjectSync(
+        projectId: Long,
+        speakers: List<Speaker>
+    ): List<Pair<Speaker, List<Word>>> {
+        if (speakers.isEmpty()) return emptyList()
+
+        val baseWords = wordDao.getWordsForProjectSync(projectId)
+        if (baseWords.isEmpty()) return emptyList()
+
+        val recordings = speakerRecordingDao.getRecordingsForProject(projectId)
+        if (recordings.isEmpty()) return emptyList()
+
+        val recordingsBySpeaker = HashMap<Long, HashMap<Long, SpeakerRecording>>()
+        for (rec in recordings) {
+            val byWord = recordingsBySpeaker.getOrPut(rec.speakerId) { HashMap() }
+            byWord[rec.wordId] = rec
+        }
+
+        val qualifyingSpeakers = ArrayList<Speaker>(speakers.size)
+        for (spk in speakers) {
+            val spkRecs = recordingsBySpeaker[spk.id] ?: continue
+            if (spkRecs.values.any { it.recordingFile.isNotEmpty() }) {
+                qualifyingSpeakers.add(spk)
+            }
+        }
+        if (qualifyingSpeakers.isEmpty()) return emptyList()
+
+        val notes = speakerWordNoteDao.getNotesForProject(projectId)
+        val notesBySpeaker = HashMap<Long, HashMap<Long, String>>()
+        for (note in notes) {
+            val byWord = notesBySpeaker.getOrPut(note.speakerId) { HashMap() }
+            byWord[note.wordId] = note.note
+        }
+
+        val result = ArrayList<Pair<Speaker, List<Word>>>(qualifyingSpeakers.size)
+        for (spk in qualifyingSpeakers) {
+            val spkRecs = recordingsBySpeaker[spk.id]!!
+            val spkNotes = notesBySpeaker[spk.id]
+            val spkWords = ArrayList<Word>(baseWords.size)
+            for (baseWord in baseWords) {
+                val rec = spkRecs[baseWord.id]
+                val spkNote = spkNotes?.get(baseWord.id) ?: ""
+                if (rec != null) {
+                    spkWords.add(
+                        baseWord.copy(
+                            isRecorded = true,
+                            recordingFile = rec.recordingFile,
+                            recordedAt = rec.recordedAt,
+                            durationMs = rec.durationMs,
+                            qualityStatus = rec.qualityStatus,
+                            avgRms = rec.avgRms,
+                            peakAmplitude = rec.peakAmplitude,
+                            speakerNote = spkNote
+                        )
+                    )
+                } else {
+                    spkWords.add(
+                        baseWord.copy(
+                            isRecorded = false,
+                            recordingFile = null,
+                            recordedAt = null,
+                            durationMs = 0L,
+                            qualityStatus = null,
+                            avgRms = 0f,
+                            peakAmplitude = 0,
+                            speakerNote = spkNote
+                        )
+                    )
+                }
+            }
+            result.add(spk to spkWords)
+        }
+        return result
+    }
+
+    suspend fun getRecordedSpeakerCountsByWordSync(projectId: Long): Map<Long, Int> {
+        val tuples = wordDao.getRecordedSpeakerCountsByWord(projectId)
+        if (tuples.isEmpty()) return emptyMap()
+        val result = HashMap<Long, Int>(tuples.size * 2)
+        for (t in tuples) {
+            result[t.wordId] = t.speakerCount
+        }
+        return result
+    }
+
+    suspend fun getRecordedSpeakerCountsForProjectSync(
+        projectId: Long,
+        speakers: List<Speaker>
+    ): List<Pair<Speaker, Int>> {
+        if (speakers.isEmpty()) return emptyList()
+        val countTuples = wordDao.getSpeakerRecordingCountsForProject(projectId)
+        if (countTuples.isEmpty()) return emptyList()
+        val countBySpeakerId = HashMap<Long, Int>(countTuples.size * 2)
+        for (t in countTuples) {
+            if (t.recordedCount > 0) {
+                countBySpeakerId[t.speakerId] = t.recordedCount
+            }
+        }
+        if (countBySpeakerId.isEmpty()) return emptyList()
+        val result = ArrayList<Pair<Speaker, Int>>(countBySpeakerId.size)
+        for (spk in speakers) {
+            val count = countBySpeakerId[spk.id] ?: 0
+            if (count > 0) {
+                result.add(spk to count)
+            }
+        }
+        return result
+    }
+
     suspend fun getProjectMultiSpeakerSummarySync(
         project: Project,
         allSpeakers: List<Speaker>,

@@ -2572,18 +2572,17 @@ class RecordingViewModel(
 
     suspend fun getProjectMultiSpeakerWordPairs(projectId: Long): List<Pair<Speaker, List<Word>>> =
         withContext(Dispatchers.IO) {
-            val speakers = allSpeakers.value
-            val recordedIds = repository.getRecordedSpeakerIdsInProjectSync(projectId)
-            if (recordedIds.isEmpty()) return@withContext emptyList()
-            val result = ArrayList<Pair<Speaker, List<Word>>>()
-            for (spk in speakers) {
-                if (spk.id !in recordedIds) continue
-                val spkWords = repository.getWordsForProjectWithSpeakerSync(projectId, spk.id)
-                if (spkWords.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
-                    result.add(spk to spkWords)
-                }
-            }
-            result
+            repository.getMultiSpeakerWordPairsForProjectSync(projectId, allSpeakers.value)
+        }
+
+    suspend fun getRecordedSpeakerCountsByWord(projectId: Long): Map<Long, Int> =
+        withContext(Dispatchers.IO) {
+            repository.getRecordedSpeakerCountsByWordSync(projectId)
+        }
+
+    suspend fun getProjectRecordedSpeakerCounts(projectId: Long): List<Pair<Speaker, Int>> =
+        withContext(Dispatchers.IO) {
+            repository.getRecordedSpeakerCountsForProjectSync(projectId, allSpeakers.value)
         }
 
     private fun checkSessionContext(speakerId: Long, projectId: Long) {

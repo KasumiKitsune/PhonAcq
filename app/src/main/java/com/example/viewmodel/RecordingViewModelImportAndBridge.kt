@@ -138,15 +138,8 @@ internal fun RecordingViewModel.executeExportProjectAsZip(
             outputStream.use { safeStream ->
                 val speakerWordPairs: List<Pair<Speaker?, List<Word>>> = if (options.exportAllSpeakers) {
                     val allSpks = allSpeakers.value
-                    val recordedIds = repository.getRecordedSpeakerIdsInProjectSync(project.id)
-                    val pairs = mutableListOf<Pair<Speaker?, List<Word>>>()
-                    for (spk in allSpks) {
-                        if (spk.id !in recordedIds) continue
-                        val wordsForSpk = repository.getWordsForProjectWithSpeakerSync(project.id, spk.id)
-                        if (wordsForSpk.any { it.isRecorded && !it.recordingFile.isNullOrEmpty() }) {
-                            pairs.add(spk to wordsForSpk)
-                        }
-                    }
+                    val pairs: List<Pair<Speaker?, List<Word>>> =
+                        repository.getMultiSpeakerWordPairsForProjectSync(project.id, allSpks)
                     if (pairs.isEmpty()) {
                         val activeSpk = currentSpeaker.value ?: allSpks.firstOrNull()
                         val fallbackWords = if (activeSpk != null) {

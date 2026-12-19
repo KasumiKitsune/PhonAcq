@@ -874,6 +874,34 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             }
             list
         }
+
+        override suspend fun getRecordedSpeakerCountsByWord(projectId: Long): List<WordSpeakerCountTuple> = withDbAccess {
+            val list = ArrayList<WordSpeakerCountTuple>()
+            connection.prepareStatement(
+                """
+                SELECT r.wordId as wordId, COUNT(DISTINCT r.speakerId) as speakerCount
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE w.projectId = ?
+                  AND r.recordingFile IS NOT NULL
+                  AND r.recordingFile != ''
+                GROUP BY r.wordId
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            WordSpeakerCountTuple(
+                                wordId = rs.getLong(1),
+                                speakerCount = rs.getInt(2)
+                            )
+                        )
+                    }
+                }
+            }
+            list
+        }
     }
 
     private val speakerDaoImpl = object : SpeakerDao {
@@ -1018,6 +1046,24 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                 "SELECT id, wordId, speakerId, recordingFile, recordedAt, durationMs, qualityStatus, avgRms, peakAmplitude FROM speaker_recordings WHERE wordId = ?"
             ).use { ps ->
                 ps.setLong(1, wordId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readRec(rs))
+                }
+            }
+            list
+        }
+
+        override suspend fun getRecordingsForProject(projectId: Long): List<SpeakerRecording> = withDbAccess {
+            val list = ArrayList<SpeakerRecording>()
+            connection.prepareStatement(
+                """
+                SELECT r.id, r.wordId, r.speakerId, r.recordingFile, r.recordedAt, r.durationMs, r.qualityStatus, r.avgRms, r.peakAmplitude
+                FROM speaker_recordings r
+                JOIN words w ON r.wordId = w.id
+                WHERE w.projectId = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
                 ps.executeQuery().use { rs ->
                     while (rs.next()) list.add(readRec(rs))
                 }
@@ -1228,6 +1274,24 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
                 "SELECT id, wordId, speakerId, note, updatedAt FROM speaker_word_notes WHERE wordId = ?"
             ).use { ps ->
                 ps.setLong(1, wordId)
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list.add(readNote(rs))
+                }
+            }
+            list
+        }
+
+        override suspend fun getNotesForProject(projectId: Long): List<SpeakerWordNote> = withDbAccess {
+            val list = ArrayList<SpeakerWordNote>()
+            connection.prepareStatement(
+                """
+                SELECT n.id, n.wordId, n.speakerId, n.note, n.updatedAt
+                FROM speaker_word_notes n
+                JOIN words w ON n.wordId = w.id
+                WHERE w.projectId = ?
+                """.trimIndent()
+            ).use { ps ->
+                ps.setLong(1, projectId)
                 ps.executeQuery().use { rs ->
                     while (rs.next()) list.add(readNote(rs))
                 }
