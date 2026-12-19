@@ -3,21 +3,10 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -142,7 +131,7 @@ fun StudioRecordTriggerButton(
             isRecording -> cs.error
             else -> cs.primary
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = StudioMotion.gentleSpring(),
         label = "StudioRecCoreColor"
     )
     val iconTint by animateColorAsState(
@@ -151,7 +140,7 @@ fun StudioRecordTriggerButton(
             isRecording -> cs.onError
             else -> cs.onPrimary
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = StudioMotion.gentleSpring(),
         label = "StudioRecIconTint"
     )
     val socketFillColor by animateColorAsState(
@@ -160,7 +149,7 @@ fun StudioRecordTriggerButton(
             enabled -> cs.surfaceContainerHighest.copy(alpha = 0.85f)
             else -> cs.surfaceContainerLow
         },
-        animationSpec = tween(200),
+        animationSpec = StudioMotion.mediumInTween(),
         label = "StudioRecSocketColor"
     )
     val socketRingColor by animateColorAsState(
@@ -169,18 +158,18 @@ fun StudioRecordTriggerButton(
             isPressed -> cs.primary.copy(alpha = 0.55f)
             else -> cs.outlineVariant.copy(alpha = 0.65f)
         },
-        animationSpec = tween(180),
+        animationSpec = StudioMotion.shortInTween(),
         label = "StudioRecSocketRing"
     )
 
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.89f else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 660f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "StudioRecPressScale"
     )
     val cornerPercent by animateIntAsState(
         targetValue = if (isRecording) 32 else 50,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f),
+        animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.70f),
         label = "StudioRecCornerMorph"
     )
 
@@ -188,7 +177,7 @@ fun StudioRecordTriggerButton(
     val resolveDbfs = dbfsProvider ?: { currentDbfs }
 
     val voiceBoostAnim = remember { Animatable(0f) }
-    val voiceBoostSpec = remember { tween<Float>(90) }
+    val voiceBoostSpec = remember { StudioMotion.linearProgressTween<Float>(durationMillis = 90) }
     LaunchedEffect(isRecording) {
         if (!isRecording) {
             voiceBoostAnim.snapTo(0f)
@@ -414,10 +403,7 @@ fun StudioRecordTriggerButton(
 
             AnimatedContent(
                 targetState = isRecording,
-                transitionSpec = {
-                    (scaleIn(spring(dampingRatio = 0.65f, stiffness = 540f), initialScale = 0.60f) + fadeIn(tween(120))) togetherWith
-                        (scaleOut(tween(100), targetScale = 0.60f) + fadeOut(tween(90)))
-                },
+                transitionSpec = { StudioMotion.iconMorphContent(initialScale = 0.60f) },
                 label = "StudioRecIconMorph"
             ) { rec ->
                 if (rec) {
@@ -474,7 +460,7 @@ fun PromptRecordTriggerButton(
 
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 600f),
+        animationSpec = StudioMotion.pressSpring(),
         label = "PromptRecScale"
     )
 
@@ -591,10 +577,7 @@ private fun rememberStudioRecordBreathingPhaseState(): State<Float> {
     return pulseTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(920, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 920),
         label = "StudioRecBreathingPhase"
     )
 }

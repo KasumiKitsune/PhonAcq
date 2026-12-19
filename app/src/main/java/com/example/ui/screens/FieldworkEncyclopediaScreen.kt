@@ -3,17 +3,8 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -308,10 +299,7 @@ fun FieldworkEncyclopediaScreen(
                                     val fromNum = EncyclopediaRepository.getEntryById(initialState)?.number ?: 0
                                     val toNum = EncyclopediaRepository.getEntryById(targetState)?.number ?: 0
                                     val dir = if (toNum >= fromNum) 1 else -1
-                                    (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                        slideInVertically(tween(230, easing = FastOutSlowInEasing)) { fullH -> dir * (fullH / 18) }) togetherWith
-                                        (fadeOut(tween(130)) +
-                                            slideOutVertically(tween(150)) { fullH -> -dir * (fullH / 24) })
+                                    StudioMotion.pageSlideVertical(direction = dir)
                                 },
                                 label = "EncyclopediaReaderTransition"
                             ) { entryId ->
@@ -911,7 +899,7 @@ private fun ExpandableEncyclopediaCard(
     val cs = MaterialTheme.colorScheme
     val chevronRot by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        animationSpec = StudioMotion.mediumInTween(),
         label = "EncCardRot"
     )
 
@@ -1001,8 +989,8 @@ private fun ExpandableEncyclopediaCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(tween(200)) + fadeIn(tween(160)),
-                exit = shrinkVertically(tween(170)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     modifier = Modifier

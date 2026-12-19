@@ -8,10 +8,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -1765,21 +1761,7 @@ fun BoxTransition(
     AnimatedContent(
         targetState = targetState,
         transitionSpec = {
-            val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
-                durationMillis = 240,
-                easing = FastOutSlowInEasing
-            )
-            val isMovingRight = targetState.index >= initialState.index
-            val enter = slideInHorizontally(slideSpec) { width ->
-                if (isMovingRight) width / 5 else -width / 5
-            } + fadeIn(tween(durationMillis = 200, easing = LinearOutSlowInEasing))
-            val exit = slideOutHorizontally(slideSpec) { width ->
-                if (isMovingRight) -width / 6 else width / 6
-            } + fadeOut(tween(durationMillis = 150, easing = FastOutLinearInEasing))
-
-            (enter togetherWith exit).apply {
-                targetContentZIndex = 1f
-            }
+            StudioMotion.pageSlideHorizontal(movingRight = targetState.index >= initialState.index)
         },
         modifier = modifier.clipToBounds(),
         label = "AppScreenTransition"

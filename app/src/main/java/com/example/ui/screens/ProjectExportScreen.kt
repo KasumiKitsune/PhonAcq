@@ -3,11 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -881,7 +877,7 @@ private fun ExportFormatCard(
             isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.28f)
             else -> colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "FormatCardBg"
     )
     val borderCol by animateColorAsState(
@@ -890,12 +886,12 @@ private fun ExportFormatCard(
             isHovered -> colorScheme.primary.copy(alpha = 0.55f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.65f)
         },
-        animationSpec = tween(150),
+        animationSpec = StudioMotion.shortInTween(),
         label = "FormatCardBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.98f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 580f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "FormatCardScale"
     )
 
@@ -1138,7 +1134,7 @@ private fun ScopeChoiceTile(
             isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.24f)
             else -> colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "ScopeTileBg"
     )
 
@@ -1481,7 +1477,7 @@ private fun ExportDetailedOptionsCard(
 
             AnimatedContent(
                 targetState = modeKey,
-                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = { StudioMotion.shortFadeContent() },
                 label = "ExportOptionsAnimatedSwitch"
             ) { key ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1857,7 +1853,7 @@ private fun ExportOptionItemCard(
             isHovered && spec.enabled -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.22f)
             else -> colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "ExportOptCardBg"
     )
     val borderCol by animateColorAsState(
@@ -1867,12 +1863,12 @@ private fun ExportOptionItemCard(
             isHovered && spec.enabled -> colorScheme.primary.copy(alpha = 0.45f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.55f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "ExportOptCardBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed && spec.enabled) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 620f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "ExportOptCardScale"
     )
 

@@ -6,10 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -396,8 +393,8 @@ internal fun RecordingControlCategoryContent(
         if (!isSimpleMode) {
             AnimatedVisibility(
                 visible = isAutoNext && !isPushToTalk,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     modifier = Modifier
@@ -577,8 +574,8 @@ internal fun RecordingControlCategoryContent(
 
             AnimatedVisibility(
                 visible = volumeKeyControlEnabled,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 val volOptions = listOf(
                     "RECORD_NEXT" to S.settings.volumeModeRecordNext,
@@ -733,8 +730,8 @@ internal fun DisplayPromptCategoryContent(
 
             AnimatedVisibility(
                 visible = isShuffleEnabled,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1801,7 +1798,7 @@ private fun SettingsModeOptionCard(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.18f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "ModeCardBg"
     )
     val borderColor by animateColorAsState(
@@ -1810,12 +1807,12 @@ private fun SettingsModeOptionCard(
             isHovered -> colorScheme.primary.copy(alpha = 0.55f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.65f)
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "ModeCardBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "ModeCardScale"
     )
     val accentGlowColor = colorScheme.primary.copy(alpha = if (selected) 0.08f else 0f)

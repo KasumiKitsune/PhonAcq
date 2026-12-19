@@ -6,12 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -529,11 +525,11 @@ fun ArchiveExplorerScreen(
         targetState = showExportPage && project != null,
         transitionSpec = {
             if (targetState) {
-                (slideInHorizontally(tween(220)) { it / 8 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(180)) { -it / 10 } + fadeOut(tween(140)))
+                (slideInHorizontally(StudioMotion.pageInTween()) { it / 8 } + fadeIn(StudioMotion.mediumInTween())) togetherWith
+                    (slideOutHorizontally(StudioMotion.pageOutTween()) { -it / 10 } + fadeOut(StudioMotion.mediumOutTween()))
             } else {
-                (slideInHorizontally(tween(220)) { -it / 10 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(180)) { it / 8 } + fadeOut(tween(140)))
+                (slideInHorizontally(StudioMotion.pageInTween()) { -it / 10 } + fadeIn(StudioMotion.mediumInTween())) togetherWith
+                    (slideOutHorizontally(StudioMotion.pageOutTween()) { it / 8 } + fadeOut(StudioMotion.mediumOutTween()))
             }
         },
         label = "ArchiveExportPageTransition",
@@ -746,7 +742,7 @@ fun ArchiveExplorerScreen(
                         AnimatedContent(
                             targetState = filteredWords.isEmpty(),
                             transitionSpec = {
-                                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                                StudioMotion.mediumFadeContent()
                             },
                             label = "ArchiveGridEmptyTransition"
                         ) { isEmpty ->
@@ -846,8 +842,8 @@ fun ArchiveExplorerScreen(
 
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showScrollToTop,
-                            enter = fadeIn(tween(180)),
-                            exit = fadeOut(tween(140)),
+                            enter = StudioMotion.shortFadeEnter,
+                            exit = StudioMotion.shortFadeExit,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 18.dp, bottom = 18.dp)
@@ -995,7 +991,7 @@ fun ArchiveExplorerScreen(
                                                     }
                                                     val dropDownRotation by animateFloatAsState(
                                                         targetValue = if (showSpeakerDropdown) 180f else 0f,
-                                                        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                                                        animationSpec = StudioMotion.tactileSpring(),
                                                         label = "sidebarSpeakerDropDownRotation"
                                                     )
                                                     Icon(
@@ -1399,7 +1395,7 @@ fun ArchiveExplorerScreen(
                                                         )
                                                         val dropDownRotation by animateFloatAsState(
                                                             targetValue = if (showSpeakerDropdown) 180f else 0f,
-                                                            animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                                                            animationSpec = StudioMotion.tactileSpring(),
                                                             label = "speakerDropDownRotation"
                                                         )
                                                         Icon(
@@ -1715,7 +1711,7 @@ fun ArchiveWordItemRow(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.35f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "archiveWordBg_${word.id}"
     )
     val cardBorderColor by animateColorAsState(
@@ -1726,7 +1722,7 @@ fun ArchiveWordItemRow(
             isFlagged -> lerp(colorScheme.outlineVariant, colorScheme.error, 0.45f)
             else -> colorScheme.outlineVariant
         },
-        animationSpec = tween(160),
+        animationSpec = StudioMotion.shortInTween(),
         label = "archiveWordBorder_${word.id}"
     )
 
@@ -2099,7 +2095,7 @@ private fun ActiveWordPlaybackProgressBar(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = playbackProgressProvider().coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = StudioMotion.linearProgressTween(55),
         label = "archiveWordLinearProgress"
     )
     LinearProgressIndicator(
@@ -2122,7 +2118,7 @@ private fun ActiveWordCircularProgressRing(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = playbackProgressProvider().coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = StudioMotion.linearProgressTween(55),
         label = "archiveWordRingProgress"
     )
     val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)

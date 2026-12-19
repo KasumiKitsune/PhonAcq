@@ -5,11 +5,7 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1114,7 +1110,7 @@ internal fun HandheldSessionToolbar(
         val rawProgress = if (totalCount > 0) (recordedCount.toFloat() / totalCount).coerceIn(0f, 1f) else 0f
         val animatedProgress by animateFloatAsState(
             targetValue = rawProgress,
-            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+            animationSpec = StudioMotion.gentleSpring(dampingRatio = 0.8f),
             label = "sessionProgress"
         )
 
@@ -1843,7 +1839,7 @@ private fun AuditionPlayProgressButton(
     val rawProgress = if (isPlayingAudio) playbackProgressProvider().coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = StudioMotion.linearProgressTween(55),
         label = "auditionPlayProgress"
     )
     val (interactionSrc, isHoveredState) = rememberStudioInteraction()
@@ -1856,7 +1852,7 @@ private fun AuditionPlayProgressButton(
                 isHovered -> lerp(colorScheme.secondaryContainer, colorScheme.primaryContainer, 0.45f)
                 else -> colorScheme.secondaryContainer
             },
-            animationSpec = tween(150),
+            animationSpec = StudioMotion.shortInTween(),
             label = "desktopAuditionPillBg"
         )
         val borderColor by animateColorAsState(
@@ -1865,7 +1861,7 @@ private fun AuditionPlayProgressButton(
                 isHovered -> colorScheme.primary.copy(alpha = 0.45f)
                 else -> colorScheme.outlineVariant.copy(alpha = 0.35f)
             },
-            animationSpec = tween(150),
+            animationSpec = StudioMotion.shortInTween(),
             label = "desktopAuditionPillBorder"
         )
         val fillOverlayColor = colorScheme.primary.copy(alpha = 0.28f)
@@ -1955,7 +1951,7 @@ private fun AuditionPlayProgressButton(
         val ringActiveColor = colorScheme.primary
         val circleBg by animateColorAsState(
             targetValue = if (isPlayingAudio) colorScheme.primaryContainer else colorScheme.secondaryContainer,
-            animationSpec = tween(150),
+            animationSpec = StudioMotion.shortInTween(),
             label = "mobileAuditionCircleBg"
         )
         val iconTint = if (isPlayingAudio) colorScheme.primary else colorScheme.onSecondaryContainer

@@ -2,10 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -493,7 +490,7 @@ fun TextGridSettingsSection(
                         if (config.preset != TextGridPreset.CUSTOM) {
                             val chevronRot by animateFloatAsState(
                                 targetValue = if (isCustomExpanded) 180f else 0f,
-                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                animationSpec = StudioMotion.tactileSpring(),
                                 label = "customTierChevron"
                             )
                             Icon(
@@ -507,8 +504,8 @@ fun TextGridSettingsSection(
 
                     AnimatedVisibility(
                         visible = isCustomExpanded,
-                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
+                        enter = StudioMotion.verticalPanelEnter,
+                        exit = StudioMotion.verticalPanelExit
                     ) {
                         Column(
                             modifier = Modifier
@@ -835,7 +832,7 @@ private fun TextGridPresetCard(
             isHovered -> lerp(colorScheme.surface, colorScheme.primaryContainer, 0.22f)
             else -> colorScheme.surface
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "TgPresetCardBg"
     )
     val borderCol by animateColorAsState(
@@ -844,12 +841,12 @@ private fun TextGridPresetCard(
             isHovered -> colorScheme.primary.copy(alpha = 0.50f)
             else -> colorScheme.outlineVariant.copy(alpha = 0.60f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "TgPresetCardBorder"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 560f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "TgPresetCardScale"
     )
 

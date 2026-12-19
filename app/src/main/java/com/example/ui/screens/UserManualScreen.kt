@@ -2,15 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -453,12 +446,11 @@ fun UserManualScreen(
                                     val initialIdx = chapters.indexOfFirst { it.id == initialState }
                                     val targetIdx = chapters.indexOfFirst { it.id == targetState }
                                     val forward = targetIdx >= initialIdx
-                                    (androidx.compose.animation.slideInVertically(tween(210)) { fullH ->
-                                        if (forward) fullH / 18 else -fullH / 18
-                                    } + fadeIn(tween(190))) togetherWith
-                                        (androidx.compose.animation.slideOutVertically(tween(150)) { fullH ->
-                                            if (forward) -fullH / 22 else fullH / 22
-                                        } + fadeOut(tween(130)))
+                                    StudioMotion.pageSlideVertical(
+                                        direction = if (forward) 1 else -1,
+                                        enterDivisor = 18,
+                                        exitDivisor = 22
+                                    )
                                 },
                                 label = "ManualChapterReaderTransition"
                             ) { chapterId ->
@@ -695,7 +687,7 @@ private fun ExpandableManualChapterCard(
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = StudioMotion.pageInTween(),
         label = "ChevronRotation"
     )
     val containerColor = when {
@@ -811,12 +803,8 @@ private fun ExpandableManualChapterCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                ) + fadeIn(tween(durationMillis = 180)),
-                exit = shrinkVertically(
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-                ) + fadeOut(tween(durationMillis = 140))
+                enter = StudioMotion.verticalPanelEnter,
+                exit = StudioMotion.verticalPanelExit
             ) {
                 Column(
                     modifier = Modifier
@@ -890,7 +878,7 @@ internal fun ExpandableDeepDiveNote(
     val cs = MaterialTheme.colorScheme
     val chevronRot by animateFloatAsState(
         targetValue = if (open) 180f else 0f,
-        animationSpec = tween(180),
+        animationSpec = StudioMotion.shortInTween(),
         label = "DeepDiveRot"
     )
 

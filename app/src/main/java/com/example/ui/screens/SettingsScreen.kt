@@ -5,11 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -494,14 +491,14 @@ fun SettingsScreen(
                     transitionSpec = {
                         if (targetState != null && initialState == null) {
                             // Entering secondary page from main menu
-                            (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(180))) togetherWith
-                                (slideOutHorizontally(tween(180)) { -it / 6 } + fadeOut(tween(140)))
+                            (slideInHorizontally(StudioMotion.pageInTween()) { it / 4 } + fadeIn(StudioMotion.mediumInTween())) togetherWith
+                                (slideOutHorizontally(StudioMotion.pageOutTween()) { -it / 6 } + fadeOut(StudioMotion.mediumOutTween()))
                         } else if (targetState == null && initialState != null) {
                             // Returning to main menu from secondary page
-                            (slideInHorizontally(tween(200)) { -it / 6 } + fadeIn(tween(160))) togetherWith
-                                (slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(130)))
+                            (slideInHorizontally(StudioMotion.mediumInTween()) { -it / 6 } + fadeIn(StudioMotion.shortInTween())) togetherWith
+                                (slideOutHorizontally(StudioMotion.pageOutTween()) { it / 4 } + fadeOut(StudioMotion.shortOutTween()))
                         } else {
-                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                            StudioMotion.shortFadeContent()
                         }
                     },
                     label = "MobileSettingsHierarchyTransition",
@@ -937,12 +934,12 @@ private fun SettingsMobileMenuRow(
         } else {
             colorScheme.surfaceContainerLow
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "mobileMenuRowBg"
     )
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.99f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "mobileMenuRowScale"
     )
 

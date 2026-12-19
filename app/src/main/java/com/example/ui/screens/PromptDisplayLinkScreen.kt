@@ -8,10 +8,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -251,7 +251,7 @@ fun PromptDisplayLinkScreen(
                             isToggleHovered -> lerp(colors.cardBg, colors.halo, 0.45f)
                             else -> colors.cardBg
                         },
-                        animationSpec = tween(150),
+                        animationSpec = StudioMotion.shortInTween(),
                         label = "PromptToggleChipBg"
                     )
                     Surface(
@@ -334,7 +334,7 @@ fun PromptDisplayLinkScreen(
             AnimatedContent(
                 targetState = stageModeKey,
                 transitionSpec = {
-                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(150))
+                    StudioMotion.pageFadeContent()
                 },
                 label = "PromptMainStageTransition"
             ) { mode ->
@@ -620,7 +620,7 @@ fun PromptDisplayLinkScreen(
                         ) {
                             AnimatedContent(
                                 targetState = safeWord,
-                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                transitionSpec = { StudioMotion.shortFadeContent() },
                                 label = "PromptWordChange"
                             ) { wordItem ->
                                 val wordImgFile by produceState<File?>(
@@ -764,8 +764,8 @@ fun PromptDisplayLinkScreen(
                                     // Optional Gentle Natural-Language Coaching Hint (Zero engineering jargon or red alarm!)
                                     AnimatedVisibility(
                                         visible = visibleCoachingText != null && !snapshot.isRecording,
-                                        enter = fadeIn(tween(240)),
-                                        exit = fadeOut(tween(320))
+                                        enter = StudioMotion.overlayFadeEnter,
+                                        exit = StudioMotion.overlayFadeExit
                                     ) {
                                         val hintMsg = visibleCoachingText.orEmpty()
                                         Surface(
@@ -896,8 +896,8 @@ fun PromptDisplayLinkScreen(
             // Gentle floating toast hint when speaker or investigator taps the locked exit icon
             AnimatedVisibility(
                 visible = lockHintVisible,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(150)),
+                enter = StudioMotion.shortFadeEnter,
+                exit = StudioMotion.shortFadeExit,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = if (isShortWindow) 48.dp else 64.dp)
@@ -1007,12 +1007,12 @@ private fun PromptExitControlButton(
             isHovered -> fgColor.copy(alpha = 0.12f)
             else -> fgColor.copy(alpha = 0f)
         },
-        animationSpec = tween(140),
+        animationSpec = StudioMotion.microTween(),
         label = "PromptExitHoverBg"
     )
     val exitScale by animateFloatAsState(
         targetValue = if (isHolding) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
+        animationSpec = StudioMotion.tactileSpring(),
         label = "PromptExitScale"
     )
 
@@ -1110,10 +1110,7 @@ private fun PromptBreathingHaloContainer(
     val haloAlphaState = transition.animateFloat(
         initialValue = 0.28f,
         targetValue = 0.78f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
+        animationSpec = StudioMotion.loopingSpec(durationMillis = 1400),
         label = "haloAlpha"
     )
     Box(

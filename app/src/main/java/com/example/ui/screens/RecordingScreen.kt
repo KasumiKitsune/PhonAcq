@@ -10,11 +10,6 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -949,8 +944,7 @@ fun RecordingScreen(
                             AnimatedContent(
                                 targetState = isWideWorkspace,
                                 transitionSpec = {
-                                    (fadeIn(tween(210)) + scaleIn(initialScale = 0.985f, animationSpec = tween(210))) togetherWith
-                                        fadeOut(tween(150))
+                                    StudioMotion.pageFadeScale()
                                 },
                                 label = "RecordingWideModeTransition",
                                 modifier = Modifier.fillMaxSize()

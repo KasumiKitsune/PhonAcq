@@ -5,7 +5,6 @@ import android.media.MediaPlayer
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -2224,8 +2223,8 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                 // Glowing Studio Drag-and-Drop Overlay when dragging external OS files into window
                 AnimatedVisibility(
                     visible = isExternalDragHovering,
-                    enter = fadeIn(tween(120)),
-                    exit = fadeOut(tween(120)),
+                    enter = StudioMotion.shortFadeEnter,
+                    exit = StudioMotion.shortFadeExit,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Box(
@@ -2683,7 +2682,7 @@ private fun FileTableRowItem(
             isHovered -> lerp(cs.surface, cs.primaryContainer, 0.28f)
             else -> cs.surface
         },
-        animationSpec = tween(115),
+        animationSpec = StudioMotion.microTween(),
         label = "FileRowBg"
     )
     val rowBorderColor by animateColorAsState(
@@ -2692,7 +2691,7 @@ private fun FileTableRowItem(
             isHovered -> cs.primary.copy(alpha = 0.24f)
             else -> cs.primary.copy(alpha = 0f)
         },
-        animationSpec = tween(115),
+        animationSpec = StudioMotion.microTween(),
         label = "FileRowBorder"
     )
 
@@ -2869,7 +2868,7 @@ private fun FileGridCardItem(
             isHovered -> lerp(cs.surface, cs.primaryContainer, 0.26f)
             else -> cs.surfaceContainerLow
         },
-        animationSpec = tween(115),
+        animationSpec = StudioMotion.microTween(),
         label = "FileGridCardBg"
     )
     val cardBorder by animateColorAsState(
@@ -2878,7 +2877,7 @@ private fun FileGridCardItem(
             isHovered -> cs.primary.copy(alpha = 0.35f)
             else -> cs.outlineVariant.copy(alpha = 0.5f)
         },
-        animationSpec = tween(115),
+        animationSpec = StudioMotion.microTween(),
         label = "FileGridCardBorder"
     )
 

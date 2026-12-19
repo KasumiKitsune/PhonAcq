@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import com.example.ui.components.StudioMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -392,7 +397,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.45f)
                                                     else -> colorScheme.surfaceContainerLow
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirBg_$idx"
                                             )
                                             val badgeBgColor by animateColorAsState(
@@ -401,7 +406,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> lerp(colorScheme.surfaceContainerHigh, colorScheme.primaryContainer, 0.65f)
                                                     else -> colorScheme.surfaceContainerHigh
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirBadgeBg_$idx"
                                             )
                                             val badgeTextColor by animateColorAsState(
@@ -410,7 +415,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> colorScheme.primary
                                                     else -> colorScheme.onSurfaceVariant
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirBadgeTxt_$idx"
                                             )
                                             val titleTextColor by animateColorAsState(
@@ -419,7 +424,7 @@ fun RecordingTipsDialog(
                                                     isHovered -> colorScheme.primary
                                                     else -> colorScheme.onSurface
                                                 },
-                                                animationSpec = tween(150),
+                                                animationSpec = StudioMotion.shortInTween(),
                                                 label = "TipDirTitleTxt_$idx"
                                             )
 
@@ -569,7 +574,7 @@ fun RecordingTipsDialog(
                                                 val isSelected = pagerState.currentPage == index
                                                 val dotWidth by animateDpAsState(
                                                     targetValue = if (isSelected) 18.dp else 6.dp,
-                                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                    animationSpec = StudioMotion.gentleSpring(),
                                                     label = "DotWidthWide"
                                                 )
                                                 val dotColor by animateColorAsState(
@@ -737,7 +742,7 @@ fun RecordingTipsDialog(
                                                 val isSelected = pagerState.currentPage == index
                                                 val dotWidth by animateDpAsState(
                                                     targetValue = if (isSelected) 16.dp else 5.dp,
-                                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                    animationSpec = StudioMotion.gentleSpring(),
                                                     label = "DotWidthLand"
                                                 )
                                                 val dotColor by animateColorAsState(
@@ -894,7 +899,7 @@ fun RecordingTipsDialog(
                                         val isSelected = pagerState.currentPage == index
                                         val dotWidth by animateDpAsState(
                                             targetValue = if (isSelected) 14.dp else 5.dp,
-                                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            animationSpec = StudioMotion.gentleSpring(),
                                             label = "DotWidth"
                                         )
                                         val dotColor by animateColorAsState(
@@ -1001,8 +1006,9 @@ private fun AnimatedTipPageCanvas(
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = cycleDurationMs, easing = LinearEasing),
+            animationSpec = StudioMotion.loopingSpec(
+                durationMillis = cycleDurationMs,
+                easing = LinearEasing,
                 repeatMode = RepeatMode.Restart
             ),
             label = "TipClockValue"

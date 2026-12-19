@@ -1,7 +1,6 @@
 package com.example.ui.theme
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -85,10 +84,10 @@ private class StudioDesktopIndicationNode(
                 val targetFocus = if (activeFocuses.isNotEmpty()) 1f else 0f
 
                 launch {
-                    animatedAlpha.animateTo(targetFill, tween(durationMillis = StudioMotion.MICRO_MS))
+                    animatedAlpha.animateTo(targetFill, StudioMotion.microTween())
                 }
                 launch {
-                    animatedFocusAlpha.animateTo(targetFocus, tween(durationMillis = StudioMotion.MICRO_MS))
+                    animatedFocusAlpha.animateTo(targetFocus, StudioMotion.microTween())
                 }
             }
         }
