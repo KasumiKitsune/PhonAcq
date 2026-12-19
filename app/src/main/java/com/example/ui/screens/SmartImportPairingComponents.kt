@@ -82,6 +82,7 @@ import com.example.i18n.S
 import com.example.i18n.SSmartImport
 import com.example.i18n.withArgs
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioHorizontalScrollStrip
@@ -1119,7 +1120,7 @@ private fun ArchiveWordPreviewItemRow(
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(interactionSource = hoverSrc, indication = null, onClick = onToggleExpand)
+                        .studioClickable(shape = RoundedCornerShape(11.dp), interactionSource = hoverSrc, onClick = onToggleExpand)
                 } else {
                     Modifier
                 }
@@ -1431,7 +1432,7 @@ internal fun AudioPairingPreviewRow(
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(interactionSource = hoverSrc, indication = null, onClick = onClickRebind)
+                        .studioClickable(shape = RoundedCornerShape(12.dp), interactionSource = hoverSrc, onClick = onClickRebind)
                 } else {
                     Modifier
                 }

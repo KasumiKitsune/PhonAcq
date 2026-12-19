@@ -59,6 +59,7 @@ import com.example.data.Speaker
 import com.example.data.Word
 import com.example.i18n.S
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioHorizontalScrollStrip
 import com.example.ui.components.StudioMotion
@@ -184,10 +185,9 @@ fun MacroActiveSpeakerSwitcherStrip(
                     modifier = Modifier
                         .clip(MaterialTheme.shapes.medium)
                         .hoverable(interactionSource)
-                        .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                        .clickable(
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.small,
                             interactionSource = interactionSource,
-                            indication = null,
                             onClick = { onSelectSpeaker(spk) }
                         )
                         .testTag("macro_quick_speaker_${spk.id}")

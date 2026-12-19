@@ -54,6 +54,7 @@ import com.example.i18n.withArgs
 import com.example.ui.theme.buildTabularNumericText
 import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.KeycapBadge
 import com.example.ui.components.consumeDialogCardTaps
 import com.example.ui.components.PredictiveBackGestureHandler
@@ -1544,9 +1545,9 @@ private fun ThemePaletteSwatchCard(
             .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(14.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
             .testTag("settings_palette_${palette.id.lowercase()}")

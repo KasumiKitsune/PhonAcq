@@ -302,9 +302,9 @@ fun StudioFilterChip(
                 if (enabled) {
                     Modifier
                         .hoverable(interactionSource)
-                        .clickable(
+                        .studioClickable(
+                            shape = MaterialTheme.shapes.small,
                             interactionSource = interactionSource,
-                            indication = null,
                             onClick = onClick
                         )
                 } else {
@@ -628,9 +628,9 @@ fun StudioSwitchRow(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = RoundedCornerShape(12.dp),
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -764,9 +764,9 @@ fun StudioRadioRow(
             .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(10.dp),
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {
@@ -868,9 +868,9 @@ fun StudioCheckbox(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = RoundedCornerShape(8.dp),
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -969,9 +969,9 @@ fun StudioCheckboxRow(
                     Modifier
                         .hoverable(interactionSource)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                        .studioClickable(
+                            shape = RoundedCornerShape(10.dp),
+                            interactionSource = interactionSource
                         ) { onCheckedChange(!checked) }
                 } else {
                     Modifier
@@ -1151,9 +1151,9 @@ fun StudioSegmentedControl(
                             )
                             .clip(MaterialTheme.shapes.small)
                             .hoverable(hoverSrc)
-                            .clickable(
-                                interactionSource = hoverSrc,
-                                indication = null
+                            .studioClickable(
+                                shape = MaterialTheme.shapes.small,
+                                interactionSource = hoverSrc
                             ) {
                                 if (idx != safeSelected) onOptionSelected(idx)
                             }

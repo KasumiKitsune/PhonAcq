@@ -64,6 +64,7 @@ import com.example.textgrid.model.TextGridVisualConfig
 import com.example.textgrid.ops.TextGridOps
 import com.example.textgrid.ui.TextGridMiniStrip
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
 import com.example.ui.components.StudioMotion

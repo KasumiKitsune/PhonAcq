@@ -348,9 +348,9 @@ private fun StudioStripNavButton(
             .clip(CircleShape)
             .hoverable(btnInteraction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = CircleShape,
                 interactionSource = btnInteraction,
-                indication = null,
                 onClick = onClick
             )
     ) {

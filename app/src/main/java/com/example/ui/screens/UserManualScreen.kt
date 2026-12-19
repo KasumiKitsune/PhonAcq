@@ -51,6 +51,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
 import com.example.ui.components.ResponsiveContentContainer
@@ -715,9 +716,9 @@ private fun ExpandableManualChapterCard(
                     .fillMaxWidth()
                     .hoverable(headerHoverSrc)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(
+                    .studioClickable(
+                        shape = if (expanded) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp),
                         interactionSource = headerHoverSrc,
-                        indication = null,
                         onClick = onToggle
                     )
                     .padding(horizontal = 15.dp, vertical = 14.dp),

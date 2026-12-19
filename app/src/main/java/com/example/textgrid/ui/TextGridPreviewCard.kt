@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioMotion
 import com.example.ui.components.rememberStudioInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -520,9 +521,9 @@ fun TextGridModePillToggle(
                     .background(scoreBg)
                     .hoverable(scoreSrc)
                     .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                    .clickable(
+                    .studioClickable(
+                        shape = pillShape,
                         interactionSource = scoreSrc,
-                        indication = null,
                         onClick = onSelectScore
                     )
                     .padding(horizontal = hPad, vertical = vPad),
@@ -543,9 +544,9 @@ fun TextGridModePillToggle(
                     .background(sourceBg)
                     .hoverable(sourceSrc)
                     .then(if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                    .clickable(
+                    .studioClickable(
+                        shape = pillShape,
                         interactionSource = sourceSrc,
-                        indication = null,
                         onClick = onSelectSource
                     )
                     .padding(horizontal = hPad, vertical = vPad),

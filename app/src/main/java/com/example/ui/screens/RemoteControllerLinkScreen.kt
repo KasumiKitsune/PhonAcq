@@ -65,6 +65,7 @@ import com.example.i18n.withArgs
 import com.example.ui.theme.buildTabularNumericText
 import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.consumeDialogCardTaps
+import com.example.ui.components.studioClickable
 import com.example.link.ActiveMicOwner
 import com.example.link.LinkRole
 import com.example.link.RemoteProjectSummary

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.i18n.S
 import com.example.ui.components.StudioModalDialog
+import com.example.ui.components.studioClickable
 import com.example.ui.components.consumeDialogCardTaps
 import com.example.ui.components.rememberStudioInteraction
 
@@ -258,9 +259,9 @@ private fun ModeOptionCard(
             .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = RoundedCornerShape(22.dp),
                 interactionSource = hoverSrc,
-                indication = null,
                 onClick = onClick
             )
             .testTag(testTag)

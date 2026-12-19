@@ -57,6 +57,7 @@ import com.example.data.assignedSpeakerIdSet
 import com.example.data.matchesProjectGroup
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import com.example.ui.components.studioClickable
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.ResponsiveContentContainer
@@ -1733,9 +1734,9 @@ fun ArchiveWordItemRow(
                     Modifier
                         .hoverable(hoverSrc)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(
+                        .studioClickable(
+                            shape = RoundedCornerShape(14.dp),
                             interactionSource = hoverSrc,
-                            indication = null,
                             onClick = onRowClicked
                         )
                 } else {

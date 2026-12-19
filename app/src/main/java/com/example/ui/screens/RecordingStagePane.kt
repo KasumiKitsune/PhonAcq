@@ -106,6 +106,7 @@ import com.example.data.Word
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.DesktopAdaptiveState
+import com.example.ui.components.studioClickable
 import com.example.ui.components.ResponsiveContentContainer
 import com.example.ui.components.StudioHorizontalLazyStrip
 import com.example.ui.components.StudioHorizontalScrollStrip
@@ -1260,7 +1261,7 @@ internal fun WordStripChip(
             .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(20.dp), interactionSource = hoverSrc, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1930,9 +1931,9 @@ private fun AuditionPlayProgressButton(
                 .studioTactile(interactionSrc, pressScale = 0.96f)
                 .clip(CircleShape)
                 .hoverable(interactionSrc)
-                .clickable(
+                .studioClickable(
+                    shape = CircleShape,
                     interactionSource = interactionSrc,
-                    indication = null,
                     onClick = onClick
                 )
                 .testTag("play_word_audio_button")

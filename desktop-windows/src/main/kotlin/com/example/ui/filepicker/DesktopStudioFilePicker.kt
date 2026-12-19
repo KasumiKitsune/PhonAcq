@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.textgrid.ui.TextGridMiniStrip
 import com.example.ui.components.PlatformVerticalScrollbar
+import com.example.ui.components.studioClickable
 import com.example.ui.components.StudioAlertDialog
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.StudioHorizontalScrollStrip
@@ -2343,7 +2344,7 @@ private fun PickerIconPillButton(
             .clip(MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(9.dp), interactionSource = interaction, onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -2406,7 +2407,7 @@ private fun PickerNavIconButton(
                     Modifier
                         .hoverable(interaction)
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                        .studioClickable(shape = RoundedCornerShape(9.dp), interactionSource = interaction, onClick = onClick)
                 } else {
                     Modifier
                 }
@@ -2493,7 +2494,7 @@ private fun SidebarNavRow(
             .clip(MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(9.dp), interactionSource = interaction, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -2572,7 +2573,7 @@ private fun VolumeSidebarCard(
             .clip(MaterialTheme.shapes.medium)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(10.dp), interactionSource = interaction, onClick = onClick)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
@@ -2719,7 +2720,7 @@ private fun FileTableRowItem(
             .clip(MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(9.dp), interactionSource = interaction, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -2893,7 +2894,7 @@ private fun FileGridCardItem(
             .clip(MaterialTheme.shapes.medium)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .studioClickable(shape = RoundedCornerShape(14.dp), interactionSource = interaction, onClick = onClick)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(

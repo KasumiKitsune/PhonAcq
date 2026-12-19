@@ -159,9 +159,9 @@ fun StudioSidebarNavItem(
             .clip(shape)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .studioClickable(
+                shape = shape,
                 interactionSource = interactionSource,
-                indication = null,
                 onClick = onClick
             )
     ) {

@@ -57,6 +57,7 @@ import com.example.data.ProjectRepository
 import com.example.i18n.S
 import com.example.i18n.withArgs
 import com.example.ui.components.AdaptiveModalSurface
+import com.example.ui.components.studioClickable
 import com.example.ui.components.AnimatedDialogVisibility
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.DesktopModalHost
@@ -950,9 +951,9 @@ private fun DesktopTopStudioBar(
                                     .studioTactile(sidebarInteraction, pressScale = 0.96f)
                                     .clip(MaterialTheme.shapes.small)
                                     .hoverable(sidebarInteraction)
-                                    .clickable(
-                                        interactionSource = sidebarInteraction,
-                                        indication = null
+                                    .studioClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        interactionSource = sidebarInteraction
                                     ) {
                                         DesktopAdaptiveState.isProjectSidebarCollapsed =
                                             !DesktopAdaptiveState.isProjectSidebarCollapsed
@@ -1035,9 +1036,9 @@ private fun DesktopTopStudioBar(
                                     .studioTactile(micInteraction, pressScale = 0.97f)
                                     .clip(MaterialTheme.shapes.small)
                                     .hoverable(micInteraction)
-                                    .clickable(
-                                        interactionSource = micInteraction,
-                                        indication = null
+                                    .studioClickable(
+                                        shape = RoundedCornerShape(8.dp),
+                                        interactionSource = micInteraction
                                     ) {
                                         showDeviceMenu = true
                                         DesktopAudioDeviceSelector.refreshDevicesAsync(force = false)
@@ -1216,9 +1217,9 @@ private fun DesktopTopStudioBar(
                                 .studioTactile(shortcutInteraction, pressScale = 0.975f)
                                 .clip(MaterialTheme.shapes.small)
                                 .hoverable(shortcutInteraction)
-                                .clickable(
-                                    interactionSource = shortcutInteraction,
-                                    indication = null
+                                .studioClickable(
+                                    shape = RoundedCornerShape(8.dp),
+                                    interactionSource = shortcutInteraction
                                 ) { DesktopAdaptiveState.showShortcutCheatSheet = true }
                         ) {
                             Row(
