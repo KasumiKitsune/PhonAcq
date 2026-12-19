@@ -123,6 +123,8 @@
       --nav-h: 64px;
       --ruler-w: 56px;
       --container-max: 1200px;
+      --target-min: 24px;
+      --target-gap: 8px;
     }
 
     *, *::before, *::after {
@@ -236,6 +238,11 @@
       color: var(--ink-muted);
       text-align: left;
       padding: 4px 0 4px 10px;
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       transition: color 0.2s ease;
     }
 
@@ -652,14 +659,20 @@
 
     .tone-preset-group {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      gap: var(--target-gap);
     }
 
     .tone-preset-btn {
       font-family: var(--font-mono);
       font-size: 11px;
       padding: 2px 6px;
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border: 1px solid var(--border-line);
       border-radius: 2px;
       background-color: var(--bg-paper);
@@ -1232,13 +1245,19 @@
 
     .stage-tabs {
       display: flex;
-      gap: 6px;
+      flex-wrap: wrap;
+      gap: var(--target-gap);
     }
 
     .stage-tab-btn {
       font-family: var(--font-mono);
       font-size: 11px;
       padding: 3px 8px;
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border: 1px solid var(--border-line);
       background-color: var(--bg-card);
       color: var(--ink-secondary);
@@ -2093,6 +2112,11 @@
       font-family: var(--font-mono);
       font-size: 11px;
       padding: 2px 7px;
+      min-height: var(--target-min);
+      min-width: var(--target-min);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border-radius: 4px;
       border: 1px solid var(--border-line);
       background-color: var(--bg-card);
@@ -3048,7 +3072,7 @@
                         <rect x="84" y="78" width="392" height="176" fill="#E4ECEB" />
                         <g class="js-wf0-zoom-target">
                           <!-- 全画幅无缝扩展返潮墙面与桌面背景（适配缩放与裁切边界） -->
-                          <rect x="-40" y="-20" width="640" height="360" fill="#E4ECEB" />
+                          <rect x="84" y="78" width="392" height="176" fill="#E4ECEB" />
                           <path d="M -40 187 C 56 179, 146 196, 268 184 C 380 173, 466 189, 600 178 L 600 320 L -40 320 Z" fill="#CBDCD9" />
                           <rect x="-40" y="227.7" width="640" height="72" fill="#B5C7C5" />
                           <rect x="-40" y="227.7" width="640" height="19.7" fill="#D5E2E0" />
@@ -3740,15 +3764,8 @@
 
                       <!-- 第 1 遍：可点击选中或试听 -->
                       <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
-                          <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
-                          <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
-                          <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
-                            <rect x="317.5" y="116" width="2.4" height="8" rx="1" />
-                            <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
-                          </g>
-                        </g>
+                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                        <rect x="346" y="84" width="168" height="72" rx="16" fill="transparent" pointer-events="all" />
                         <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
                         <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
                         <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
@@ -3763,18 +3780,20 @@
                         </g>
                         <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
                       </g>
+                      <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
+                        <circle cx="321" cy="120" r="24" fill="transparent" pointer-events="all" />
+                        <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
+                        <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
+                        <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
+                          <rect x="317.5" y="116" width="2.4" height="8" rx="1" />
+                          <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
+                        </g>
+                      </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
                       <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
-                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
-                          <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
-                          <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
-                          <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
-                            <rect x="318.2" y="205.5" width="2.6" height="9" rx="1" />
-                            <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
-                          </g>
-                        </g>
+                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" pointer-events="none" />
+                        <rect x="346" y="168" width="168" height="84" rx="18" fill="transparent" pointer-events="all" />
                         <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
                         <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
                         <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
@@ -3795,18 +3814,20 @@
                         </g>
                         <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
                       </g>
+                      <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
+                        <circle cx="322" cy="210" r="24" fill="transparent" pointer-events="all" />
+                        <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
+                        <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
+                        <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
+                          <rect x="318.2" y="205.5" width="2.6" height="9" rx="1" />
+                          <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
+                        </g>
+                      </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
                       <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
-                          <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
-                          <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
-                          <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
-                            <rect x="317.5" y="297" width="2.4" height="8" rx="1" />
-                            <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
-                          </g>
-                        </g>
+                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                        <rect x="346" y="264" width="168" height="74" rx="16" fill="transparent" pointer-events="all" />
                         <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
                         <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
                         <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
@@ -3825,6 +3846,15 @@
                           </g>
                         </g>
                         <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
+                      </g>
+                      <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
+                        <circle cx="321" cy="301" r="24" fill="transparent" pointer-events="all" />
+                        <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
+                        <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
+                        <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
+                          <rect x="317.5" y="297" width="2.4" height="8" rx="1" />
+                          <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
+                        </g>
                       </g>
                     </svg>
                   </div>
@@ -3867,42 +3897,46 @@
                       <circle cx="484" cy="68" r="72" fill="#D3F8EA" opacity="0.48" />
 
                       <!-- 顶部居中控制条：双发音人叠合 + 复元音动程 + 多音节虚线连线 -->
-                      <rect x="32" y="15" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      <rect x="32" y="13" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
 
                       <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A 实线叠合图层">
-                        <rect class="js-wf3-legend-bg" x="38" y="20" width="106" height="24" rx="12" fill="#DFEAFF" />
-                        <circle class="js-wf3-legend-dot" cx="51" cy="32" r="3.4" fill="#1D4ED8" />
-                        <text class="js-wf3-legend-text" x="96" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
+                        <rect x="38" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="38" y="18" width="106" height="24" rx="12" fill="#DFEAFF" />
+                        <circle class="js-wf3-legend-dot" cx="51" cy="30" r="3.4" fill="#1D4ED8" />
+                        <text class="js-wf3-legend-text" x="96" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
                       </g>
 
                       <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B 叠合图层">
-                        <rect class="js-wf3-legend-bg" x="150" y="20" width="106" height="24" rx="12" fill="#D3F8EA" />
-                        <circle class="js-wf3-legend-dot" cx="163" cy="32" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
-                        <text class="js-wf3-legend-text" x="208" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
+                        <rect x="150" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="150" y="18" width="106" height="24" rx="12" fill="#D3F8EA" />
+                        <circle class="js-wf3-legend-dot" cx="163" cy="30" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
+                        <text class="js-wf3-legend-text" x="208" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
                       </g>
 
-                      <line x1="264" y1="24" x2="264" y2="40" stroke="#E2E8F0" stroke-width="1.2" />
+                      <line x1="264" y1="22" x2="264" y2="38" stroke="#E2E8F0" stroke-width="1.2" />
 
                       <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换复元音动程箭头图层">
-                        <rect class="js-wf3-glide-bg" x="272" y="20" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
-                        <circle class="js-wf3-glide-ico" cx="285" cy="32" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
-                        <path class="js-wf3-glide-ico" d="M288 32H297M294.5 29.5L297.5 32L294.5 34.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-                        <text class="js-wf3-glide-text" x="342" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
+                        <rect x="272" y="6" width="118" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-glide-bg" x="272" y="18" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
+                        <circle class="js-wf3-glide-ico" cx="285" cy="30" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
+                        <path class="js-wf3-glide-ico" d="M288 30H297M294.5 27.5L297.5 30L294.5 32.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                        <text class="js-wf3-glide-text" x="342" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
                       </g>
 
                       <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换多音节虚线连线图层">
-                        <rect class="js-wf3-link-bg" x="396" y="20" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
-                        <line class="js-wf3-link-ico" x1="408" y1="32" x2="421" y2="32" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
-                        <circle class="js-wf3-link-ico-dot" cx="422" cy="32" r="2.2" fill="#475569" />
-                        <text class="js-wf3-link-text" x="470" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
+                        <rect x="396" y="6" width="124" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-link-bg" x="396" y="18" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
+                        <line class="js-wf3-link-ico" x1="408" y1="30" x2="421" y2="30" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
+                        <circle class="js-wf3-link-ico-dot" cx="422" cy="30" r="2.2" fill="#475569" />
+                        <text class="js-wf3-link-text" x="470" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
                       </g>
 
                       <!-- ==================== 左卡：全表五度声调走势速览 ==================== -->
-                      <rect x="26" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      <rect x="26" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
 
-                      <rect x="42" y="75" width="108" height="24" rx="12" fill="#DFEAFF" />
-                      <text x="96" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
-                      <text x="254" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">1–5 度折算</text>
+                      <rect x="42" y="77" width="108" height="24" rx="12" fill="#DFEAFF" />
+                      <text x="96" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
+                      <text x="254" y="93" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">1–5 度折算</text>
 
                       <!-- 内部柔色绘图画布 -->
                       <rect x="42" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
@@ -3919,7 +3953,7 @@
 
                       <!-- 阴平 [55] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yinping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阴平 55 曲线">
-                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 139 C 122 137, 182 137, 232 139" stroke="#1D4ED8" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.45" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="#1D4ED8" stroke-width="2.4" stroke-linecap="round" />
@@ -3928,14 +3962,15 @@
                             <circle cx="180" cy="132" r="2.8" /><circle cx="232" cy="134" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="100" width="66" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="113" width="50" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8" />
                         <text x="209" y="124" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1D4ED8">阴平 55</text>
                       </g>
 
                       <!-- 阳平 [24] 主线 + 柔色面积 + 发音人B叠合虚线 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yangping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阳平 24 曲线">
-                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area)" />
-                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area)" pointer-events="none" />
+                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 250 C 124 238, 180 205, 232 177" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.62" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="#0D9488" stroke-width="2.4" stroke-linecap="round" />
@@ -3944,13 +3979,14 @@
                             <circle cx="180" cy="193" r="2.8" /><circle cx="232" cy="166" r="2.8" />
                           </g>
                         </g>
-                        <rect x="184" y="147" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
-                        <text x="209" y="158" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
+                        <rect x="176" y="148" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="184" y="154" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
+                        <text x="209" y="165" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
                       </g>
 
                       <!-- 去声 [51] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="qusheng" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看去声 51 曲线">
-                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" />
                           <g fill="#D97706">
@@ -3958,6 +3994,7 @@
                             <circle cx="180" cy="237" r="2.8" /><circle cx="232" cy="274" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="274" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="284" width="50" height="16" rx="8" fill="#FEF3C7" stroke="#FDE68A" stroke-width="0.8" />
                         <text x="209" y="295" text-anchor="middle" font-size="9.5" font-weight="600" fill="#B45309">去声 51</text>
                       </g>
@@ -3965,11 +4002,11 @@
                       <text class="js-wf3-tone-note" x="149" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击调类曲线聚焦查看 · 轮廓汇总</text>
 
                       <!-- ==================== 右卡：元音格局与复元音动程图 ==================== -->
-                      <rect x="288" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
+                      <rect x="288" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow)" />
 
-                      <rect x="304" y="75" width="118" height="24" rx="12" fill="#D3F8EA" />
-                      <text x="363" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
-                      <text x="516" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
+                      <rect x="304" y="77" width="118" height="24" rx="12" fill="#D3F8EA" />
+                      <text x="363" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
+                      <text x="516" y="93" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
 
                       <!-- 内部柔色声学空间画布 -->
                       <rect x="304" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
@@ -3987,16 +4024,38 @@
 
                       <!-- 多音节虚线连线示例（后半高 -> 前高，柔和弧线不交叉） -->
                       <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="查看多音节虚线连线示例">
-                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="12" />
+                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path d="M 476 174 Q 414 156, 353 151" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#wf3-arrow-dash)" />
                         <circle cx="476" cy="174" r="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" />
+                        <rect x="382" y="128" width="64" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="387" y="143" width="54" height="15" rx="7.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.9" />
                         <text x="414" y="153.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">音节₁⇢₂</text>
                       </g>
 
+                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
+                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
+                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue)" />
+                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
+                        <rect x="334" y="203" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
+                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
+                      </g>
+
+                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
+                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange)" />
+                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
+                        <rect x="459" y="208" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
+                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
+                      </g>
+
                       <!-- /i/ 单元音 1σ 聚类椭圆与双发音人对比点 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="i" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 i">
-                        <circle cx="336" cy="146" r="22" fill="transparent" />
+                        <circle cx="336" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="336" cy="146" rx="15" ry="9.5" transform="rotate(-12 336 146)" fill="#1D4ED8" opacity="0.12" stroke="#1D4ED8" stroke-opacity="0.34" />
                         <circle class="js-wf3-speaker-a" cx="333" cy="145" r="3.8" fill="#1D4ED8" />
                         <circle class="js-wf3-speaker-b" cx="341" cy="148" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
@@ -4005,7 +4064,7 @@
 
                       <!-- /u/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="u" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 u">
-                        <circle cx="484" cy="146" r="22" fill="transparent" />
+                        <circle cx="484" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="484" cy="146" rx="15" ry="9.5" transform="rotate(10 484 146)" fill="#0D9488" opacity="0.13" stroke="#0D9488" stroke-opacity="0.36" />
                         <circle class="js-wf3-speaker-a" cx="486" cy="145" r="3.8" fill="#0D9488" />
                         <circle class="js-wf3-speaker-b" cx="479" cy="148" r="3" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5" />
@@ -4014,30 +4073,11 @@
 
                       <!-- /a/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="a" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 a">
-                        <circle cx="426" cy="272" r="22" fill="transparent" />
+                        <circle cx="426" cy="272" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="426" cy="272" rx="17" ry="9.5" fill="#F59E0B" opacity="0.16" stroke="#D97706" stroke-opacity="0.38" />
                         <circle class="js-wf3-speaker-a" cx="423" cy="272" r="3.8" fill="#D97706" />
                         <circle class="js-wf3-speaker-b" cx="431" cy="270" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
                         <text x="403" y="276" font-size="12" font-weight="700" fill="#0F172A" font-family="JetBrains Mono, monospace">a</text>
-                      </g>
-
-                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
-                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
-                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue)" />
-                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
-                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
-                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
-                      </g>
-
-                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
-                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange)" />
-                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
-                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
-                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
                       </g>
 
                       <text class="js-wf3-vowel-note" x="411" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击元音或动程轨迹聚焦查看</text>
@@ -4112,7 +4152,7 @@
                         <rect x="84" y="78" width="392" height="176" fill="#E4ECEB" />
                         <g class="js-wf0-zoom-target">
                           <!-- 全画幅无缝扩展返潮墙面与桌面背景（适配缩放与裁切边界） -->
-                          <rect x="-40" y="-20" width="640" height="360" fill="#E4ECEB" />
+                          <rect x="84" y="78" width="392" height="176" fill="#E4ECEB" />
                           <path d="M -40 187 C 56 179, 146 196, 268 184 C 380 173, 466 189, 600 178 L 600 320 L -40 320 Z" fill="#CBDCD9" />
                           <rect x="-40" y="227.7" width="640" height="72" fill="#B5C7C5" />
                           <rect x="-40" y="227.7" width="640" height="19.7" fill="#D5E2E0" />
@@ -4861,15 +4901,8 @@
 
                       <!-- 第 1 遍：可点击选中或试听 -->
                       <g class="wf-btn js-wf2-take" data-take="0" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 1 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
-                          <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
-                          <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
-                          <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
-                            <rect x="317.5" y="116" width="2.4" height="8" rx="1" />
-                            <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
-                          </g>
-                        </g>
+                        <rect class="js-wf2-take-bg" x="298" y="84" width="216" height="72" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                        <rect x="346" y="84" width="168" height="72" rx="16" fill="transparent" pointer-events="all" />
                         <text class="js-wf2-take-title" x="342" y="110" font-size="12" font-weight="600" fill="#475569">第 1 遍</text>
                         <text x="386" y="110" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.58s</text>
                         <rect class="js-wf2-badge-bg" x="444" y="96" width="58" height="20" rx="10" fill="#EEF2F6" />
@@ -4884,18 +4917,20 @@
                         </g>
                         <text x="500" y="140" text-anchor="end" font-size="10" fill="#94A3B8">起音略轻</text>
                       </g>
+                      <g class="wf-btn js-wf2-play" data-take="0" role="button" tabindex="0" aria-label="试听第 1 遍录音">
+                        <circle cx="321" cy="120" r="24" fill="transparent" pointer-events="all" />
+                        <circle class="js-wf2-play-bg" cx="321" cy="120" r="12" fill="#E2E8F0" />
+                        <polygon class="js-wf2-play-tri" points="319,115.5 319,124.5 326,120" fill="#475569" />
+                        <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
+                          <rect x="317.5" y="116" width="2.4" height="8" rx="1" />
+                          <rect x="322.1" y="116" width="2.4" height="8" rx="1" />
+                        </g>
+                      </g>
 
                       <!-- 第 2 遍：默认正式采用 -->
                       <g class="wf-btn js-wf2-take" data-take="1" role="button" tabindex="0" aria-pressed="true" aria-label="采用第 2 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" />
-                        <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
-                          <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
-                          <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
-                          <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
-                            <rect x="318.2" y="205.5" width="2.6" height="9" rx="1" />
-                            <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
-                          </g>
-                        </g>
+                        <rect class="js-wf2-take-bg" x="298" y="168" width="216" height="84" rx="18" fill="#F0F7FF" stroke="#1D4ED8" stroke-width="1.6" pointer-events="none" />
+                        <rect x="346" y="168" width="168" height="84" rx="18" fill="transparent" pointer-events="all" />
                         <text class="js-wf2-take-title" x="345" y="196" font-size="13" font-weight="700" fill="#0F172A">第 2 遍</text>
                         <text x="392" y="196" font-size="10.5" fill="#475569" font-family="JetBrains Mono, monospace">1.36s</text>
                         <rect class="js-wf2-badge-bg" x="434" y="181" width="68" height="22" rx="11" fill="#1D4ED8" />
@@ -4916,18 +4951,20 @@
                         </g>
                         <text x="500" y="232" text-anchor="end" font-size="10.5" font-weight="600" fill="#0D6E5B">清晰饱满</text>
                       </g>
+                      <g class="wf-btn js-wf2-play" data-take="1" role="button" tabindex="0" aria-label="试听第 2 遍录音">
+                        <circle cx="322" cy="210" r="24" fill="transparent" pointer-events="all" />
+                        <circle class="js-wf2-play-bg" cx="322" cy="210" r="14" fill="#D3F8EA" />
+                        <polygon class="js-wf2-play-tri" points="319.5,204.5 319.5,215.5 328,210" fill="#0D6E5B" />
+                        <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
+                          <rect x="318.2" y="205.5" width="2.6" height="9" rx="1" />
+                          <rect x="323.2" y="205.5" width="2.6" height="9" rx="1" />
+                        </g>
+                      </g>
 
                       <!-- 第 3 遍：保留备查（尾部偶发环境音提示） -->
                       <g class="wf-btn js-wf2-take" data-take="2" role="button" tabindex="0" aria-pressed="false" aria-label="采用第 3 遍录音">
-                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
-                        <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
-                          <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
-                          <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
-                          <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
-                            <rect x="317.5" y="297" width="2.4" height="8" rx="1" />
-                            <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
-                          </g>
-                        </g>
+                        <rect class="js-wf2-take-bg" x="298" y="264" width="216" height="74" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" pointer-events="none" />
+                        <rect x="346" y="264" width="168" height="74" rx="16" fill="transparent" pointer-events="all" />
                         <text class="js-wf2-take-title" x="342" y="291" font-size="12" font-weight="600" fill="#475569">第 3 遍</text>
                         <text x="386" y="291" font-size="10.5" fill="#94A3B8" font-family="JetBrains Mono, monospace">1.41s</text>
                         <rect class="js-wf2-badge-bg" x="444" y="277" width="58" height="20" rx="10" fill="#EEF2F6" />
@@ -4946,6 +4983,15 @@
                           </g>
                         </g>
                         <text x="500" y="321" text-anchor="end" font-size="10" fill="#B45309">偶发环境音</text>
+                      </g>
+                      <g class="wf-btn js-wf2-play" data-take="2" role="button" tabindex="0" aria-label="试听第 3 遍录音">
+                        <circle cx="321" cy="301" r="24" fill="transparent" pointer-events="all" />
+                        <circle class="js-wf2-play-bg" cx="321" cy="301" r="12" fill="#E2E8F0" />
+                        <polygon class="js-wf2-play-tri" points="319,296.5 319,305.5 326,301" fill="#475569" />
+                        <g class="js-wf2-pause-bars" opacity="0" fill="#FFFFFF">
+                          <rect x="317.5" y="297" width="2.4" height="8" rx="1" />
+                          <rect x="322.1" y="297" width="2.4" height="8" rx="1" />
+                        </g>
                       </g>
                     </svg>
                 </div>
@@ -4993,42 +5039,46 @@
                       <circle cx="484" cy="68" r="72" fill="#D3F8EA" opacity="0.48" />
 
                       <!-- 顶部居中控制条：双发音人叠合 + 复元音动程 + 多音节虚线连线 -->
-                      <rect x="32" y="15" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      <rect x="32" y="13" width="496" height="34" rx="17" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
 
                       <g class="wf-btn js-wf3-legend-a" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 A 实线叠合图层">
-                        <rect class="js-wf3-legend-bg" x="38" y="20" width="106" height="24" rx="12" fill="#DFEAFF" />
-                        <circle class="js-wf3-legend-dot" cx="51" cy="32" r="3.4" fill="#1D4ED8" />
-                        <text class="js-wf3-legend-text" x="96" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
+                        <rect x="38" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="38" y="18" width="106" height="24" rx="12" fill="#DFEAFF" />
+                        <circle class="js-wf3-legend-dot" cx="51" cy="30" r="3.4" fill="#1D4ED8" />
+                        <text class="js-wf3-legend-text" x="96" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">发音人 A · 实线</text>
                       </g>
 
                       <g class="wf-btn js-wf3-legend-b" role="button" tabindex="0" aria-pressed="true" aria-label="切换发音人 B 叠合图层">
-                        <rect class="js-wf3-legend-bg" x="150" y="20" width="106" height="24" rx="12" fill="#D3F8EA" />
-                        <circle class="js-wf3-legend-dot" cx="163" cy="32" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
-                        <text class="js-wf3-legend-text" x="208" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
+                        <rect x="150" y="6" width="106" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-legend-bg" x="150" y="18" width="106" height="24" rx="12" fill="#D3F8EA" />
+                        <circle class="js-wf3-legend-dot" cx="163" cy="30" r="3.1" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.6" />
+                        <text class="js-wf3-legend-text" x="208" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0D6E5B">发音人 B · 叠合</text>
                       </g>
 
-                      <line x1="264" y1="24" x2="264" y2="40" stroke="#E2E8F0" stroke-width="1.2" />
+                      <line x1="264" y1="22" x2="264" y2="38" stroke="#E2E8F0" stroke-width="1.2" />
 
                       <g class="wf-btn js-wf3-glide-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换复元音动程箭头图层">
-                        <rect class="js-wf3-glide-bg" x="272" y="20" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
-                        <circle class="js-wf3-glide-ico" cx="285" cy="32" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
-                        <path class="js-wf3-glide-ico" d="M288 32H297M294.5 29.5L297.5 32L294.5 34.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-                        <text class="js-wf3-glide-text" x="342" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
+                        <rect x="272" y="6" width="118" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-glide-bg" x="272" y="18" width="118" height="24" rx="12" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1" />
+                        <circle class="js-wf3-glide-ico" cx="285" cy="30" r="2.6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.4" />
+                        <path class="js-wf3-glide-ico" d="M288 30H297M294.5 27.5L297.5 30L294.5 32.5" stroke="#EA580C" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                        <text class="js-wf3-glide-text" x="342" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#C2410C">复元音动程</text>
                       </g>
 
                       <g class="wf-btn js-wf3-link-btn" role="button" tabindex="0" aria-pressed="true" aria-label="切换多音节虚线连线图层">
-                        <rect class="js-wf3-link-bg" x="396" y="20" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
-                        <line class="js-wf3-link-ico" x1="408" y1="32" x2="421" y2="32" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
-                        <circle class="js-wf3-link-ico-dot" cx="422" cy="32" r="2.2" fill="#475569" />
-                        <text class="js-wf3-link-text" x="470" y="36" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
+                        <rect x="396" y="6" width="124" height="48" rx="14" fill="transparent" pointer-events="all" />
+                        <rect class="js-wf3-link-bg" x="396" y="18" width="124" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" />
+                        <line class="js-wf3-link-ico" x1="408" y1="30" x2="421" y2="30" stroke="#475569" stroke-width="1.4" stroke-dasharray="2.5 2" stroke-linecap="round" />
+                        <circle class="js-wf3-link-ico-dot" cx="422" cy="30" r="2.2" fill="#475569" />
+                        <text class="js-wf3-link-text" x="470" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">多音节虚线连线</text>
                       </g>
 
                       <!-- ==================== 左卡：全表五度声调走势速览 ==================== -->
-                      <rect x="26" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      <rect x="26" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
 
-                      <rect x="42" y="75" width="108" height="24" rx="12" fill="#DFEAFF" />
-                      <text x="96" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
-                      <text x="254" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">1–5 度折算</text>
+                      <rect x="42" y="77" width="108" height="24" rx="12" fill="#DFEAFF" />
+                      <text x="96" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#1D4ED8">五度声调走势</text>
+                      <text x="254" y="93" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">1–5 度折算</text>
 
                       <!-- 内部柔色绘图画布 -->
                       <rect x="42" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
@@ -5045,7 +5095,7 @@
 
                       <!-- 阴平 [55] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yinping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阴平 55 曲线">
-                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 139 C 122 137, 182 137, 232 139" stroke="#1D4ED8" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.45" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 134 C 122 131, 182 131, 232 134" stroke="#1D4ED8" stroke-width="2.4" stroke-linecap="round" />
@@ -5054,14 +5104,15 @@
                             <circle cx="180" cy="132" r="2.8" /><circle cx="232" cy="134" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="100" width="66" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="113" width="50" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8" />
                         <text x="209" y="124" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1D4ED8">阴平 55</text>
                       </g>
 
                       <!-- 阳平 [24] 主线 + 柔色面积 + 发音人B叠合虚线 -->
                       <g class="wf-btn js-wf3-tone" data-tone="yangping" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看阳平 24 曲线">
-                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area-m)" />
-                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path class="js-wf3-speaker-a" d="M 74 242 C 124 228, 180 192, 232 166 L 232 278 L 74 278 Z" fill="url(#wf3-tone-area-m)" pointer-events="none" />
+                        <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path class="js-wf3-speaker-b" d="M 74 250 C 124 238, 180 205, 232 177" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.62" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 242 C 124 228, 180 192, 232 166" stroke="#0D9488" stroke-width="2.4" stroke-linecap="round" />
@@ -5070,13 +5121,14 @@
                             <circle cx="180" cy="193" r="2.8" /><circle cx="232" cy="166" r="2.8" />
                           </g>
                         </g>
-                        <rect x="184" y="147" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
-                        <text x="209" y="158" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
+                        <rect x="176" y="148" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="184" y="154" width="50" height="16" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8" />
+                        <text x="209" y="165" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0D6E5B">阳平 24</text>
                       </g>
 
                       <!-- 去声 [51] 曲线与标签 -->
                       <g class="wf-btn js-wf3-tone" data-tone="qusheng" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看去声 51 曲线">
-                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="14" stroke-linecap="round" />
+                        <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <g class="js-wf3-speaker-a">
                           <path d="M 74 146 C 122 180, 180 242, 232 274" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" />
                           <g fill="#D97706">
@@ -5084,6 +5136,7 @@
                             <circle cx="180" cy="237" r="2.8" /><circle cx="232" cy="274" r="2.8" />
                           </g>
                         </g>
+                        <rect x="176" y="274" width="66" height="36" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="184" y="284" width="50" height="16" rx="8" fill="#FEF3C7" stroke="#FDE68A" stroke-width="0.8" />
                         <text x="209" y="295" text-anchor="middle" font-size="9.5" font-weight="600" fill="#B45309">去声 51</text>
                       </g>
@@ -5091,11 +5144,11 @@
                       <text class="js-wf3-tone-note" x="149" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击调类曲线聚焦查看 · 轮廓汇总</text>
 
                       <!-- ==================== 右卡：元音格局与复元音动程图 ==================== -->
-                      <rect x="288" y="60" width="246" height="304" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
+                      <rect x="288" y="64" width="246" height="302" rx="22" fill="#FFFFFF" stroke="#DCE6F5" stroke-width="1.2" filter="url(#wf3-soft-shadow-m)" />
 
-                      <rect x="304" y="75" width="118" height="24" rx="12" fill="#D3F8EA" />
-                      <text x="363" y="91" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
-                      <text x="516" y="91" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
+                      <rect x="304" y="77" width="118" height="24" rx="12" fill="#D3F8EA" />
+                      <text x="363" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="#0D6E5B">元音格局与动程</text>
+                      <text x="516" y="93" text-anchor="end" font-size="10" fill="#94A3B8" font-family="JetBrains Mono, monospace">Bark · F1/F2</text>
 
                       <!-- 内部柔色声学空间画布 -->
                       <rect x="304" y="108" width="214" height="202" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
@@ -5113,16 +5166,38 @@
 
                       <!-- 多音节虚线连线示例（后半高 -> 前高，柔和弧线不交叉） -->
                       <g class="wf-btn js-wf3-link-layer js-wf3-vowel" data-vowel="link" role="button" tabindex="0" aria-pressed="false" aria-label="查看多音节虚线连线示例">
-                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="12" />
+                        <path d="M 476 174 Q 414 156, 353 151" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
                         <path d="M 476 174 Q 414 156, 353 151" stroke="#64748B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#wf3-arrow-dash-m)" />
                         <circle cx="476" cy="174" r="3" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" />
+                        <rect x="382" y="128" width="64" height="47" rx="12" fill="transparent" pointer-events="all" />
                         <rect x="387" y="143" width="54" height="15" rx="7.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.9" />
                         <text x="414" y="153.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">音节₁⇢₂</text>
                       </g>
 
+                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
+                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
+                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue-m)" />
+                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
+                        <rect x="334" y="203" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
+                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
+                      </g>
+
+                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
+                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
+                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="28" stroke-linecap="round" pointer-events="stroke" />
+                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange-m)" />
+                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
+                        <rect x="459" y="208" width="48" height="36" rx="12" fill="transparent" pointer-events="all" />
+                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
+                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
+                      </g>
+
                       <!-- /i/ 单元音 1σ 聚类椭圆与双发音人对比点 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="i" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 i">
-                        <circle cx="336" cy="146" r="22" fill="transparent" />
+                        <circle cx="336" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="336" cy="146" rx="15" ry="9.5" transform="rotate(-12 336 146)" fill="#1D4ED8" opacity="0.12" stroke="#1D4ED8" stroke-opacity="0.34" />
                         <circle class="js-wf3-speaker-a" cx="333" cy="145" r="3.8" fill="#1D4ED8" />
                         <circle class="js-wf3-speaker-b" cx="341" cy="148" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
@@ -5131,7 +5206,7 @@
 
                       <!-- /u/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="u" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 u">
-                        <circle cx="484" cy="146" r="22" fill="transparent" />
+                        <circle cx="484" cy="146" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="484" cy="146" rx="15" ry="9.5" transform="rotate(10 484 146)" fill="#0D9488" opacity="0.13" stroke="#0D9488" stroke-opacity="0.36" />
                         <circle class="js-wf3-speaker-a" cx="486" cy="145" r="3.8" fill="#0D9488" />
                         <circle class="js-wf3-speaker-b" cx="479" cy="148" r="3" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5" />
@@ -5140,30 +5215,11 @@
 
                       <!-- /a/ 单元音 1σ 聚类 -->
                       <g class="wf-btn js-wf3-vowel" data-vowel="a" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看单元音 a">
-                        <circle cx="426" cy="272" r="22" fill="transparent" />
+                        <circle cx="426" cy="272" r="24" fill="transparent" pointer-events="all" />
                         <ellipse class="js-wf3-vowel-ellipse" cx="426" cy="272" rx="17" ry="9.5" fill="#F59E0B" opacity="0.16" stroke="#D97706" stroke-opacity="0.38" />
                         <circle class="js-wf3-speaker-a" cx="423" cy="272" r="3.8" fill="#D97706" />
                         <circle class="js-wf3-speaker-b" cx="431" cy="270" r="3" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5" />
                         <text x="403" y="276" font-size="12" font-weight="700" fill="#0F172A" font-family="JetBrains Mono, monospace">a</text>
-                      </g>
-
-                      <!-- 复元音动程 1：[ai] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="ai" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 ai 动程">
-                        <path d="M 402 256 C 378 236, 360 206, 345 170" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-b" d="M 408 260 C 384 238, 366 208, 351 174" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.48" />
-                        <path class="js-wf3-speaker-a" d="M 402 256 C 378 236, 360 206, 345 170" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-blue-m)" />
-                        <circle class="js-wf3-speaker-a" cx="402" cy="256" r="3.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" />
-                        <rect x="342" y="213" width="32" height="16" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.9" />
-                        <text x="358" y="224" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1D4ED8" font-family="JetBrains Mono, monospace">ai</text>
-                      </g>
-
-                      <!-- 复元音动程 2：[au] 平滑有向滑行（空心起点 ○ -> 实心箭头 ▸） -->
-                      <g class="wf-btn js-wf3-glide-layer js-wf3-vowel" data-vowel="au" role="button" tabindex="0" aria-pressed="false" aria-label="聚焦查看复元音 au 动程">
-                        <path d="M 442 254 C 462 238, 474 214, 482 184" stroke="transparent" stroke-width="14" />
-                        <path class="js-wf3-speaker-a" d="M 442 254 C 462 238, 474 214, 482 184" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" marker-end="url(#wf3-arrow-orange-m)" />
-                        <circle class="js-wf3-speaker-a" cx="442" cy="254" r="3.4" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.8" />
-                        <rect x="466" y="218" width="34" height="16" rx="8" fill="#FFF7ED" stroke="#FED7AA" stroke-width="0.9" />
-                        <text x="483" y="229" text-anchor="middle" font-size="9.5" font-weight="700" fill="#C2410C" font-family="JetBrains Mono, monospace">au</text>
                       </g>
 
                       <text class="js-wf3-vowel-note" x="411" y="340" text-anchor="middle" font-size="11" fill="#64748B">点击元音或动程轨迹聚焦查看</text>
