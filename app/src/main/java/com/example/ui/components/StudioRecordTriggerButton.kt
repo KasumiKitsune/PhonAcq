@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
@@ -84,6 +83,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
+import com.example.ui.theme.morphingRecordButtonShape
 
 private const val HOLD_TO_STOP_THRESHOLD_MS = 620L
 
@@ -206,7 +206,7 @@ fun StudioRecordTriggerButton(
         null
     }
 
-    val coreShape = RoundedCornerShape(percent = cornerPercent)
+    val coreShape = morphingRecordButtonShape(cornerPercent)
     val coreBrush = remember(baseCoreColor, enabled) {
         if (!enabled) {
             Brush.verticalGradient(listOf(baseCoreColor, baseCoreColor))
@@ -425,7 +425,7 @@ fun StudioRecordTriggerButton(
                     Box(
                         modifier = Modifier
                             .size(22.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .background(iconTint)
                     )
                 } else {
@@ -479,7 +479,7 @@ fun PromptRecordTriggerButton(
     )
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = accentColor,
         contentColor = screenBgColor,
         border = BorderStroke(

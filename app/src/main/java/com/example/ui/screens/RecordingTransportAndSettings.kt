@@ -51,7 +51,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -148,6 +147,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import com.example.ui.theme.morphingRecordButtonShape
 
 @Composable
 internal fun LiveStudioMonitorSection(
@@ -211,7 +211,7 @@ internal fun LiveStudioMonitorSection(
     )
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         shadowElevation = 0.dp,
@@ -264,11 +264,11 @@ internal fun LiveStudioMonitorSection(
                             exit = StudioMotion.horizontalPaneExit
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                                 modifier = Modifier
                                     .studioAnimateSize()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable(onClick = onOpenTakeSwitcher)
                                     .testTag("multi_take_switcher_badge")
@@ -510,7 +510,7 @@ private fun SilenceAutoNextProgressIndicator(
                 modifier = Modifier
                     .width(64.dp)
                     .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp)),
+                    .clip(MaterialTheme.shapes.extraSmall),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 gapSize = 0.dp,
@@ -559,7 +559,7 @@ internal fun DbfsVuMeterBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(8.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
     ) {
         drawRoundRect(
             color = trackColor,
@@ -785,7 +785,7 @@ internal fun RecordingTransportBar(
                 val currentOnStopFromHoldRelease by rememberUpdatedState(onStopFromHoldRelease)
 
                 Surface(
-                    shape = RoundedCornerShape(percent = cornerPercent),
+                    shape = morphingRecordButtonShape(cornerPercent),
                     color = buttonColor,
                     shadowElevation = if (DesktopAdaptiveState.isDesktopPlatform) 0.dp else if (isRecording) 6.dp else 3.dp,
                     modifier = Modifier
@@ -944,11 +944,11 @@ internal fun TabletWordSidebar(
                 .padding(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { onTriggerSpeakerDialog() }
                     .testTag("speaker_card_trigger_tablet")
@@ -1111,14 +1111,14 @@ internal fun TabletWordSidebar(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = rowBg,
                             border = BorderStroke(1.dp, rowBorder),
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
                             modifier = studioAnimateItem()
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .hoverable(rowInteraction)
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable(
@@ -1451,7 +1451,7 @@ internal fun RecordingSettingsSheetContent(
             // 1. Unified Recording Mode Card (eliminates mutually exclusive duplicate toggles)
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(16.dp)
+                shape = MaterialTheme.shapes.large
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1617,7 +1617,7 @@ internal fun RecordingSettingsSheetContent(
             // 2. Prompt Display & Order Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(16.dp)
+                shape = MaterialTheme.shapes.large
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1699,7 +1699,7 @@ internal fun RecordingSettingsSheetContent(
                 }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = MaterialTheme.shapes.large
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(

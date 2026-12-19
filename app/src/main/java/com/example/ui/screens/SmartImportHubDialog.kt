@@ -38,7 +38,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -542,7 +541,7 @@ fun SmartImportWorkspaceScreen(
                     actions = {
                         OutlinedButton(
                             onClick = { showFormatGuideDialog = true },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .padding(end = 12.dp)
@@ -646,7 +645,7 @@ fun SmartImportWorkspaceScreen(
                                             TextButton(
                                                 onClick = onBack,
                                                 enabled = !isExecutingImport,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .defaultMinSize(minHeight = 44.dp)
                                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -656,7 +655,7 @@ fun SmartImportWorkspaceScreen(
                                             Button(
                                                 onClick = { triggerImportExecution() },
                                                 enabled = canStartImport,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
                                                 modifier = Modifier
                                                     .defaultMinSize(minHeight = 44.dp)
@@ -690,7 +689,7 @@ fun SmartImportWorkspaceScreen(
                                     Button(
                                         onClick = { triggerImportExecution() },
                                         enabled = canStartImport,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .defaultMinSize(minHeight = 48.dp)
@@ -986,7 +985,7 @@ fun SmartImportWorkspaceScreen(
                                 } else if (!onlyStandaloneArchives) {
                                     item(key = "empty_preview_hint") {
                                         Surface(
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             color = cs.surfaceContainerLow,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
@@ -1147,7 +1146,7 @@ fun SmartImportWorkspaceScreen(
                             if (plan.audioItems.isNotEmpty()) {
                                 item(key = "mobile_pairings_header") {
                                     Surface(
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = MaterialTheme.shapes.large,
                                         color = cs.surfaceContainerLow,
                                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
                                         modifier = Modifier.fillMaxWidth()
@@ -1156,7 +1155,7 @@ fun SmartImportWorkspaceScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 48.dp)
-                                                .clip(RoundedCornerShape(16.dp))
+                                                .clip(MaterialTheme.shapes.large)
                                                 .clickable { mobilePairingsExpanded = !mobilePairingsExpanded }
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1296,7 +1295,7 @@ private fun SmartImportDropzoneBox(
     )
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         color = bg,
         border = BorderStroke(if (isDragHovering) 2.dp else 1.2.dp, borderCol),
         modifier = Modifier
@@ -1354,7 +1353,7 @@ private fun SmartImportDropzoneBox(
                         FilledTonalButton(
                             onClick = onPickFiles,
                             enabled = enabled && !isScanning,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1375,7 +1374,7 @@ private fun SmartImportDropzoneBox(
                         OutlinedButton(
                             onClick = onScanFolder,
                             enabled = enabled && !isScanning,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1402,7 +1401,7 @@ private fun SmartImportDropzoneBox(
                         FilledTonalButton(
                             onClick = onPickFiles,
                             enabled = enabled && !isScanning,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -1424,7 +1423,7 @@ private fun SmartImportDropzoneBox(
                         OutlinedButton(
                             onClick = onScanFolder,
                             enabled = enabled && !isScanning,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -1537,7 +1536,7 @@ private fun StagedCategorySummaryRow(
 
 @Composable
 private fun SummaryCountPill(text: String, bg: androidx.compose.ui.graphics.Color, fg: androidx.compose.ui.graphics.Color) {
-    Surface(shape = RoundedCornerShape(7.dp), color = bg) {
+    Surface(shape = MaterialTheme.shapes.small, color = bg) {
         Text(
             text = text,
             fontSize = 10.5.sp,
@@ -1579,7 +1578,7 @@ private fun TargetDestinationSection(
     var showSpeakerDropdown by remember { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = cs.surfaceContainerLow,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
@@ -1622,7 +1621,7 @@ private fun TargetDestinationSection(
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("smart_import_project_name_input")
@@ -1638,13 +1637,13 @@ private fun TargetDestinationSection(
                     } else {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = cs.surface,
                                 border = BorderStroke(1.dp, cs.outlineVariant),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(MaterialTheme.shapes.medium)
                                     .pointerHoverIcon(PointerIcon.Hand)
                                     .clickable(enabled = enabled) { showProjectDropdown = true }
                                     .testTag("smart_import_merge_project_selector")
@@ -1717,13 +1716,13 @@ private fun TargetDestinationSection(
             if (speakers.isNotEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = cs.surface,
                         border = BorderStroke(1.dp, cs.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(enabled = enabled) { showSpeakerDropdown = true }
                     ) {

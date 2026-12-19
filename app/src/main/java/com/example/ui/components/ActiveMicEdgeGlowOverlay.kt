@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -219,7 +218,7 @@ fun ActiveMicEdgeGlowOverlay(
                     .padding(top = 12.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = CircleShape,
                     color = glowColor,
                     shadowElevation = if (eInkCrispMode) 0.dp else 6.dp
                 ) {
@@ -290,11 +289,11 @@ fun MicEndpointStatusBadge(
     }
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = container,
         border = BorderStroke(if (isThisDeviceActiveMic) 1.4.dp else 1.dp, borderCol),
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(CircleShape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .testTag(testTag)
     ) {

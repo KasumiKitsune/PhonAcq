@@ -43,7 +43,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -895,10 +894,10 @@ internal fun HandheldSessionToolbar(
 
         val speakerPill: @Composable (Modifier) -> Unit = { pillMod ->
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 modifier = pillMod
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable { onTriggerSpeakerDialog() }
                     .testTag("speaker_card_trigger")
@@ -952,10 +951,10 @@ internal fun HandheldSessionToolbar(
             ) {
                 if (unrecordedCount > 0) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(onClick = onJumpNextUnrecorded)
                             .testTag("jump_unrecorded_button")
@@ -983,10 +982,10 @@ internal fun HandheldSessionToolbar(
                     }
                 } else if (totalCount > 0) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(onClick = onOpenArchive)
                             .testTag("all_recorded_export_chip")
@@ -1015,10 +1014,10 @@ internal fun HandheldSessionToolbar(
                 }
                 if (flaggedCount > 0) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(onClick = onJumpNextFlagged)
                             .testTag("jump_flagged_button")
@@ -1047,14 +1046,14 @@ internal fun HandheldSessionToolbar(
                 }
                 if ((unrecordedCount + flaggedCount > 0 && recordedCount > 0) || onlyPendingWords) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = if (onlyPendingWords) {
                             MaterialTheme.colorScheme.tertiaryContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(onClick = onToggleOnlyPending)
                             .testTag("only_pending_filter_button")
@@ -1075,14 +1074,14 @@ internal fun HandheldSessionToolbar(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = if (isShuffleEnabled) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = onShuffle)
                         .testTag("shuffle_button")
@@ -1169,7 +1168,7 @@ internal fun HandheldSessionToolbar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(MaterialTheme.shapes.extraSmall),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     gapSize = 0.dp,
@@ -1237,14 +1236,14 @@ internal fun WordStripChip(
     )
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = containerColor,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
             .height(38.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = hoverSrc, indication = null, onClick = onClick)
@@ -1349,7 +1348,7 @@ internal fun PromptStageLightboxCard(
 
     Card(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
@@ -1430,7 +1429,7 @@ internal fun PromptStageLightboxCard(
                             .padding(end = 8.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
@@ -1446,7 +1445,7 @@ internal fun PromptStageLightboxCard(
                         }
                         if (word.groupName.isNotBlank() && !(participantCleanMode && hideRemarkInCleanMode)) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                                 modifier = Modifier.weight(1f, fill = false)
                             ) {
@@ -1484,7 +1483,7 @@ internal fun PromptStageLightboxCard(
                     val bmp = wordBitmap
                     if (bmp != null) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             border = BorderStroke(
                                 1.dp,
@@ -1500,7 +1499,7 @@ internal fun PromptStageLightboxCard(
                                 bitmap = bmp,
                                 contentDescription = word.text,
                                 resetKey = "${word.id}_${word.imagePath}",
-                                cornerRadius = 12.dp,
+                                shape = MaterialTheme.shapes.medium,
                                 onZoomActiveChanged = onImageZoomActiveChanged,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1521,7 +1520,7 @@ internal fun PromptStageLightboxCard(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                                 modifier = Modifier.padding(bottom = if (isCompactCard || hasImage) 2.dp else 6.dp)
                             ) {
@@ -1566,10 +1565,10 @@ internal fun PromptStageLightboxCard(
                         ) {
                             if (showRemarkPill) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .then(
                                             if (!participantCleanMode) {
                                                 Modifier
@@ -1616,10 +1615,10 @@ internal fun PromptStageLightboxCard(
 
                             if (showSpeakerNotePill) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable(onClick = onEditRemarkClick)
                                         .then(
@@ -1655,10 +1654,10 @@ internal fun PromptStageLightboxCard(
                                 }
                             } else if (!participantCleanMode) {
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable(onClick = onEditRemarkClick)
                                         .testTag("quick_add_remark_button")
@@ -1689,10 +1688,10 @@ internal fun PromptStageLightboxCard(
                     } else if (!participantCleanMode) {
                         Spacer(Modifier.height(if (isCompactCard) 4.dp else 8.dp))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(MaterialTheme.shapes.medium)
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .clickable(onClick = onEditRemarkClick)
                                 .testTag("quick_add_remark_button")
@@ -2064,11 +2063,11 @@ internal fun QualityStatusBadge(
     )
 
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = containerColor,
         modifier = Modifier
             .studioAnimateSize()
-            .clip(RoundedCornerShape(50))
+            .clip(CircleShape)
             .then(
                 if (isRecorded && onClick != null) {
                     Modifier

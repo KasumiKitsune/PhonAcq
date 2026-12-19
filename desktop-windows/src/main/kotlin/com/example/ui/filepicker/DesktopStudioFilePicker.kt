@@ -45,7 +45,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -970,7 +969,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
         val showRightInspector = showInspectorPane && dialogWidth >= 820.dp
 
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             color = cs.surface,
             tonalElevation = 4.dp,
             shadowElevation = 0.dp,
@@ -1095,7 +1094,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                             modifier = Modifier.weight(1f)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = cs.primaryContainer,
                                 modifier = Modifier.size(34.dp)
                             ) {
@@ -1127,7 +1126,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = MaterialTheme.shapes.extraSmall,
                                         color = cs.secondaryContainer.copy(alpha = 0.7f)
                                     ) {
                                         Text(
@@ -1241,7 +1240,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
 
                         // Breadcrumb / Editable Path Box
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = cs.surfaceContainerLow,
                             border = BorderStroke(
                                 1.dp,
@@ -1333,7 +1332,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                             fontWeight = FontWeight.Bold,
                                             color = cs.primary,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
+                                                .clip(MaterialTheme.shapes.extraSmall)
                                                 .pointerHoverIcon(PointerIcon.Hand)
                                                 .clickable {
                                                     navigateToDirectory(expandUserPath(editablePathText))
@@ -1366,10 +1365,10 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                                 segments.forEachIndexed { idx, (label, segFile) ->
                                                     val isLast = idx == segments.lastIndex
                                                     Surface(
-                                                        shape = RoundedCornerShape(7.dp),
+                                                        shape = MaterialTheme.shapes.small,
                                                         color = if (isLast) cs.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
                                                         modifier = Modifier
-                                                            .clip(RoundedCornerShape(7.dp))
+                                                            .clip(MaterialTheme.shapes.small)
                                                             .pointerHoverIcon(PointerIcon.Hand)
                                                             .clickable { navigateToDirectory(segFile) }
                                                     ) {
@@ -1422,7 +1421,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
 
                         // Instant Search Box
                         Surface(
-                            shape = RoundedCornerShape(11.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = cs.surfaceContainerLow,
                             border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.65f)),
                             modifier = (if (isCompactSidebar) Modifier.weight(1f) else Modifier.width(205.dp))
@@ -1494,7 +1493,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = MaterialTheme.shapes.medium
                         ) {
                             Row(
                                 modifier = Modifier
@@ -1538,7 +1537,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                         }
                                     },
                                     enabled = newFolderName.isNotBlank(),
-                                    shape = RoundedCornerShape(9.dp)
+                                    shape = MaterialTheme.shapes.small
                                 ) {
                                     Text("创建并进入", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -1951,7 +1950,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                         ) {
                             if (isSaveMode) {
                                 Surface(
-                                    shape = RoundedCornerShape(11.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = cs.surface,
                                     border = BorderStroke(1.dp, cs.outlineVariant),
                                     modifier = Modifier
@@ -1987,7 +1986,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                             !saveFileNameInput.lowercase().endsWith(".${request.requiredSaveExtension.lowercase()}")
                                         ) {
                                             Surface(
-                                                shape = RoundedCornerShape(5.dp),
+                                                shape = MaterialTheme.shapes.extraSmall,
                                                 color = cs.primaryContainer
                                             ) {
                                                 Text(
@@ -2028,7 +2027,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                         )
                                     },
                                     interactionSource = switchNativeInteraction,
-                                    shape = RoundedCornerShape(11.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .height(36.dp)
@@ -2056,7 +2055,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                 ) {
                                     TextButton(
                                         onClick = { DesktopFilePickerController.dismissAndCancel() },
-                                        shape = RoundedCornerShape(11.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier.height(36.dp)
                                     ) {
                                         Text("取消", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -2064,7 +2063,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     Button(
                                         onClick = { triggerPrimaryConfirm() },
                                         enabled = canConfirm,
-                                        shape = RoundedCornerShape(11.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                                         modifier = Modifier
                                             .height(36.dp)
@@ -2100,7 +2099,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                     )
                                 },
                                 interactionSource = switchNativeInteraction,
-                                shape = RoundedCornerShape(11.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .height(38.dp)
@@ -2129,7 +2128,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                             ) {
                                 if (isSaveMode) {
                                     Surface(
-                                        shape = RoundedCornerShape(11.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = cs.surface,
                                         border = BorderStroke(1.dp, cs.outlineVariant),
                                         modifier = Modifier
@@ -2165,7 +2164,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                                 !saveFileNameInput.lowercase().endsWith(".${request.requiredSaveExtension.lowercase()}")
                                             ) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(5.dp),
+                                                    shape = MaterialTheme.shapes.extraSmall,
                                                     color = cs.primaryContainer
                                                 ) {
                                                     Text(
@@ -2193,7 +2192,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
 
                                 TextButton(
                                     onClick = { DesktopFilePickerController.dismissAndCancel() },
-                                    shape = RoundedCornerShape(11.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.height(38.dp)
                                 ) {
                                     Text("取消", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -2202,7 +2201,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                                 Button(
                                     onClick = { triggerPrimaryConfirm() },
                                     enabled = canConfirm,
-                                    shape = RoundedCornerShape(11.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .height(38.dp)
@@ -2233,9 +2232,9 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(12.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(MaterialTheme.shapes.extraLarge)
                             .background(cs.primaryContainer.copy(alpha = 0.88f))
-                            .border(2.dp, cs.primary, RoundedCornerShape(20.dp))
+                            .border(2.dp, cs.primary, MaterialTheme.shapes.extraLarge)
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2284,7 +2283,7 @@ private fun DesktopStudioFilePickerSurface(request: DesktopFilePickerRequest) {
                         pendingOverwriteTarget = null
                         DesktopFilePickerController.completeSelection(listOf(target))
                     },
-                    shape = RoundedCornerShape(11.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text("确认覆盖", fontWeight = FontWeight.Bold)
                 }
@@ -2336,13 +2335,13 @@ private fun PickerIconPillButton(
         label = "PickerPillBtnIcon"
     )
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.small,
         color = bg,
         border = BorderStroke(1.dp, borderCol),
         modifier = Modifier
             .size(32.dp)
             .studioTactile(interaction, pressScale = 0.93f)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -2396,13 +2395,13 @@ private fun PickerNavIconButton(
         label = "PickerNavBtnIcon"
     )
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.small,
         color = navBg,
         border = BorderStroke(1.dp, navBorder),
         modifier = Modifier
             .size(32.dp)
             .studioTactile(interaction, enabled = enabled, pressScale = 0.92f)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(MaterialTheme.shapes.small)
             .then(
                 if (enabled) {
                     Modifier
@@ -2485,14 +2484,14 @@ private fun SidebarNavRow(
         label = "SidebarNavText"
     )
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.small,
         color = bg,
         border = BorderStroke(1.dp, borderCol),
         modifier = Modifier
             .fillMaxWidth()
             .height(33.dp)
             .studioTactile(interaction, pressScale = 0.975f)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -2564,14 +2563,14 @@ private fun VolumeSidebarCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = volBg,
         border = BorderStroke(1.dp, volBorder),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .studioTactile(interaction, pressScale = 0.975f)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -2633,7 +2632,7 @@ private fun SortableHeaderCell(
     val isCurrent = field == currentField
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onSort)
             .padding(horizontal = 4.dp, vertical = 3.dp),
@@ -2712,13 +2711,13 @@ private fun FileTableRowItem(
     }
 
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.small,
         color = rowBg,
         border = BorderStroke(1.dp, rowBorderColor),
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -2738,7 +2737,7 @@ private fun FileTableRowItem(
             ) {
                 if (isMultiSelectMode && !entry.isDirectory) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
                         color = if (multiBadgeNumber != null) cs.primary else Color.Transparent,
                         border = BorderStroke(
                             1.5.dp,
@@ -2770,12 +2769,12 @@ private fun FileTableRowItem(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(26.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.5f), MaterialTheme.shapes.extraSmall)
                     )
                 } else {
                     Surface(
-                        shape = RoundedCornerShape(7.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = badgeBg,
                         modifier = Modifier.size(26.dp)
                     ) {
@@ -2883,7 +2882,7 @@ private fun FileGridCardItem(
     )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
@@ -2892,7 +2891,7 @@ private fun FileGridCardItem(
         modifier = modifier
             .fillMaxWidth()
             .height(138.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interaction)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -2910,7 +2909,7 @@ private fun FileGridCardItem(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(82.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .background(cs.surface)
                 ) {
                     if (thumbBitmap != null) {
@@ -2922,7 +2921,7 @@ private fun FileGridCardItem(
                         )
                     } else {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = badgeBg,
                             modifier = Modifier.size(42.dp)
                         ) {
@@ -3015,7 +3014,7 @@ private fun FileInspectorRightPane(
                 color = cs.onSurfaceVariant
             )
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surface,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
@@ -3072,7 +3071,7 @@ private fun FileInspectorRightPane(
 
         if (previewBitmap != null) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surface,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
                 modifier = Modifier
@@ -3090,7 +3089,7 @@ private fun FileInspectorRightPane(
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = badgeBg,
                 modifier = Modifier.size(42.dp)
             ) {
@@ -3116,7 +3115,7 @@ private fun FileInspectorRightPane(
 
         if (!preview.summaryHighlight.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = MaterialTheme.shapes.small,
                 color = cs.primaryContainer.copy(alpha = 0.6f)
             ) {
                 Text(
@@ -3137,7 +3136,7 @@ private fun FileInspectorRightPane(
 
         if (preview.archiveDetails.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surface,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
@@ -3205,7 +3204,7 @@ private fun FileInspectorRightPane(
             }
 
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surface,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
@@ -3232,7 +3231,7 @@ private fun FileInspectorRightPane(
 
             if (!tgDetail.anomalySummary.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = cs.errorContainer.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -3276,7 +3275,7 @@ private fun FileInspectorRightPane(
             if (tgDetail.pairedAudioFile != null) {
                 OutlinedButton(
                     onClick = { togglePairedAudition() },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3307,7 +3306,7 @@ private fun FileInspectorRightPane(
                         pairedAudioFile = tgDetail.pairedAudioFile
                     )
                 },
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3330,7 +3329,7 @@ private fun FileInspectorRightPane(
         } else {
             if (!preview.textGridParseError.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = cs.errorContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -3349,7 +3348,7 @@ private fun FileInspectorRightPane(
                             pairedAudioFile = preview.pairedAudioFile
                         )
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerHoverIcon(PointerIcon.Hand)
@@ -3362,7 +3361,7 @@ private fun FileInspectorRightPane(
 
             if (!preview.textSnippet.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.surface,
                     border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
@@ -3440,7 +3439,7 @@ private fun EmptyDirectoryPlaceholder(
             if (hasSearch) {
                 FilledTonalButton(
                     onClick = onClearSearch,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text("清空搜索条件", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -3452,7 +3451,7 @@ private fun EmptyDirectoryPlaceholder(
                 )
                 FilledTonalButton(
                     onClick = onShowAllFiles,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Text("显示所有文件 (*.*)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }

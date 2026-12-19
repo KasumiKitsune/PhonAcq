@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -353,7 +352,7 @@ fun RemoteControllerLinkScreen(
                 ) {
                     val bannerText = statusBanner.orEmpty()
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                         modifier = Modifier
@@ -402,7 +401,7 @@ fun RemoteControllerLinkScreen(
                     exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                         modifier = Modifier
@@ -444,7 +443,7 @@ fun RemoteControllerLinkScreen(
                                             initialMicOwner = activeMicOwner
                                         )
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_reconnect_button")
                                 ) {
                                     Icon(
@@ -457,7 +456,7 @@ fun RemoteControllerLinkScreen(
                                 }
                                 OutlinedButton(
                                     onClick = onExitSession,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.testTag("controller_disconnected_exit_button")
                                 ) {
                                     Text("退出遥控端", maxLines = 1, softWrap = false)
@@ -483,7 +482,7 @@ fun RemoteControllerLinkScreen(
                         ) {
                         // Left: Wordlist Navigator
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -561,7 +560,7 @@ fun RemoteControllerLinkScreen(
 
                         // Right: Quick IPA / Tone / Fieldwork Shorthand
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -643,7 +642,7 @@ fun RemoteControllerLinkScreen(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
@@ -810,7 +809,7 @@ private fun ControllerTopBar(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = if (isConnected) cs.primaryContainer else cs.secondaryContainer,
                         modifier = Modifier.testTag("controller_status_capsule")
                     ) {
@@ -1028,7 +1027,7 @@ private fun ControllerCenterStageCard(
     val cs = MaterialTheme.colorScheme
     var isHoldingRecord by remember { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = cs.surfaceContainerLow,
         border = BorderStroke(
             width = if (snapshot.isRecording) 2.dp else 1.dp,
@@ -1063,12 +1062,12 @@ private fun ControllerCenterStageCard(
                         label = "HeaderProjPillBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = projPillBg,
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .studioTactile(projPillInteraction, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .hoverable(projPillInteraction)
                             .clickable(
                                 interactionSource = projPillInteraction,
@@ -1118,11 +1117,11 @@ private fun ControllerCenterStageCard(
                         label = "HeaderSpkPillBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = spkPillBg,
                         modifier = Modifier
                             .studioTactile(spkPillInteraction, pressScale = 0.96f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .hoverable(spkPillInteraction)
                             .clickable(
                                 interactionSource = spkPillInteraction,
@@ -1179,7 +1178,7 @@ private fun ControllerCenterStageCard(
 
             if (isIntermission) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.tertiaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1196,7 +1195,7 @@ private fun ControllerCenterStageCard(
             when {
                 !snapshot.hasSnapshotArrived && isConnected -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1220,7 +1219,7 @@ private fun ControllerCenterStageCard(
 
                 snapshot.projectId <= 0L -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -1270,7 +1269,7 @@ private fun ControllerCenterStageCard(
                                 Button(
                                     onClick = onOpenProjectSwitcher,
                                     interactionSource = pickProjInteraction,
-                                    shape = RoundedCornerShape(13.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .studioTactile(pickProjInteraction, pressScale = 0.965f)
@@ -1287,7 +1286,7 @@ private fun ControllerCenterStageCard(
 
                 currentWord == null -> {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = cs.surfaceContainerLowest,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1306,7 +1305,7 @@ private fun ControllerCenterStageCard(
                             )
                             OutlinedButton(
                                 onClick = onOpenProjectSwitcher,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 Text(S.wireless.switchOtherWordlistBtn, maxLines = 1, softWrap = false)
                             }
@@ -1344,7 +1343,7 @@ private fun ControllerCenterStageCard(
                             ) {
                                 if (word.imageToken.isNotBlank()) {
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = cs.surfaceContainerHighest,
                                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
                                         modifier = Modifier
@@ -1359,7 +1358,7 @@ private fun ControllerCenterStageCard(
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .clip(MaterialTheme.shapes.medium)
                                                 )
                                             } else {
                                                 Icon(
@@ -1410,7 +1409,7 @@ private fun ControllerCenterStageCard(
                                                 label = "TempRemarkPillBg"
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(999.dp),
+                                                shape = CircleShape,
                                                 color = tempRemarkBg,
                                                 border = BorderStroke(
                                                     1.dp,
@@ -1418,7 +1417,7 @@ private fun ControllerCenterStageCard(
                                                 ),
                                                 modifier = Modifier
                                                     .studioTactile(tempRemarkInteraction, pressScale = 0.95f)
-                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clip(CircleShape)
                                                     .hoverable(tempRemarkInteraction)
                                                     .clickable(
                                                         interactionSource = tempRemarkInteraction,
@@ -1464,7 +1463,7 @@ private fun ControllerCenterStageCard(
                                             label = "HideTextPillBg"
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(999.dp),
+                                            shape = CircleShape,
                                             color = hideTextBg,
                                             border = BorderStroke(
                                                 1.dp,
@@ -1472,7 +1471,7 @@ private fun ControllerCenterStageCard(
                                             ),
                                             modifier = Modifier
                                                 .studioTactile(hideTextInteraction, pressScale = 0.95f)
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(CircleShape)
                                                 .hoverable(hideTextInteraction)
                                                 .clickable(
                                                     interactionSource = hideTextInteraction,
@@ -1516,7 +1515,7 @@ private fun ControllerCenterStageCard(
                                                 label = "TempTextPillBg"
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(999.dp),
+                                                shape = CircleShape,
                                                 color = tempTextBg,
                                                 border = BorderStroke(
                                                     1.dp,
@@ -1524,7 +1523,7 @@ private fun ControllerCenterStageCard(
                                                 ),
                                                 modifier = Modifier
                                                     .studioTactile(tempTextInteraction, pressScale = 0.95f)
-                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clip(CircleShape)
                                                     .hoverable(tempTextInteraction)
                                                     .clickable(
                                                         interactionSource = tempTextInteraction,
@@ -1559,7 +1558,7 @@ private fun ControllerCenterStageCard(
                                 val isWarn = status != "正常"
                                 val statusDisplay = S.quality.displayStatus(status, simpleMode = false)
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = CircleShape,
                                     color = if (isWarn) cs.errorContainer else cs.primaryContainer.copy(alpha = 0.72f)
                                 ) {
                                     Text(
@@ -1626,7 +1625,7 @@ private fun ControllerCenterStageCard(
                         onClick = onPrev,
                         enabled = canPrev,
                         interactionSource = prevInteraction,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = cs.surfaceContainerHighest,
                             contentColor = cs.onSurface
@@ -1675,7 +1674,7 @@ private fun ControllerCenterStageCard(
                         onClick = onNext,
                         enabled = canNext,
                         interactionSource = nextInteraction,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = cs.surfaceContainerHighest,
                             contentColor = cs.onSurface
@@ -1732,7 +1731,7 @@ private fun ControllerCenterStageCard(
                         label = "HoldAdvPillBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = holdAdvBg,
                         border = BorderStroke(
                             1.dp,
@@ -1740,7 +1739,7 @@ private fun ControllerCenterStageCard(
                         ),
                         modifier = Modifier
                             .studioTactile(holdAdvInteraction, pressScale = 0.95f)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
                             .hoverable(holdAdvInteraction)
                             .clickable(
                                 interactionSource = holdAdvInteraction,
@@ -1783,7 +1782,7 @@ private fun ControllerCenterStageCard(
                         label = "PttPillBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = pttBg,
                         border = BorderStroke(
                             1.dp,
@@ -1791,7 +1790,7 @@ private fun ControllerCenterStageCard(
                         ),
                         modifier = Modifier
                             .studioTactile(pttInteraction, pressScale = 0.95f)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
                             .hoverable(pttInteraction)
                             .clickable(
                                 interactionSource = pttInteraction,
@@ -1836,7 +1835,7 @@ private fun ControllerCenterStageCard(
                     onClick = onAudition,
                     enabled = auditionEnabled,
                     interactionSource = auditionInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1.15f)
@@ -1865,7 +1864,7 @@ private fun ControllerCenterStageCard(
                     onClick = onToggleFlag,
                     enabled = flagEnabled,
                     interactionSource = flagInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -1890,7 +1889,7 @@ private fun ControllerCenterStageCard(
                     onClick = onJumpNextUnrecorded,
                     enabled = jumpEnabled,
                     interactionSource = jumpInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(0.85f)
@@ -1943,7 +1942,7 @@ private fun ControllerProjectSpeakerDialog(
     ) {
         StudioDialogEnterAnimation {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = cs.surface,
                 tonalElevation = 6.dp,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
@@ -1981,7 +1980,7 @@ private fun ControllerProjectSpeakerDialog(
 
                     // Segmented Tabs
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = cs.surfaceContainerLow,
                         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
@@ -2011,13 +2010,13 @@ private fun ControllerProjectSpeakerDialog(
                                     label = "PickerTabBg"
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = bg,
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 42.dp)
                                         .studioTactile(tabInteraction, pressScale = 0.975f)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(MaterialTheme.shapes.medium)
                                         .hoverable(tabInteraction)
                                         .clickable(
                                             interactionSource = tabInteraction,
@@ -2097,7 +2096,7 @@ private fun ControllerProjectSpeakerDialog(
                         ) {
                             OutlinedButton(
                                 onClick = { showCreateSpeakerForm = !showCreateSpeakerForm },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 44.dp)
@@ -2123,7 +2122,7 @@ private fun ControllerProjectSpeakerDialog(
                                 exit = shrinkVertically(tween(150)) + fadeOut(tween(110))
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     color = cs.surfaceContainerLow,
                                     border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
@@ -2138,7 +2137,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 onValueChange = { newSpkName = it },
                                                 label = { Text(S.wireless.speakerNameCodeLabel) },
                                                 singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier
                                                     .weight(1.2f)
                                                     .testTag("controller_new_speaker_name_input")
@@ -2149,7 +2148,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 label = { Text(S.speaker.ageLabel) },
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier.width(86.dp)
                                             )
                                         }
@@ -2170,7 +2169,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 onValueChange = { newSpkDialect = it },
                                                 label = { Text(S.wireless.dialectOptionalLabel) },
                                                 singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -2190,7 +2189,7 @@ private fun ControllerProjectSpeakerDialog(
                                                 }
                                             },
                                             enabled = newSpkName.isNotBlank(),
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 44.dp)
@@ -2250,7 +2249,7 @@ private fun RemoteProjectOptionItem(
         label = "RemoteProjItemBorder"
     )
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(
             width = if (isCurrent) 1.8.dp else 1.dp,
@@ -2259,7 +2258,7 @@ private fun RemoteProjectOptionItem(
         modifier = Modifier
             .fillMaxWidth()
             .studioTactile(interactionSource, pressScale = 0.985f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -2332,7 +2331,7 @@ private fun RemoteSpeakerOptionItem(
         label = "RemoteSpkItemBorder"
     )
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardBg,
         border = BorderStroke(
             width = if (isCurrent) 1.8.dp else 1.dp,
@@ -2341,7 +2340,7 @@ private fun RemoteSpeakerOptionItem(
         modifier = Modifier
             .fillMaxWidth()
             .studioTactile(interactionSource, pressScale = 0.985f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
@@ -2456,7 +2455,7 @@ private fun RecordingElapsedStatusPill(
     }
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         color = if (isRecording) {
             cs.errorContainer
         } else {
@@ -2540,7 +2539,7 @@ private fun ControllerMeterProgressBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(8.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(MaterialTheme.shapes.extraSmall)
     )
 }
 
@@ -2562,7 +2561,7 @@ private fun ControllerLiveMeterBox(
     val waveformState = remoteWaveformFlow.collectAsState()
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLowest,
         border = BorderStroke(1.dp, if (isClipping) cs.error else cs.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
@@ -2700,7 +2699,7 @@ private fun ControllerShorthandPane(
             placeholder = { Text(S.wireless.fieldNotePlaceholder) },
             minLines = 2,
             maxLines = 4,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { onNoteFocusChanged(it.isFocused) }
@@ -2829,11 +2828,11 @@ private fun ControllerWordListPane(
                 if (snapshot.projectId > 0L && snapshot.totalWords > 1) {
                     val shuffleInteraction = remember { MutableInteractionSource() }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = if (snapshot.isShuffleEnabled) cs.primaryContainer else cs.surfaceContainerHigh,
                         modifier = Modifier
                             .studioTactile(shuffleInteraction, pressScale = 0.95f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .clickable(
                                 interactionSource = shuffleInteraction,
                                 indication = null,
@@ -2906,12 +2905,12 @@ private fun ControllerWordListPane(
                         label = "WordPaneRowBg"
                     )
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = rowBg,
                         modifier = Modifier
                             .fillMaxWidth()
                             .studioTactile(rowInteraction, pressScale = 0.98f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .hoverable(rowInteraction)
                             .clickable(
                                 interactionSource = rowInteraction,

@@ -6,7 +6,6 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -59,7 +58,7 @@ fun ModeSelectionOnboardingDialog(
 
             com.example.ui.components.StudioDialogEnterAnimation {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 4.dp,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
@@ -198,7 +197,7 @@ fun ModeSelectionOnboardingDialog(
                     Spacer(modifier = Modifier.height(if (isShortViewport) 12.dp else 18.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
                     ) {
                         Text(
@@ -251,12 +250,12 @@ private fun ModeOptionCard(
     }
 
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(if (isRecommended) 1.8.dp else 1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .hoverable(hoverSrc)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -283,7 +282,7 @@ private fun ModeOptionCard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = if (isRecommended) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -380,7 +379,7 @@ private fun ModeOptionCard(
             if (isRecommended) {
                 Button(
                     onClick = onClick,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -397,7 +396,7 @@ private fun ModeOptionCard(
             } else {
                 FilledTonalButton(
                     onClick = onClick,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)

@@ -24,7 +24,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuOpen
@@ -739,7 +738,7 @@ fun main(args: Array<String>) = application {
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             unhoverColor = cs.onSurface.copy(alpha = 0.16f),
                             hoverColor = cs.onSurface.copy(alpha = 0.40f)
                         ),
@@ -758,7 +757,7 @@ fun main(args: Array<String>) = application {
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             unhoverColor = cs.onSurface.copy(alpha = 0.16f),
                             hoverColor = cs.onSurface.copy(alpha = 0.40f)
                         ),
@@ -777,7 +776,7 @@ fun main(args: Array<String>) = application {
                         style = defaultScrollbarStyle().copy(
                             minimalHeight = 28.dp,
                             thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             unhoverColor = cs.onSurface.copy(alpha = 0.16f),
                             hoverColor = cs.onSurface.copy(alpha = 0.40f)
                         ),
@@ -833,7 +832,7 @@ fun main(args: Array<String>) = application {
                         .padding(bottom = 28.dp, start = 16.dp, end = 16.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.inverseSurface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
                         shadowElevation = 0.dp,
@@ -940,7 +939,7 @@ private fun DesktopTopStudioBar(
                             )
 
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = sidebarBg,
                                 border = BorderStroke(1.dp, sidebarBorder),
                                 shadowElevation = 0.dp,
@@ -949,7 +948,7 @@ private fun DesktopTopStudioBar(
                                     .height(30.dp)
                                     .studioAnimateSize()
                                     .studioTactile(sidebarInteraction, pressScale = 0.96f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .hoverable(sidebarInteraction)
                                     .clickable(
                                         interactionSource = sidebarInteraction,
@@ -1026,7 +1025,7 @@ private fun DesktopTopStudioBar(
                             )
 
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = micBg,
                                 border = BorderStroke(1.dp, micBorder),
                                 shadowElevation = 0.dp,
@@ -1034,7 +1033,7 @@ private fun DesktopTopStudioBar(
                                 modifier = Modifier
                                     .height(30.dp)
                                     .studioTactile(micInteraction, pressScale = 0.97f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .hoverable(micInteraction)
                                     .clickable(
                                         interactionSource = micInteraction,
@@ -1099,7 +1098,7 @@ private fun DesktopTopStudioBar(
                             DropdownMenu(
                                 expanded = showDeviceMenu,
                                 onDismissRequest = { showDeviceMenu = false },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.medium
                             ) {
                                 DropdownMenuItem(
                                     leadingIcon = {
@@ -1206,7 +1205,7 @@ private fun DesktopTopStudioBar(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = shortcutBg,
                             border = BorderStroke(1.dp, shortcutBorder),
                             shadowElevation = 0.dp,
@@ -1215,7 +1214,7 @@ private fun DesktopTopStudioBar(
                                 .height(30.dp)
                                 .studioAnimateSize()
                                 .studioTactile(shortcutInteraction, pressScale = 0.975f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .hoverable(shortcutInteraction)
                                 .clickable(
                                     interactionSource = shortcutInteraction,
@@ -1331,7 +1330,7 @@ private fun DesktopTopStudioBar(
                             FilledTonalIconButton(
                                 onClick = openCorpusAction,
                                 interactionSource = corpusInteraction,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = MaterialTheme.shapes.small,
                                 modifier = Modifier
                                     .size(30.dp)
                                     .studioTactile(corpusInteraction, pressScale = 0.94f)
@@ -1347,7 +1346,7 @@ private fun DesktopTopStudioBar(
                         FilledTonalButton(
                             onClick = openCorpusAction,
                             interactionSource = corpusInteraction,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .height(30.dp)
@@ -1425,7 +1424,7 @@ private fun DesktopShortcutCheatSheetDialog(
                 ) {
                     shortcuts.forEach { (keyName, desc) ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1454,7 +1453,7 @@ private fun DesktopShortcutCheatSheetDialog(
                 ) {
                     Button(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
                     ) {
                         Text(S.common.gotIt, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)

@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -313,7 +312,7 @@ fun ProjectSpeakerRosterDialog(
         AdaptiveModalSurface(
             targetMaxWidth = 580.dp,
             maxHeightFraction = 0.90f,
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             containerColor = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .imePadding()
@@ -409,7 +408,7 @@ fun ProjectSpeakerRosterDialog(
                         // 2. Compact 40.dp Search Bar (when global library has >= 5 speakers)
                         if (allSpeakers.size >= 5) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = cs.surfaceContainerLow,
                                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.75f)),
                                 modifier = Modifier
@@ -613,7 +612,7 @@ fun ProjectSpeakerRosterDialog(
                                         )
 
                                         Surface(
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = MaterialTheme.shapes.medium,
                                             color = rowBg,
                                             border = BorderStroke(1.dp, rowBorder),
                                             shadowElevation = 0.dp,
@@ -621,7 +620,7 @@ fun ProjectSpeakerRosterDialog(
                                             modifier = studioAnimateItem()
                                                 .fillMaxWidth()
                                                 .defaultMinSize(minHeight = 56.dp)
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .clip(MaterialTheme.shapes.medium)
                                                 .hoverable(rowSrc)
                                                 .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
                                                 .clickable(
@@ -702,7 +701,7 @@ fun ProjectSpeakerRosterDialog(
                                                 // Project recording progress badge (Saved project mode only)
                                                 if (liveProject != null) {
                                                     Surface(
-                                                        shape = RoundedCornerShape(8.dp),
+                                                        shape = MaterialTheme.shapes.small,
                                                         color = when {
                                                             isDone -> extendedColors.successContainer
                                                             hasStarted -> cs.primaryContainer
@@ -809,7 +808,7 @@ fun ProjectSpeakerRosterDialog(
                                         resetCreateForm()
                                         isCreatingNewSpeaker = true
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     contentPadding = PaddingValues(
                                         horizontal = if (isCompactBar) 10.dp else 13.dp,
                                         vertical = 8.dp
@@ -888,7 +887,7 @@ fun ProjectSpeakerRosterDialog(
                                             }
                                         },
                                         enabled = selectedIds.isNotEmpty() && !isSaving,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(
                                             horizontal = if (isCompactBar) 14.dp else 18.dp,
                                             vertical = 8.dp
@@ -981,7 +980,7 @@ fun ProjectSpeakerRosterDialog(
                                     label = { Text(S.speaker.nameLabel) },
                                     placeholder = { Text(S.speaker.namePlaceholder) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("roster_create_speaker_name")
@@ -1018,7 +1017,7 @@ fun ProjectSpeakerRosterDialog(
                                         label = { Text(S.speaker.dialectLabel) },
                                         placeholder = { Text(S.speaker.dialectPlaceholder) },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier.weight(1f)
                                     )
                                     OutlinedTextField(
@@ -1027,7 +1026,7 @@ fun ProjectSpeakerRosterDialog(
                                         label = { Text(S.speaker.ageLabel, maxLines = 1, softWrap = false) },
                                         placeholder = { Text("25") },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         modifier = Modifier.width(96.dp)
                                     )
                                 }
@@ -1063,7 +1062,7 @@ fun ProjectSpeakerRosterDialog(
                                         )
                                     },
                                     maxLines = 3,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -1120,7 +1119,7 @@ fun ProjectSpeakerRosterDialog(
                                     }
                                 },
                                 enabled = newName.isNotBlank() && !isCreatingSubmitting,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.testTag("roster_create_speaker_confirm")
                             ) {
                                 Icon(

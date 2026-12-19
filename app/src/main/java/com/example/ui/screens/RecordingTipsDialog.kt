@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -204,7 +203,7 @@ fun RecordingTipsDialog(
             AdaptiveModalSurface(
                 targetMaxWidth = targetMaxWidth,
                 maxHeightFraction = 0.92f,
-                shape = RoundedCornerShape(if (isCompactLandscapeDialog) 22.dp else 26.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 containerColor = colorScheme.surface,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 modifier = Modifier
@@ -280,7 +279,7 @@ fun RecordingTipsDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = colorScheme.secondaryContainer.copy(alpha = 0.75f)
                             ) {
                                 Box(
@@ -368,7 +367,7 @@ fun RecordingTipsDialog(
                                 verticalAlignment = Alignment.Top
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     color = colorScheme.surfaceContainerLow,
                                     border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                     modifier = Modifier
@@ -424,14 +423,14 @@ fun RecordingTipsDialog(
                                             )
 
                                             Surface(
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 color = itemBgColor,
                                                 shadowElevation = 0.dp,
                                                 tonalElevation = 0.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(if (tipPages.size <= 5) 44.dp else 33.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(MaterialTheme.shapes.medium)
                                                     .hoverable(hoverSrc)
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .clickable(
@@ -513,7 +512,7 @@ fun RecordingTipsDialog(
                                                 modifier = Modifier
                                                     .width(344.dp)
                                                     .height(192.dp)
-                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .clip(MaterialTheme.shapes.extraLarge)
                                                     .background(canvasBgColor),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -602,7 +601,7 @@ fun RecordingTipsDialog(
                                                     }
                                                 },
                                                 enabled = !isFirstPage,
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -632,7 +631,7 @@ fun RecordingTipsDialog(
                                                         onDismiss()
                                                     }
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -688,7 +687,7 @@ fun RecordingTipsDialog(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(RoundedCornerShape(18.dp))
+                                            .clip(MaterialTheme.shapes.large)
                                             .background(canvasBgColor),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -769,7 +768,7 @@ fun RecordingTipsDialog(
                                                             pagerState.animateScrollToPage(pagerState.currentPage - 1)
                                                         }
                                                     },
-                                                    shape = RoundedCornerShape(12.dp),
+                                                    shape = MaterialTheme.shapes.medium,
                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                     modifier = Modifier.testTag("tips_prev_button")
                                                 ) {
@@ -793,7 +792,7 @@ fun RecordingTipsDialog(
                                                         onDismiss()
                                                     }
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                                                 modifier = Modifier.testTag("tips_next_or_done_button")
                                             ) {
@@ -835,7 +834,7 @@ fun RecordingTipsDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(164.dp)
-                                            .clip(RoundedCornerShape(20.dp))
+                                            .clip(MaterialTheme.shapes.extraLarge)
                                             .background(canvasBgColor),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -953,7 +952,7 @@ fun RecordingTipsDialog(
                                                 onDismiss()
                                             }
                                         },
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
                                         modifier = Modifier.testTag("tips_next_or_done_button")
                                     ) {

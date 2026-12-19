@@ -24,7 +24,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -326,7 +325,7 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                                         ) {
                                             Text(
@@ -571,7 +570,7 @@ fun SettingsScreen(
                                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                                 ),
                                                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                                shape = RoundedCornerShape(20.dp),
+                                                shape = MaterialTheme.shapes.extraLarge,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -973,7 +972,7 @@ private fun SettingsMobileMenuRow(
             modifier = Modifier.weight(1f).padding(end = 10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = iconBg,
                 modifier = Modifier.size(40.dp)
             ) {

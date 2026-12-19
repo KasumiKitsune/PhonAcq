@@ -28,7 +28,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -879,7 +878,7 @@ fun SoundCheckScreen(
                                         stopPlaybackIfNeeded()
                                         onGoToRecordingWorkspace()
                                     },
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = MaterialTheme.shapes.large,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(52.dp)
@@ -988,7 +987,7 @@ fun SoundCheckScreen(
                                 stopPlaybackIfNeeded()
                                 onGoToRecordingWorkspace()
                             },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = MaterialTheme.shapes.large,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -1027,7 +1026,7 @@ private fun PermissionRequiredBanner(
     onRequestPermission: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.errorContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1063,7 +1062,7 @@ private fun PermissionRequiredBanner(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = MaterialTheme.shapes.medium
             ) {
                 Text(S.permissions.allowMicButton, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
@@ -1077,7 +1076,7 @@ private fun AudioCaptureErrorBanner(
     onRetry: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.errorContainer,
         modifier = Modifier
             .fillMaxWidth()
@@ -1117,7 +1116,7 @@ private fun AudioCaptureErrorBanner(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.testTag("sound_check_retry_mic_button")
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1145,7 +1144,7 @@ private fun MicHardwareInfoCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = if (micStatus.isBluetooth) {
             colorScheme.errorContainer.copy(alpha = 0.7f)
         } else {
@@ -1216,7 +1215,7 @@ private fun MicHardwareInfoCard(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = if (micStatus.isBluetooth) {
                         colorScheme.error
                     } else {
@@ -1241,7 +1240,7 @@ private fun MicHardwareInfoCard(
                 exit = StudioMotion.verticalPanelExit
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = colorScheme.surface.copy(alpha = 0.85f)
                 ) {
                     Row(
@@ -1339,7 +1338,7 @@ private fun LiveDbBadge(
     }
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.small,
         color = colorScheme.surfaceContainerHigh
     ) {
         Text(
@@ -1405,7 +1404,7 @@ private fun LiveZoneMeterSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(9.dp)
-                .clip(RoundedCornerShape(5.dp)),
+                .clip(MaterialTheme.shapes.extraSmall),
             color = liveZoneColor,
             trackColor = colorScheme.surfaceContainerHighest,
             gapSize = 0.dp,
@@ -1485,7 +1484,7 @@ private fun RealTimeMonitorCard(
     val colorScheme = MaterialTheme.colorScheme
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
@@ -1536,7 +1535,7 @@ private fun RealTimeMonitorCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(84.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(trackBgColor)
                     .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
@@ -1611,7 +1610,7 @@ private fun RealTimeMonitorCard(
                 FilledTonalButton(
                     onClick = onStartAmbientCheck,
                     enabled = enabled && !isMeasuringAmbient,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
                         .height(38.dp)
@@ -1649,7 +1648,7 @@ private fun RealTimeMonitorCard(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = containerColor,
                         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
@@ -1697,7 +1696,7 @@ private fun RealTimeMonitorCard(
                                         CheckGrade.BAD -> colorScheme.error
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = MaterialTheme.shapes.medium,
                                         color = colorScheme.surface.copy(alpha = 0.82f),
                                         border = BorderStroke(
                                             1.dp,
@@ -1789,7 +1788,7 @@ private fun TestRecordEarlyStopButton(
             containerColor = colorScheme.error,
             contentColor = colorScheme.onError
         ),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
@@ -1825,7 +1824,7 @@ private fun TestRecordAndPlaybackCard(
     val colorScheme = MaterialTheme.colorScheme
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.22f)),
         modifier = Modifier.fillMaxWidth()
@@ -1861,7 +1860,7 @@ private fun TestRecordAndPlaybackCard(
 
             // 试读参考句卡片（包含擦音 q、c、s、sh 与不同元音，专门用于检测高频裁切与喷麦）
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 color = colorScheme.primaryContainer.copy(alpha = 0.45f),
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.2f)),
                 modifier = Modifier.fillMaxWidth()
@@ -1914,7 +1913,7 @@ private fun TestRecordAndPlaybackCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
+                            .clip(MaterialTheme.shapes.extraSmall),
                         color = colorScheme.error,
                         trackColor = colorScheme.surfaceContainerHighest,
                         gapSize = 0.dp,
@@ -1934,7 +1933,7 @@ private fun TestRecordAndPlaybackCard(
                     Button(
                         onClick = onStartTestRecord,
                         enabled = hasPermission && !isAnalyzingTest,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .weight(1f)
                             .height(46.dp)
@@ -1953,7 +1952,7 @@ private fun TestRecordAndPlaybackCard(
                     if (testReport != null) {
                         FilledTonalButton(
                             onClick = onTogglePlayback,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = if (isPlayingBack) colorScheme.tertiaryContainer else colorScheme.secondaryContainer,
                                 contentColor = if (isPlayingBack) colorScheme.onTertiaryContainer else colorScheme.onSecondaryContainer
@@ -1986,7 +1985,7 @@ private fun TestRecordAndPlaybackCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                        .clip(MaterialTheme.shapes.extraSmall),
                     color = colorScheme.secondary,
                     trackColor = colorScheme.surfaceContainerHighest,
                     gapSize = 0.dp,
@@ -2082,7 +2081,7 @@ private fun DiagnosticCheckItemRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.3f)),
         modifier = Modifier.fillMaxWidth()

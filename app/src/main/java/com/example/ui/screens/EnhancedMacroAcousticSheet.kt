@@ -16,7 +16,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -72,6 +71,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.foundation.shape.CircleShape
 
 private enum class MacroWorkbenchBodyState {
     LOADING_SINGLE,
@@ -370,7 +370,7 @@ fun ProjectAcousticSummarySheet(
                                             modifier = Modifier.weight(1f, fill = false)
                                         ) {
                                             Surface(
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = MaterialTheme.shapes.medium,
                                                 color = MaterialTheme.colorScheme.primaryContainer,
                                                 modifier = Modifier.size(42.dp)
                                             ) {
@@ -610,7 +610,7 @@ fun ProjectAcousticSummarySheet(
                                                     FilledTonalButton(
                                                         onClick = triggerExportReport,
                                                         enabled = !isExportingReport,
-                                                        shape = RoundedCornerShape(10.dp),
+                                                        shape = MaterialTheme.shapes.medium,
                                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                                         modifier = Modifier
                                                             .height(34.dp)
@@ -761,7 +761,7 @@ fun ProjectAcousticSummarySheet(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(18.dp),
+                                            shape = MaterialTheme.shapes.large,
                                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                             modifier = Modifier.widthIn(max = 520.dp)
@@ -1010,7 +1010,7 @@ fun ProjectAcousticSummarySheet(
                         FilledTonalButton(
                             onClick = triggerExportReport,
                             enabled = !isExportingReport,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .height(36.dp)
@@ -1207,7 +1207,7 @@ private fun MacroMetaBadge(
     highlight: Boolean = false
 ) {
     Surface(
-        shape = RoundedCornerShape(7.dp),
+        shape = MaterialTheme.shapes.small,
         color = if (highlight) {
             lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primaryContainer, 0.55f)
         } else {
@@ -1287,7 +1287,7 @@ internal fun MacroStudioActionButton(
     )
 
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = MaterialTheme.shapes.medium,
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = 0.dp,
@@ -1298,7 +1298,7 @@ internal fun MacroStudioActionButton(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(11.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled) {
                     Modifier
@@ -1334,7 +1334,7 @@ internal fun MacroSegmentedTrack(
     content: @Composable RowScope.() -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = MaterialTheme.shapes.medium,
         color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHighest, 0.72f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)),
         shadowElevation = 0.dp,
@@ -1390,7 +1390,7 @@ internal fun MacroSegmentedItem(
         label = "MacroSegItemScale"
     )
 
-    val corner = RoundedCornerShape(8.dp)
+    val corner = MaterialTheme.shapes.small
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -1445,7 +1445,7 @@ internal fun VowelOverrideBarSurface(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHigh, 0.68f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         shadowElevation = 0.dp,
@@ -1536,7 +1536,7 @@ internal fun VowelTypeManualOverrideRow(
                 .padding(end = 8.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(6.dp),
+                shape = MaterialTheme.shapes.extraSmall,
                 color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primaryContainer, 0.55f),
                 modifier = Modifier.size(22.dp)
             ) {
@@ -1557,7 +1557,7 @@ internal fun VowelTypeManualOverrideRow(
             )
             if (currentOverride != null) {
                 Surface(
-                    shape = RoundedCornerShape(5.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.tertiaryContainer, 0.65f)
                 ) {
                     Text(
@@ -1628,7 +1628,7 @@ private fun MacroAnalysisProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(CircleShape)
             )
             Text(
                 text = title,

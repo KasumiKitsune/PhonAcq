@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -93,7 +92,7 @@ fun ImportFormatGuideDialog(
             ) {
                 val maxModalHeight = (maxHeight * 0.90f).coerceIn(420.dp, 720.dp)
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = cs.surface,
                     tonalElevation = 3.dp,
                     border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
@@ -270,7 +269,7 @@ fun ImportFormatGuideDialog(
 
                             // Bottom Tip Banner
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = MaterialTheme.shapes.large,
                                 color = cs.secondaryContainer.copy(alpha = 0.55f),
                                 border = BorderStroke(1.dp, cs.secondary.copy(alpha = 0.22f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -308,7 +307,7 @@ fun ImportFormatGuideDialog(
                         ) {
                             Button(
                                 onClick = onDismiss,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 44.dp)
                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -333,7 +332,7 @@ private fun VisualGuideSectionCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = cs.surfaceContainerLow,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
@@ -347,7 +346,7 @@ private fun VisualGuideSectionCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.medium,
                     color = cs.primaryContainer,
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -414,7 +413,7 @@ private fun MiniSpreadsheetVisualCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier
@@ -450,10 +449,10 @@ private fun MiniSpreadsheetVisualCard(
 
             // Styled Table Grid
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surface,
                 border = BorderStroke(1.dp, gridColor),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Header Row
@@ -500,7 +499,7 @@ private fun MiniSpreadsheetVisualCard(
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = MaterialTheme.shapes.extraSmall,
                                     color = cs.secondaryContainer.copy(alpha = 0.7f)
                                 ) {
                                     Text(
@@ -569,7 +568,7 @@ private fun MiniTxtDocumentVisualCard(
     val borderCol = cs.outlineVariant.copy(alpha = 0.5f)
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier
@@ -604,15 +603,15 @@ private fun MiniTxtDocumentVisualCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surfaceContainerLow.copy(alpha = 0.55f),
                 border = BorderStroke(1.dp, borderCol),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TxtEditorVisualLine(lineNo = "01") {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = cs.primaryContainer.copy(alpha = 0.8f)
                         ) {
                             Text(
@@ -632,7 +631,7 @@ private fun MiniTxtDocumentVisualCard(
                     }
                     TxtEditorVisualLine(lineNo = "04") {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = MaterialTheme.shapes.extraSmall,
                             color = cs.primaryContainer.copy(alpha = 0.8f)
                         ) {
                             Text(
@@ -715,7 +714,7 @@ private fun TxtWordAndRemarkTokens(
         color = cs.onSurface
     )
     Surface(
-        shape = RoundedCornerShape(5.dp),
+        shape = MaterialTheme.shapes.extraSmall,
         color = cs.surfaceContainerHighest.copy(alpha = 0.7f)
     ) {
         Text(
@@ -744,7 +743,7 @@ private fun AudioNamingRuleVisualCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
@@ -759,7 +758,7 @@ private fun AudioNamingRuleVisualCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(7.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = badgeBg
                 ) {
                     Text(
@@ -782,7 +781,7 @@ private fun AudioNamingRuleVisualCard(
 
             // Visual File Chips -> Parsed Result Strip
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = cs.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -824,7 +823,7 @@ private fun AudioNamingRuleVisualCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 parsedPills.forEach { pill ->
-                                    Surface(shape = RoundedCornerShape(6.dp), color = pill.bg) {
+                                    Surface(shape = MaterialTheme.shapes.extraSmall, color = pill.bg) {
                                         Text(
                                             text = pill.label,
                                             fontSize = 10.5.sp,
@@ -873,7 +872,7 @@ private fun AudioNamingRuleVisualCard(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     parsedPills.forEach { pill ->
-                                        Surface(shape = RoundedCornerShape(6.dp), color = pill.bg) {
+                                        Surface(shape = MaterialTheme.shapes.extraSmall, color = pill.bg) {
                                             Text(
                                                 text = pill.label,
                                                 fontSize = 10.5.sp,
@@ -898,7 +897,7 @@ private fun AudioNamingRuleVisualCard(
 private fun SampleAudioFileChip(fileName: String) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.small,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.65f))
     ) {
@@ -932,7 +931,7 @@ private fun SampleAudioFileChip(fileName: String) {
 private fun VisualFolderHierarchyCard() {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth()
@@ -945,7 +944,7 @@ private fun VisualFolderHierarchyCard() {
                 modifier = Modifier.padding(bottom = 4.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = cs.primaryContainer,
                     modifier = Modifier.size(26.dp)
                 ) {
@@ -965,7 +964,7 @@ private fun VisualFolderHierarchyCard() {
                     color = cs.onSurface
                 )
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = cs.surfaceContainerHighest
                 ) {
                     Text(
@@ -997,7 +996,7 @@ private fun VisualFolderHierarchyCard() {
                     color = cs.onSurface
                 )
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = cs.primaryContainer.copy(alpha = 0.75f)
                 ) {
                     Text(
@@ -1143,7 +1142,7 @@ private fun VisualTreeRow(
 private fun SpeakerFolderBadge(speakerName: String) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = MaterialTheme.shapes.extraSmall,
         color = cs.secondaryContainer
     ) {
         Row(
@@ -1189,7 +1188,7 @@ private fun TreeAudioLeafContent(fileName: String) {
 private fun FormatExtensionPill(text: String) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = MaterialTheme.shapes.extraSmall,
         color = cs.surfaceContainerHighest.copy(alpha = 0.75f)
     ) {
         Text(

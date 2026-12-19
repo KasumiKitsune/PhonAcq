@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -142,7 +141,7 @@ fun StudioSidebarNavItem(
         if (pressed) 0.985f else 1f
     }
 
-    val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
+    val shape = MaterialTheme.shapes.medium
 
     Surface(
         shape = shape,
@@ -193,7 +192,7 @@ fun StudioSidebarNavItem(
             )
 
             Surface(
-                shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
+                shape = if (compact) MaterialTheme.shapes.small else MaterialTheme.shapes.medium,
                 color = resolvedIconBg,
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,

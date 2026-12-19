@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
@@ -188,7 +187,7 @@ fun KeycapBadge(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = MaterialTheme.shapes.extraSmall,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 0.dp,
@@ -307,7 +306,7 @@ fun StudioFilterChip(
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = containerColor,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -318,7 +317,7 @@ fun StudioFilterChip(
                 scaleX = chipScale
                 scaleY = chipScale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled) {
                     Modifier
@@ -633,7 +632,7 @@ fun StudioSwitchRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(1.dp, rowBorder),
         shadowElevation = 0.dp,
@@ -644,7 +643,7 @@ fun StudioSwitchRow(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled) {
                     Modifier
@@ -772,7 +771,7 @@ fun StudioRadioRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = 0.dp,
@@ -783,7 +782,7 @@ fun StudioRadioRow(
                 scaleX = rowScale
                 scaleY = rowScale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .hoverable(interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
@@ -916,12 +915,12 @@ fun StudioCheckbox(
                     scaleX = boxScale
                     scaleY = boxScale
                 }
-                .clip(RoundedCornerShape(6.dp))
-                .background(boxBg, RoundedCornerShape(6.dp))
+                .clip(MaterialTheme.shapes.extraSmall)
+                .background(boxBg, MaterialTheme.shapes.extraSmall)
                 .border(
                     width = 1.5.dp,
                     color = boxBorderColor,
-                    shape = RoundedCornerShape(6.dp)
+                    shape = MaterialTheme.shapes.extraSmall
                 )
         ) {
             if (checkScale > 0.01f) {
@@ -975,7 +974,7 @@ fun StudioCheckboxRow(
     )
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.medium,
         color = rowBg,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -985,7 +984,7 @@ fun StudioCheckboxRow(
                 scaleX = rowScale
                 scaleY = rowScale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (enabled && onCheckedChange != null) {
                     Modifier
@@ -1066,7 +1065,7 @@ fun StudioSegmentedControl(
     )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
         shadowElevation = 0.dp,
@@ -1116,7 +1115,7 @@ fun StudioSegmentedControl(
 
             // Sliding active pill indicator
             Surface(
-                shape = RoundedCornerShape(11.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = colorScheme.primaryContainer,
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
                 shadowElevation = 0.dp,
@@ -1144,7 +1143,7 @@ fun StudioSegmentedControl(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(11.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .hoverable(hoverSrc)
                             .pointerHoverIcon(PointerIcon.Hand)
                             .clickable(
