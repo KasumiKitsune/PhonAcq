@@ -26,12 +26,15 @@ import kotlin.math.roundToLong
  */
 object AudioWavNormalizer {
 
+    internal const val MIN_INPUT_SAMPLE_RATE = 4000
+    internal const val MAX_INPUT_SAMPLE_RATE = 384000
     private const val MIN_SAMPLE_RATE = 16000
     private const val MAX_SAMPLE_RATE = 48000
     private const val DEFAULT_TARGET_RATE = 44100
     private const val STREAM_CHUNK_FRAMES = 4096
     private const val STREAM_IO_BUFFER_BYTES = 65536
     private const val MAX_CHANNELS = 64
+    private const val MAX_RESAMPLE_OUTPUT_SAMPLES = 32 * 1024 * 1024
     internal const val MAX_CANONICAL_WAV_DATA_BYTES = Int.MAX_VALUE.toLong() - 64L
 
     /**
@@ -44,7 +47,13 @@ object AudioWavNormalizer {
         initialSrcRate: Int
     ) : Closeable {
 
-        private val safeSrcRate = initialSrcRate.coerceAtLeast(1)
+        init {
+            require(initialSrcRate in MIN_INPUT_SAMPLE_RATE..MAX_INPUT_SAMPLE_RATE) {
+                "Unsupported input sample rate: $initialSrcRate (expected $MIN_INPUT_SAMPLE_RATE..$MAX_INPUT_SAMPLE_RATE)"
+            }
+        }
+
+        private val safeSrcRate = initialSrcRate
         val targetSampleRate: Int = if (safeSrcRate in MIN_SAMPLE_RATE..MAX_SAMPLE_RATE) {
             safeSrcRate
         } else {
@@ -518,7 +527,7 @@ object AudioWavNormalizer {
             val dataOffset = hdr.dataOffset
             val dataSize = hdr.dataSize
 
-            if (channels !in 1..MAX_CHANNELS || sampleRate <= 0 || dataOffset < 0L || dataSize <= 0L) return false
+            if (channels !in 1..MAX_CHANNELS || sampleRate !in MIN_INPUT_SAMPLE_RATE..MAX_INPUT_SAMPLE_RATE || dataOffset < 0L || dataSize <= 0L) return false
             // Only PCM (1) or IEEE Float (3) can be decoded directly here
             val supportedBits = when (formatTag) {
                 1 -> bitsPerSample == 8 || bitsPerSample == 16 || bitsPerSample == 24 || bitsPerSample == 32
@@ -635,7 +644,7 @@ object AudioWavNormalizer {
             val isUnsignedRaw8 = isAifc && compressionType.equals("raw ", ignoreCase = true)
             val isUncompressedBig = compressionType == "NONE" || isUnsignedRaw8 || compressionType.equals("twos", ignoreCase = true)
             if (!isLittleEndianSowt && !isUncompressedBig) return false
-            if (channels !in 1..MAX_CHANNELS || sampleRate <= 0 || ssndDataOffset < 0L || ssndDataBytes <= 0L) return false
+            if (channels !in 1..MAX_CHANNELS || sampleRate !in MIN_INPUT_SAMPLE_RATE..MAX_INPUT_SAMPLE_RATE || ssndDataOffset < 0L || ssndDataBytes <= 0L) return false
 
             val bytesPerSample = ((sampleSizeBits + 7) / 8).coerceAtLeast(1)
             if (sampleSizeBits <= 0 || bytesPerSample !in 1..4) return false
@@ -708,6 +717,9 @@ object AudioWavNormalizer {
     }
 
     fun resampleIfOutOfBounds(samples: FloatArray, srcRate: Int): Pair<FloatArray, Int> {
+        require(srcRate in MIN_INPUT_SAMPLE_RATE..MAX_INPUT_SAMPLE_RATE) {
+            "Unsupported input sample rate: $srcRate (expected $MIN_INPUT_SAMPLE_RATE..$MAX_INPUT_SAMPLE_RATE)"
+        }
         if (srcRate in MIN_SAMPLE_RATE..MAX_SAMPLE_RATE || samples.size < 2) {
             return samples to srcRate.coerceIn(MIN_SAMPLE_RATE, MAX_SAMPLE_RATE)
         }
@@ -749,7 +761,10 @@ object AudioWavNormalizer {
 
         val ratio = srcRate.toDouble() / targetRate.toDouble()
         val rawLen = if (ratio.isFinite() && ratio > 0.0) srcSamples.size / ratio else srcSamples.size.toDouble()
-        val outLen = max(1, if (rawLen.isFinite()) rawLen.coerceIn(1.0, 1e9).roundToInt() else srcSamples.size)
+        val outLen = max(
+            1,
+            if (rawLen.isFinite()) rawLen.coerceIn(1.0, MAX_RESAMPLE_OUTPUT_SAMPLES.toDouble()).roundToInt() else srcSamples.size
+        )
         val out = FloatArray(outLen)
         val lastIdx = srcSamples.lastIndex
         for (i in 0 until outLen) {
