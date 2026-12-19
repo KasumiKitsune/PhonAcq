@@ -2,12 +2,74 @@ package com.example.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+
+private val TabularPlaceholderRegex = Regex("""\{([a-zA-Z0-9_]+)\}""")
+
+/**
+ * Monospace span style with OpenType tabular numerals (`tnum`) for live numeric readouts.
+ * Using [FontFamily.Monospace] guarantees fixed digit advance widths even when the bundled
+ * IPA font (`phonacq_ipa_sans.ttf`) lacks an OpenType `tnum` table or desktop system fonts vary.
+ */
+val TabularNumericSpanStyle = SpanStyle(
+    fontFamily = FontFamily.Monospace,
+    fontFeatureSettings = "tnum"
+)
+
+/**
+ * Returns a copy of this [TextStyle] with OpenType tabular numerals (`tnum`) enabled.
+ */
+fun TextStyle.tabularNumbers(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/**
+ * Returns a copy of this [TextStyle] using monospace glyphs with OpenType tabular numerals (`tnum`).
+ */
+fun TextStyle.tabularMonospace(): TextStyle = copy(
+    fontFamily = FontFamily.Monospace,
+    fontFeatureSettings = "tnum"
+)
+
+/**
+ * Substitutes `{key}` placeholders in [template] with [numericArgs] styled using
+ * [TabularNumericSpanStyle], while keeping surrounding localized text in its default style.
+ */
+fun buildTabularNumericText(
+    template: String,
+    vararg numericArgs: Pair<String, String>
+): AnnotatedString {
+    if (numericArgs.isEmpty() || !template.contains('{')) {
+        return AnnotatedString(template)
+    }
+    val argMap = HashMap<String, String>(numericArgs.size)
+    for ((key, value) in numericArgs) {
+        argMap[key] = value
+    }
+    return buildAnnotatedString {
+        var cursor = 0
+        for (match in TabularPlaceholderRegex.findAll(template)) {
+            val replacement = argMap[match.groupValues[1]] ?: continue
+            if (match.range.first > cursor) {
+                append(template.substring(cursor, match.range.first))
+            }
+            withStyle(TabularNumericSpanStyle) {
+                append(replacement)
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < template.length) {
+            append(template.substring(cursor))
+        }
+    }
+}
 
 private val CenteredTrimmedLineHeightStyle = LineHeightStyle(
     alignment = LineHeightStyle.Alignment.Center,

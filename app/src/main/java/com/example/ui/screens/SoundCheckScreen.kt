@@ -58,15 +58,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularMonospace
+import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.DesktopAdaptiveState
 import com.example.ui.components.PlatformVerticalScrollbar
 import com.example.ui.components.PredictiveBackGestureHandler
@@ -1323,11 +1328,12 @@ private fun liveZoneColorFor(zone: SoundCheckLiveZone): State<Color> {
 }
 
 @Composable
-private fun LiveDbBadge(
+internal fun LiveDbBadge(
     hasPermission: Boolean,
     enabled: Boolean,
     liveDbProvider: () -> Float,
-    livePeakRatioProvider: () -> Float
+    livePeakRatioProvider: () -> Float,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val zone by rememberSoundCheckLiveZone(hasPermission, enabled, liveDbProvider, livePeakRatioProvider)
@@ -1337,10 +1343,13 @@ private fun LiveDbBadge(
             if (hasPermission) Math.round(liveDbProvider()) else Int.MIN_VALUE
         }
     }
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val badgeMinWidth = (58f * fontScale).dp + 16.dp
 
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = colorScheme.surfaceContainerHigh
+        color = colorScheme.surfaceContainerHigh,
+        modifier = modifier.defaultMinSize(minWidth = badgeMinWidth)
     ) {
         Text(
             text = if (hasPermission) {
@@ -1348,10 +1357,13 @@ private fun LiveDbBadge(
             } else {
                 S.soundCheck.dbUnavailableLabel
             },
+            style = LocalTextStyle.current.tabularMonospace(),
             fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
             color = liveZoneColor,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
@@ -1759,17 +1771,23 @@ private fun RealTimeMonitorCard(
 }
 
 @Composable
-private fun TestRecordElapsedText(
+internal fun TestRecordElapsedText(
     elapsedSecProvider: () -> Float,
-    color: Color
+    color: Color,
+    modifier: Modifier = Modifier
 ) {
     Text(
-        text = S.soundCheck.testRecordingProgress.withArgs(
+        text = buildTabularNumericText(
+            S.soundCheck.testRecordingProgress,
             "sec" to String.format(Locale.US, "%.1f", elapsedSecProvider())
         ),
+        style = LocalTextStyle.current.tabularNumbers(),
         fontSize = 13.sp,
         fontWeight = FontWeight.ExtraBold,
-        color = color
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
     )
 }
 

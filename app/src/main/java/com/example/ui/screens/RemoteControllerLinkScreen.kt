@@ -52,7 +52,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,6 +70,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.core.content.ContextCompat
 import com.example.i18n.S
 import com.example.i18n.withArgs
+import com.example.ui.theme.buildTabularNumericText
+import com.example.ui.theme.tabularNumbers
 import com.example.ui.components.consumeDialogCardTaps
 import com.example.link.ActiveMicOwner
 import com.example.link.LinkRole
@@ -2436,16 +2440,22 @@ private fun ControllerRecordTriggerOrb(
 }
 
 @Composable
-private fun RecordingElapsedStatusPill(
+internal fun RecordingElapsedStatusPill(
     isRecording: Boolean,
     isHoldingRecord: Boolean,
     strictPushToTalk: Boolean,
-    autoAdvanceOnHoldRelease: Boolean
+    autoAdvanceOnHoldRelease: Boolean,
+    modifier: Modifier = Modifier,
+    elapsedTenthsOverride: Int? = null
 ) {
     val cs = MaterialTheme.colorScheme
-    var recordingTenths by remember { mutableIntStateOf(0) }
+    var recordingTenths by remember { mutableIntStateOf(elapsedTenthsOverride ?: 0) }
 
-    LaunchedEffect(isRecording) {
+    LaunchedEffect(isRecording, elapsedTenthsOverride) {
+        if (elapsedTenthsOverride != null) {
+            recordingTenths = elapsedTenthsOverride
+            return@LaunchedEffect
+        }
         if (!isRecording) {
             recordingTenths = 0
             return@LaunchedEffect
@@ -2458,23 +2468,30 @@ private fun RecordingElapsedStatusPill(
         }
     }
 
+    val displayTenths = elapsedTenthsOverride ?: recordingTenths
     val elapsedFormatted = S.wireless.secShortFormat.withArgs(
-        "sec" to String.format(Locale.US, "%.1f", recordingTenths / 10f)
+        "sec" to String.format(Locale.US, "%.1f", displayTenths / 10f)
     )
     val statusHintText = when {
         isRecording && (isHoldingRecord || strictPushToTalk) ->
             if (autoAdvanceOnHoldRelease) {
-                S.wireless.statusHoldReleaseAdvance.withArgs("time" to elapsedFormatted)
+                buildTabularNumericText(S.wireless.statusHoldReleaseAdvance, "time" to elapsedFormatted)
             } else {
-                S.wireless.statusReleaseStop.withArgs("time" to elapsedFormatted)
+                buildTabularNumericText(S.wireless.statusReleaseStop, "time" to elapsedFormatted)
             }
         isRecording ->
-            S.wireless.statusTapEnd.withArgs("time" to elapsedFormatted)
+            buildTabularNumericText(S.wireless.statusTapEnd, "time" to elapsedFormatted)
         strictPushToTalk ->
-            if (autoAdvanceOnHoldRelease) S.wireless.statusPressHoldAdvance else S.wireless.statusPressHoldStop
+            AnnotatedString(
+                if (autoAdvanceOnHoldRelease) S.wireless.statusPressHoldAdvance else S.wireless.statusPressHoldStop
+            )
         else ->
-            if (autoAdvanceOnHoldRelease) S.wireless.statusTapOrHoldAdvance else S.wireless.statusTapOrHoldStop
+            AnnotatedString(
+                if (autoAdvanceOnHoldRelease) S.wireless.statusTapOrHoldAdvance else S.wireless.statusTapOrHoldStop
+            )
     }
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val pillMinWidth = (156f * fontScale).dp + 34.dp
 
     Surface(
         shape = RoundedCornerShape(999.dp),
@@ -2482,12 +2499,13 @@ private fun RecordingElapsedStatusPill(
             cs.errorContainer
         } else {
             cs.surfaceContainerHigh.copy(alpha = 0.72f)
-        }
+        },
+        modifier = modifier.defaultMinSize(minWidth = pillMinWidth)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
             Box(
                 modifier = Modifier
@@ -2499,6 +2517,7 @@ private fun RecordingElapsedStatusPill(
             )
             Text(
                 text = statusHintText,
+                style = if (isRecording) LocalTextStyle.current.tabularNumbers() else LocalTextStyle.current,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isRecording) cs.onErrorContainer else cs.onSurfaceVariant,
