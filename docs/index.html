@@ -1273,7 +1273,8 @@
       width: 100%;
       height: 100%;
       clip-path: inset(100% 0 0 0);
-      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+      visibility: hidden;
+      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.46s;
       z-index: 1;
       background-color: var(--bg-card);
     }
@@ -1285,12 +1286,16 @@
 
     .workflow-slide:not(.is-active) {
       pointer-events: none;
+      visibility: hidden;
+      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.46s;
     }
 
     .workflow-slide.is-active {
       clip-path: inset(0 0 0 0);
       z-index: 3;
       pointer-events: auto;
+      visibility: visible;
+      transition: clip-path 0.46s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
     }
 
     .workflow-progress-ruler {
@@ -1668,24 +1673,30 @@
     }
 
     .js-wf2-derived-wrap {
-      transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      visibility: visible;
+      transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
     }
 
     .slot-schematic.is-wf2-derived-folded .js-wf2-derived-wrap {
       opacity: 0;
       transform: translateY(-8px);
       pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.26s;
     }
 
     .js-wf2-folded-hint {
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.26s ease;
+      visibility: hidden;
+      transition: opacity 0.26s ease, visibility 0s linear 0.26s;
     }
 
     .slot-schematic.is-wf2-derived-folded .js-wf2-folded-hint {
       opacity: 1;
       pointer-events: auto;
+      visibility: visible;
+      transition: opacity 0.26s ease, visibility 0s linear 0s;
     }
 
     /* 场景 3：叠合显隐 & 调类/元音高亮 */
@@ -1696,10 +1707,14 @@
     .js-wf3-legend-bg,
     .js-wf3-glide-bg,
     .js-wf3-link-bg,
-    .js-wf3-glide-layer,
-    .js-wf3-link-layer,
     .js-wf3-vowel-ellipse {
       transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease;
+    }
+
+    .js-wf3-glide-layer,
+    .js-wf3-link-layer {
+      visibility: visible;
+      transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease, visibility 0s linear 0s;
     }
 
     .slot-schematic.is-wf3-hide-a .js-wf3-speaker-a {
@@ -1715,11 +1730,15 @@
     .slot-schematic.is-wf3-hide-glide .js-wf3-glide-layer {
       opacity: 0;
       pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease, visibility 0s linear 0.26s;
     }
 
     .slot-schematic.is-wf3-hide-link .js-wf3-link-layer {
       opacity: 0;
       pointer-events: none;
+      visibility: hidden;
+      transition: opacity 0.26s ease, fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease, visibility 0s linear 0.26s;
     }
 
     .slot-schematic.has-wf3-tone-focus .js-wf3-tone:not(.is-focused) {
@@ -2315,7 +2334,10 @@
       .pad-word,
       .js-wf0-zoom-target,
       .js-wf0-word,
-      .js-wf2-derived-wrap {
+      .js-wf2-derived-wrap,
+      .js-wf2-folded-hint,
+      .js-wf3-glide-layer,
+      .js-wf3-link-layer {
         transition: none !important;
       }
       .slot-schematic.is-wf1-recording .js-wf1-mic-ring,
@@ -3536,7 +3558,7 @@
                 </div>
 
                 <!-- 场景 2 画幅：02 双机联动（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="1">
+                <div class="workflow-slide" data-slide="1" inert>
                   <div class="media-slot">
                     <img
                       src="images/feature-wireless-pair.png"
@@ -3657,7 +3679,7 @@
                 </div>
 
                 <!-- 场景 3 画幅：03 多遍与异读（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="2">
+                <div class="workflow-slide" data-slide="2" inert>
                   <div class="slot-schematic">
                     <svg viewBox="0 0 560 385" width="100%" height="100%" fill="none" font-family="Noto Sans SC, system-ui, sans-serif">
                       <defs>
@@ -3831,7 +3853,7 @@
                 </div>
 
                 <!-- 场景 4 画幅：04 声调元音图（Material You 概念插画） -->
-                <div class="workflow-slide" data-slide="3">
+                <div class="workflow-slide" data-slide="3" inert>
                   <div class="media-slot">
                     <img
                       src="images/feature-macro-chart.png"
@@ -6070,6 +6092,49 @@
       const wfStageCode = document.getElementById('wf-stage-code');
       let currentWfStep = 0;
 
+      function setSubtreeInteractive(container, isInteractive, fallbackFocusEl) {
+        if (!container) return;
+        const parentSlide = container.classList && container.classList.contains('workflow-slide')
+          ? null
+          : (typeof container.closest === 'function' ? container.closest('.workflow-slide') : null);
+        const effectiveInteractive = Boolean(isInteractive) && (!parentSlide || parentSlide.classList.contains('is-active'));
+
+        const activeEl = document.activeElement;
+        if (!effectiveInteractive && activeEl && (activeEl === container || container.contains(activeEl))) {
+          const fallback = fallbackFocusEl || wfTabs[currentWfStep];
+          if (fallback && typeof fallback.focus === 'function') {
+            fallback.focus({ preventScroll: true });
+          } else if (typeof activeEl.blur === 'function') {
+            activeEl.blur();
+          }
+        }
+
+        if (container instanceof HTMLElement) {
+          container.inert = !effectiveInteractive;
+        }
+        if (effectiveInteractive) {
+          container.removeAttribute('aria-hidden');
+        } else {
+          container.setAttribute('aria-hidden', 'true');
+        }
+
+        const targets = [];
+        if (typeof container.matches === 'function' && container.matches('.wf-btn')) {
+          targets.push(container);
+        }
+        container.querySelectorAll('.wf-btn').forEach(function (btn) {
+          targets.push(btn);
+        });
+        targets.forEach(function (btn) {
+          btn.setAttribute('tabindex', effectiveInteractive ? '0' : '-1');
+          if (effectiveInteractive) {
+            btn.removeAttribute('aria-hidden');
+          } else {
+            btn.setAttribute('aria-hidden', 'true');
+          }
+        });
+      }
+
       function activateWorkflowStep(stepIdx) {
         if (stepIdx === currentWfStep) return;
         currentWfStep = stepIdx;
@@ -6078,14 +6143,23 @@
           card.classList.toggle('is-active', idx === stepIdx);
         });
 
-        wfSlides.forEach(function (slide, idx) {
-          slide.classList.toggle('is-active', idx === stepIdx);
-          slide.classList.toggle('is-visited', idx < stepIdx);
-        });
-
         wfTabs.forEach(function (tab, idx) {
           tab.classList.toggle('is-active', idx === stepIdx);
         });
+
+        wfSlides.forEach(function (slide, idx) {
+          const isActive = idx === stepIdx;
+          slide.classList.toggle('is-active', isActive);
+          slide.classList.toggle('is-visited', idx < stepIdx);
+          setSubtreeInteractive(slide, isActive);
+        });
+
+        if (stepIdx === 2 && typeof syncWf2VariantUI === 'function') {
+          syncWf2VariantUI();
+        }
+        if (stepIdx === 3 && typeof syncWf3UI === 'function') {
+          syncWf3UI();
+        }
 
         wfSegs.forEach(function (seg, idx) {
           seg.classList.toggle('is-done', idx < stepIdx);
@@ -6497,6 +6571,13 @@
         const schematics = document.querySelectorAll('#sec-04 [data-slide="2"] .slot-schematic, #sec-04 [data-step="2"] .wf-mobile-inline-media .slot-schematic');
         schematics.forEach(function (sc) {
           sc.classList.toggle('is-wf2-derived-folded', wf2DerivedFolded);
+          const deriveBtn = sc.querySelector('.js-wf2-derive-btn');
+          sc.querySelectorAll('.js-wf2-derived-wrap').forEach(function (wrap) {
+            setSubtreeInteractive(wrap, !wf2DerivedFolded, deriveBtn);
+          });
+          sc.querySelectorAll('.js-wf2-folded-hint').forEach(function (hint) {
+            setSubtreeInteractive(hint, wf2DerivedFolded, deriveBtn);
+          });
           sc.querySelectorAll('.js-wf2-derive-btn').forEach(function (btn) {
             btn.setAttribute('aria-pressed', String(!wf2DerivedFolded));
           });
@@ -6559,6 +6640,15 @@
           sc.classList.toggle('is-wf3-hide-link', !wf3ShowLink);
           sc.classList.toggle('has-wf3-tone-focus', Boolean(wf3FocusedTone));
           sc.classList.toggle('has-wf3-vowel-focus', Boolean(wf3FocusedVowel));
+
+          const glideBtn = sc.querySelector('.js-wf3-glide-btn');
+          sc.querySelectorAll('.js-wf3-glide-layer').forEach(function (layer) {
+            setSubtreeInteractive(layer, wf3ShowGlide, glideBtn);
+          });
+          const linkBtn = sc.querySelector('.js-wf3-link-btn');
+          sc.querySelectorAll('.js-wf3-link-layer').forEach(function (layer) {
+            setSubtreeInteractive(layer, wf3ShowLink, linkBtn);
+          });
 
           sc.querySelectorAll('.js-wf3-legend-a').forEach(function (btn) {
             btn.setAttribute('aria-pressed', String(wf3ShowA));
@@ -6629,6 +6719,12 @@
           });
         });
       }
+
+      wfSlides.forEach(function (slide, idx) {
+        setSubtreeInteractive(slide, idx === currentWfStep);
+      });
+      syncWf2VariantUI();
+      syncWf3UI();
 
       // 统一事件委托处理 #sec-04 所有 SVG 图面交互（点击 + 键盘 Enter/Space）
       const sec04El = document.getElementById('sec-04');
