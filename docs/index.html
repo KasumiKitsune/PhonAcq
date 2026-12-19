@@ -2113,6 +2113,24 @@
       color: var(--accent-teal);
     }
 
+    .dl-copy-code.is-copy-error {
+      border-color: #DC2626;
+      background-color: #FEF2F2;
+      color: #B91C1C;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
     /* macOS 首次打开提示折叠栏 */
     .macos-details {
       background-color: var(--bg-card);
@@ -5552,12 +5570,45 @@
     </div>
   </footer>
 
+  <!-- 屏幕阅读器状态播报区域（视觉隐藏，保持常驻 DOM） -->
+  <div id="sr-status-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="sr-alert-announcer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+
   <!-- ==========================================================================
        内联交互脚本（零外部依赖）
        ========================================================================== -->
   <script>
     (function () {
       'use strict';
+
+      const srStatusAnnouncer = document.getElementById('sr-status-announcer');
+      const srAlertAnnouncer = document.getElementById('sr-alert-announcer');
+      let srStatusTimer = null;
+      let srAlertTimer = null;
+
+      function announceStatus(message, level) {
+        if (!message) return;
+        const isAlert = level === 'assertive' || level === 'alert';
+        const target = isAlert ? srAlertAnnouncer : srStatusAnnouncer;
+        if (!target) return;
+
+        if (isAlert) {
+          clearTimeout(srAlertTimer);
+        } else {
+          clearTimeout(srStatusTimer);
+        }
+
+        target.textContent = '';
+        const timerId = setTimeout(function () {
+          target.textContent = String(message);
+        }, 50);
+
+        if (isAlert) {
+          srAlertTimer = timerId;
+        } else {
+          srStatusTimer = timerId;
+        }
+      }
 
       const CONFIG = {
         repo: 'KasumiKitsune/PhonAcq',
@@ -5603,19 +5654,46 @@
 
       document.querySelectorAll('.dl-copy-code').forEach(function (btn) {
         let timerId = null;
-        btn.addEventListener('click', function () {
-          const code = btn.getAttribute('data-copy-code') || '';
-          const fallback = btn.getAttribute('data-default-label') || code;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(code).catch(function () {});
-          }
-          btn.textContent = '已复制 ' + code;
-          btn.classList.add('is-copied');
+
+        function scheduleReset() {
           clearTimeout(timerId);
           timerId = setTimeout(function () {
+            const fallback = btn.getAttribute('data-default-label') || btn.getAttribute('data-copy-code') || '';
             btn.textContent = fallback;
-            btn.classList.remove('is-copied');
+            btn.classList.remove('is-copied', 'is-copy-error');
           }, 1600);
+        }
+
+        function showCopySuccess(code) {
+          btn.classList.remove('is-copy-error');
+          btn.classList.add('is-copied');
+          btn.textContent = '已复制 ' + code;
+          announceStatus('已复制提取密码 ' + code, 'polite');
+          scheduleReset();
+        }
+
+        function showCopyError(code) {
+          btn.classList.remove('is-copied');
+          btn.classList.add('is-copy-error');
+          btn.textContent = '复制失败 ' + code;
+          announceStatus('复制失败，请手动复制提取密码 ' + code, 'assertive');
+          scheduleReset();
+        }
+
+        btn.addEventListener('click', function () {
+          const code = btn.getAttribute('data-copy-code') || '';
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              Promise.resolve(navigator.clipboard.writeText(code)).then(
+                function () { showCopySuccess(code); },
+                function () { showCopyError(code); }
+              );
+            } catch (err) {
+              showCopyError(code);
+            }
+          } else {
+            showCopyError(code);
+          }
         });
       });
 
@@ -6264,20 +6342,24 @@
         if (wf1Recording) {
           cancelAnimationFrame(wf1WaveRaf);
           wf1WaveRaf = requestAnimationFrame(stepWf1Wave);
+          const curWord = wirelessCurrentIdx === null ? '日头' : wirelessWords[wirelessCurrentIdx].word;
+          const recMsg = '状态：正在采录「' + curWord + '」（实时监听中）';
           if (wirelessAckEl) {
-            const curWord = wirelessCurrentIdx === null ? '日头' : wirelessWords[wirelessCurrentIdx].word;
-            wirelessAckEl.textContent = '状态：正在采录「' + curWord + '」（实时监听中）';
+            wirelessAckEl.textContent = recMsg;
           }
+          announceStatus(recMsg, 'polite');
         } else {
           cancelAnimationFrame(wf1WaveRaf);
           wf1WaveRest.forEach(function (item) {
             item.el.setAttribute('y1', item.y1);
             item.el.setAttribute('y2', item.y2);
           });
+          const curWord = wirelessCurrentIdx === null ? '太阳' : wirelessWords[wirelessCurrentIdx].word;
+          const readyMsg = '状态：双端已同步就绪（当前「' + curWord + '」）';
           if (wirelessAckEl) {
-            const curWord = wirelessCurrentIdx === null ? '太阳' : wirelessWords[wirelessCurrentIdx].word;
-            wirelessAckEl.textContent = '状态：双端已同步就绪（当前「' + curWord + '」）';
+            wirelessAckEl.textContent = readyMsg;
           }
+          announceStatus(readyMsg, 'polite');
         }
       }
 
@@ -6303,9 +6385,11 @@
 
         triggerWf1SyncBridge();
 
+        const pendingMsg = '状态：局域网指令发送中...';
         if (wirelessAckEl) {
-          wirelessAckEl.textContent = '状态：局域网指令发送中...';
+          wirelessAckEl.textContent = pendingMsg;
         }
+        announceStatus(pendingMsg, 'polite');
 
         setTimeout(function () {
           if (remoteWordEl) {
@@ -6323,11 +6407,13 @@
           document.querySelectorAll('.js-sync-svg-ipa').forEach(function (el) { el.textContent = '随手记音：' + item.ipa; });
           document.querySelectorAll('.js-sync-svg-gloss').forEach(function (el) { el.textContent = item.gloss; });
 
+          const syncedMsg = wf1Recording
+            ? '状态：双端已同步翻至「' + item.word + '」（录音中）'
+            : '状态：双端已同步翻至「' + item.word + '」';
           if (wirelessAckEl) {
-            wirelessAckEl.textContent = wf1Recording
-              ? '状态：双端已同步翻至「' + item.word + '」（录音中）'
-              : '状态：双端已同步翻至「' + item.word + '」';
+            wirelessAckEl.textContent = syncedMsg;
           }
+          announceStatus(syncedMsg, 'polite');
           if (wirelessNextBtn) {
             wirelessNextBtn.textContent = '下一词：' + nextItem.word;
           }
@@ -6482,8 +6568,11 @@
           pill.classList.toggle('is-picked', isPicked);
           pill.textContent = '第 ' + (idx + 1) + ' 遍' + (isPicked ? ' · 采用' : '');
         });
-        if (takeStatus && TAKE_META[takeIdx]) {
-          takeStatus.textContent = TAKE_META[takeIdx].msg;
+        if (TAKE_META[takeIdx]) {
+          if (takeStatus) {
+            takeStatus.textContent = TAKE_META[takeIdx].msg;
+          }
+          announceStatus(TAKE_META[takeIdx].msg, 'polite');
         }
       }
 
@@ -6550,8 +6639,15 @@
         link: '多音节连线 · 虚线刻画双音节词前后核过渡'
       };
 
+      const WF3_DEFAULT_TONE_NOTE = '点击调类曲线聚焦查看 · 轮廓汇总';
+      const WF3_DEFAULT_VOWEL_NOTE = '点击元音或动程轨迹聚焦查看';
+      let wf3LastToneNote = WF3_DEFAULT_TONE_NOTE;
+      let wf3LastVowelNote = WF3_DEFAULT_VOWEL_NOTE;
+
       function syncWf3UI() {
         const schematics = document.querySelectorAll('#sec-04 [data-slide="3"] .slot-schematic, #sec-04 [data-step="3"] .wf-mobile-inline-media .slot-schematic');
+        const nextToneNote = wf3FocusedTone ? WF3_TONE_NOTES[wf3FocusedTone] : WF3_DEFAULT_TONE_NOTE;
+        const nextVowelNote = wf3FocusedVowel ? WF3_VOWEL_NOTES[wf3FocusedVowel] : WF3_DEFAULT_VOWEL_NOTE;
         schematics.forEach(function (sc) {
           sc.classList.toggle('is-wf3-hide-a', !wf3ShowA);
           sc.classList.toggle('is-wf3-hide-b', !wf3ShowB);
@@ -6622,12 +6718,21 @@
           });
 
           sc.querySelectorAll('.js-wf3-tone-note').forEach(function (el) {
-            el.textContent = wf3FocusedTone ? WF3_TONE_NOTES[wf3FocusedTone] : '点击调类曲线聚焦查看 · 轮廓汇总';
+            el.textContent = nextToneNote;
           });
           sc.querySelectorAll('.js-wf3-vowel-note').forEach(function (el) {
-            el.textContent = wf3FocusedVowel ? WF3_VOWEL_NOTES[wf3FocusedVowel] : '点击元音或动程轨迹聚焦查看';
+            el.textContent = nextVowelNote;
           });
         });
+
+        if (nextToneNote !== wf3LastToneNote) {
+          wf3LastToneNote = nextToneNote;
+          announceStatus(nextToneNote, 'polite');
+        }
+        if (nextVowelNote !== wf3LastVowelNote) {
+          wf3LastVowelNote = nextVowelNote;
+          announceStatus(nextVowelNote, 'polite');
+        }
       }
 
       // 统一事件委托处理 #sec-04 所有 SVG 图面交互（点击 + 键盘 Enter/Space）
@@ -6783,7 +6888,7 @@
       const exportTitle = document.getElementById('export-preview-title');
       const exportDesc = document.getElementById('export-preview-desc');
 
-      function selectExportItem(row) {
+      function selectExportItem(row, shouldAnnounce) {
         const key = row.getAttribute('data-export-key');
         const info = EXPORT_INFO[key];
         if (!info) return;
@@ -6794,12 +6899,16 @@
         if (exportSaveTag) exportSaveTag.textContent = info.tag;
         if (exportTitle) exportTitle.textContent = info.title;
         if (exportDesc) exportDesc.textContent = info.desc;
+
+        if (shouldAnnounce) {
+          announceStatus(info.title + '：' + info.tag, 'polite');
+        }
       }
 
       archiveRows.forEach(function (row) {
-        row.addEventListener('mouseenter', function () { selectExportItem(row); });
-        row.addEventListener('click', function () { selectExportItem(row); });
-        row.addEventListener('focus', function () { selectExportItem(row); });
+        row.addEventListener('mouseenter', function () { selectExportItem(row, false); });
+        row.addEventListener('click', function () { selectExportItem(row, true); });
+        row.addEventListener('focus', function () { selectExportItem(row, false); });
       });
     })();
   </script>
