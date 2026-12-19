@@ -175,6 +175,32 @@
       font-family: var(--font-serif);
     }
 
+    /* 跳转至主要内容（键盘聚焦可见） */
+    .skip-link {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 100;
+      padding: 10px 16px;
+      background-color: var(--ink-primary);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.25;
+      border-radius: 4px;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.25);
+      transform: translateY(-200%);
+      transition: transform 0.15s ease;
+    }
+
+    .skip-link:focus,
+    .skip-link:focus-visible {
+      transform: translateY(0);
+      outline: 3px solid var(--brand-cyan);
+      outline-offset: 2px;
+    }
+
     /* ==========================================================================
        左侧贯穿全页「边缘声学标尺」
        ========================================================================== */
@@ -425,6 +451,10 @@
       padding: 14px 20px 18px;
     }
 
+    .mobile-drawer[hidden] {
+      display: none;
+    }
+
     .mobile-drawer.is-open {
       display: block;
     }
@@ -440,7 +470,12 @@
        通用版心与章节排版
        ========================================================================== */
     main {
-      padding-top: var(--nav-h);
+      margin-top: var(--nav-h);
+      scroll-margin-top: var(--nav-h);
+    }
+
+    main:focus {
+      outline: none;
     }
 
     .section-wrap {
@@ -2031,6 +2066,14 @@
       border-color: var(--brand-cyan);
     }
 
+    .bottom-dl-title {
+      font-size: 19px;
+      font-weight: 700;
+      line-height: inherit;
+      color: var(--ink-primary);
+      margin: 0;
+    }
+
     .rec-pill {
       display: none;
       font-family: var(--font-mono);
@@ -2313,6 +2356,7 @@
       .tone-curve-path,
       .workflow-slide,
       .pad-word,
+      .skip-link,
       .js-wf0-zoom-target,
       .js-wf0-word,
       .js-wf2-derived-wrap {
@@ -2327,37 +2371,7 @@
   </style>
 </head>
 <body>
-
-  <!-- 左侧贯穿全页「边缘声学标尺」 -->
-  <aside class="acoustic-edge-ruler" aria-label="章节声学刻度尺">
-    <div class="ruler-readout">
-      <strong id="ruler-current-idx">01 / 06</strong>
-      <span>SCALE</span>
-    </div>
-
-    <div class="ruler-track" id="ruler-track">
-      <div class="ruler-ticks" id="ruler-ticks" aria-hidden="true"></div>
-
-      <div class="ruler-stations">
-        <button type="button" class="ruler-station-btn is-active" data-target="#sec-01">01</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-02">02</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-03">03</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-04">04</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-05">05</button>
-        <button type="button" class="ruler-station-btn" data-target="#sec-06">06</button>
-      </div>
-
-      <div class="ruler-cursor" id="ruler-cursor" aria-hidden="true">
-        <span class="ruler-cursor-line"></span>
-        <span class="ruler-cursor-dot"></span>
-      </div>
-    </div>
-
-    <div class="ruler-readout">
-      <span id="ruler-scroll-pct">000%</span>
-      <span>PCM</span>
-    </div>
-  </aside>
+  <a href="#main-content" class="skip-link">跳至主要内容</a>
 
   <!-- 极简固定顶栏 -->
   <header class="site-header">
@@ -2400,8 +2414,8 @@
           <span>GitHub 版本与动态</span>
         </a>
         <a href="#sec-06" class="btn btn-primary">立即下载</a>
-        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="展开菜单" aria-expanded="false">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="展开菜单" aria-controls="mobile-drawer" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <line x1="4" y1="7" x2="20" y2="7" />
             <line x1="4" y1="12" x2="20" y2="12" />
             <line x1="4" y1="17" x2="20" y2="17" />
@@ -2410,19 +2424,19 @@
       </div>
     </div>
 
-    <div class="mobile-drawer" id="mobile-drawer">
-      <div class="mobile-drawer-links">
+    <div class="mobile-drawer" id="mobile-drawer" role="dialog" aria-modal="true" aria-label="移动导航菜单" hidden>
+      <nav class="mobile-drawer-links" aria-label="移动导航">
         <a href="#sec-02" class="nav-link">功能亮点</a>
         <a href="#sec-03" class="nav-link">双模式体验</a>
         <a href="#sec-04" class="nav-link">田野工作流</a>
         <a href="#sec-05" class="nav-link">配套工具</a>
         <a href="#sec-06" class="nav-link">下载安装</a>
-      </div>
+      </nav>
       <a href="https://github.com/KasumiKitsune/PhonAcq" target="_blank" rel="noopener" class="btn" style="width: 100%;">GitHub 版本与动态</a>
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <!-- ========================================================================
          01 首屏
          ======================================================================== -->
@@ -5432,7 +5446,7 @@
           <div class="bottom-dl-card is-recommended js-bottom-card" data-os="win">
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <strong class="serif" style="font-size: 19px;">Windows 桌面版</strong>
+                <h3 class="serif bottom-dl-title">Windows 桌面版</h3>
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
@@ -5460,7 +5474,7 @@
           <div class="bottom-dl-card js-bottom-card" data-os="mac">
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <strong class="serif" style="font-size: 19px;">macOS 桌面版</strong>
+                <h3 class="serif bottom-dl-title">macOS 桌面版</h3>
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
@@ -5494,7 +5508,7 @@
           <div class="bottom-dl-card js-bottom-card" data-os="android">
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <strong class="serif" style="font-size: 19px;">Android 移动版</strong>
+                <h3 class="serif bottom-dl-title">Android 移动版</h3>
                 <span class="rec-pill">当前设备推荐</span>
               </div>
               <p style="font-size: 13.5px; color: var(--ink-secondary);">
@@ -5530,6 +5544,37 @@
       </div>
     </section>
   </main>
+
+  <!-- 左侧贯穿全页「边缘声学标尺」 -->
+  <aside class="acoustic-edge-ruler" aria-label="章节声学刻度尺">
+    <div class="ruler-readout">
+      <strong id="ruler-current-idx">01 / 06</strong>
+      <span>SCALE</span>
+    </div>
+
+    <div class="ruler-track" id="ruler-track">
+      <div class="ruler-ticks" id="ruler-ticks" aria-hidden="true"></div>
+
+      <div class="ruler-stations">
+        <button type="button" class="ruler-station-btn is-active" data-target="#sec-01" aria-label="跳转到 01 首屏">01</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-02" aria-label="跳转到 02 功能亮点">02</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-03" aria-label="跳转到 03 双模式体验">03</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-04" aria-label="跳转到 04 田野工作流">04</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-05" aria-label="跳转到 05 配套工具">05</button>
+        <button type="button" class="ruler-station-btn" data-target="#sec-06" aria-label="跳转到 06 下载安装">06</button>
+      </div>
+
+      <div class="ruler-cursor" id="ruler-cursor" aria-hidden="true">
+        <span class="ruler-cursor-line"></span>
+        <span class="ruler-cursor-dot"></span>
+      </div>
+    </div>
+
+    <div class="ruler-readout">
+      <span id="ruler-scroll-pct">000%</span>
+      <span>PCM</span>
+    </div>
+  </aside>
 
   <!-- 页脚 -->
   <footer class="site-footer">
@@ -5578,18 +5623,170 @@
         }
       });
 
+      function focusSectionHeading(sectionEl) {
+        if (!sectionEl) return;
+        const heading = sectionEl.querySelector('h1, h2') || sectionEl;
+        if (!heading.hasAttribute('tabindex')) {
+          heading.setAttribute('tabindex', '-1');
+        }
+        heading.focus({ preventScroll: true });
+      }
+
+      function manageModalDrawer(options) {
+        const trigger = options.trigger;
+        const drawer = options.drawer;
+        const inertTargets = options.inertTargets || [];
+        const desktopQuery = options.desktopMediaQuery || '(min-width: 921px)';
+        if (!trigger || !drawer) return null;
+
+        const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+        let isOpen = false;
+
+        function getFocusableElements() {
+          return Array.from(drawer.querySelectorAll(FOCUSABLE_SELECTOR)).filter(function (el) {
+            return !el.hasAttribute('disabled') && !el.hidden && el.offsetParent !== null;
+          });
+        }
+
+        function setBackgroundInert(state) {
+          inertTargets.forEach(function (el) {
+            if (el) el.inert = state;
+          });
+        }
+
+        function openDrawer() {
+          if (isOpen) return;
+          isOpen = true;
+          drawer.hidden = false;
+          drawer.classList.add('is-open');
+          trigger.setAttribute('aria-expanded', 'true');
+          setBackgroundInert(true);
+
+          const focusables = getFocusableElements();
+          if (focusables.length > 0) {
+            focusables[0].focus();
+          } else {
+            drawer.setAttribute('tabindex', '-1');
+            drawer.focus();
+          }
+        }
+
+        function closeDrawer(opts) {
+          if (!isOpen) return;
+          const restoreFocus = !opts || opts.restoreFocus !== false;
+          isOpen = false;
+          drawer.classList.remove('is-open');
+          drawer.hidden = true;
+          trigger.setAttribute('aria-expanded', 'false');
+          setBackgroundInert(false);
+
+          if (restoreFocus && trigger.offsetParent !== null) {
+            trigger.focus();
+          }
+        }
+
+        trigger.addEventListener('click', function () {
+          if (isOpen) {
+            closeDrawer({ restoreFocus: true });
+          } else {
+            openDrawer();
+          }
+        });
+
+        document.addEventListener('keydown', function (e) {
+          if (!isOpen) return;
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeDrawer({ restoreFocus: true });
+            return;
+          }
+          if (e.key === 'Tab') {
+            const focusables = getFocusableElements();
+            if (focusables.length === 0) {
+              e.preventDefault();
+              return;
+            }
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+              if (document.activeElement === first || !drawer.contains(document.activeElement)) {
+                e.preventDefault();
+                last.focus();
+              }
+            } else {
+              if (document.activeElement === last || !drawer.contains(document.activeElement)) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          }
+        });
+
+        document.addEventListener('click', function (e) {
+          if (!isOpen) return;
+          if (!drawer.contains(e.target) && !trigger.contains(e.target)) {
+            closeDrawer({ restoreFocus: true });
+          }
+        });
+
+        drawer.querySelectorAll('a').forEach(function (link) {
+          link.addEventListener('click', function (e) {
+            const href = link.getAttribute('href') || '';
+            if (href.startsWith('#') && href.length > 1) {
+              const target = document.querySelector(href);
+              if (target) {
+                e.preventDefault();
+                closeDrawer({ restoreFocus: false });
+                target.scrollIntoView({ behavior: 'smooth' });
+                if (window.history && window.history.replaceState) {
+                  window.history.replaceState(null, '', href);
+                }
+                focusSectionHeading(target);
+              } else {
+                closeDrawer({ restoreFocus: true });
+              }
+            } else {
+              closeDrawer({ restoreFocus: true });
+            }
+          });
+        });
+
+        const mql = window.matchMedia(desktopQuery);
+        function handleDesktopMediaChange(e) {
+          if (e.matches && isOpen) {
+            closeDrawer({ restoreFocus: false });
+          }
+        }
+        if (mql.addEventListener) {
+          mql.addEventListener('change', handleDesktopMediaChange);
+        } else if (mql.addListener) {
+          mql.addListener(handleDesktopMediaChange);
+        }
+        window.addEventListener('resize', function () {
+          if (isOpen && mql.matches) {
+            closeDrawer({ restoreFocus: false });
+          }
+        });
+
+        return {
+          open: openDrawer,
+          close: closeDrawer,
+          isOpen: function () { return isOpen; }
+        };
+      }
+
       const mobileMenuBtn = document.getElementById('mobile-menu-btn');
       const mobileDrawer = document.getElementById('mobile-drawer');
       if (mobileMenuBtn && mobileDrawer) {
-        mobileMenuBtn.addEventListener('click', function () {
-          const open = mobileDrawer.classList.toggle('is-open');
-          mobileMenuBtn.setAttribute('aria-expanded', String(open));
-        });
-        mobileDrawer.querySelectorAll('a').forEach(function (link) {
-          link.addEventListener('click', function () {
-            mobileDrawer.classList.remove('is-open');
-            mobileMenuBtn.setAttribute('aria-expanded', 'false');
-          });
+        manageModalDrawer({
+          trigger: mobileMenuBtn,
+          drawer: mobileDrawer,
+          inertTargets: [
+            document.querySelector('main'),
+            document.querySelector('aside.acoustic-edge-ruler'),
+            document.querySelector('footer')
+          ],
+          desktopMediaQuery: '(min-width: 921px)'
         });
       }
 
@@ -5790,7 +5987,9 @@
       stationBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
           const target = document.querySelector(btn.getAttribute('data-target'));
-          if (target) target.scrollIntoView({ behavior: 'smooth' });
+          if (!target) return;
+          target.scrollIntoView({ behavior: 'smooth' });
+          focusSectionHeading(target);
         });
       });
 
