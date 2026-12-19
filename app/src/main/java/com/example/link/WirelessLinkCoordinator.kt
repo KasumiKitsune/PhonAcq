@@ -65,7 +65,8 @@ interface WirelessLinkHostBridge {
         policy: PromptDisplayPolicy,
         overrideIsRecording: Boolean? = null,
         sessionCode: String = "",
-        latestCoaching: PromptCoachingFeedback? = null
+        latestCoaching: PromptCoachingFeedback? = null,
+        includeWordList: Boolean = true
     ): RemoteSessionSnapshot
 
     fun performLocalStartRecording()
@@ -310,7 +311,8 @@ class WirelessLinkCoordinator(
             activeMicOwner = _activeMicOwner.value,
             policy = _promptPolicy.value,
             sessionCode = currentSessionCode,
-            latestCoaching = latestCoachingState
+            latestCoaching = latestCoachingState,
+            includeWordList = false
         )
         return cur.projectId > 0L || cur.availableProjects.isNotEmpty()
     }
@@ -607,7 +609,8 @@ class WirelessLinkCoordinator(
                     activeMicOwner = _activeMicOwner.value,
                     policy = _promptPolicy.value,
                     sessionCode = currentSessionCode,
-                    latestCoaching = latestCoachingState
+                    latestCoaching = latestCoachingState,
+                    includeWordList = false
                 ).projectName
             },
             preferredPort = preferredPort,
@@ -631,7 +634,8 @@ class WirelessLinkCoordinator(
                     activeMicOwner = _activeMicOwner.value,
                     policy = _promptPolicy.value,
                     sessionCode = currentSessionCode,
-                    latestCoaching = latestCoachingState
+                    latestCoaching = latestCoachingState,
+                    includeWordList = false
                 ).projectName
             },
             preferredPort = preferredPort,
@@ -1553,32 +1557,50 @@ class WirelessLinkCoordinator(
         }
     }
 
-    private sealed class SnapshotWordDiff {
+    internal var testJsonSender: ((JSONObject) -> Unit)? = null
+
+    private fun sendControlJson(json: JSONObject) {
+        val customSender = testJsonSender
+        if (customSender != null) {
+            customSender(json)
+        } else {
+            transport.sendJson(json)
+        }
+    }
+
+    internal fun setHostConnectionStateForTest(
+        isHost: Boolean,
+        isConnected: Boolean,
+        role: LinkRole = if (isHost) LinkRole.CONTROLLER else LinkRole.PROMPT_DISPLAY,
+        initialSnapshot: RemoteSessionSnapshot? = null
+    ) {
+        _activeRole.value = role
+        _isProjectHost.value = isHost
+        _isConnected.value = isConnected
+        if (initialSnapshot != null) {
+            _sessionSnapshot.value = initialSnapshot
+        }
+    }
+
+    internal fun handleIncomingJsonForTest(json: JSONObject) {
+        handleIncomingJson(json)
+    }
+
+    internal sealed class SnapshotWordDiff {
         object Identical : SnapshotWordDiff()
         data class SingleWordDelta(val delta: RemoteWordDeltaUpdate) : SnapshotWordDiff()
         object RequiresFullSnapshot : SnapshotWordDiff()
     }
 
-    private fun classifyWordListDiff(
+    internal fun classifyWordListDiff(
         prev: RemoteSessionSnapshot,
         next: RemoteSessionSnapshot
     ): SnapshotWordDiff {
         if (!prev.hasSnapshotArrived) return SnapshotWordDiff.RequiresFullSnapshot
         if (prev.projectId != next.projectId ||
             prev.speakerId != next.speakerId ||
-            prev.projectName != next.projectName ||
-            prev.speakerName != next.speakerName ||
-            prev.currentSeqPos != next.currentSeqPos ||
-            prev.isRecording != next.isRecording ||
             prev.isShuffleEnabled != next.isShuffleEnabled ||
             prev.shufflingMode != next.shufflingMode ||
-            prev.activeMicOwner != next.activeMicOwner ||
-            prev.carrierSentenceEnabled != next.carrierSentenceEnabled ||
-            prev.carrierSentenceTemplate != next.carrierSentenceTemplate ||
-            prev.availableProjects != next.availableProjects ||
-            prev.availableSpeakers != next.availableSpeakers ||
-            prev.policy != next.policy ||
-            prev.latestCoaching != next.latestCoaching ||
             prev.words.size != next.words.size
         ) {
             return SnapshotWordDiff.RequiresFullSnapshot
@@ -1629,7 +1651,34 @@ class WirelessLinkCoordinator(
         )
     }
 
-    private fun broadcastSnapshotFromProjectHost(
+    internal fun hasHeaderMetadataChanged(
+        prev: RemoteSessionSnapshot,
+        next: RemoteSessionSnapshot
+    ): Boolean {
+        return prev.sessionCode != next.sessionCode ||
+            prev.projectId != next.projectId ||
+            prev.projectName != next.projectName ||
+            prev.speakerId != next.speakerId ||
+            prev.speakerName != next.speakerName ||
+            prev.currentSeqPos != next.currentSeqPos ||
+            prev.totalWords != next.totalWords ||
+            prev.isRecording != next.isRecording ||
+            prev.isShuffleEnabled != next.isShuffleEnabled ||
+            prev.shufflingMode != next.shufflingMode ||
+            prev.activeMicOwner != next.activeMicOwner ||
+            prev.carrierSentenceEnabled != next.carrierSentenceEnabled ||
+            prev.carrierSentenceTemplate != next.carrierSentenceTemplate ||
+            prev.quickToneSymbols != next.quickToneSymbols ||
+            prev.quickIpaInitials != next.quickIpaInitials ||
+            prev.quickIpaFinals != next.quickIpaFinals ||
+            prev.quickFieldTags != next.quickFieldTags ||
+            prev.availableProjects != next.availableProjects ||
+            prev.availableSpeakers != next.availableSpeakers ||
+            prev.policy != next.policy ||
+            prev.latestCoaching != next.latestCoaching
+    }
+
+    internal fun broadcastSnapshotFromProjectHost(
         includeWordList: Boolean = true,
         overrideIsRecording: Boolean? = null,
         forceFullSnapshot: Boolean = false
@@ -1637,27 +1686,54 @@ class WirelessLinkCoordinator(
         if (!_isProjectHost.value) return
         val prev = _sessionSnapshot.value
         val effectiveOverride = overrideIsRecording ?: if (peerCaptureActive) true else null
-        val snap = bridge.buildCurrentSessionSnapshot(
+        val builtSnap = bridge.buildCurrentSessionSnapshot(
             activeMicOwner = _activeMicOwner.value,
             policy = _promptPolicy.value,
             overrideIsRecording = effectiveOverride,
             sessionCode = currentSessionCode,
-            latestCoaching = latestCoachingState
+            latestCoaching = latestCoachingState,
+            includeWordList = includeWordList
         )
+        val snap = if (!includeWordList &&
+            prev.projectId == builtSnap.projectId &&
+            prev.speakerId == builtSnap.speakerId
+        ) {
+            builtSnap.copy(words = prev.words)
+        } else {
+            builtSnap
+        }
         _sessionSnapshot.value = snap
         if (!_isConnected.value) return
 
         if (includeWordList && !forceFullSnapshot) {
             when (val diff = classifyWordListDiff(prev, snap)) {
-                is SnapshotWordDiff.Identical -> return
+                is SnapshotWordDiff.Identical -> {
+                    if (hasHeaderMetadataChanged(prev, snap)) {
+                        sendControlJson(
+                            JSONObject().apply {
+                                put("type", "SESSION_SNAPSHOT")
+                                put("snapshot", snap.toJson(includeWordList = false))
+                            }
+                        )
+                    }
+                    return
+                }
                 is SnapshotWordDiff.SingleWordDelta -> {
-                    transport.sendJson(diff.delta.toJson())
+                    sendControlJson(diff.delta.toJson())
+                    if (hasHeaderMetadataChanged(prev, snap)) {
+                        sendControlJson(
+                            JSONObject().apply {
+                                put("type", "SESSION_SNAPSHOT")
+                                put("snapshot", snap.toJson(includeWordList = false))
+                            }
+                        )
+                    }
                     return
                 }
                 is SnapshotWordDiff.RequiresFullSnapshot -> Unit
             }
         }
-        transport.sendJson(
+        sendControlJson(
             JSONObject().apply {
                 put("type", "SESSION_SNAPSHOT")
                 put("snapshot", snap.toJson(includeWordList = includeWordList))
