@@ -58,7 +58,8 @@ class WirelessLinkNonBlockingTeardownTest {
             policy: PromptDisplayPolicy,
             overrideIsRecording: Boolean?,
             sessionCode: String,
-            latestCoaching: PromptCoachingFeedback?
+            latestCoaching: PromptCoachingFeedback?,
+            includeWordList: Boolean
         ): RemoteSessionSnapshot = RemoteSessionSnapshot(policy = policy)
 
         override fun performLocalStartRecording() {}

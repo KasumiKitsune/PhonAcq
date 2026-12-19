@@ -77,6 +77,7 @@ class WirelessLinkTransport(
         private const val HANDSHAKE_MAX_FRAME_BYTES = 65_536
         internal const val MAX_CONSECUTIVE_PIN_FAILURES = 5
         internal const val PIN_LOCKOUT_DURATION_MS = 30_000L
+        private const val MAX_TRACKED_PIN_FAILURE_IPS = 256
         internal const val UDP_AUDIO_HEADER_BYTES = 9
         internal const val UDP_AUDIO_MAX_PACKET_BYTES = 1400
         internal const val UDP_AUDIO_MAX_SINGLE_PACKET_SAMPLES = 640
@@ -299,9 +300,14 @@ class WirelessLinkTransport(
     @Volatile
     private var localRole: LinkRole = LinkRole.STANDALONE
 
+    private data class PeerPinFailureState(
+        var failures: Int = 0,
+        var lockoutUntilMs: Long = 0L,
+        var lastAttemptMs: Long = 0L
+    )
+
     private val pinAuthLock = Any()
-    private var consecutivePinFailures: Int = 0
-    private var pinLockoutUntilMs: Long = 0L
+    private val pinFailuresByIp = LinkedHashMap<String, PeerPinFailureState>(32, 0.75f, true)
 
     @Volatile
     internal var pinLockoutDurationMs: Long = PIN_LOCKOUT_DURATION_MS
@@ -621,46 +627,82 @@ class WirelessLinkTransport(
 
     private fun resetPinFailures() {
         synchronized(pinAuthLock) {
-            consecutivePinFailures = 0
-            pinLockoutUntilMs = 0L
+            pinFailuresByIp.clear()
         }
     }
 
-    internal fun isPinAuthLockedOut(nowMs: Long = clockMillisProvider()): Boolean {
+    private fun pruneExpiredPinFailuresLocked(nowMs: Long) {
+        val it = pinFailuresByIp.entries.iterator()
+        while (it.hasNext()) {
+            val state = it.next().value
+            if (state.lockoutUntilMs > 0L && nowMs >= state.lockoutUntilMs) {
+                it.remove()
+            } else if (state.lockoutUntilMs <= 0L && (nowMs - state.lastAttemptMs) > pinLockoutDurationMs) {
+                it.remove()
+            }
+        }
+        while (pinFailuresByIp.size > MAX_TRACKED_PIN_FAILURE_IPS) {
+            val oldest = pinFailuresByIp.entries.iterator()
+            if (oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+            } else {
+                break
+            }
+        }
+    }
+
+    internal fun isPinAuthLockedOut(
+        peerIp: String? = null,
+        nowMs: Long = clockMillisProvider()
+    ): Boolean {
         synchronized(pinAuthLock) {
-            if (pinLockoutUntilMs <= 0L) return false
-            if (nowMs < pinLockoutUntilMs) return true
-            pinLockoutUntilMs = 0L
-            consecutivePinFailures = 0
+            if (peerIp == null) {
+                pruneExpiredPinFailuresLocked(nowMs)
+                return pinFailuresByIp.values.any { it.lockoutUntilMs > nowMs }
+            }
+            val key = peerIp.ifBlank { "unknown" }
+            val state = pinFailuresByIp[key] ?: return false
+            if (state.lockoutUntilMs <= 0L) return false
+            if (nowMs < state.lockoutUntilMs) return true
+            pinFailuresByIp.remove(key)
             return false
         }
     }
 
     internal fun evaluatePinAttempt(
         submittedPin: String,
+        peerIp: String = "unknown",
         nowMs: Long = clockMillisProvider()
     ): PinAttemptResult {
+        val key = peerIp.ifBlank { "unknown" }
         synchronized(pinAuthLock) {
-            if (pinLockoutUntilMs > 0L) {
-                if (nowMs < pinLockoutUntilMs) {
+            pruneExpiredPinFailuresLocked(nowMs)
+            val existing = pinFailuresByIp[key]
+            if (existing != null && existing.lockoutUntilMs > 0L) {
+                if (nowMs < existing.lockoutUntilMs) {
+                    existing.lastAttemptMs = nowMs
                     return PinAttemptResult.LOCKED_OUT
                 }
-                pinLockoutUntilMs = 0L
-                consecutivePinFailures = 0
+                pinFailuresByIp.remove(key)
             }
             if (isPinValid(submittedPin)) {
-                consecutivePinFailures = 0
-                pinLockoutUntilMs = 0L
+                pinFailuresByIp.remove(key)
                 return PinAttemptResult.ACCEPTED
             }
-            consecutivePinFailures++
-            if (consecutivePinFailures >= MAX_CONSECUTIVE_PIN_FAILURES) {
-                pinLockoutUntilMs = nowMs + pinLockoutDurationMs
+            val state = pinFailuresByIp.getOrPut(key) { PeerPinFailureState() }
+            state.failures++
+            state.lastAttemptMs = nowMs
+            if (state.failures >= MAX_CONSECUTIVE_PIN_FAILURES) {
+                state.lockoutUntilMs = nowMs + pinLockoutDurationMs
                 return PinAttemptResult.LOCKED_OUT
             }
             return PinAttemptResult.REJECTED
         }
     }
+
+    private fun isValidSixDigitPinFormat(pin: String): Boolean =
+        pin.length == 6 && pin.all { it in '0'..'9' }
 
     internal fun isPinValid(submittedPin: String): Boolean {
         val expected = expectedPin.trim()
@@ -722,7 +764,7 @@ class WirelessLinkTransport(
                     return false
                 }
                 val submittedPin = hello.optString("pin", "").trim()
-                when (evaluatePinAttempt(submittedPin)) {
+                when (evaluatePinAttempt(submittedPin, peerIp = peerIp)) {
                     PinAttemptResult.ACCEPTED -> Unit
                     PinAttemptResult.LOCKED_OUT -> {
                         sendHandshakeReject(dos, S.wireless.pinLockedOutReason)
@@ -734,6 +776,10 @@ class WirelessLinkTransport(
                     }
                 }
                 val inviterPin = hello.optString("inviterPin", "").trim()
+                if (requirePinAuth && !isValidSixDigitPinFormat(inviterPin)) {
+                    sendHandshakeReject(dos, S.wireless.handshakeInvalidFormat)
+                    return false
+                }
                 val ackBytes = JSONObject().apply {
                     put("type", "INVITE_ACK")
                 }.toString().toByteArray(Charsets.UTF_8)
@@ -751,7 +797,8 @@ class WirelessLinkTransport(
             if (msgType != "HELLO_AUTH") return false
 
             val submittedPin = hello.optString("pin", "").trim()
-            when (evaluatePinAttempt(submittedPin)) {
+            val peerIp = client.inetAddress?.hostAddress.orEmpty()
+            when (evaluatePinAttempt(submittedPin, peerIp = peerIp)) {
                 PinAttemptResult.ACCEPTED -> Unit
                 PinAttemptResult.LOCKED_OUT -> {
                     sendHandshakeReject(dos, S.wireless.pinLockedOutReason)

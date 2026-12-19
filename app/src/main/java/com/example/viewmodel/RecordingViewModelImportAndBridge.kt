@@ -696,21 +696,21 @@ internal fun RecordingViewModel.createWirelessHostBridge(): WirelessLinkHostBrid
             if (!tempWavFile.exists() || tempWavFile.length() <= 44L) return "极短/空音"
             val activeProjectId = vm.currentProject.value?.id
             if (activeProjectId == null || activeProjectId <= 0L || projectId != activeProjectId) {
-                return "跨项目词条不匹配"
+                return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
             }
             val targetWord = vm.repository.getWordById(wordId)
             if (targetWord == null || targetWord.projectId != projectId) {
-                return "跨项目词条不匹配"
+                return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
             }
             if (speakerId < 0L) {
-                return "跨项目词条不匹配"
+                return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
             }
             val activeSpeakerId = vm.currentSpeaker.value?.id
             val targetSpeakerId = if (speakerId > 0L) {
                 val validSpeaker = speakerId == activeSpeakerId ||
                     vm.allSpeakers.value.any { it.id == speakerId } ||
                     vm.repository.getSpeakerById(speakerId) != null
-                if (!validSpeaker) return "跨项目词条不匹配"
+                if (!validSpeaker) return com.example.link.WirelessLinkCoordinator.REMOTE_INGEST_SCOPE_REJECTED
                 speakerId
             } else {
                 activeSpeakerId ?: 1L

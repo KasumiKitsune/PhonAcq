@@ -207,6 +207,7 @@ class WirelessLinkCoordinator(
 
     companion object {
         private const val IMAGE_REQUEST_RETRY_TIMEOUT_MS = 5_000L
+        internal const val REMOTE_INGEST_SCOPE_REJECTED = "跨项目词条不匹配"
     }
 
     private val requestedImageKeys = ConcurrentHashMap<String, Long>()
@@ -1626,13 +1627,14 @@ class WirelessLinkCoordinator(
         broadcastSnapshotFromProjectHost(includeWordList = includeWordList)
     }
 
-    private fun currentAuthoritativeSnapshot(): RemoteSessionSnapshot {
+    private fun currentAuthoritativeSnapshot(includeWordList: Boolean = true): RemoteSessionSnapshot {
         return if (_isProjectHost.value) {
             bridge.buildCurrentSessionSnapshot(
                 activeMicOwner = _activeMicOwner.value,
                 policy = _promptPolicy.value,
                 sessionCode = currentSessionCode,
-                latestCoaching = latestCoachingState
+                latestCoaching = latestCoachingState,
+                includeWordList = includeWordList
             )
         } else {
             _sessionSnapshot.value
@@ -1752,6 +1754,7 @@ class WirelessLinkCoordinator(
             prev.speakerName != next.speakerName ||
             prev.currentSeqPos != next.currentSeqPos ||
             prev.totalWords != next.totalWords ||
+            prev.recordedCount != next.recordedCount ||
             prev.isRecording != next.isRecording ||
             prev.isShuffleEnabled != next.isShuffleEnabled ||
             prev.shufflingMode != next.shufflingMode ||
@@ -1776,18 +1779,35 @@ class WirelessLinkCoordinator(
         if (!_isProjectHost.value) return
         val prev = _sessionSnapshot.value
         val effectiveOverride = overrideIsRecording ?: if (peerCaptureActive) true else null
-        val builtSnap = bridge.buildCurrentSessionSnapshot(
+        var effectiveIncludeWordList = includeWordList
+        var effectiveForceFull = forceFullSnapshot
+        var builtSnap = bridge.buildCurrentSessionSnapshot(
             activeMicOwner = _activeMicOwner.value,
             policy = _promptPolicy.value,
             overrideIsRecording = effectiveOverride,
             sessionCode = currentSessionCode,
             latestCoaching = latestCoachingState,
-            includeWordList = includeWordList
+            includeWordList = effectiveIncludeWordList
         )
-        val snap = if (!includeWordList &&
+        val snap = if (!effectiveIncludeWordList &&
             prev.projectId == builtSnap.projectId &&
             prev.speakerId == builtSnap.speakerId
         ) {
+            builtSnap.copy(words = prev.words)
+        } else if (!effectiveIncludeWordList && builtSnap.projectId > 0L) {
+            // Project or speaker changed: upgrade to a full snapshot so the host cache is never wiped to emptyList().
+            effectiveIncludeWordList = true
+            effectiveForceFull = true
+            builtSnap = bridge.buildCurrentSessionSnapshot(
+                activeMicOwner = _activeMicOwner.value,
+                policy = _promptPolicy.value,
+                overrideIsRecording = effectiveOverride,
+                sessionCode = currentSessionCode,
+                latestCoaching = latestCoachingState,
+                includeWordList = true
+            )
+            builtSnap
+        } else if (!effectiveIncludeWordList) {
             builtSnap.copy(words = prev.words)
         } else {
             builtSnap
@@ -1795,7 +1815,7 @@ class WirelessLinkCoordinator(
         _sessionSnapshot.value = snap
         if (!_isConnected.value) return
 
-        if (includeWordList && !forceFullSnapshot) {
+        if (effectiveIncludeWordList && !effectiveForceFull) {
             when (val diff = classifyWordListDiff(prev, snap)) {
                 is SnapshotWordDiff.Identical -> {
                     if (hasHeaderMetadataChanged(prev, snap)) {
@@ -1826,7 +1846,7 @@ class WirelessLinkCoordinator(
         sendControlJson(
             JSONObject().apply {
                 put("type", "SESSION_SNAPSHOT")
-                put("snapshot", snap.toJson(includeWordList = includeWordList))
+                put("snapshot", snap.toJson(includeWordList = effectiveIncludeWordList))
             }
         )
     }
@@ -2316,7 +2336,7 @@ class WirelessLinkCoordinator(
                 if (micChanged) {
                     syncRecorderStandbyState()
                 }
-                if (incomingProjId > 0L && !committedSameProject && !hasWordList) {
+                if (incomingProjId > 0L && (!committedSameProject || !committedSameSpeaker) && !hasWordList) {
                     transport.sendJson(JSONObject().put("type", "REQUEST_SNAPSHOT"))
                 }
                 prefetchSnapshotImages(parsed)
@@ -2657,6 +2677,42 @@ class WirelessLinkCoordinator(
                     }
                 }
             }
+            "WAV_SYNC_REJECT" -> {
+                val rejectName = json.optString("localFileName", "")
+                val safeName = File(rejectName).name
+                if (rejectName.isNotBlank() &&
+                    safeName == rejectName &&
+                    safeName.endsWith(".wav") &&
+                    !rejectName.contains('/') &&
+                    !rejectName.contains('\\') &&
+                    !rejectName.contains("..")
+                ) {
+                    scope.launch(Dispatchers.IO) {
+                        pendingSyncMutex.withLock {
+                            sendingSyncFiles.remove(safeName)
+                            deferredAckFiles.remove(safeName)
+                            inFlightSyncFiles.remove(safeName)
+                            val pendingCanon = pendingSyncDir.canonicalFile
+                            val wf = File(pendingCanon, safeName).canonicalFile
+                            val mf = File(pendingCanon, "$safeName.json").canonicalFile
+                            if (wf.parentFile == pendingCanon && mf.parentFile == pendingCanon) {
+                                if (wf.exists() && wf.length() > 44L) {
+                                    val metaObj = if (mf.exists()) {
+                                        runCatching { JSONObject(mf.readText(Charsets.UTF_8)) }.getOrNull() ?: JSONObject()
+                                    } else {
+                                        JSONObject()
+                                    }
+                                    archiveSyncFileIntoLocalCapsule(metaObj, wf, deleteSourceAfterCopy = true)
+                                } else {
+                                    wf.delete()
+                                }
+                                mf.delete()
+                                refreshPendingSyncCountLocked()
+                            }
+                        }
+                    }
+                }
+            }
             "BYE" -> {
                 val wasProjectHost = _isProjectHost.value
                 val prevRole = _activeRole.value
@@ -2796,8 +2852,20 @@ class WirelessLinkCoordinator(
                 val remoteFileName = meta.optString("localFileName", "")
                 val fromHoldRelease = meta.optBoolean("fromHoldRelease", false)
                 val recordedByPromptSelfControl = meta.optBoolean("recordedByPromptSelfControl", false)
+                fun sendTerminalReject(reason: String) {
+                    if (remoteFileName.isNotBlank()) {
+                        transport.sendJson(
+                            JSONObject().apply {
+                                put("type", "WAV_SYNC_REJECT")
+                                put("localFileName", remoteFileName)
+                                put("reason", reason)
+                            }
+                        )
+                    }
+                }
                 if (projectId <= 0L || wordId <= 0L) {
                     runCatching { tempFile.delete() }
+                    sendTerminalReject("INVALID_REQUEST")
                     return
                 }
 
@@ -2808,32 +2876,43 @@ class WirelessLinkCoordinator(
                         (!recordedByPromptSelfControl || (peerRole == LinkRole.PROMPT_DISPLAY && _promptPolicy.value.allowPromptStartStopRecord))
                 if (!peerAuthorizedToUpload) {
                     runCatching { tempFile.delete() }
+                    sendTerminalReject("UNAUTHORIZED_ROLE")
                     return
                 }
 
-                val preIngestSnapshot = currentAuthoritativeSnapshot()
-                if (preIngestSnapshot.projectId <= 0L || projectId != preIngestSnapshot.projectId) {
+                val preIngestHeader = currentAuthoritativeSnapshot(includeWordList = false)
+                if (preIngestHeader.projectId <= 0L || projectId != preIngestHeader.projectId) {
                     runCatching { tempFile.delete() }
+                    sendTerminalReject("PROJECT_MISMATCH")
                     return
                 }
-                if (preIngestSnapshot.words.none { it.wordId == wordId }) {
+                val cachedHostSnap = _sessionSnapshot.value
+                val wordInScope = if (cachedHostSnap.projectId == preIngestHeader.projectId && cachedHostSnap.words.isNotEmpty()) {
+                    cachedHostSnap.words.any { it.wordId == wordId }
+                } else {
+                    currentAuthoritativeSnapshot(includeWordList = true).words.any { it.wordId == wordId }
+                }
+                if (!wordInScope) {
                     runCatching { tempFile.delete() }
+                    sendTerminalReject("WORD_OUT_OF_SCOPE")
                     return
                 }
                 val speakerInScope = speakerId == 0L || (
                     speakerId > 0L && (
-                        speakerId == preIngestSnapshot.speakerId ||
-                            preIngestSnapshot.availableSpeakers.any { it.id == speakerId }
+                        speakerId == preIngestHeader.speakerId ||
+                            preIngestHeader.availableSpeakers.any { it.id == speakerId }
                         )
                     )
                 if (!speakerInScope) {
                     runCatching { tempFile.delete() }
+                    sendTerminalReject("SPEAKER_OUT_OF_SCOPE")
                     return
                 }
 
                 val finalStatus = bridge.ingestRemoteRecordedWav(projectId, wordId, speakerId, tempFile)
                 runCatching { tempFile.delete() }
-                if (finalStatus.isBlank() || finalStatus == "跨项目词条不匹配") {
+                if (finalStatus.isBlank() || finalStatus == REMOTE_INGEST_SCOPE_REJECTED) {
+                    sendTerminalReject("INGEST_SCOPE_REJECTED")
                     return
                 }
 
@@ -2848,8 +2927,14 @@ class WirelessLinkCoordinator(
                 peerCaptureActive = false
                 val pol = _promptPolicy.value
                 // Only emit coaching / auto-advance if this synced WAV belongs to the currently active word
-                val curAuthoritative = currentAuthoritativeSnapshot()
-                val isCurrentWordTake = curAuthoritative.currentWord?.wordId == wordId
+                val curHeader = currentAuthoritativeSnapshot(includeWordList = false)
+                val postCachedSnap = _sessionSnapshot.value
+                val curWordId = if (postCachedSnap.projectId == curHeader.projectId && postCachedSnap.words.isNotEmpty()) {
+                    postCachedSnap.words.getOrNull(curHeader.currentSeqPos)?.wordId
+                } else {
+                    currentAuthoritativeSnapshot(includeWordList = true).currentWord?.wordId
+                }
+                val isCurrentWordTake = curWordId == wordId
 
                 if (isCurrentWordTake) {
                     latestCoachingState = buildCoachingFeedbackForTake(

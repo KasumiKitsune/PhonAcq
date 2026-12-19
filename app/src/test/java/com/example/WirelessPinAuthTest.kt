@@ -308,4 +308,70 @@ class WirelessPinAuthTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `pin lockout is scoped per peer IP and HELLO_INVITE_JOIN rejects invalid inviterPin`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val fakeClock = AtomicLong(20_000L)
+        val reverseInviteFired = AtomicBoolean(false)
+
+        val transport = WirelessLinkTransport(
+            scope = scope,
+            onJsonMessage = { },
+            onUdpAudioTelemetry = { _, _, _ -> },
+            onPeerConnected = { _, _ -> },
+            onPeerDisconnected = { },
+            onRttUpdated = { },
+            onReverseJoinInvitedWithPin = { _, _, _ -> reverseInviteFired.set(true) },
+            canAcceptReverseInvite = { true }
+        ).apply {
+            clockMillisProvider = { fakeClock.get() }
+            pinLockoutDurationMs = 30_000L
+        }
+
+        try {
+            val port = transport.startHostingAsync(
+                deviceName = "HostPerIp",
+                role = LinkRole.PROMPT_DISPLAY,
+                pin = "739204",
+                projectNameProvider = { "P" },
+                preferredPort = 0,
+                hasActiveProjectProvider = { false }
+            )
+            assertTrue(port > 0)
+
+            // Exhaust failures from peer A only
+            for (i in 1..WirelessLinkTransport.MAX_CONSECUTIVE_PIN_FAILURES) {
+                transport.evaluatePinAttempt("00000$i", peerIp = "192.168.1.50")
+            }
+            assertTrue(transport.isPinAuthLockedOut(peerIp = "192.168.1.50"))
+            assertFalse(transport.isPinAuthLockedOut(peerIp = "192.168.1.51"))
+            assertEquals(
+                WirelessLinkTransport.PinAttemptResult.LOCKED_OUT,
+                transport.evaluatePinAttempt("739204", peerIp = "192.168.1.50")
+            )
+            assertEquals(
+                WirelessLinkTransport.PinAttemptResult.ACCEPTED,
+                transport.evaluatePinAttempt("739204", peerIp = "192.168.1.51")
+            )
+
+            // Empty or non-6-digit inviterPin must be rejected with HELLO_REJECT
+            for (badInviterPin in listOf("", "123", "12ab56")) {
+                val resp = sendJsonFrameAndReadResponse(
+                    port,
+                    JSONObject().apply {
+                        put("type", "HELLO_INVITE_JOIN")
+                        put("pin", "739204")
+                        put("inviterPort", 45123)
+                        put("inviterPin", badInviterPin)
+                    }
+                )
+                assertEquals("HELLO_REJECT", resp.optString("type"))
+            }
+            assertFalse("Reverse invite must not fire for invalid inviterPin", reverseInviteFired.get())
+        } finally {
+            transport.disconnect(notifyPeer = false)
+            scope.cancel()
+        }
+    }
 }
