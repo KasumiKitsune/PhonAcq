@@ -22,10 +22,52 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val emitScore: Double
     )
 
+    private data class BlackmanSincCacheKey(
+        val decimation: Int,
+        val numTaps: Int
+    )
+
+    private data class PolyphaseTableCacheKey(
+        val sampleRate: Int,
+        val targetFsBits: Long
+    )
+
+    private class PolyphaseFilterTable(
+        val firHalf: Int,
+        val numPhases: Int,
+        val phaseTable: Array<DoubleArray>
+    )
+
+    private const val MAX_RESAMPLER_FILTER_CACHE_ENTRIES = 64
+
     private val spectrogramCache = ConcurrentHashMap<String, WidebandSpectrogramData>()
+    private val blackmanSincLowpassCache = ConcurrentHashMap<BlackmanSincCacheKey, DoubleArray>()
+    private val polyphaseFilterTableCache = ConcurrentHashMap<PolyphaseTableCacheKey, PolyphaseFilterTable>()
 
     fun clearCache() {
         spectrogramCache.clear()
+        blackmanSincLowpassCache.clear()
+        polyphaseFilterTableCache.clear()
+    }
+
+    internal fun resamplerFirCacheSize(): Int = blackmanSincLowpassCache.size
+
+    internal fun resamplerPolyphaseCacheSize(): Int = polyphaseFilterTableCache.size
+
+    internal fun resamplerFirIdentityHash(decimation: Int, numTaps: Int): Int? {
+        if (decimation <= 0 || numTaps <= 0) return null
+        val cached = blackmanSincLowpassCache[BlackmanSincCacheKey(decimation, numTaps)] ?: return null
+        return System.identityHashCode(cached)
+    }
+
+    internal fun resamplerPolyphaseIdentityHash(sampleRate: Int, targetFs: Double): Int? {
+        if (sampleRate <= 0 || !targetFs.isFinite() || targetFs <= 0.0) return null
+        val cached = polyphaseFilterTableCache[PolyphaseTableCacheKey(sampleRate, targetFs.toBits())] ?: return null
+        return System.identityHashCode(cached)
+    }
+
+    internal fun warmBlackmanSincFilterCacheForTest(decimation: Int, numTaps: Int): Int {
+        return System.identityHashCode(getOrDesignBlackmanSincLowpass(decimation, numTaps))
     }
 
     /**
@@ -1476,7 +1518,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
         val safeStart = startIdx.coerceIn(0, pcm.size)
         val safeEnd = endIdx.coerceIn(safeStart, pcm.size)
         val segLen = safeEnd - safeStart
-        if (segLen <= 0 || pcm.isEmpty()) {
+        if (segLen <= 0 || pcm.isEmpty() || sampleRate <= 0 || !targetFs.isFinite() || targetFs <= 0.0) {
             return ResampledLpcBuffer(DoubleArray(0), sampleRate.toDouble().coerceAtLeast(4000.0), 1.0)
         }
         val decimation = floor(sampleRate.toDouble() / targetFs).toInt().coerceIn(1, 20)
@@ -1487,7 +1529,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
             if (decimation >= 2) {
                 val firTaps = (decimation * 6 + 1).coerceIn(21, 101)
                 val firHalf = firTaps / 2
-                val fir = designBlackmanSincLowpass(decimation, firTaps)
+                val fir = getOrDesignBlackmanSincLowpass(decimation, firTaps)
                 for (i in 0 until decLen) {
                     val center = safeStart + i * decimation
                     var acc = 0.0
@@ -1511,6 +1553,59 @@ object FormantTrajectoryAndSpectrogramExtractor {
             return ResampledLpcBuffer(DoubleArray(0), targetFs, step)
         }
         val out = DoubleArray(decLen)
+        val polyphase = getOrDesignPolyphaseTable(sampleRate, targetFs)
+        val firHalf = polyphase.firHalf
+        val numPhases = polyphase.numPhases
+        val phaseTable = polyphase.phaseTable
+        for (i in 0 until decLen) {
+            val c = safeStart + i * step
+            val base = floor(c).toInt()
+            val pIdx = ((c - base) * numPhases).roundToInt().coerceIn(0, numPhases)
+            val taps = phaseTable[pIdx]
+            var acc = 0.0
+            for (t in -firHalf..firHalf) {
+                val idx = (base + t).coerceIn(0, pcm.size - 1)
+                acc += pcm[idx] * taps[t + firHalf]
+            }
+            out[i] = acc
+        }
+        return ResampledLpcBuffer(out, targetFs, step)
+    }
+
+    private fun getOrDesignBlackmanSincLowpass(decimation: Int, numTaps: Int): DoubleArray {
+        if (decimation <= 0 || numTaps <= 0) {
+            return designBlackmanSincLowpass(decimation, numTaps)
+        }
+        val key = BlackmanSincCacheKey(decimation, numTaps)
+        blackmanSincLowpassCache[key]?.let { return it }
+        val computed = designBlackmanSincLowpass(decimation, numTaps)
+        synchronized(blackmanSincLowpassCache) {
+            blackmanSincLowpassCache[key]?.let { return it }
+            if (blackmanSincLowpassCache.size < MAX_RESAMPLER_FILTER_CACHE_ENTRIES) {
+                blackmanSincLowpassCache[key] = computed
+            }
+        }
+        return computed
+    }
+
+    private fun getOrDesignPolyphaseTable(sampleRate: Int, targetFs: Double): PolyphaseFilterTable {
+        if (sampleRate <= 0 || !targetFs.isFinite() || targetFs <= 0.0) {
+            return designPolyphaseTable(sampleRate, targetFs)
+        }
+        val key = PolyphaseTableCacheKey(sampleRate, targetFs.toBits())
+        polyphaseFilterTableCache[key]?.let { return it }
+        val computed = designPolyphaseTable(sampleRate, targetFs)
+        synchronized(polyphaseFilterTableCache) {
+            polyphaseFilterTableCache[key]?.let { return it }
+            if (polyphaseFilterTableCache.size < MAX_RESAMPLER_FILTER_CACHE_ENTRIES) {
+                polyphaseFilterTableCache[key] = computed
+            }
+        }
+        return computed
+    }
+
+    private fun designPolyphaseTable(sampleRate: Int, targetFs: Double): PolyphaseFilterTable {
+        val step = sampleRate.toDouble() / targetFs
         val firHalf = ceil(step * 6.0).toInt().coerceIn(10, 40)
         val numTaps = 2 * firHalf + 1
         val fc = 0.45 / step
@@ -1537,19 +1632,7 @@ object FormantTrajectoryAndSpectrogramExtractor {
             }
             taps
         }
-        for (i in 0 until decLen) {
-            val c = safeStart + i * step
-            val base = floor(c).toInt()
-            val pIdx = ((c - base) * numPhases).roundToInt().coerceIn(0, numPhases)
-            val taps = phaseTable[pIdx]
-            var acc = 0.0
-            for (t in -firHalf..firHalf) {
-                val idx = (base + t).coerceIn(0, pcm.size - 1)
-                acc += pcm[idx] * taps[t + firHalf]
-            }
-            out[i] = acc
-        }
-        return ResampledLpcBuffer(out, targetFs, step)
+        return PolyphaseFilterTable(firHalf = firHalf, numPhases = numPhases, phaseTable = phaseTable)
     }
 
     private fun designBlackmanSincLowpass(decimation: Int, numTaps: Int): DoubleArray {
