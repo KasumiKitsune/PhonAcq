@@ -132,31 +132,45 @@ object SmartImportPlatformBridge {
     ): Boolean {
         if (!inputFile.exists() || !inputFile.isFile || inputFile.length() <= 16L) return false
 
-        // 1. Pure-Kotlin RIFF/WAVE & AIFF/AIFC PCM/Float normalizer (instantaneous)
+        // 1. Pure-Kotlin RIFF/WAVE & AIFF/AIFC PCM/Float normalizer (instantaneous, uses full CPU pool)
         if (AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(inputFile, outputWavFile)) {
             return true
         }
 
-        // 2. Java Sound SPI (AudioSystem) if format plugin or uncompressed codec handles it
-        if (tryJavaSoundDecode(inputFile, outputWavFile)) {
-            return true
+        // 2. Compressed / OS-native decoders bounded by lower codec concurrency cap so subprocesses/codecs stay bounded
+        return try {
+            AudioBatchWorkerPool.withCompressedTranscodePermit {
+                if (Thread.currentThread().isInterrupted) {
+                    runCatching { outputWavFile.delete() }
+                    return@withCompressedTranscodePermit false
+                }
+
+                // Java Sound SPI (AudioSystem) if format plugin or uncompressed codec handles it
+                if (tryJavaSoundDecode(inputFile, outputWavFile)) {
+                    return@withCompressedTranscodePermit true
+                }
+
+                // OS-native zero-bloat decoders (afconvert on macOS, ffmpeg if present, or Windows MediaFoundation)
+                val osName = System.getProperty("os.name", "").lowercase()
+                outputWavFile.parentFile?.mkdirs()
+
+                if (osName.contains("mac") || osName.contains("darwin")) {
+                    if (tryMacAfconvert(inputFile, outputWavFile)) return@withCompressedTranscodePermit true
+                    if (tryFfmpegCli(inputFile, outputWavFile)) return@withCompressedTranscodePermit true
+                } else if (osName.contains("win")) {
+                    if (tryFfmpegCli(inputFile, outputWavFile)) return@withCompressedTranscodePermit true
+                    if (tryWindowsMediaFoundationTranscode(inputFile, outputWavFile)) return@withCompressedTranscodePermit true
+                } else {
+                    if (tryFfmpegCli(inputFile, outputWavFile)) return@withCompressedTranscodePermit true
+                }
+
+                false
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            runCatching { outputWavFile.delete() }
+            false
         }
-
-        // 3. OS-native zero-bloat decoders (afconvert on macOS, ffmpeg if present, or Windows MediaFoundation)
-        val osName = System.getProperty("os.name", "").lowercase()
-        outputWavFile.parentFile?.mkdirs()
-
-        if (osName.contains("mac") || osName.contains("darwin")) {
-            if (tryMacAfconvert(inputFile, outputWavFile)) return true
-            if (tryFfmpegCli(inputFile, outputWavFile)) return true
-        } else if (osName.contains("win")) {
-            if (tryFfmpegCli(inputFile, outputWavFile)) return true
-            if (tryWindowsMediaFoundationTranscode(inputFile, outputWavFile)) return true
-        } else {
-            if (tryFfmpegCli(inputFile, outputWavFile)) return true
-        }
-
-        return false
     }
 
     private const val CLI_TRANSCODE_TIMEOUT_MS = 45_000L

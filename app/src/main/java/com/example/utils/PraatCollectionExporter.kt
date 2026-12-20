@@ -22,6 +22,7 @@ import java.io.OutputStreamWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 /**
  * Native Praat / Praat_ZH `.Collection` project file exporter and round-trip parser.
@@ -637,13 +638,78 @@ object PraatCollectionExporter {
                     )
                 } else null
 
+                data class RecordedPraatWordInput(
+                    val word: Word,
+                    val wavFile: File
+                )
+                data class PrecomputedPraatWordData(
+                    val word: Word,
+                    val wavFile: File,
+                    val wavSpec: WavPcmDataSpec?,
+                    val analysis: AcousticAnalyzer.AnalysisResult?
+                )
+
+                val recordedInputs = ArrayList<RecordedPraatWordInput>(sortedWords.size)
                 for (word in sortedWords) {
                     val recFileName = word.recordingFile
                     if (!word.isRecorded || recFileName.isNullOrEmpty()) continue
                     val wavFile = File(projectDir, recFileName)
                     if (!wavFile.exists() || wavFile.length() <= 44L) continue
+                    recordedInputs.add(RecordedPraatWordInput(word, wavFile))
+                }
 
-                    val wavSpec = scanWavPcmSpec(wavFile) ?: continue
+                val preparedWords: List<PrecomputedPraatWordData> = if (!includeTable) {
+                    AudioBatchWorkerPool.mapOrderedBlocking(recordedInputs) { _, input ->
+                        val wavSpec = scanWavPcmSpec(input.wavFile)
+                        val analysis = if (wavSpec != null && shouldAnalyze) {
+                            val parts = ZipUtility.extractSyllableLabels(input.word.text)
+                            AcousticAnalyzer.analyzeByGender(
+                                file = input.wavFile,
+                                speakerGender = speakerGender,
+                                segmentCount = parts.size.coerceAtLeast(1),
+                                pitchRange = effectivePitchRange,
+                                segmentLabels = parts,
+                                speakerMedianVoicedMs = medianVoicedMs,
+                                engineMode = options.textGridConfig.acousticEngineMode,
+                                deferFlush = true
+                            )
+                        } else null
+                        PrecomputedPraatWordData(
+                            word = input.word,
+                            wavFile = input.wavFile,
+                            wavSpec = wavSpec,
+                            analysis = analysis
+                        )
+                    }
+                } else {
+                    recordedInputs.map { input ->
+                        val wavSpec = scanWavPcmSpec(input.wavFile)
+                        val analysis = if (wavSpec != null && shouldAnalyze) {
+                            val parts = ZipUtility.extractSyllableLabels(input.word.text)
+                            AcousticAnalyzer.analyzeByGender(
+                                file = input.wavFile,
+                                speakerGender = speakerGender,
+                                segmentCount = parts.size.coerceAtLeast(1),
+                                pitchRange = effectivePitchRange,
+                                segmentLabels = parts,
+                                speakerMedianVoicedMs = medianVoicedMs,
+                                engineMode = options.textGridConfig.acousticEngineMode,
+                                deferFlush = true
+                            )
+                        } else null
+                        PrecomputedPraatWordData(
+                            word = input.word,
+                            wavFile = input.wavFile,
+                            wavSpec = wavSpec,
+                            analysis = analysis
+                        )
+                    }
+                }
+
+                for (prepared in preparedWords) {
+                    val word = prepared.word
+                    val wavFile = prepared.wavFile
+                    val wavSpec = prepared.wavSpec ?: continue
                     val exactDurationSec = wavSpec.xmax
 
                     val idxStr = String.format(Locale.US, "%03d", word.originalIndex + 1)
@@ -670,19 +736,7 @@ object PraatCollectionExporter {
                     }
                     val objectName = allocateUniquePraatName(rawObjName)
 
-                    val parts = ZipUtility.extractSyllableLabels(word.text)
-                    val analysis = if (shouldAnalyze) {
-                        AcousticAnalyzer.analyzeByGender(
-                            file = wavFile,
-                            speakerGender = speakerGender,
-                            segmentCount = parts.size.coerceAtLeast(1),
-                            pitchRange = effectivePitchRange,
-                            segmentLabels = parts,
-                            speakerMedianVoicedMs = medianVoicedMs,
-                            engineMode = options.textGridConfig.acousticEngineMode,
-                            deferFlush = true
-                        )
-                    } else null
+                    val analysis = prepared.analysis
 
                     val tgObj = if (includeTextGrid) {
                         buildPraatTextGridObject(
@@ -831,6 +885,7 @@ object PraatCollectionExporter {
                 message = msg
             )
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             return ExportSummary(
                 success = false,
