@@ -46,6 +46,7 @@ object PraatCollectionExporter {
     private const val MAX_PRAAT_TABLE_COLS = 10_000
     private const val MAX_PRAAT_TABLE_ROWS = 2_000_000
     private const val MAX_PRAAT_BINARY_STRING_BYTES = 16 * 1024 * 1024
+    private const val TEXT_SOUND_FLUSH_THRESHOLD_CHARS = 8192
 
     // Exact character set replaced with '_' by Praat's `praat_newWithFile` upon unpacking a Collection
     private val PRAAT_FORBIDDEN_NAME_CHARS: Set<Char> = setOf(
@@ -165,6 +166,43 @@ object PraatCollectionExporter {
     }
 
     /**
+     * Appends an IEEE 754 `Double` directly to [sb] in Praat `ooTextFile` format without
+     * intermediate `String` allocations:
+     * - Non-finite values (`NaN`, `±Infinity`) become unquoted `--undefined--`
+     * - `0.0` and `-0.0` become `0`
+     * - Finite values convert uppercase `E` to lowercase `e` in place and strip a trailing `.0`
+     *   when no exponent is present
+     */
+    internal fun appendPraatDouble(sb: StringBuilder, v: Double) {
+        if (!v.isFinite()) {
+            sb.append("--undefined--")
+            return
+        }
+        if (v == 0.0) {
+            sb.append('0')
+            return
+        }
+        val start = sb.length
+        sb.append(v)
+        val end = sb.length
+        var hasExponent = false
+        for (i in start until end) {
+            val ch = sb[i]
+            if (ch == 'E') {
+                sb.setCharAt(i, 'e')
+                hasExponent = true
+                break
+            } else if (ch == 'e') {
+                hasExponent = true
+                break
+            }
+        }
+        if (!hasExponent && end - start >= 2 && sb[end - 2] == '.' && sb[end - 1] == '0') {
+            sb.setLength(end - 2)
+        }
+    }
+
+    /**
      * Formats an IEEE 754 `Double` for Praat `ooTextFile` without precision loss:
      * - Non-finite values (`NaN`, `±Infinity`) become unquoted `--undefined--`
      * - Finite values always begin with an optional `-` and a decimal digit (`0.5`, never `.5`)
@@ -172,12 +210,9 @@ object PraatCollectionExporter {
     fun formatPraatDouble(v: Double): String {
         if (!v.isFinite()) return "--undefined--"
         if (v == 0.0) return "0"
-        val raw = v.toString().lowercase(Locale.US)
-        return if (raw.endsWith(".0") && !raw.contains('e')) {
-            raw.substring(0, raw.length - 2)
-        } else {
-            raw
-        }
+        val sb = StringBuilder(24)
+        appendPraatDouble(sb, v)
+        return sb.toString()
     }
 
     /**
@@ -1049,10 +1084,20 @@ object PraatCollectionExporter {
             return
         }
         writer.write("item []: \n")
+        val lineBuf = StringBuilder(TEXT_SOUND_FLUSH_THRESHOLD_CHARS + 128)
+        val charBuf = CharArray(TEXT_SOUND_FLUSH_THRESHOLD_CHARS)
         var itemIdx = 1
         for (entry in plannedWords) {
             if (entry.wavFile != null && entry.wavSpec != null) {
-                writeWavAsTextSound2(writer, itemIdx++, entry.objectName, entry.wavFile, entry.wavSpec)
+                writeWavAsTextSound2(
+                    writer = writer,
+                    itemIndex = itemIdx++,
+                    objectName = entry.objectName,
+                    wavFile = entry.wavFile,
+                    spec = entry.wavSpec,
+                    lineBuf = lineBuf,
+                    charBuf = charBuf
+                )
             }
             if (entry.textGrid != null) {
                 writeTextTextGridItem(writer, itemIdx++, entry.textGrid)
@@ -1295,12 +1340,30 @@ object PraatCollectionExporter {
         }
     }
 
+    private fun flushLineBuffer(
+        lineBuf: StringBuilder,
+        charBuf: CharArray,
+        writer: BufferedWriter
+    ) {
+        var offset = 0
+        val len = lineBuf.length
+        while (offset < len) {
+            val chunk = minOf(charBuf.size, len - offset)
+            lineBuf.getChars(offset, offset + chunk, charBuf, 0)
+            writer.write(charBuf, 0, chunk)
+            offset += chunk
+        }
+        lineBuf.setLength(0)
+    }
+
     private fun writeWavAsTextSound2(
         writer: BufferedWriter,
         itemIndex: Int,
         objectName: String,
         wavFile: File,
-        spec: WavPcmDataSpec
+        spec: WavPcmDataSpec,
+        lineBuf: StringBuilder = StringBuilder(TEXT_SOUND_FLUSH_THRESHOLD_CHARS + 128),
+        charBuf: CharArray = CharArray(TEXT_SOUND_FLUSH_THRESHOLD_CHARS)
     ) {
         val safeName = escapePraatTextString(sanitizePraatObjectName(objectName))
         val ny = spec.channels
@@ -1319,13 +1382,25 @@ object PraatCollectionExporter {
         writer.write("        dy = 1 \n")
         writer.write("        y1 = 1 \n")
         writer.write("        z [] []: \n")
+        lineBuf.setLength(0)
         for (ch in 0 until ny) {
             val rowNum = ch + 1
             writer.write("            z [$rowNum] []:\n")
+            val rowPrefix = "                z [$rowNum] ["
             var colNum = 1
             streamWavChannelSamples(wavFile, spec, ch) { sample ->
-                writer.write("                z [$rowNum] [$colNum] = ${formatPraatDouble(sample)} \n")
+                lineBuf.append(rowPrefix)
+                lineBuf.append(colNum)
+                lineBuf.append("] = ")
+                appendPraatDouble(lineBuf, sample)
+                lineBuf.append(" \n")
+                if (lineBuf.length >= TEXT_SOUND_FLUSH_THRESHOLD_CHARS) {
+                    flushLineBuffer(lineBuf, charBuf, writer)
+                }
                 colNum++
+            }
+            if (lineBuf.isNotEmpty()) {
+                flushLineBuffer(lineBuf, charBuf, writer)
             }
         }
     }
