@@ -4115,6 +4115,15 @@ class RecordingViewModel(
             val (originalsSnapshot, createdFilesSnapshot) = snapshot
             val projectDir = File(context.getExternalFilesDir(null), "project_${project.id}")
             val filesToDelete = LinkedHashSet<File>()
+            val validOriginalWordIds = HashSet<Long>(originalsSnapshot.size)
+            originalsSnapshot.forEach { (wordId, originalRecording) ->
+                if (originalRecording != null) {
+                    val origFile = File(projectDir, originalRecording.recordingFile)
+                    if (origFile.exists() && origFile.length() > 44L) {
+                        validOriginalWordIds.add(wordId)
+                    }
+                }
+            }
 
             repository.runInTransaction {
                 originalsSnapshot.forEach { (wordId, originalRecording) ->
@@ -4130,23 +4139,18 @@ class RecordingViewModel(
                         }
                     }
 
-                    if (originalRecording == null) {
-                        repository.deleteSpeakerRecording(wordId, currentSpeaker.id)
+                    if (originalRecording != null && wordId in validOriginalWordIds) {
+                        repository.saveSpeakerRecording(
+                            wordId = originalRecording.wordId,
+                            speakerId = originalRecording.speakerId,
+                            recordingFile = originalRecording.recordingFile,
+                            durationMs = originalRecording.durationMs,
+                            qualityStatus = originalRecording.qualityStatus,
+                            avgRms = originalRecording.avgRms,
+                            peakAmplitude = originalRecording.peakAmplitude
+                        )
                     } else {
-                        val origFile = File(projectDir, originalRecording.recordingFile)
-                        if (origFile.exists() && origFile.length() > 44L) {
-                            repository.saveSpeakerRecording(
-                                wordId = originalRecording.wordId,
-                                speakerId = originalRecording.speakerId,
-                                recordingFile = originalRecording.recordingFile,
-                                durationMs = originalRecording.durationMs,
-                                qualityStatus = originalRecording.qualityStatus,
-                                avgRms = originalRecording.avgRms,
-                                peakAmplitude = originalRecording.peakAmplitude
-                            )
-                        } else {
-                            repository.deleteSpeakerRecording(wordId, currentSpeaker.id)
-                        }
+                        repository.deleteSpeakerRecording(wordId, currentSpeaker.id)
                     }
                 }
             }

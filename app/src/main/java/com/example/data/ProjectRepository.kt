@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.room.*
 import com.example.i18n.S
 import com.example.utils.WordImageManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class ProjectRepository(private val database: AppDatabase) {
@@ -349,28 +352,95 @@ class ProjectRepository(private val database: AppDatabase) {
             enablePicturePrompts = enablePicturePrompts,
             assignedSpeakerIds = normalizedAssigned
         )
-        return database.withTransaction {
-            val projectId = projectDao.insertProject(project)
-            val words = parsedWords.mapIndexed { index, parsed ->
-                val committedImg = if (context != null && parsed.imagePath.isNotBlank()) {
-                    WordImageManager.commitImageToProjectSync(context, projectId, parsed.imagePath)
-                } else {
-                    parsed.imagePath.trim()
-                }
-                Word(
-                    projectId = projectId,
-                    text = parsed.text,
-                    originalIndex = index,
-                    remark = parsed.remark,
-                    groupName = parsed.groupName,
-                    imagePath = committedImg
-                )
+        var projectId = -1L
+        val stagedTokensToDelete = LinkedHashSet<String>()
+        val writtenDestFiles = LinkedHashSet<File>()
+        try {
+            database.withTransaction {
+                projectId = projectDao.insertProject(project)
             }
-            if (words.isNotEmpty()) {
+            if (parsedWords.isEmpty()) {
+                return projectId
+            }
+
+            val words = withContext(Dispatchers.IO) {
+                val projImgDir = context?.let { WordImageManager.getProjectImagesDir(it, projectId) }
+                parsedWords.mapIndexed { index, parsed ->
+                    val rawPath = parsed.imagePath.trim()
+                    val committedImg = if (context != null && rawPath.isNotBlank()) {
+                        val committed = WordImageManager.commitImageToProjectSync(
+                            context = context,
+                            projectId = projectId,
+                            rawImagePath = rawPath,
+                            deleteStagedSource = false
+                        )
+                        if (committed.isNotBlank()) {
+                            if (rawPath.startsWith(WordImageManager.STAGED_PREFIX)) {
+                                stagedTokensToDelete.add(rawPath)
+                            }
+                            if (projImgDir != null) {
+                                writtenDestFiles.add(File(projImgDir, committed))
+                            }
+                        }
+                        committed
+                    } else {
+                        rawPath
+                    }
+                    Word(
+                        projectId = projectId,
+                        text = parsed.text,
+                        originalIndex = index,
+                        remark = parsed.remark,
+                        groupName = parsed.groupName,
+                        imagePath = committedImg
+                    )
+                }
+            }
+
+            database.withTransaction {
                 wordDao.insertWords(words)
             }
-            projectId
+        } catch (t: Throwable) {
+            if (projectId > 0L) {
+                withContext(NonCancellable) {
+                    runCatching { projectDao.deleteProjectById(projectId) }
+                    if (context != null) {
+                        withContext(Dispatchers.IO) {
+                            val projImgDir = WordImageManager.getProjectImagesDir(context, projectId)
+                            writtenDestFiles.forEach { f ->
+                                if (runCatching { f.delete() }.getOrDefault(false)) {
+                                    WordImageManager.invalidatePath(f.absolutePath)
+                                }
+                            }
+                            if (projImgDir.exists() && projImgDir.isDirectory) {
+                                projImgDir.listFiles()?.forEach { f ->
+                                    if (f.isFile && runCatching { f.delete() }.getOrDefault(false)) {
+                                        WordImageManager.invalidatePath(f.absolutePath)
+                                    }
+                                }
+                                if (projImgDir.listFiles().isNullOrEmpty()) {
+                                    runCatching { projImgDir.delete() }
+                                }
+                            }
+                            val projDir = projImgDir.parentFile
+                            if (projDir != null && projDir.exists() && projDir.isDirectory && projDir.listFiles().isNullOrEmpty()) {
+                                runCatching { projDir.delete() }
+                            }
+                        }
+                    }
+                }
+            }
+            throw t
         }
+
+        if (context != null && stagedTokensToDelete.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                stagedTokensToDelete.forEach { token ->
+                    WordImageManager.deleteStagedImageSync(context, token)
+                }
+            }
+        }
+        return projectId
     }
 
     suspend fun createProject(
@@ -459,19 +529,21 @@ class ProjectRepository(private val database: AppDatabase) {
         val cleanText = variantText.trim()
         if (cleanText.isEmpty()) return null
 
-        val hasCopyAudio = speakerId != null &&
-            copyFromWavFile != null &&
-            copyFromWavFile.exists() &&
-            copyFromWavFile.length() > 44L
-        val preEvaluatedCopy = if (hasCopyAudio) {
-            com.example.audio.SpeechQualityEvaluator.evaluate(copyFromWavFile!!)
+        val sourceWav = if (speakerId != null && copyFromWavFile != null) copyFromWavFile else null
+        val preEvaluatedCopy = if (sourceWav != null) {
+            withContext(Dispatchers.IO) {
+                if (sourceWav.exists() && sourceWav.length() > 44L) {
+                    com.example.audio.SpeechQualityEvaluator.evaluate(sourceWav)
+                } else {
+                    null
+                }
+            }
         } else {
             null
         }
-        var copiedDestFile: File? = null
 
-        return try {
-            database.withTransaction {
+        if (preEvaluatedCopy == null || speakerId == null || sourceWav == null) {
+            return database.withTransaction {
                 wordDao.shiftOriginalIndicesAfter(baseWord.projectId, baseWord.originalIndex)
                 val insertedId = wordDao.insertWord(
                     Word(
@@ -483,37 +555,73 @@ class ProjectRepository(private val database: AppDatabase) {
                         imagePath = baseWord.imagePath.trim()
                     )
                 )
-
                 if (speakerId != null) {
                     if (speakerNote.isNotBlank()) {
                         saveSpeakerWordNote(insertedId, speakerId, speakerNote)
-                    }
-                    if (hasCopyAudio && copyFromWavFile != null) {
-                        val projDir = File(context.getExternalFilesDir(null), "project_${baseWord.projectId}").apply { mkdirs() }
-                        val destName = "word_${insertedId}_speaker_${speakerId}_${System.currentTimeMillis()}.wav"
-                        val destFile = File(projDir, destName)
-                        copyFromWavFile.copyTo(destFile, overwrite = true)
-                        copiedDestFile = destFile
-
-                        val eval = preEvaluatedCopy ?: com.example.audio.SpeechQualityEvaluator.evaluate(destFile)
-                        val durMs = eval.totalDurationMs.toLong().coerceAtLeast(100L)
-                        saveSpeakerRecording(
-                            wordId = insertedId,
-                            speakerId = speakerId,
-                            recordingFile = destName,
-                            durationMs = durMs,
-                            qualityStatus = qualityStatus ?: eval.primaryStatus,
-                            avgRms = eval.avgSpeechRms.coerceAtLeast(0f),
-                            peakAmplitude = eval.peakAmplitude.coerceIn(0, 32767)
-                        )
                     }
                     wordDao.getWordByIdWithSpeaker(insertedId, speakerId) ?: wordDao.getWordById(insertedId)
                 } else {
                     wordDao.getWordById(insertedId)
                 }
             }
+        }
+
+        var insertedId = -1L
+        var copiedDestFile: File? = null
+        return try {
+            database.withTransaction {
+                wordDao.shiftOriginalIndicesAfter(baseWord.projectId, baseWord.originalIndex)
+                val id = wordDao.insertWord(
+                    Word(
+                        projectId = baseWord.projectId,
+                        text = cleanText,
+                        originalIndex = baseWord.originalIndex + 1,
+                        remark = variantRemark.trim(),
+                        groupName = baseWord.groupName.trim(),
+                        imagePath = baseWord.imagePath.trim()
+                    )
+                )
+                if (speakerNote.isNotBlank()) {
+                    saveSpeakerWordNote(id, speakerId, speakerNote)
+                }
+                insertedId = id
+            }
+
+            val destName = withContext(Dispatchers.IO) {
+                val projDir = File(context.getExternalFilesDir(null), "project_${baseWord.projectId}").apply { mkdirs() }
+                val fileName = "word_${insertedId}_speaker_${speakerId}_${System.currentTimeMillis()}.wav"
+                val destFile = File(projDir, fileName)
+                copiedDestFile = destFile
+                sourceWav.copyTo(destFile, overwrite = true)
+                fileName
+            }
+
+            val durMs = preEvaluatedCopy.totalDurationMs.toLong().coerceAtLeast(100L)
+            database.withTransaction {
+                saveSpeakerRecording(
+                    wordId = insertedId,
+                    speakerId = speakerId,
+                    recordingFile = destName,
+                    durationMs = durMs,
+                    qualityStatus = qualityStatus ?: preEvaluatedCopy.primaryStatus,
+                    avgRms = preEvaluatedCopy.avgSpeechRms.coerceAtLeast(0f),
+                    peakAmplitude = preEvaluatedCopy.peakAmplitude.coerceIn(0, 32767)
+                )
+                wordDao.getWordByIdWithSpeaker(insertedId, speakerId) ?: wordDao.getWordById(insertedId)
+            }
         } catch (t: Throwable) {
-            runCatching { copiedDestFile?.delete() }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) {
+                    runCatching { copiedDestFile?.delete() }
+                }
+                if (insertedId > 0L) {
+                    runCatching {
+                        database.withTransaction {
+                            wordDao.deleteWordById(insertedId)
+                        }
+                    }
+                }
+            }
             throw t
         }
     }
