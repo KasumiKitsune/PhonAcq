@@ -2041,9 +2041,7 @@ class RecordingViewModel(
             .putFloat("pitch_max_$speakerId", max)
             .putBoolean("pitch_auto_$speakerId", isAuto)
             .apply()
-        AcousticAnalyzer.clearCache()
-        CorpusPhonologyAnalyzer.clearCache()
-        FormantTrajectoryAndSpectrogramExtractor.clearCache()
+        AcousticAnalyzer.invalidatePitchCalibrationCaches()
         _pitchCalibrationVersion.update { it + 1L }
     }
 
@@ -2054,9 +2052,7 @@ class RecordingViewModel(
             .remove("pitch_auto_$speakerId")
             .apply()
         lastCalibrationAttemptCount.remove(speakerId)
-        AcousticAnalyzer.clearCache()
-        CorpusPhonologyAnalyzer.clearCache()
-        FormantTrajectoryAndSpectrogramExtractor.clearCache()
+        AcousticAnalyzer.invalidatePitchCalibrationCaches()
         _pitchCalibrationVersion.update { it + 1L }
     }
 
@@ -2072,59 +2068,7 @@ class RecordingViewModel(
                 candidateFiles.add(file)
             }
         }
-        if (candidateFiles.isEmpty()) return null
-
-        val maxTakesToScan = 40
-        val sampledWavs = if (candidateFiles.size <= maxTakesToScan) {
-            candidateFiles
-        } else {
-            val step = candidateFiles.size.toDouble() / maxTakesToScan.toDouble()
-            List(maxTakesToScan) { idx ->
-                candidateFiles[(idx * step).toInt().coerceIn(0, candidateFiles.lastIndex)]
-            }
-        }
-
-        val engineMode = _acousticEngineMode.value
-        val allVoicedPitches = mutableListOf<Float>()
-        for (file in sampledWavs) {
-            try {
-                val analysis = AcousticAnalyzer.analyzeByGender(file, speaker.gender, engineMode = engineMode)
-                if (analysis != null && analysis.isValidVoiced && analysis.rawVoicedPitches.isNotEmpty()) {
-                    val raw = analysis.rawVoicedPitches
-                    val sIdx = (raw.size * 0.20f).toInt().coerceIn(0, raw.size - 1)
-                    val eIdx = (raw.size * 0.78f).toInt().coerceIn(sIdx, raw.size - 1)
-                    for (idx in sIdx..eIdx) {
-                        val hz = raw[idx]
-                        if (hz in 72f..480f) {
-                            allVoicedPitches.add(hz)
-                        }
-                    }
-                }
-            } catch (ignored: Exception) {}
-        }
-
-        if (allVoicedPitches.size >= 8) {
-            val sorted = allVoicedPitches.sorted()
-            var pLow = sorted[(sorted.size * 0.08).toInt().coerceIn(0, sorted.size - 1)].coerceAtLeast(60f)
-            var pHigh = sorted[(sorted.size * 0.92).toInt().coerceIn(0, sorted.size - 1)].coerceAtLeast(pLow + 25f)
-
-            val logSpan = kotlin.math.log10(pHigh.toDouble() / pLow.toDouble())
-            if (logSpan < 0.168) {
-                val geoMean = kotlin.math.sqrt((pLow * pHigh).toDouble()).toFloat()
-                val normG = speaker.gender.trim()
-                val regCenter = when {
-                    normG == "女" || geoMean >= 175f -> 205f
-                    normG == "男" || geoMean <= 145f -> 130f
-                    else -> 165f
-                }
-                val anchoredCenter = geoMean * 0.65f + regCenter * 0.35f
-                val halfSpanFactor = Math.pow(10.0, 0.168 / 2.0).toFloat()
-                pLow = minOf(pLow, anchoredCenter / halfSpanFactor).coerceAtLeast(60f)
-                pHigh = maxOf(pHigh, anchoredCenter * halfSpanFactor).coerceAtLeast(pLow + 38f)
-            }
-            return Pair(pLow, pHigh)
-        }
-        return null
+        return computeSpeakerPitchSpanFromFiles(candidateFiles, speaker.gender)
     }
 
     private fun maybeAutoCalibrateSpeakerPitch(speakerId: Long) {
@@ -4469,5 +4413,65 @@ internal suspend fun observeProjectHostState(
         }
     }
 }
+
+internal fun computeSpeakerPitchSpanFromFiles(
+    candidateFiles: List<File>,
+    speakerGender: String
+): Pair<Float, Float>? {
+    if (candidateFiles.isEmpty()) return null
+
+    val maxTakesToScan = 40
+    val sampledWavs = if (candidateFiles.size <= maxTakesToScan) {
+        candidateFiles
+    } else {
+        val step = candidateFiles.size.toDouble() / maxTakesToScan.toDouble()
+        List(maxTakesToScan) { idx ->
+            candidateFiles[(idx * step).toInt().coerceIn(0, candidateFiles.lastIndex)]
+        }
+    }
+
+    val quickSummaries = AcousticAnalyzer.extractQuickPitchSummariesBatch(sampledWavs, speakerGender)
+    val allVoicedPitches = ArrayList<Float>(sampledWavs.size * 16)
+    for (summary in quickSummaries) {
+        if (summary != null && summary.isValidVoiced && summary.interiorCorePitches.isNotEmpty()) {
+            for (hz in summary.interiorCorePitches) {
+                if (hz in 72f..480f) {
+                    allVoicedPitches.add(hz)
+                }
+            }
+        }
+    }
+    return computeSpeakerPitchSpanFromPitches(allVoicedPitches, speakerGender)
+}
+
+internal fun computeSpeakerPitchSpanFromPitches(
+    rawVoicedPitches: List<Float>,
+    speakerGender: String
+): Pair<Float, Float>? {
+    val allVoicedPitches = rawVoicedPitches.filter { it in 72f..480f }
+    if (allVoicedPitches.size >= 8) {
+        val sorted = allVoicedPitches.sorted()
+        var pLow = sorted[(sorted.size * 0.08).toInt().coerceIn(0, sorted.size - 1)].coerceAtLeast(60f)
+        var pHigh = sorted[(sorted.size * 0.92).toInt().coerceIn(0, sorted.size - 1)].coerceAtLeast(pLow + 25f)
+
+        val logSpan = kotlin.math.log10(pHigh.toDouble() / pLow.toDouble())
+        if (logSpan < 0.168) {
+            val geoMean = kotlin.math.sqrt((pLow * pHigh).toDouble()).toFloat()
+            val normG = speakerGender.trim()
+            val regCenter = when {
+                normG == "女" || geoMean >= 175f -> 205f
+                normG == "男" || geoMean <= 145f -> 130f
+                else -> 165f
+            }
+            val anchoredCenter = geoMean * 0.65f + regCenter * 0.35f
+            val halfSpanFactor = Math.pow(10.0, 0.168 / 2.0).toFloat()
+            pLow = minOf(pLow, anchoredCenter / halfSpanFactor).coerceAtLeast(60f)
+            pHigh = maxOf(pHigh, anchoredCenter * halfSpanFactor).coerceAtLeast(pLow + 38f)
+        }
+        return Pair(pLow, pHigh)
+    }
+    return null
+}
+
 
 

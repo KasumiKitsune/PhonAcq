@@ -161,6 +161,22 @@ object AcousticFeatureDiskCache {
         flushExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
+    internal fun hasLoadedStoreForTest(projDir: File): Boolean {
+        return synchronized(storesLock) {
+            storesByDir.containsKey(projDir.absolutePath)
+        }
+    }
+
+    internal fun analysisEntryCountForTest(projDir: File): Int {
+        val store = synchronized(storesLock) { storesByDir[projDir.absolutePath] } ?: return 0
+        return store.analysisMap.size
+    }
+
+    internal fun quickPitchEntryCountForTest(projDir: File): Int {
+        val store = synchronized(storesLock) { storesByDir[projDir.absolutePath] } ?: return 0
+        return store.quickPitchMap.size
+    }
+
     fun buildAnalysisKey(
         file: File,
         normGender: String,

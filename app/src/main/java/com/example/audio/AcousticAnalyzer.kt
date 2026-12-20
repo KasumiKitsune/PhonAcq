@@ -183,6 +183,18 @@ object AcousticAnalyzer {
     private val autoPitchCache = createBoundedLruMap<String, SpeakerCorpusAcousticStats>(256)
     private val corpusStatsLocks = ConcurrentHashMap<String, Any>()
 
+    internal val analyzeByGenderCallCountForTest = java.util.concurrent.atomic.AtomicLong(0L)
+
+    internal fun resetTestStats() {
+        analyzeByGenderCallCountForTest.set(0L)
+    }
+
+    internal fun analysisCacheSizeForTest(): Int = analysisCache.size
+    internal fun envelopeCacheSizeForTest(): Int = envelopeCache.size
+    internal fun playbackSpeechBoundsCacheSizeForTest(): Int = playbackSpeechBoundsCache.size
+    internal fun quickPitchCacheSizeForTest(): Int = quickPitchCache.size
+    internal fun autoPitchCacheSizeForTest(): Int = autoPitchCache.size
+
     private val dspWorkerCount: Int by lazy {
         Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
     }
@@ -472,6 +484,7 @@ object AcousticAnalyzer {
         engineMode: AcousticEngineMode = defaultEngineMode,
         deferFlush: Boolean = false
     ): AnalysisResult? {
+        analyzeByGenderCallCountForTest.incrementAndGet()
         if (!file.exists() || file.length() <= 44L) return null
         val normGender = speakerGender?.trim() ?: ""
         val labelSig = segmentLabels.joinToString("|")
@@ -1175,6 +1188,18 @@ object AcousticAnalyzer {
         quickPitchCache.clear()
         autoPitchCache.clear()
         AcousticFeatureDiskCache.clearMemoryIndex()
+        FormantTrajectoryAndSpectrogramExtractor.clearCache()
+        CorpusPhonologyAnalyzer.clearCache()
+    }
+
+    /**
+     * Scoped invalidation after speaker pitch range calibration changes.
+     * Clears only pitch-range-dependent state while keeping pitch-independent caches
+     * ([quickPitchCache], [envelopeCache], [playbackSpeechBoundsCache], and the
+     * [AcousticFeatureDiskCache] memory index) warm across repeated calibrations.
+     */
+    fun invalidatePitchCalibrationCaches() {
+        autoPitchCache.clear()
         FormantTrajectoryAndSpectrogramExtractor.clearCache()
         CorpusPhonologyAnalyzer.clearCache()
     }
@@ -3018,6 +3043,50 @@ object AcousticAnalyzer {
     }
 
     /**
+     * Extracts [QuickPitchSummary] for an arbitrary list of speaker WAV files, running in parallel
+     * across [dspExecutor] workers when at least 8 files and 2 workers are available, then flushes
+     * [AcousticFeatureDiskCache] once per affected project directory.
+     */
+    internal fun extractQuickPitchSummariesBatch(
+        files: List<File>,
+        speakerGender: String?
+    ): List<QuickPitchSummary?> {
+        if (files.isEmpty()) return emptyList()
+        val summaries: List<QuickPitchSummary?> = if (files.size >= 8 && dspWorkerCount >= 2) {
+            val futures = files.map { fileItem ->
+                dspExecutor.submit<QuickPitchSummary?> {
+                    try {
+                        extractQuickPitchSummary(fileItem, speakerGender)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+            futures.map { f ->
+                try {
+                    f.get()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        } else {
+            files.map { fileItem ->
+                try {
+                    extractQuickPitchSummary(fileItem, speakerGender)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+        files.mapNotNull { it.parentFile }
+            .distinctBy { it.absolutePath }
+            .forEach { projDir ->
+                AcousticFeatureDiskCache.flushProject(projDir)
+            }
+        return summaries
+    }
+
+    /**
      * Automatically derives a speaker's personal pitch range (P08..P92 on core vowel frames,
      * rejecting consonant onset spikes and <72Hz subharmonic creaky tails) and median voiced
      * syllable duration across recorded WAV files in the project directory.
@@ -3090,23 +3159,7 @@ object AcousticAnalyzer {
                 }
                 .take(120)
 
-            val quickSummaries: List<QuickPitchSummary?> = if (latestPerWord.size >= 8 && dspWorkerCount >= 2) {
-                val futures = latestPerWord.map { fileItem ->
-                    dspExecutor.submit<QuickPitchSummary?> {
-                        extractQuickPitchSummary(fileItem, speakerGender)
-                    }
-                }
-                futures.map { f ->
-                    try {
-                        f.get()
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            } else {
-                latestPerWord.map { extractQuickPitchSummary(it, speakerGender) }
-            }
-            AcousticFeatureDiskCache.flushProject(projDir)
+            val quickSummaries = extractQuickPitchSummariesBatch(latestPerWord, speakerGender)
 
             for (quick in quickSummaries) {
                 if (quick != null && quick.isValidVoiced) {
