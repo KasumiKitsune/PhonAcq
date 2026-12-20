@@ -916,6 +916,17 @@ class ProjectRepository(private val database: AppDatabase) {
         return speakerRecordingDao.getAllProjectRecordingEntries()
     }
 
+    suspend fun getAllProjectImagePathsMap(): Map<Long, Set<String>> {
+        val rows = wordDao.getAllProjectImagePaths()
+        val map = HashMap<Long, HashSet<String>>()
+        for (row in rows) {
+            if (row.imagePath.isNotBlank()) {
+                map.getOrPut(row.projectId) { HashSet() }.add(row.imagePath)
+            }
+        }
+        return map
+    }
+
     suspend fun resetProjectRecordings(projectId: Long, context: Context) {
         wordDao.resetProjectRecordings(projectId)
         val projectDir = File(context.getExternalFilesDir(null), "project_$projectId")

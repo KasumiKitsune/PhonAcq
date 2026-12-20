@@ -204,6 +204,11 @@ data class ProjectRecordingEntryTuple(
     val qualityStatus: String?
 )
 
+data class ProjectImagePathTuple(
+    val projectId: Long,
+    val imagePath: String
+)
+
 enum class ShufflingMode {
     STANDARD,
     RANDOM_ALL,

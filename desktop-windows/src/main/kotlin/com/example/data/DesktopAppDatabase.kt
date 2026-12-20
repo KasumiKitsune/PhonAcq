@@ -837,6 +837,25 @@ private class DesktopSqliteAppDatabase(private val dbFile: File) : AppDatabase()
             list
         }
 
+        override suspend fun getAllProjectImagePaths(): List<ProjectImagePathTuple> = withDbAccess {
+            val list = ArrayList<ProjectImagePathTuple>()
+            connection.prepareStatement(
+                "SELECT DISTINCT projectId, imagePath FROM words WHERE imagePath IS NOT NULL AND imagePath != ''"
+            ).use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        list.add(
+                            ProjectImagePathTuple(
+                                projectId = rs.getLong(1),
+                                imagePath = rs.getString(2) ?: ""
+                            )
+                        )
+                    }
+                }
+            }
+            list
+        }
+
         override suspend fun getAllProjectSpeakerRecordingCounts(): List<ProjectSpeakerRecordingCountTuple> = withDbAccess {
             val list = ArrayList<ProjectSpeakerRecordingCountTuple>()
             connection.prepareStatement(

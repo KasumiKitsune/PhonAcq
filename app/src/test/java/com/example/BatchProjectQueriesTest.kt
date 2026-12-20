@@ -14,6 +14,7 @@ import com.example.data.SpeakerWordNote
 import com.example.data.Word
 import com.example.utils.ExportOptions
 import com.example.utils.ExportSummary
+import com.example.utils.WordImageManager
 import com.example.viewmodel.RecordingViewModel
 import com.example.viewmodel.executeExportProjectAsZip
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -85,6 +88,9 @@ class BatchProjectQueriesTest {
         }
         return result to executedSql.size
     }
+
+    private fun countWordsSelectQueries(): Int =
+        executedSql.count { sql -> Regex("""\bFROM\s+words\b""", RegexOption.IGNORE_CASE).containsMatchIn(sql) }
 
     private suspend fun legacyMultiSpeakerWordPairs(
         projectId: Long,
@@ -556,6 +562,258 @@ class BatchProjectQueriesTest {
         val fallbackSummary = withTimeout(1_000L) { fallbackDone.await() }
         assertTrue("Fallback export should succeed: ${fallbackSummary.message}", fallbackSummary.success)
         assertTrue("Fallback ZIP should contain entries", zipEntryCount(fallbackOut.toByteArray()) > 0)
+    }
+
+    @Test
+    fun `getAllProjectImagePathsMap filters blank values preserves untrimmed filenames and runs in 1 query`() = runBlocking {
+        val p1 = db.projectDao().insertProject(Project(name = "ImgProj1"))
+        val p2 = db.projectDao().insertProject(Project(name = "ImgProj2"))
+        val p3 = db.projectDao().insertProject(Project(name = "ImgProjEmpty"))
+
+        db.wordDao().insertWords(
+            listOf(
+                Word(projectId = p1, text = "一", originalIndex = 0, imagePath = "a.jpg"),
+                Word(projectId = p1, text = "二", originalIndex = 1, imagePath = "a.jpg"), // duplicate
+                Word(projectId = p1, text = "三", originalIndex = 2, imagePath = " untrimmed.jpg "), // valid untrimmed
+                Word(projectId = p1, text = "四", originalIndex = 3, imagePath = ""),
+                Word(projectId = p1, text = "五", originalIndex = 4, imagePath = "   \t "),
+                Word(projectId = p2, text = "六", originalIndex = 0, imagePath = "a.jpg"),
+                Word(projectId = p2, text = "七", originalIndex = 1, imagePath = "b.png"),
+                Word(projectId = p3, text = "八", originalIndex = 0, imagePath = "   ")
+            )
+        )
+
+        val (map, selectCount) = countSelectQueries {
+            repo.getAllProjectImagePathsMap()
+        }
+
+        assertEquals(1, selectCount)
+        assertEquals(1, countWordsSelectQueries())
+        assertEquals(
+            mapOf(
+                p1 to setOf("a.jpg", " untrimmed.jpg "),
+                p2 to setOf("a.jpg", "b.png")
+            ),
+            map
+        )
+        assertFalse(map.containsKey(p3))
+    }
+
+    @Test
+    fun `computeCorpusStorageReport and cleanTempAndOrphanFiles batch image queries across 12 projects`() = runBlocking {
+        val projectIds = ArrayList<Long>(12)
+        val extRoot = app.getExternalFilesDir(null)!!
+        val createdDirs = ArrayList<File>()
+        try {
+            var expectedActiveBytes = 0L
+            var expectedOrphanBytes = 0L
+            var expectedOrphanCount = 0
+            val expectedKeptFiles = ArrayList<File>()
+            val expectedDeletedFiles = ArrayList<File>()
+
+            for (i in 0 until 12) {
+                val pid = db.projectDao().insertProject(Project(name = "StorageProj_$i"))
+                projectIds.add(pid)
+                val projDir = File(extRoot, "project_$pid").apply { mkdirs() }
+                createdDirs.add(projDir)
+
+                when {
+                    i < 8 -> {
+                        // Projects 0..7: images/ dir with referenced + duplicate + whitespace + orphan images
+                        val refName = "ref_$i.jpg"
+                        val spacedName = "img $i.png"
+                        db.wordDao().insertWords(
+                            listOf(
+                                Word(projectId = pid, text = "词A", originalIndex = 0, imagePath = refName),
+                                Word(projectId = pid, text = "词B", originalIndex = 1, imagePath = refName),
+                                Word(projectId = pid, text = "词C", originalIndex = 2, imagePath = spacedName),
+                                Word(projectId = pid, text = "词D", originalIndex = 3, imagePath = "   ")
+                            )
+                        )
+                        val imagesDir = File(projDir, WordImageManager.IMAGES_SUBDIR).apply { mkdirs() }
+                        val refFile = File(imagesDir, refName).apply { writeBytes(ByteArray(100 + i)) }
+                        val spacedFile = File(imagesDir, spacedName).apply { writeBytes(ByteArray(50 + i)) }
+                        val orphanFile = File(imagesDir, "orphan_$i.jpg").apply { writeBytes(ByteArray(200 + i)) }
+                        expectedActiveBytes += refFile.length() + spacedFile.length()
+                        expectedOrphanBytes += orphanFile.length()
+                        expectedOrphanCount += 1
+                        expectedKeptFiles.add(refFile)
+                        expectedKeptFiles.add(spacedFile)
+                        expectedDeletedFiles.add(orphanFile)
+                    }
+                    i == 8 -> {
+                        // Project 8: images/ dir exists, but DB has NO non-blank referenced images
+                        db.wordDao().insertWords(
+                            listOf(
+                                Word(projectId = pid, text = "空图1", originalIndex = 0, imagePath = ""),
+                                Word(projectId = pid, text = "空图2", originalIndex = 1, imagePath = "   ")
+                            )
+                        )
+                        val imagesDir = File(projDir, WordImageManager.IMAGES_SUBDIR).apply { mkdirs() }
+                        val orphanOnly = File(imagesDir, "unreferenced_only.jpg").apply { writeBytes(ByteArray(333)) }
+                        expectedOrphanBytes += orphanOnly.length()
+                        expectedOrphanCount += 1
+                        expectedDeletedFiles.add(orphanOnly)
+                    }
+                    else -> {
+                        // Projects 9..11: no images/ directory on disk
+                        db.wordDao().insertWords(
+                            listOf(
+                                Word(projectId = pid, text = "无图目录", originalIndex = 0, imagePath = "phantom_$i.jpg")
+                            )
+                        )
+                    }
+                }
+            }
+
+            val vm = RecordingViewModel(app, repo)
+            val deadlineMs = System.currentTimeMillis() + 5_000L
+            while (
+                (vm.allProjects.value.size < 12 || vm.projectSummaries.value.size < 12) &&
+                System.currentTimeMillis() < deadlineMs
+            ) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20L)
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(12, vm.allProjects.value.size)
+            assertEquals(12, vm.projectSummaries.value.size)
+
+            // 1. computeCorpusStorageReport must issue at most 1 SELECT against `words`
+            val (report, _) = countSelectQueries {
+                vm.computeCorpusStorageReport()
+            }
+            val reportWordsQueries = countWordsSelectQueries()
+            assertEquals(
+                "Expected exactly 1 SELECT against words across 12 projects, got $reportWordsQueries",
+                1,
+                reportWordsQueries
+            )
+            assertEquals(expectedActiveBytes, report.activeBytes)
+            assertEquals(expectedOrphanBytes, report.tempAndOrphanBytes)
+            assertEquals(expectedOrphanCount, report.tempAndOrphanFileCount)
+            assertEquals(333L, report.projectStats[projectIds[8]]?.orphanBytes)
+            assertEquals(1, report.projectStats[projectIds[8]]?.orphanFileCount)
+
+            // 2. cleanTempAndOrphanFiles must issue at most 1 SELECT against `words` and prune exact orphans
+            val cleanupDone = CompletableDeferred<Pair<Long, Int>>()
+            val (cleanupResult, _) = countSelectQueries {
+                vm.cleanTempAndOrphanFiles { freed, count ->
+                    cleanupDone.complete(freed to count)
+                }
+                val cleanDeadline = System.currentTimeMillis() + 10_000L
+                while (!cleanupDone.isCompleted && System.currentTimeMillis() < cleanDeadline) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(20L)
+                }
+                withTimeout(1_000L) { cleanupDone.await() }
+            }
+            val cleanupWordsQueries = countWordsSelectQueries()
+            assertEquals(
+                "Expected exactly 1 SELECT against words during cleanup across 12 projects, got $cleanupWordsQueries",
+                1,
+                cleanupWordsQueries
+            )
+            assertEquals(expectedOrphanBytes, cleanupResult.first)
+            assertEquals(expectedOrphanCount, cleanupResult.second)
+            expectedKeptFiles.forEach { f ->
+                assertTrue("Referenced image should be kept: ${f.path}", f.exists())
+            }
+            expectedDeletedFiles.forEach { f ->
+                assertFalse("Orphan image should be deleted: ${f.path}", f.exists())
+            }
+
+            // 3. When NO project has an images/ directory, lazy loading must issue 0 `words` SELECT queries
+            for (pid in projectIds) {
+                File(File(extRoot, "project_$pid"), WordImageManager.IMAGES_SUBDIR).deleteRecursively()
+            }
+            val (noImgReport, _) = countSelectQueries {
+                vm.computeCorpusStorageReport()
+            }
+            assertEquals(0, countWordsSelectQueries())
+            assertEquals(0L, noImgReport.activeBytes)
+            assertEquals(0L, noImgReport.tempAndOrphanBytes)
+            assertEquals(0, noImgReport.tempAndOrphanFileCount)
+
+            val noImgCleanDone = CompletableDeferred<Pair<Long, Int>>()
+            val (noImgCleanResult, _) = countSelectQueries {
+                vm.cleanTempAndOrphanFiles { freed, count ->
+                    noImgCleanDone.complete(freed to count)
+                }
+                val cleanDeadline = System.currentTimeMillis() + 10_000L
+                while (!noImgCleanDone.isCompleted && System.currentTimeMillis() < cleanDeadline) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(20L)
+                }
+                withTimeout(1_000L) { noImgCleanDone.await() }
+            }
+            assertEquals(0, countWordsSelectQueries())
+            assertEquals(0L, noImgCleanResult.first)
+            assertEquals(0, noImgCleanResult.second)
+        } finally {
+            createdDirs.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun `benchmark compares per-project getWordsForProjectSync loop against getAllProjectImagePathsMap on 20 projects x 500 words`() = runBlocking {
+        val projectCount = 20
+        val wordsPerProject = 500
+        val projectIds = ArrayList<Long>(projectCount)
+
+        repo.runInTransaction {
+            for (pIdx in 0 until projectCount) {
+                val pid = db.projectDao().insertProject(Project(name = "BenchImgProj_$pIdx"))
+                projectIds.add(pid)
+                val words = (0 until wordsPerProject).map { wIdx ->
+                    val img = when {
+                        wIdx % 5 == 0 -> "p${pIdx}_img_${wIdx % 40}.jpg"
+                        wIdx % 17 == 0 -> "   "
+                        else -> ""
+                    }
+                    Word(
+                        projectId = pid,
+                        text = "词_${pIdx}_$wIdx",
+                        originalIndex = wIdx,
+                        remark = "remark_$wIdx",
+                        groupName = "组${wIdx % 5}",
+                        imagePath = img
+                    )
+                }
+                db.wordDao().insertWords(words)
+            }
+        }
+
+        val legacyStartNs = System.nanoTime()
+        val (legacyMap, legacyQueries) = countSelectQueries {
+            val map = HashMap<Long, Set<String>>()
+            for (pid in projectIds) {
+                val imgs = repo.getWordsForProjectSync(pid)
+                    .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
+                    .toHashSet()
+                if (imgs.isNotEmpty()) {
+                    map[pid] = imgs
+                }
+            }
+            map
+        }
+        val legacyMs = (System.nanoTime() - legacyStartNs) / 1_000_000.0
+
+        val batchStartNs = System.nanoTime()
+        val (batchedMap, batchQueries) = countSelectQueries {
+            repo.getAllProjectImagePathsMap()
+        }
+        val batchMs = (System.nanoTime() - batchStartNs) / 1_000_000.0
+
+        println(
+            "BENCHMARK (20 projects x 500 words imagePath): " +
+                "legacy=${legacyQueries} queries (${String.format("%.1f", legacyMs)} ms), " +
+                "batched=${batchQueries} query (${String.format("%.1f", batchMs)} ms)"
+        )
+
+        assertEquals(projectCount, legacyQueries)
+        assertEquals(1, batchQueries)
+        assertEquals(legacyMap, batchedMap)
     }
 
     private fun zipEntryCount(bytes: ByteArray): Int {
