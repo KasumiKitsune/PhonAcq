@@ -125,13 +125,56 @@ object WirelessSessionArchiveManager {
 
     private const val ROOT_FOLDER_NAME = "wireless_archives"
     private const val MANIFEST_FILE_NAME = "session_manifest.json"
+    private const val MANIFEST_JOURNAL_FILE_NAME = ".manifest.journal.jsonl"
     private const val XLSX_DIRTY_MARKER = ".xlsx.dirty"
+    private const val JOURNAL_COMPACT_ENTRY_THRESHOLD = 200
+    private const val JOURNAL_COMPACT_BYTES_THRESHOLD = 128L * 1024L
     private val CSV_FILE_NAME: String get() = S.wireless.capsuleCsvName
+
+    private class CapsuleMemoryState(
+        var sessionCode: String,
+        var projectName: String,
+        var speakerName: String,
+        var speakerGender: String,
+        var speakerAge: Int,
+        var speakerDialect: String,
+        var createdAtMs: Long,
+        var updatedAtMs: Long,
+        val entriesBySeq: LinkedHashMap<Int, CapsuleWordEntry> = LinkedHashMap(),
+        var snapshotFingerprint: Long = 0L,
+        var hasSnapshotFingerprint: Boolean = false,
+        val wavFilesBySeqOneBased: HashMap<Int, ArrayDeque<String>> = HashMap(),
+        var hasBaseManifestOnDisk: Boolean = false,
+        var baseManifestLength: Long = -1L,
+        var baseManifestLastModified: Long = -1L,
+        var journalEntryCount: Int = 0,
+        var journalByteSize: Long = 0L,
+        var journalLastModified: Long = 0L,
+        var journalHadCorruptLine: Boolean = false
+    )
 
     private val wavSeqCounter = AtomicLong(0L)
     private val rootCreateLock = ReentrantLock()
     private val capsuleLocks = ConcurrentHashMap<String, ReentrantReadWriteLock>()
+    private val capsuleStates = ConcurrentHashMap<String, CapsuleMemoryState>()
     private val dirtyXlsxCapsules = ConcurrentHashMap.newKeySet<String>()
+
+    // Internal observability counters for unit tests and benchmarks (no public API impact)
+    internal val manifestFullWriteCount = AtomicLong(0L)
+    internal val manifestFullBytesWritten = AtomicLong(0L)
+    internal val journalAppendCount = AtomicLong(0L)
+    internal val journalBytesWritten = AtomicLong(0L)
+
+    internal fun resetMetricsForTesting() {
+        manifestFullWriteCount.set(0L)
+        manifestFullBytesWritten.set(0L)
+        journalAppendCount.set(0L)
+        journalBytesWritten.set(0L)
+    }
+
+    internal fun clearStateCacheForTesting() {
+        capsuleStates.clear()
+    }
 
     private fun capsuleKey(capsuleDir: File): String =
         runCatching { capsuleDir.canonicalPath }.getOrElse { capsuleDir.absolutePath }
@@ -140,7 +183,304 @@ object WirelessSessionArchiveManager {
         capsuleLocks.computeIfAbsent(capsuleKey(capsuleDir)) { ReentrantReadWriteLock() }
 
     private fun isInternalTempOrMarkerFile(f: File): Boolean =
-        f.name == XLSX_DIRTY_MARKER || f.name.endsWith(".tmp")
+        f.name == XLSX_DIRTY_MARKER ||
+            f.name == MANIFEST_JOURNAL_FILE_NAME ||
+            f.name.endsWith(".tmp")
+
+    private fun hasPendingJournal(capsuleDir: File): Boolean =
+        File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME).exists()
+
+    private fun computeSnapshotFingerprint(words: List<RemoteWordItem>): Long {
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        val prime = 1099511628211L
+        fun mixInt(v: Int) {
+            hash = (hash xor v.toLong()) * prime
+        }
+        fun mixString(s: String) {
+            mixInt(s.length)
+            for (i in s.indices) {
+                hash = (hash xor s[i].code.toLong()) * prime
+            }
+        }
+        mixInt(words.size)
+        for (sw in words) {
+            mixInt(sw.originalIndex.coerceAtLeast(0))
+            mixString(sw.text)
+            mixString(sw.remark)
+            mixString(sw.groupName)
+            mixString(sw.speakerNote)
+        }
+        return hash
+    }
+
+    private fun isCachedStateFresh(capsuleDir: File, state: CapsuleMemoryState): Boolean {
+        val manifestFile = File(capsuleDir, MANIFEST_FILE_NAME)
+        val journalFile = File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME)
+        val manifestExists = manifestFile.exists()
+        if (manifestExists != state.hasBaseManifestOnDisk) return false
+        if (manifestExists) {
+            if (manifestFile.length() != state.baseManifestLength ||
+                manifestFile.lastModified() != state.baseManifestLastModified
+            ) {
+                return false
+            }
+        }
+        val journalExists = journalFile.exists()
+        if (!journalExists) {
+            if (state.journalByteSize != 0L || state.journalEntryCount != 0) return false
+        } else {
+            if (journalFile.length() != state.journalByteSize ||
+                journalFile.lastModified() != state.journalLastModified
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun loadStateFromDisk(
+        capsuleDir: File,
+        defaultNow: Long = System.currentTimeMillis(),
+        populateWavCache: Boolean = false
+    ): CapsuleMemoryState? {
+        val manifestFile = File(capsuleDir, MANIFEST_FILE_NAME)
+        val journalFile = File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME)
+        val manifestExists = manifestFile.exists()
+        val journalExists = journalFile.exists()
+        if (!manifestExists && !journalExists) return null
+
+        val existingJson = if (manifestExists) {
+            runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+        } else null
+
+        val fallbackTime = capsuleDir.lastModified().takeIf { it > 0L } ?: defaultNow
+        val state = CapsuleMemoryState(
+            sessionCode = existingJson?.optString("sessionCode", "") ?: "",
+            projectName = existingJson?.optString("projectName", capsuleDir.name) ?: capsuleDir.name,
+            speakerName = existingJson?.optString("speakerName", S.common.defaultSpeakerFallback)
+                ?: S.common.defaultSpeakerFallback,
+            speakerGender = existingJson?.optString("speakerGender", "") ?: "",
+            speakerAge = existingJson?.optInt("speakerAge", 0) ?: 0,
+            speakerDialect = existingJson?.optString("speakerDialect", "") ?: "",
+            createdAtMs = existingJson?.optLong("createdAtMs", fallbackTime) ?: fallbackTime,
+            updatedAtMs = existingJson?.optLong("updatedAtMs", fallbackTime) ?: fallbackTime,
+            hasBaseManifestOnDisk = manifestExists,
+            baseManifestLength = if (manifestExists) manifestFile.length() else -1L,
+            baseManifestLastModified = if (manifestExists) manifestFile.lastModified() else -1L
+        )
+
+        existingJson?.optJSONArray("words")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val e = CapsuleWordEntry.fromJson(obj)
+                state.entriesBySeq[e.seqPos] = e
+            }
+        }
+
+        if (journalExists) {
+            replayJournalIntoState(journalFile, state)
+        }
+
+        if (populateWavCache) {
+            populateWavCacheFromDir(File(capsuleDir, "wav"), state)
+        }
+        return state
+    }
+
+    private fun replayJournalIntoState(journalFile: File, state: CapsuleMemoryState) {
+        var entryCount = 0
+        var hadCorrupt = false
+        runCatching {
+            val rawBytes = journalFile.readBytes()
+            state.journalByteSize = rawBytes.size.toLong()
+            state.journalLastModified = journalFile.lastModified()
+            if (rawBytes.isNotEmpty() && rawBytes[rawBytes.size - 1] != '\n'.code.toByte()) {
+                hadCorrupt = true
+            }
+            val text = String(rawBytes, Charsets.UTF_8)
+            for (line in text.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) continue
+                val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+                if (obj == null) {
+                    hadCorrupt = true
+                    continue
+                }
+                if (obj.has("sessionCode")) {
+                    val sc = obj.optString("sessionCode", "")
+                    if (sc.isNotBlank()) state.sessionCode = sc
+                }
+                if (obj.has("projectName")) {
+                    val pn = obj.optString("projectName", "")
+                    if (pn.isNotBlank()) state.projectName = pn
+                }
+                if (obj.has("speakerName")) {
+                    val sn = obj.optString("speakerName", "")
+                    if (sn.isNotBlank()) state.speakerName = sn
+                }
+                if (obj.has("speakerGender")) {
+                    state.speakerGender = obj.optString("speakerGender", state.speakerGender)
+                }
+                if (obj.has("speakerAge")) {
+                    state.speakerAge = obj.optInt("speakerAge", state.speakerAge)
+                }
+                if (obj.has("speakerDialect")) {
+                    state.speakerDialect = obj.optString("speakerDialect", state.speakerDialect)
+                }
+                if (obj.has("createdAtMs")) {
+                    val c = obj.optLong("createdAtMs", 0L)
+                    if (c > 0L && state.createdAtMs <= 0L) state.createdAtMs = c
+                }
+                if (obj.has("updatedAtMs")) {
+                    val u = obj.optLong("updatedAtMs", 0L)
+                    if (u > 0L) state.updatedAtMs = u
+                }
+                obj.optJSONObject("entry")?.let { entryObj ->
+                    val entry = CapsuleWordEntry.fromJson(entryObj)
+                    state.entriesBySeq[entry.seqPos] = entry
+                }
+                entryCount++
+            }
+        }.onFailure {
+            hadCorrupt = true
+        }
+        state.journalEntryCount = entryCount
+        state.journalHadCorruptLine = hadCorrupt
+    }
+
+    private fun populateWavCacheFromDir(wavDir: File, state: CapsuleMemoryState) {
+        state.wavFilesBySeqOneBased.clear()
+        val files = wavDir.listFiles { f -> f.isFile && f.name.endsWith(".wav") }.orEmpty()
+        if (files.isEmpty()) return
+        val grouped = HashMap<Int, MutableList<File>>()
+        for (f in files) {
+            val prefixNum = f.name.substringBefore('_').toIntOrNull() ?: continue
+            if (prefixNum >= 1) {
+                grouped.getOrPut(prefixNum) { ArrayList() }.add(f)
+            }
+        }
+        val order = compareByDescending<File> { it.lastModified() }.thenByDescending { it.name }
+        for ((seqOneBased, list) in grouped) {
+            list.sortWith(order)
+            val deque = ArrayDeque<String>(list.size)
+            for (f in list) deque.addLast(f.name)
+            state.wavFilesBySeqOneBased[seqOneBased] = deque
+        }
+    }
+
+    private fun getOrLoadStateForWriteLocked(
+        capsuleDir: File,
+        defaultNow: Long
+    ): CapsuleMemoryState {
+        val key = capsuleKey(capsuleDir)
+        val cached = capsuleStates[key]
+        if (cached != null && isCachedStateFresh(capsuleDir, cached)) {
+            return cached
+        }
+        val loaded = loadStateFromDisk(capsuleDir, defaultNow = defaultNow, populateWavCache = true)
+            ?: CapsuleMemoryState(
+                sessionCode = "",
+                projectName = capsuleDir.name,
+                speakerName = S.common.defaultSpeakerFallback,
+                speakerGender = "",
+                speakerAge = 0,
+                speakerDialect = "",
+                createdAtMs = defaultNow,
+                updatedAtMs = defaultNow,
+                hasBaseManifestOnDisk = false
+            ).also {
+                populateWavCacheFromDir(File(capsuleDir, "wav"), it)
+            }
+        capsuleStates[key] = loaded
+        return loaded
+    }
+
+    private fun getOrLoadStateReadOnlyLocked(capsuleDir: File): CapsuleMemoryState? {
+        val key = capsuleKey(capsuleDir)
+        val cached = capsuleStates[key]
+        if (cached != null && isCachedStateFresh(capsuleDir, cached)) {
+            return cached
+        }
+        return loadStateFromDisk(capsuleDir, populateWavCache = false)
+    }
+
+    private fun writeFullManifestAndClearJournalLocked(
+        capsuleDir: File,
+        state: CapsuleMemoryState
+    ) {
+        val manifestFile = File(capsuleDir, MANIFEST_FILE_NAME)
+        val journalFile = File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME)
+        val sortedEntries = state.entriesBySeq.values.sortedBy { it.seqPos }
+        val wordsJson = JSONArray()
+        sortedEntries.forEach { wordsJson.put(it.toJson()) }
+
+        val manifestOut = JSONObject().apply {
+            put("version", 1)
+            put("sessionCode", state.sessionCode)
+            put("projectName", state.projectName)
+            put("speakerName", state.speakerName)
+            put("speakerGender", state.speakerGender)
+            put("speakerAge", state.speakerAge)
+            put("speakerDialect", state.speakerDialect)
+            put("createdAtMs", state.createdAtMs)
+            put("updatedAtMs", state.updatedAtMs)
+            put("words", wordsJson)
+        }
+        val bytes = manifestOut.toString(2).toByteArray(Charsets.UTF_8)
+        writeBytesAtomically(manifestFile, bytes)
+        manifestFullWriteCount.incrementAndGet()
+        manifestFullBytesWritten.addAndGet(bytes.size.toLong())
+
+        if (journalFile.exists()) {
+            runCatching { journalFile.delete() }
+        }
+        state.hasBaseManifestOnDisk = true
+        state.baseManifestLength = manifestFile.length()
+        state.baseManifestLastModified = manifestFile.lastModified()
+        state.journalEntryCount = 0
+        state.journalByteSize = 0L
+        state.journalLastModified = 0L
+        state.journalHadCorruptLine = false
+    }
+
+    private fun appendJournalRecordLocked(
+        capsuleDir: File,
+        state: CapsuleMemoryState,
+        entry: CapsuleWordEntry
+    ) {
+        val journalFile = File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME)
+        val record = JSONObject().apply {
+            put("op", "take")
+            put("sessionCode", state.sessionCode)
+            put("projectName", state.projectName)
+            put("speakerName", state.speakerName)
+            put("speakerGender", state.speakerGender)
+            put("speakerAge", state.speakerAge)
+            put("speakerDialect", state.speakerDialect)
+            put("updatedAtMs", state.updatedAtMs)
+            put("entry", entry.toJson())
+        }
+        val lineBytes = (record.toString() + "\n").toByteArray(Charsets.UTF_8)
+        FileOutputStream(journalFile, true).use { fos ->
+            fos.write(lineBytes)
+            fos.flush()
+            runCatching { fos.fd.sync() }
+        }
+        journalAppendCount.incrementAndGet()
+        journalBytesWritten.addAndGet(lineBytes.size.toLong())
+        state.journalEntryCount += 1
+        state.journalByteSize = journalFile.length()
+        state.journalLastModified = journalFile.lastModified()
+        state.journalHadCorruptLine = false
+    }
+
+    private fun compactJournalIfPresentLocked(capsuleDir: File): Boolean {
+        val journalFile = File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME)
+        if (!journalFile.exists()) return false
+        val state = getOrLoadStateForWriteLocked(capsuleDir, System.currentTimeMillis())
+        writeFullManifestAndClearJournalLocked(capsuleDir, state)
+        return true
+    }
 
     private fun resolveSafeWavInDir(wavDir: File, fileName: String): File? {
         if (fileName.isBlank() || fileName.contains('/') || fileName.contains('\\') || fileName.contains("..")) {
@@ -202,10 +542,9 @@ object WirelessSessionArchiveManager {
         }
     }
 
-    private fun copyFileAtomically(source: File, target: File) {
-        val parent = target.parentFile ?: throw IOException("Missing parent dir for ${target.path}")
-        parent.mkdirs()
-        val tmp = File(parent, ".${target.name}.${System.nanoTime()}.tmp")
+    private fun stageFileCopyToTemp(source: File, parentDir: File, targetName: String): File {
+        parentDir.mkdirs()
+        val tmp = File(parentDir, ".${targetName}.${System.nanoTime()}.tmp")
         try {
             FileInputStream(source).use { fis ->
                 FileOutputStream(tmp).use { fos ->
@@ -219,6 +558,17 @@ object WirelessSessionArchiveManager {
                     runCatching { fos.fd.sync() }
                 }
             }
+            return tmp
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
+    }
+
+    private fun copyFileAtomically(source: File, target: File) {
+        val parent = target.parentFile ?: throw IOException("Missing parent dir for ${target.path}")
+        val tmp = stageFileCopyToTemp(source, parent, target.name)
+        try {
             atomicMoveFile(tmp, target)
         } catch (t: Throwable) {
             runCatching { tmp.delete() }
@@ -270,124 +620,135 @@ object WirelessSessionArchiveManager {
             }
         }
 
+        val wavDir = File(capsuleDir, "wav").apply { mkdirs() }
+        val seqOneBased = (seqPos + 1).coerceAtLeast(1)
+        val safeWord = sanitizeSegment(wordText)
+            .ifBlank { S.wireless.capsuleWordFallback.withArgs("index" to seqOneBased) }
+            .take(20)
+        val safeRem = sanitizeSegment(wordRemark).take(12)
+        val seqSuffix = wavSeqCounter.incrementAndGet()
+        val wavName = buildString {
+            append(String.format(Locale.US, "%04d", seqOneBased))
+            append("_")
+            append(safeWord)
+            if (safeRem.isNotEmpty()) {
+                append("_")
+                append(safeRem)
+            }
+            append("_")
+            append(now)
+            append("-")
+            append(String.format(Locale.US, "%06d", seqSuffix))
+            append(".wav")
+        }
+        val targetWav = File(wavDir, wavName)
+
+        // Compute snapshot fingerprint and stage WAV copy outside rwLock.writeLock()
+        val incomingFingerprint = if (allSnapshotWords.isNotEmpty()) {
+            computeSnapshotFingerprint(allSnapshotWords)
+        } else {
+            null
+        }
+        val stagedTmpWav = stageFileCopyToTemp(sourceWavFile, wavDir, targetWav.name)
+
         val rwLock = lockForCapsule(capsuleDir)
-        val destWav = rwLock.writeLock().withLock {
-            capsuleDir.mkdirs()
-            val wavDir = File(capsuleDir, "wav").apply { mkdirs() }
-
-            val seqOneBased = (seqPos + 1).coerceAtLeast(1)
-            val safeWord = sanitizeSegment(wordText).ifBlank { S.wireless.capsuleWordFallback.withArgs("index" to seqOneBased) }.take(20)
-            val safeRem = sanitizeSegment(wordRemark).take(12)
-            val seqSuffix = wavSeqCounter.incrementAndGet()
-            val wavName = buildString {
-                append(String.format(Locale.US, "%04d", seqOneBased))
-                append("_")
-                append(safeWord)
-                if (safeRem.isNotEmpty()) {
-                    append("_")
-                    append(safeRem)
-                }
-                append("_")
-                append(now)
-                append("-")
-                append(String.format(Locale.US, "%06d", seqSuffix))
-                append(".wav")
-            }
-
-            val targetWav = File(wavDir, wavName)
-            // Stage WAV into capsule atomically WITHOUT deleting sourceWavFile yet
-            copyFileAtomically(sourceWavFile, targetWav)
-
-            // Load or initialize manifest
-            val manifestFile = File(capsuleDir, MANIFEST_FILE_NAME)
-            val existingJson = if (manifestFile.exists()) {
-                runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
-            } else null
-
-            val createdAtMs = existingJson?.optLong("createdAtMs", now) ?: now
-            val entriesBySeq = LinkedHashMap<Int, CapsuleWordEntry>()
-
-            // Seed existing entries first
-            existingJson?.optJSONArray("words")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val e = CapsuleWordEntry.fromJson(obj)
-                    entriesBySeq[e.seqPos] = e
-                }
-            }
-
-            // Merge full snapshot word skeleton by canonical originalIndex so mid-session shuffling never collides
-            for (sw in allSnapshotWords) {
-                val canonicalSlot = sw.originalIndex.coerceAtLeast(0)
-                val prev = entriesBySeq[canonicalSlot]
-                if (prev == null) {
-                    entriesBySeq[canonicalSlot] = CapsuleWordEntry(
-                        seqPos = canonicalSlot,
-                        text = sw.text,
-                        remark = sw.remark,
-                        groupName = sw.groupName,
-                        speakerNote = sw.speakerNote
-                    )
+        val destWav = try {
+            rwLock.writeLock().withLock {
+                capsuleDir.mkdirs()
+                wavDir.mkdirs()
+                if (stagedTmpWav.exists()) {
+                    atomicMoveFile(stagedTmpWav, targetWav)
                 } else {
-                    entriesBySeq[canonicalSlot] = prev.copy(
-                        text = sw.text.ifBlank { prev.text },
-                        remark = sw.remark.ifBlank { prev.remark },
-                        groupName = sw.groupName.ifBlank { prev.groupName },
-                        speakerNote = sw.speakerNote.ifBlank { prev.speakerNote }
-                    )
+                    copyFileAtomically(sourceWavFile, targetWav)
                 }
-            }
 
-            val prevEntry = entriesBySeq[seqPos]
-            entriesBySeq[seqPos] = CapsuleWordEntry(
-                seqPos = seqPos,
-                text = wordText.ifBlank { prevEntry?.text.orEmpty() },
-                remark = wordRemark.ifBlank { prevEntry?.remark.orEmpty() },
-                groupName = wordGroup.ifBlank { prevEntry?.groupName.orEmpty() },
-                speakerNote = speakerNote.ifBlank { prevEntry?.speakerNote.orEmpty() },
-                wavFileName = targetWav.name,
-                durationMs = eval.totalDurationMs.toLong().coerceAtLeast(100L),
-                qualityStatus = eval.primaryStatus,
-                avgRms = eval.avgSpeechRms,
-                peakAmplitude = eval.peakAmplitude,
-                recordedAtMs = now
-            )
+                val state = getOrLoadStateForWriteLocked(capsuleDir, defaultNow = now)
+                val snapshotChanged = incomingFingerprint != null &&
+                    (!state.hasSnapshotFingerprint || state.snapshotFingerprint != incomingFingerprint)
+                val needsBaseWrite = !state.hasBaseManifestOnDisk || snapshotChanged || state.journalHadCorruptLine
 
-            val sortedEntries = entriesBySeq.values.sortedBy { it.seqPos }
-            val wordsJson = JSONArray()
-            sortedEntries.forEach { wordsJson.put(it.toJson()) }
-
-            val manifestOut = JSONObject().apply {
-                put("version", 1)
-                put("sessionCode", safeCode)
-                put("projectName", projectName.ifBlank { S.wireless.capsuleUnnamedProject })
-                put("speakerName", speakerName.ifBlank { S.common.defaultSpeakerFallback })
-                put("speakerGender", speakerGender)
-                put("speakerAge", speakerAge)
-                put("speakerDialect", speakerDialect)
-                put("createdAtMs", createdAtMs)
-                put("updatedAtMs", now)
-                put("words", wordsJson)
-            }
-            // Commit updated manifest atomically BEFORE removing source or superseded files
-            writeBytesAtomically(manifestFile, manifestOut.toString(2).toByteArray(Charsets.UTF_8))
-
-            // Mark XLSX dirty instead of rebuilding on every single word (avoids O(N^2) I/O amplification)
-            markXlsxDirtyLocked(capsuleDir)
-            File(capsuleDir, CSV_FILE_NAME).takeIf { it.exists() }?.delete()
-
-            // Remove older superseded WAV file for this seqPos if more than 2 takes exist in wavDir
-            val prefixForSeq = String.format(Locale.US, "%04d_", seqOneBased)
-            val seqFiles = wavDir.listFiles { _, name -> name.startsWith(prefixForSeq) && name.endsWith(".wav") }
-                ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
-                .orEmpty()
-            seqFiles.drop(2).forEach { old ->
-                if (old.name != targetWav.name) {
-                    runCatching { old.delete() }
+                if (snapshotChanged || (!state.hasBaseManifestOnDisk && allSnapshotWords.isNotEmpty())) {
+                    // Merge full snapshot word skeleton by canonical originalIndex so mid-session shuffling never collides
+                    for (sw in allSnapshotWords) {
+                        val canonicalSlot = sw.originalIndex.coerceAtLeast(0)
+                        val prev = state.entriesBySeq[canonicalSlot]
+                        if (prev == null) {
+                            state.entriesBySeq[canonicalSlot] = CapsuleWordEntry(
+                                seqPos = canonicalSlot,
+                                text = sw.text,
+                                remark = sw.remark,
+                                groupName = sw.groupName,
+                                speakerNote = sw.speakerNote
+                            )
+                        } else {
+                            state.entriesBySeq[canonicalSlot] = prev.copy(
+                                text = sw.text.ifBlank { prev.text },
+                                remark = sw.remark.ifBlank { prev.remark },
+                                groupName = sw.groupName.ifBlank { prev.groupName },
+                                speakerNote = sw.speakerNote.ifBlank { prev.speakerNote }
+                            )
+                        }
+                    }
+                    if (incomingFingerprint != null) {
+                        state.snapshotFingerprint = incomingFingerprint
+                        state.hasSnapshotFingerprint = true
+                    }
                 }
-            }
 
-            targetWav
+                val prevEntry = state.entriesBySeq[seqPos]
+                val newEntry = CapsuleWordEntry(
+                    seqPos = seqPos,
+                    text = wordText.ifBlank { prevEntry?.text.orEmpty() },
+                    remark = wordRemark.ifBlank { prevEntry?.remark.orEmpty() },
+                    groupName = wordGroup.ifBlank { prevEntry?.groupName.orEmpty() },
+                    speakerNote = speakerNote.ifBlank { prevEntry?.speakerNote.orEmpty() },
+                    wavFileName = targetWav.name,
+                    durationMs = eval.totalDurationMs.toLong().coerceAtLeast(100L),
+                    qualityStatus = eval.primaryStatus,
+                    avgRms = eval.avgSpeechRms,
+                    peakAmplitude = eval.peakAmplitude,
+                    recordedAtMs = now
+                )
+                state.entriesBySeq[seqPos] = newEntry
+                state.sessionCode = safeCode
+                state.projectName = projectName.ifBlank { S.wireless.capsuleUnnamedProject }
+                state.speakerName = speakerName.ifBlank { S.common.defaultSpeakerFallback }
+                state.speakerGender = speakerGender
+                state.speakerAge = speakerAge
+                state.speakerDialect = speakerDialect
+                state.updatedAtMs = now
+
+                if (needsBaseWrite) {
+                    writeFullManifestAndClearJournalLocked(capsuleDir, state)
+                } else {
+                    appendJournalRecordLocked(capsuleDir, state, newEntry)
+                    if (state.journalEntryCount >= JOURNAL_COMPACT_ENTRY_THRESHOLD ||
+                        state.journalByteSize >= JOURNAL_COMPACT_BYTES_THRESHOLD
+                    ) {
+                        writeFullManifestAndClearJournalLocked(capsuleDir, state)
+                    }
+                }
+
+                // Mark XLSX dirty instead of rebuilding on every single word (avoids O(N^2) I/O amplification)
+                markXlsxDirtyLocked(capsuleDir)
+                File(capsuleDir, CSV_FILE_NAME).takeIf { it.exists() }?.delete()
+
+                // Prune older superseded WAV files for this seqPos using cached per-seqPos list (keeping newest 2 takes)
+                val seqQueue = state.wavFilesBySeqOneBased.getOrPut(seqOneBased) { ArrayDeque() }
+                seqQueue.remove(targetWav.name)
+                seqQueue.addFirst(targetWav.name)
+                while (seqQueue.size > 2) {
+                    val oldName = seqQueue.removeLast()
+                    if (oldName != targetWav.name) {
+                        runCatching { File(wavDir, oldName).delete() }
+                    }
+                }
+
+                targetWav
+            }
+        } catch (t: Throwable) {
+            runCatching { stagedTmpWav.delete() }
+            throw t
         }
 
         if (deleteSourceAfterCopy) {
@@ -404,7 +765,8 @@ object WirelessSessionArchiveManager {
     private fun needsXlsxRefresh(capsuleDir: File): Boolean {
         if (!capsuleDir.exists()) return false
         val manifestFile = File(capsuleDir, MANIFEST_FILE_NAME)
-        if (!manifestFile.exists()) return false
+        val journalFile = File(capsuleDir, MANIFEST_JOURNAL_FILE_NAME)
+        if (!manifestFile.exists() && !journalFile.exists()) return false
         if (dirtyXlsxCapsules.contains(capsuleKey(capsuleDir))) return true
         if (File(capsuleDir, XLSX_DIRTY_MARKER).exists()) return true
         val xlsxFile = File(capsuleDir, S.wireless.capsuleXlsxName)
@@ -412,19 +774,13 @@ object WirelessSessionArchiveManager {
     }
 
     private fun ensureChecklistXlsxLocked(capsuleDir: File): Boolean {
-        val manifestFile = File(capsuleDir, MANIFEST_FILE_NAME)
-        if (!manifestFile.exists()) {
+        val state = getOrLoadStateReadOnlyLocked(capsuleDir)
+        if (state == null) {
             dirtyXlsxCapsules.remove(capsuleKey(capsuleDir))
             runCatching { File(capsuleDir, XLSX_DIRTY_MARKER).delete() }
             return false
         }
-        val json = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return false
-        val arr = json.optJSONArray("words") ?: JSONArray()
-        val entries = buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { add(CapsuleWordEntry.fromJson(it)) }
-            }
-        }.sortedBy { it.seqPos }
+        val entries = state.entriesBySeq.values.sortedBy { it.seqPos }
         File(capsuleDir, CSV_FILE_NAME).takeIf { it.exists() }?.delete()
         writeChecklistXlsx(File(capsuleDir, S.wireless.capsuleXlsxName), entries)
         dirtyXlsxCapsules.remove(capsuleKey(capsuleDir))
@@ -436,6 +792,7 @@ object WirelessSessionArchiveManager {
         if (!capsuleDir.exists()) return@withContext false
         val rwLock = lockForCapsule(capsuleDir)
         rwLock.writeLock().withLock {
+            compactJournalIfPresentLocked(capsuleDir)
             if (needsXlsxRefresh(capsuleDir)) {
                 ensureChecklistXlsxLocked(capsuleDir)
             } else {
@@ -449,9 +806,10 @@ object WirelessSessionArchiveManager {
         val dirs = root.listFiles { f -> f.isDirectory }.orEmpty()
         var flushed = 0
         for (dir in dirs) {
-            if (needsXlsxRefresh(dir)) {
+            if (needsXlsxRefresh(dir) || hasPendingJournal(dir)) {
                 val rwLock = lockForCapsule(dir)
                 rwLock.writeLock().withLock {
+                    compactJournalIfPresentLocked(dir)
                     if (needsXlsxRefresh(dir) && ensureChecklistXlsxLocked(dir)) {
                         flushed++
                     }
@@ -546,24 +904,21 @@ object WirelessSessionArchiveManager {
     private fun readCapsuleSummaryLocked(dir: File): WirelessSessionCapsuleSummary? {
         if (!dir.exists()) return null
         val mf = File(dir, MANIFEST_FILE_NAME)
+        val jf = File(dir, MANIFEST_JOURNAL_FILE_NAME)
         val wavDir = File(dir, "wav")
         val wavFiles = wavDir.listFiles { f -> f.isFile && f.name.endsWith(".wav", true) }.orEmpty()
-        if (!mf.exists() && wavFiles.isEmpty()) return null
+        if (!mf.exists() && !jf.exists() && wavFiles.isEmpty()) return null
 
-        val json = if (mf.exists()) {
-            runCatching { JSONObject(mf.readText(Charsets.UTF_8)) }.getOrNull()
-        } else null
+        val state = getOrLoadStateReadOnlyLocked(dir)
 
         val totalBytes = dir.walkTopDown()
             .filter { it.isFile && !isInternalTempOrMarkerFile(it) }
             .sumOf { it.length() }
-        val wordsArr = json?.optJSONArray("words")
         var recordedInManifest = 0
-        val totalWords = wordsArr?.length() ?: wavFiles.size
-        if (wordsArr != null) {
-            for (i in 0 until wordsArr.length()) {
-                val fn = wordsArr.optJSONObject(i)?.optString("wavFileName", "") ?: continue
-                if (resolveSafeWavInDir(wavDir, fn) != null) {
+        val totalWords = state?.entriesBySeq?.size ?: wavFiles.size
+        if (state != null) {
+            for (entry in state.entriesBySeq.values) {
+                if (entry.wavFileName.isNotBlank() && resolveSafeWavInDir(wavDir, entry.wavFileName) != null) {
                     recordedInManifest++
                 }
             }
@@ -573,17 +928,17 @@ object WirelessSessionArchiveManager {
         return WirelessSessionCapsuleSummary(
             folderName = dir.name,
             capsuleDir = dir,
-            sessionCode = json?.optString("sessionCode", "") ?: "",
-            projectName = json?.optString("projectName", dir.name) ?: dir.name,
-            speakerName = json?.optString("speakerName", S.common.defaultSpeakerFallback) ?: S.common.defaultSpeakerFallback,
-            speakerGender = json?.optString("speakerGender", "") ?: "",
-            speakerAge = json?.optInt("speakerAge", 0) ?: 0,
-            speakerDialect = json?.optString("speakerDialect", "") ?: "",
+            sessionCode = state?.sessionCode ?: "",
+            projectName = state?.projectName ?: dir.name,
+            speakerName = state?.speakerName ?: S.common.defaultSpeakerFallback,
+            speakerGender = state?.speakerGender ?: "",
+            speakerAge = state?.speakerAge ?: 0,
+            speakerDialect = state?.speakerDialect ?: "",
             totalWordsInSnapshot = totalWords.coerceAtLeast(recCount),
             recordedTakeCount = recCount,
             totalBytes = totalBytes,
-            createdAtMs = json?.optLong("createdAtMs", dir.lastModified()) ?: dir.lastModified(),
-            updatedAtMs = json?.optLong("updatedAtMs", dir.lastModified()) ?: dir.lastModified()
+            createdAtMs = state?.createdAtMs ?: dir.lastModified(),
+            updatedAtMs = state?.updatedAtMs ?: dir.lastModified()
         )
     }
 
@@ -594,6 +949,7 @@ object WirelessSessionArchiveManager {
             rwLock.writeLock().lock()
             try {
                 if (!capsuleDir.exists()) return@withContext 0
+                compactJournalIfPresentLocked(capsuleDir)
                 if (needsXlsxRefresh(capsuleDir)) {
                     ensureChecklistXlsxLocked(capsuleDir)
                 }
@@ -653,6 +1009,13 @@ object WirelessSessionArchiveManager {
                 val updatedAt: Long,
                 val entries: List<CapsuleWordEntry>
             )
+
+            // Compact pending journal atomically before reading snapshot
+            if (hasPendingJournal(capsuleDir)) {
+                rwLock.writeLock().withLock {
+                    compactJournalIfPresentLocked(capsuleDir)
+                }
+            }
 
             // Read manifest and WAV metadata under readLock (never across suspend calls)
             val snap = rwLock.readLock().withLock {
@@ -834,7 +1197,9 @@ object WirelessSessionArchiveManager {
     suspend fun deleteCapsule(capsuleDir: File): Boolean = withContext(Dispatchers.IO) {
         val rwLock = lockForCapsule(capsuleDir)
         rwLock.writeLock().withLock {
-            dirtyXlsxCapsules.remove(capsuleKey(capsuleDir))
+            val key = capsuleKey(capsuleDir)
+            dirtyXlsxCapsules.remove(key)
+            capsuleStates.remove(key)
             if (!capsuleDir.exists()) return@withContext false
             capsuleDir.deleteRecursively()
         }
