@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -124,6 +125,90 @@ data class WordEditorUiItem(
     val groupName: String = "",
     val imagePath: String = ""
 )
+
+internal data class BatchImageMergeResult(
+    val items: List<WordEditorUiItem>,
+    val matchedCount: Int,
+    val createdCount: Int
+)
+
+internal fun mergeBatchImportedImages(
+    currentDrafts: List<WordEditorUiItem>,
+    ingestedList: List<Pair<ParsedWord, String>>
+): BatchImageMergeResult {
+    val result = ArrayList<WordEditorUiItem>(currentDrafts.size + ingestedList.size)
+    result.addAll(currentDrafts)
+    if (ingestedList.isEmpty()) {
+        return BatchImageMergeResult(items = result, matchedCount = 0, createdCount = 0)
+    }
+
+    val unpicturedIndicesByText = HashMap<String, ArrayDeque<Int>>(currentDrafts.size)
+    val firstIndexByText = HashMap<String, Int>(currentDrafts.size + ingestedList.size)
+
+    for (idx in result.indices) {
+        val item = result[idx]
+        val trimmedText = item.text.trim()
+        firstIndexByText.putIfAbsent(trimmedText, idx)
+        if (item.imagePath.isBlank()) {
+            unpicturedIndicesByText.getOrPut(trimmedText) { ArrayDeque() }.addLast(idx)
+        }
+    }
+
+    var matchedCount = 0
+    var createdCount = 0
+    val updatedIndicesInBatch = HashSet<Int>(ingestedList.size)
+
+    for ((parsed, staged) in ingestedList) {
+        val targetWordText = parsed.text.trim()
+        val unpicturedQueue = unpicturedIndicesByText[targetWordText]
+        val unpicturedMatchIdx = if (unpicturedQueue != null && unpicturedQueue.isNotEmpty()) {
+            if (staged.isBlank()) unpicturedQueue.first() else unpicturedQueue.removeFirst()
+        } else {
+            -1
+        }
+        val matchIdx = if (unpicturedMatchIdx >= 0) {
+            unpicturedMatchIdx
+        } else {
+            firstIndexByText[targetWordText]?.takeIf { it !in updatedIndicesInBatch } ?: -1
+        }
+
+        if (matchIdx >= 0) {
+            val existing = result[matchIdx]
+            result[matchIdx] = existing.copy(
+                imagePath = staged,
+                remark = existing.remark.ifBlank { parsed.remark },
+                groupName = existing.groupName.ifBlank { parsed.groupName }
+            )
+            if (unpicturedMatchIdx < 0 && staged.isBlank()) {
+                unpicturedIndicesByText.getOrPut(targetWordText) { ArrayDeque() }.addLast(matchIdx)
+            }
+            updatedIndicesInBatch.add(matchIdx)
+            matchedCount++
+        } else {
+            val newIndex = result.size
+            result.add(
+                WordEditorUiItem(
+                    existingWordId = null,
+                    text = targetWordText,
+                    remark = parsed.remark,
+                    groupName = parsed.groupName,
+                    imagePath = staged
+                )
+            )
+            firstIndexByText.putIfAbsent(targetWordText, newIndex)
+            if (staged.isBlank()) {
+                unpicturedIndicesByText.getOrPut(targetWordText) { ArrayDeque() }.addLast(newIndex)
+            }
+            createdCount++
+        }
+    }
+
+    return BatchImageMergeResult(
+        items = result,
+        matchedCount = matchedCount,
+        createdCount = createdCount
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -527,67 +612,42 @@ fun WordListEditorScreen(
                 }
                 editTab = 0
                 isBatchImportingImages = true
-                val ingestedList = withContext(Dispatchers.IO) {
-                    val result = ArrayList<Pair<ParsedWord, String>>(uris.size)
-                    for ((idx, uri) in uris.withIndex()) {
-                        val displayName = WordImageManager.getUriDisplayName(context, uri)
-                        val staged = WordImageManager.stageImageFromUri(context, uri) ?: continue
-                        val parsed = WordImageManager.parseWordFromImageFileName(
-                            rawFileName = displayName,
-                            fallbackIndex = draftItems.size + idx + 1,
-                            wordAndRemarkParser = { raw ->
-                                val first = viewModel.parseImportTextToParsedWords(raw).firstOrNull()
-                                if (first != null) first.text to first.remark else raw to ""
-                            }
-                        )
-                        result.add(parsed to staged)
-                    }
-                    result
-                }
-                isBatchImportingImages = false
-                if (ingestedList.isEmpty()) {
-                    Toast.makeText(context, S.wordEditor.readSelectedImageFailedToast, Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-                var matchedCount = 0
-                var createdCount = 0
-                val updatedIndicesInBatch = HashSet<Int>()
-                for ((parsed, staged) in ingestedList) {
-                    val targetWordText = parsed.text.trim()
-                    val unpicturedMatchIdx = draftItems.indexOfFirst {
-                        it.text.trim() == targetWordText && it.imagePath.isBlank()
-                    }
-                    val matchIdx = if (unpicturedMatchIdx >= 0) {
-                        unpicturedMatchIdx
-                    } else {
-                        draftItems.indexOfFirst { idxItem ->
-                            idxItem.text.trim() == targetWordText
-                        }.takeIf { it >= 0 && it !in updatedIndicesInBatch } ?: -1
-                    }
-
-                    if (matchIdx >= 0) {
-                        val existing = draftItems[matchIdx]
-                        draftItems[matchIdx] = existing.copy(
-                            imagePath = staged,
-                            remark = existing.remark.ifBlank { parsed.remark },
-                            groupName = existing.groupName.ifBlank { parsed.groupName }
-                        )
-                        updatedIndicesInBatch.add(matchIdx)
-                        matchedCount++
-                    } else {
-                        draftItems.add(
-                            WordEditorUiItem(
-                                existingWordId = null,
-                                text = targetWordText,
-                                remark = parsed.remark,
-                                groupName = parsed.groupName,
-                                imagePath = staged
+                val mergeResult = try {
+                    val initialDraftSize = draftItems.size
+                    val ingestedList = withContext(Dispatchers.IO) {
+                        val result = ArrayList<Pair<ParsedWord, String>>(uris.size)
+                        for ((idx, uri) in uris.withIndex()) {
+                            val displayName = WordImageManager.getUriDisplayName(context, uri)
+                            val staged = WordImageManager.stageImageFromUri(context, uri) ?: continue
+                            val parsed = WordImageManager.parseWordFromImageFileName(
+                                rawFileName = displayName,
+                                fallbackIndex = initialDraftSize + idx + 1,
+                                wordAndRemarkParser = { raw ->
+                                    val first = viewModel.parseImportTextToParsedWords(raw).firstOrNull()
+                                    if (first != null) first.text to first.remark else raw to ""
+                                }
                             )
-                        )
-                        createdCount++
+                            result.add(parsed to staged)
+                        }
+                        result
                     }
+                    if (ingestedList.isEmpty()) {
+                        Toast.makeText(context, S.wordEditor.readSelectedImageFailedToast, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val currentDrafts = draftItems.toList()
+                    val merged = withContext(Dispatchers.Default) {
+                        mergeBatchImportedImages(currentDrafts, ingestedList)
+                    }
+                    Snapshot.withMutableSnapshot {
+                        draftItems.clear()
+                        draftItems.addAll(merged.items)
+                    }
+                    merged
+                } finally {
+                    isBatchImportingImages = false
                 }
-                if (projectName.isBlank() && createdCount > 0) {
+                if (projectName.isBlank() && mergeResult.createdCount > 0) {
                     projectName = S.wordEditor.pictureProjectDefaultName
                 }
                 enablePicturePrompts = true
@@ -596,9 +656,9 @@ fun WordListEditorScreen(
                 Toast.makeText(
                     context,
                     S.wordEditor.batchImagesImportedToast.withArgs(
-                        "total" to (matchedCount + createdCount),
-                        "matched" to matchedCount,
-                        "created" to createdCount
+                        "total" to (mergeResult.matchedCount + mergeResult.createdCount),
+                        "matched" to mergeResult.matchedCount,
+                        "created" to mergeResult.createdCount
                     ),
                     Toast.LENGTH_LONG
                 ).show()
