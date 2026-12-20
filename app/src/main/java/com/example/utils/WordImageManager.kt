@@ -300,8 +300,17 @@ object WordImageManager {
     /**
      * Commits a draft/staged or existing `rawImagePath` into `project_<projectId>/images/<fileName>`
      * and returns the clean `<fileName>` to persist in `Word.imagePath`.
+     *
+     * @param deleteStagedSource When `false`, keeps the staged source file under `draft_word_images/`
+     * intact so callers can commit DB rows first and clean up staged files via [deleteStagedImageSync]
+     * only after the transaction succeeds.
      */
-    fun commitImageToProjectSync(context: Context, projectId: Long, rawImagePath: String): String {
+    fun commitImageToProjectSync(
+        context: Context,
+        projectId: Long,
+        rawImagePath: String,
+        deleteStagedSource: Boolean = true
+    ): String {
         val clean = rawImagePath.trim()
         if (clean.isEmpty() || projectId <= 0L) return ""
         val projImgDir = getProjectImagesDir(context, projectId).apply { mkdirs() }
@@ -314,9 +323,13 @@ object WordImageManager {
             if (src.exists() && src.isFile) {
                 runCatching {
                     src.copyTo(dst, overwrite = true)
-                    src.delete()
+                    if (deleteStagedSource) {
+                        src.delete()
+                    }
                 }
-                invalidatePath(src.absolutePath)
+                if (deleteStagedSource) {
+                    invalidatePath(src.absolutePath)
+                }
             }
             if (dst.exists() && dst.length() > 0L) {
                 invalidatePath(dst.absolutePath)
@@ -340,6 +353,21 @@ object WordImageManager {
                     clean
                 }
             }
+        }
+    }
+
+    /**
+     * Deletes a staged draft image file after its project commit transaction has succeeded.
+     */
+    fun deleteStagedImageSync(context: Context, rawImagePath: String) {
+        val clean = rawImagePath.trim()
+        if (!clean.startsWith(STAGED_PREFIX)) return
+        val fileName = clean.removePrefix(STAGED_PREFIX).substringAfterLast('/').substringAfterLast('\\')
+        if (fileName.isBlank()) return
+        val src = File(getDraftStagingDir(context), fileName)
+        if (src.exists() && src.isFile) {
+            runCatching { src.delete() }
+            invalidatePath(src.absolutePath)
         }
     }
 
