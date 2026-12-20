@@ -1680,7 +1680,8 @@ fun SingleWordDynamicVowelCard(
 fun DrawScope.drawInterSyllableDashedLink(
     from: Offset,
     to: Offset,
-    color: Color
+    color: Color,
+    arrowPath: Path = Path()
 ) {
     val dx = to.x - from.x
     val dy = to.y - from.y
@@ -1702,14 +1703,15 @@ fun DrawScope.drawInterSyllableDashedLink(
         end = endPt,
         strokeWidth = 1.6.dp.toPx(),
         cap = StrokeCap.Round,
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 6f), 0f)
+        pathEffect = VOWEL_INTER_SYLLABLE_LINK_DASH
     )
     drawDirectedArrowHead(
         from = startPt,
         to = endPt,
         color = color,
         headLenPx = 6.8.dp.toPx(),
-        headHalfWidthPx = 3.6.dp.toPx()
+        headHalfWidthPx = 3.6.dp.toPx(),
+        outPath = arrowPath
     )
 }
 
@@ -1850,13 +1852,13 @@ fun DrawScope.drawSyllableVowelElement(
     )
 }
 
-fun buildSmoothVowelCurvePath(points: List<Offset>): Path {
-    val path = Path()
-    if (points.isEmpty()) return path
-    path.moveTo(points[0].x, points[0].y)
+fun buildSmoothVowelCurvePath(points: List<Offset>, outPath: Path = Path()): Path {
+    outPath.reset()
+    if (points.isEmpty()) return outPath
+    outPath.moveTo(points[0].x, points[0].y)
     if (points.size == 2) {
-        path.lineTo(points[1].x, points[1].y)
-        return path
+        outPath.lineTo(points[1].x, points[1].y)
+        return outPath
     }
     for (i in 0 until points.size - 1) {
         val p0 = points[(i - 1).coerceAtLeast(0)]
@@ -1868,9 +1870,37 @@ fun buildSmoothVowelCurvePath(points: List<Offset>): Path {
         val cp1y = p1.y + (p2.y - p0.y) / 6f
         val cp2x = p2.x - (p3.x - p1.x) / 6f
         val cp2y = p2.y - (p3.y - p1.y) / 6f
-        path.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
+        outPath.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
     }
-    return path
+    return outPath
+}
+
+internal fun buildSmoothVowelCurvePath(
+    xs: FloatArray,
+    ys: FloatArray,
+    count: Int,
+    outPath: Path = Path()
+): Path {
+    outPath.reset()
+    if (count <= 0) return outPath
+    outPath.moveTo(xs[0], ys[0])
+    if (count == 2) {
+        outPath.lineTo(xs[1], ys[1])
+        return outPath
+    }
+    val lastIdx = count - 1
+    for (i in 0 until lastIdx) {
+        val i0 = if (i > 0) i - 1 else 0
+        val i2 = i + 1
+        val i3 = if (i + 2 <= lastIdx) i + 2 else lastIdx
+
+        val cp1x = xs[i] + (xs[i2] - xs[i0]) / 6f
+        val cp1y = ys[i] + (ys[i2] - ys[i0]) / 6f
+        val cp2x = xs[i2] - (xs[i3] - xs[i]) / 6f
+        val cp2y = ys[i2] - (ys[i3] - ys[i]) / 6f
+        outPath.cubicTo(cp1x, cp1y, cp2x, cp2y, xs[i2], ys[i2])
+    }
+    return outPath
 }
 
 fun DrawScope.drawDirectedArrowHead(
@@ -1878,7 +1908,8 @@ fun DrawScope.drawDirectedArrowHead(
     to: Offset,
     color: Color,
     headLenPx: Float,
-    headHalfWidthPx: Float
+    headHalfWidthPx: Float,
+    outPath: Path = Path()
 ) {
     val dx = to.x - from.x
     val dy = to.y - from.y
@@ -1897,11 +1928,10 @@ fun DrawScope.drawDirectedArrowHead(
     val baseX = to.x - ux * headLenPx
     val baseY = to.y - uy * headLenPx
 
-    val arrow = Path().apply {
-        moveTo(to.x, to.y)
-        lineTo(baseX + px * headHalfWidthPx, baseY + py * headHalfWidthPx)
-        lineTo(baseX - px * headHalfWidthPx, baseY - py * headHalfWidthPx)
-        close()
-    }
-    drawPath(path = arrow, color = color, style = Fill)
+    outPath.reset()
+    outPath.moveTo(to.x, to.y)
+    outPath.lineTo(baseX + px * headHalfWidthPx, baseY + py * headHalfWidthPx)
+    outPath.lineTo(baseX - px * headHalfWidthPx, baseY - py * headHalfWidthPx)
+    outPath.close()
+    drawPath(path = outPath, color = color, style = Fill)
 }

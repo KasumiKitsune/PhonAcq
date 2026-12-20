@@ -68,12 +68,13 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import com.example.ui.components.StudioIconButton
 import com.example.ui.components.studioClickable
 
 private const val ELLIPSE_SEGMENTS = 40
-private val VOWEL_LABEL_TEXT_STYLE = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
 
 private class PrecomputedVowelEllipse(
     val ellipse: VowelConfidenceEllipse,
@@ -99,8 +100,14 @@ internal fun EnhancedMacroVowelSpaceCard(
     report: SpeakerCorpusPhonologyReport,
     playingWordId: Long?,
     onPlayWord: (Word) -> Unit,
-    isDesktopExpanded: Boolean = false
+    isDesktopExpanded: Boolean = false,
+    zoomScaleState: MutableState<Float> = remember { mutableFloatStateOf(1f) },
+    panOffsetState: MutableState<Offset> = remember { mutableStateOf(Offset.Zero) },
+    onOuterBodyRecompose: (() -> Unit)? = null
 ) {
+    if (onOuterBodyRecompose != null) {
+        SideEffect(onOuterBodyRecompose)
+    }
     val context = LocalContext.current
     val vowelOverrideRevision by VowelGlideOverrideStore.overrideRevision.collectAsState()
     val allTokens = report.vowelTokens
@@ -127,11 +134,6 @@ internal fun EnhancedMacroVowelSpaceCard(
     var showPolysyllableLinks by remember(polysyllabicWordCount) {
         mutableStateOf(polysyllabicWordCount in 1..14)
     }
-
-    val zoomScaleState = remember { mutableStateOf(1f) }
-    val panOffsetState = remember { mutableStateOf(Offset.Zero) }
-    var zoomScale by zoomScaleState
-    var panOffset by panOffsetState
 
     val precomputedEllipses = remember(ellipses, useBarkScale) {
         ellipses.map { el ->
@@ -200,7 +202,6 @@ internal fun EnhancedMacroVowelSpaceCard(
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelLayoutCache = remember(textMeasurer, density, allTokens, ellipses) { HashMap<String, TextLayoutResult>(128) }
-    val trapDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -294,13 +295,12 @@ internal fun EnhancedMacroVowelSpaceCard(
             val polyLinkColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.62f)
             val polyLinkHighlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
 
-            // Keep latest interactive screen positions in a plain non-state list so Canvas draw never mutates Compose Snapshot state
-            val renderedHitTargets = remember { ArrayList<Pair<Offset, NormalizedVowelToken>>(128) }
-            var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+            // Keep reusable scratch geometry, hit targets, and canvas size outside Snapshot state
+            val scratch = remember { VowelCanvasScratchBuffers() }
+            val canvasSizeHolder = remember { CanvasIntSizeHolder() }
             val latestZoomState by rememberUpdatedState(zoomScaleState)
             val latestPanState by rememberUpdatedState(panOffsetState)
             val latestOnPlayWord by rememberUpdatedState(onPlayWord)
-            val latestHitTargets by rememberUpdatedState(renderedHitTargets)
 
             Box(
                 modifier = Modifier
@@ -313,7 +313,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(10.dp)
-                        .onSizeChanged { canvasSize = it }
+                        .onSizeChanged { canvasSizeHolder.size = it }
                         .pointerInput(DesktopAdaptiveState.isDesktopPlatform) {
                             if (!DesktopAdaptiveState.isDesktopPlatform) return@pointerInput
                             awaitPointerEventScope {
@@ -353,18 +353,8 @@ internal fun EnhancedMacroVowelSpaceCard(
                         .pointerInput(Unit) {
                             detectTapGestures { tapOffset ->
                                 val hitRadiusPx = 28.dp.toPx()
-                                val targets = latestHitTargets
-                                var nearestTok: NormalizedVowelToken? = null
-                                var nearestDist = Float.MAX_VALUE
-                                for (i in 0 until targets.size) {
-                                    val (pos, tok) = targets[i]
-                                    val d = (pos - tapOffset).getDistance()
-                                    if (d < nearestDist) {
-                                        nearestDist = d
-                                        nearestTok = tok
-                                    }
-                                }
-                                if (nearestTok != null && nearestDist <= hitRadiusPx) {
+                                val nearestTok = scratch.hitTargets.findNearest(tapOffset.x, tapOffset.y, hitRadiusPx)
+                                if (nearestTok != null) {
                                     selectedToken = nearestTok
                                     latestOnPlayWord(nearestTok.word)
                                 } else {
@@ -373,7 +363,13 @@ internal fun EnhancedMacroVowelSpaceCard(
                             }
                         }
                 ) {
-                    renderedHitTargets.clear()
+                    val zoomScale = zoomScaleState.value
+                    val panOffset = panOffsetState.value
+                    val hitTargets = scratch.hitTargets
+                    hitTargets.clear()
+                    scratch.labelPlacer.reset(size.width, size.height)
+
+                    val cullMarginPx = 16.dp.toPx()
                     val padLeft = 24.dp.toPx()
                     val padRight = 38.dp.toPx()
                     val padTop = 24.dp.toPx()
@@ -431,25 +427,23 @@ internal fun EnhancedMacroVowelSpaceCard(
                     val pO = mapHz(510f, 890f)
                     val pA = mapHz(830f, 1320f)
                     val pAE = mapHz(730f, 1750f)
-                    val trapPath = Path().apply {
-                        moveTo(pI.x, pI.y)
-                        lineTo(pU.x, pU.y)
-                        lineTo(pO.x, pO.y)
-                        lineTo(pA.x, pA.y)
-                        lineTo(pAE.x, pAE.y)
-                        close()
-                    }
+                    val trapPath = scratch.trapezoidPath
+                    trapPath.reset()
+                    trapPath.moveTo(pI.x, pI.y)
+                    trapPath.lineTo(pU.x, pU.y)
+                    trapPath.lineTo(pO.x, pO.y)
+                    trapPath.lineTo(pA.x, pA.y)
+                    trapPath.lineTo(pAE.x, pAE.y)
+                    trapPath.close()
                     drawPath(
                         path = trapPath,
                         color = boundaryColor,
-                        style = Stroke(width = 1.2.dp.toPx(), pathEffect = trapDashEffect)
+                        style = Stroke(width = 1.2.dp.toPx(), pathEffect = VOWEL_TRAPEZOID_DASH)
                     )
-
-                    val placedBoxes = ArrayList<androidx.compose.ui.geometry.Rect>()
 
                     // 2. Draw 1-Sigma Confidence Ellipses when enabled (and glideFilter != 2)
                     if (aggregateEllipsesMode && glideFilter != 2) {
-                        val ellipsePath = Path()
+                        val ellipsePath = scratch.ellipsePath
                         precomputedEllipses.forEach { item ->
                             val el = item.ellipse
                             val col = groupColorMap[el.groupKey] ?: chartPalette[0]
@@ -478,13 +472,14 @@ internal fun EnhancedMacroVowelSpaceCard(
 
                             if (!isDim && zoomScale < 1.75f && !isSolo) {
                                 val lblText = "${el.representativeWord} (${el.sampleCount})"
-                                drawNonOverlappingLabel(
+                                drawVowelCanvasLabel(
                                     textMeasurer = textMeasurer,
                                     labelLayoutCache = labelLayoutCache,
                                     text = lblText,
-                                    anchor = centerPx,
+                                    anchorX = centerPx.x,
+                                    anchorY = centerPx.y,
                                     color = col,
-                                    placedBoxes = placedBoxes,
+                                    scratch = scratch,
                                     forceDraw = true
                                 )
                             }
@@ -509,17 +504,32 @@ internal fun EnhancedMacroVowelSpaceCard(
                                 } else {
                                     mapHz(nxt.onsetF1Hz.toFloat(), nxt.onsetF2Hz.toFloat())
                                 }
-                                drawInterSyllableDashedLink(
-                                    from = fromPt,
-                                    to = toPt,
-                                    color = if (isSelectedWord) polyLinkHighlightColor else polyLinkColor
-                                )
+                                if (isBoundsInViewport(
+                                        minX = min(fromPt.x, toPt.x),
+                                        minY = min(fromPt.y, toPt.y),
+                                        maxX = max(fromPt.x, toPt.x),
+                                        maxY = max(fromPt.y, toPt.y),
+                                        viewportWidth = size.width,
+                                        viewportHeight = size.height,
+                                        marginPx = cullMarginPx
+                                    )
+                                ) {
+                                    drawInterSyllableDashedLink(
+                                        from = fromPt,
+                                        to = toPt,
+                                        color = if (isSelectedWord) polyLinkHighlightColor else polyLinkColor,
+                                        arrowPath = scratch.arrowPath
+                                    )
+                                }
                             }
                         }
                     }
 
                     // 3. Draw Individual Monophthongs & Diphthong/Triphthong Smooth Arrow Trajectories
-                    val diphthongsShownPerGroup = HashMap<String, Int>()
+                    val diphthongsShownPerGroup = scratch.diphthongsShownPerGroup
+                    diphthongsShownPerGroup.clear()
+                    val glideX = scratch.glidePointsX
+                    val glideY = scratch.glidePointsY
                     filteredTokens.forEach { tok ->
                         val col = groupColorMap[tok.groupKey] ?: chartPalette[0]
                         val isSolo = soloGroupKey == tok.groupKey
@@ -532,8 +542,11 @@ internal fun EnhancedMacroVowelSpaceCard(
 
                         if (tok.vowelType == VowelGlideType.MONOPHTHONG) {
                             val pt = mapHz(tok.nucleusF1Hz.toFloat(), tok.nucleusF2Hz.toFloat())
+                            if (!isPointInViewport(pt.x, pt.y, size.width, size.height, cullMarginPx)) {
+                                return@forEach
+                            }
                             if (pt.x in -10f..(size.width + 10f) && pt.y in -10f..(size.height + 10f)) {
-                                renderedHitTargets.add(pt to tok)
+                                hitTargets.add(pt.x, pt.y, tok)
                             }
                             val dotAlpha = when {
                                 isSelected -> 1f
@@ -550,13 +563,14 @@ internal fun EnhancedMacroVowelSpaceCard(
                                 center = pt
                             )
                             if (expandDetails && !isDim) {
-                                drawNonOverlappingLabel(
+                                drawVowelCanvasLabel(
                                     textMeasurer = textMeasurer,
                                     labelLayoutCache = labelLayoutCache,
                                     text = tok.displayLabel,
-                                    anchor = pt,
+                                    anchorX = pt.x,
+                                    anchorY = pt.y,
                                     color = onSurfaceColor,
-                                    placedBoxes = placedBoxes,
+                                    scratch = scratch,
                                     forceDraw = isSelected
                                 )
                             }
@@ -566,27 +580,57 @@ internal fun EnhancedMacroVowelSpaceCard(
                             diphthongsShownPerGroup[tok.groupKey] = grpShown + 1
 
                             if (showFullArrow) {
-                                val ptsScreen = if (tok.anchorsHz.size >= 4) {
-                                    listOf(
-                                        mapHz(tok.anchorsHz[0].first.toFloat(), tok.anchorsHz[0].second.toFloat()),
-                                        mapHz(tok.anchorsHz[tok.anchorsHz.size / 3].first.toFloat(), tok.anchorsHz[tok.anchorsHz.size / 3].second.toFloat()),
-                                        mapHz(tok.anchorsHz[(tok.anchorsHz.size * 2) / 3].first.toFloat(), tok.anchorsHz[(tok.anchorsHz.size * 2) / 3].second.toFloat()),
-                                        mapHz(tok.anchorsHz.last().first.toFloat(), tok.anchorsHz.last().second.toFloat())
-                                    )
+                                val ptCount: Int
+                                if (tok.anchorsHz.size >= 4) {
+                                    ptCount = 4
+                                    val a0 = tok.anchorsHz[0]
+                                    val a1 = tok.anchorsHz[tok.anchorsHz.size / 3]
+                                    val a2 = tok.anchorsHz[(tok.anchorsHz.size * 2) / 3]
+                                    val a3 = tok.anchorsHz.last()
+                                    val p0 = mapHz(a0.first.toFloat(), a0.second.toFloat())
+                                    val p1 = mapHz(a1.first.toFloat(), a1.second.toFloat())
+                                    val p2 = mapHz(a2.first.toFloat(), a2.second.toFloat())
+                                    val p3 = mapHz(a3.first.toFloat(), a3.second.toFloat())
+                                    glideX[0] = p0.x; glideY[0] = p0.y
+                                    glideX[1] = p1.x; glideY[1] = p1.y
+                                    glideX[2] = p2.x; glideY[2] = p2.y
+                                    glideX[3] = p3.x; glideY[3] = p3.y
                                 } else {
-                                    listOf(
-                                        mapHz(tok.onsetF1Hz.toFloat(), tok.onsetF2Hz.toFloat()),
-                                        mapHz(tok.nucleusF1Hz.toFloat(), tok.nucleusF2Hz.toFloat()),
-                                        mapHz(tok.targetF1Hz.toFloat(), tok.targetF2Hz.toFloat())
-                                    )
+                                    ptCount = 3
+                                    val p0 = mapHz(tok.onsetF1Hz.toFloat(), tok.onsetF2Hz.toFloat())
+                                    val p1 = mapHz(tok.nucleusF1Hz.toFloat(), tok.nucleusF2Hz.toFloat())
+                                    val p2 = mapHz(tok.targetF1Hz.toFloat(), tok.targetF2Hz.toFloat())
+                                    glideX[0] = p0.x; glideY[0] = p0.y
+                                    glideX[1] = p1.x; glideY[1] = p1.y
+                                    glideX[2] = p2.x; glideY[2] = p2.y
                                 }
-                                val endPt = ptsScreen.last()
-                                val midPt = ptsScreen[ptsScreen.size / 2]
-                                if (endPt.x in -10f..(size.width + 10f) && endPt.y in -10f..(size.height + 10f)) {
-                                    renderedHitTargets.add(endPt to tok)
+                                var minX = glideX[0]
+                                var maxX = glideX[0]
+                                var minY = glideY[0]
+                                var maxY = glideY[0]
+                                for (idx in 1 until ptCount) {
+                                    val gx = glideX[idx]
+                                    val gy = glideY[idx]
+                                    if (gx < minX) minX = gx
+                                    if (gx > maxX) maxX = gx
+                                    if (gy < minY) minY = gy
+                                    if (gy > maxY) maxY = gy
                                 }
-                                if (midPt.x in -10f..(size.width + 10f) && midPt.y in -10f..(size.height + 10f)) {
-                                    renderedHitTargets.add(midPt to tok)
+                                if (!isBoundsInViewport(minX, minY, maxX, maxY, size.width, size.height, cullMarginPx)) {
+                                    return@forEach
+                                }
+
+                                val lastIdx = ptCount - 1
+                                val midIdx = ptCount / 2
+                                val endX = glideX[lastIdx]
+                                val endY = glideY[lastIdx]
+                                val midX = glideX[midIdx]
+                                val midY = glideY[midIdx]
+                                if (endX in -10f..(size.width + 10f) && endY in -10f..(size.height + 10f)) {
+                                    hitTargets.add(endX, endY, tok)
+                                }
+                                if (midX in -10f..(size.width + 10f) && midY in -10f..(size.height + 10f)) {
+                                    hitTargets.add(midX, midY, tok)
                                 }
 
                                 val alpha = when {
@@ -594,7 +638,7 @@ internal fun EnhancedMacroVowelSpaceCard(
                                     isDim -> 0.12f
                                     else -> 0.86f
                                 }
-                                val path = buildSmoothVowelCurvePath(ptsScreen)
+                                val path = buildSmoothVowelCurvePath(glideX, glideY, ptCount, scratch.curvePath)
                                 if (isSelected) {
                                     drawPath(
                                         path = path,
@@ -611,28 +655,31 @@ internal fun EnhancedMacroVowelSpaceCard(
                                         join = StrokeJoin.Round
                                     )
                                 )
-                                drawCircle(color = vowelPlotSurfaceColor.copy(alpha = alpha), radius = 3.2.dp.toPx(), center = ptsScreen.first())
+                                val startPt = Offset(glideX[0], glideY[0])
+                                drawCircle(color = vowelPlotSurfaceColor.copy(alpha = alpha), radius = 3.2.dp.toPx(), center = startPt)
                                 drawCircle(
                                     color = col.copy(alpha = alpha),
                                     radius = 3.2.dp.toPx(),
-                                    center = ptsScreen.first(),
+                                    center = startPt,
                                     style = Stroke(width = 1.6.dp.toPx())
                                 )
                                 drawDirectedArrowHead(
-                                    from = ptsScreen[ptsScreen.size - 2],
-                                    to = endPt,
+                                    from = Offset(glideX[lastIdx - 1], glideY[lastIdx - 1]),
+                                    to = Offset(endX, endY),
                                     color = col.copy(alpha = alpha),
                                     headLenPx = 8.2.dp.toPx(),
-                                    headHalfWidthPx = 4.4.dp.toPx()
+                                    headHalfWidthPx = 4.4.dp.toPx(),
+                                    outPath = scratch.arrowPath
                                 )
                                 if (!isDim) {
-                                    drawNonOverlappingLabel(
+                                    drawVowelCanvasLabel(
                                         textMeasurer = textMeasurer,
                                         labelLayoutCache = labelLayoutCache,
                                         text = tok.displayLabel,
-                                        anchor = ptsScreen.first(),
+                                        anchorX = glideX[0],
+                                        anchorY = glideY[0],
                                         color = col,
-                                        placedBoxes = placedBoxes,
+                                        scratch = scratch,
                                         forceDraw = isSelected
                                     )
                                 }
@@ -652,69 +699,15 @@ internal fun EnhancedMacroVowelSpaceCard(
                 Text(S.acoustics.cornerBackHighU, fontSize = 10.sp, color = textHintColor, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
                 Text(S.acoustics.cornerCentralLowA, fontSize = 10.sp, color = textHintColor, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
 
-                // Accessible Zoom Controls (+ / - / Reset) for both Touch & Desktop Mouse
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHigh, 0.92f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                    shadowElevation = 0.dp,
+                // Accessible Zoom Controls (+ / - / Reset) isolated in dedicated child composable
+                MacroVowelZoomControls(
+                    zoomScaleState = zoomScaleState,
+                    panOffsetState = panOffsetState,
+                    canvasSizeProvider = { canvasSizeHolder.size },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
-                    ) {
-                        StudioIconButton(
-                            onClick = {
-                                val nz = (zoomScale / 1.35f).coerceAtLeast(1f)
-                                zoomScale = nz
-                                panOffset = clampVowelPan(panOffset, nz, canvasSize.width.toFloat(), canvasSize.height.toFloat())
-                            },
-                            modifier = Modifier
-                                .size(28.dp)
-                                .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                .testTag("vowel_zoom_out")
-                        ) {
-                            Icon(Icons.Default.Remove, contentDescription = S.acoustics.zoomOutVowelDesc, modifier = Modifier.size(15.dp))
-                        }
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            color = if (zoomScale > 1.03f) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                .studioClickable {
-                                    zoomScale = 1f
-                                    panOffset = Offset.Zero
-                                }
-                        ) {
-                            Text(
-                                text = if (zoomScale > 1.03f) String.format(Locale.US, "%.1fx 复位", zoomScale) else String.format(Locale.US, "%.1fx", zoomScale),
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = if (zoomScale > 1.03f) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                            )
-                        }
-                        StudioIconButton(
-                            onClick = {
-                                val nz = (zoomScale * 1.35f).coerceAtMost(3.5f)
-                                zoomScale = nz
-                                panOffset = clampVowelPan(panOffset, nz, canvasSize.width.toFloat(), canvasSize.height.toFloat())
-                            },
-                            modifier = Modifier
-                                .size(28.dp)
-                                .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                                .testTag("vowel_zoom_in")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = S.acoustics.zoomInVowelDesc, modifier = Modifier.size(15.dp))
-                        }
-                    }
-                }
+                )
             }
 
             // Selected Token Inspector Card + Single-Word Vowel Mode Override
@@ -985,60 +978,83 @@ private fun MacroRhymeGroupChip(
     }
 }
 
-/**
- * Collision-aware Canvas text label drawer with Level-of-Detail (LOD) culling:
- * tries 4 candidate offsets around [anchor]; if all 4 collide with already-placed labels and
- * [forceDraw] is false, cleanly skips drawing the text so high-density charts never turn into a blur!
- */
-private fun DrawScope.drawNonOverlappingLabel(
-    textMeasurer: androidx.compose.ui.text.TextMeasurer,
-    labelLayoutCache: MutableMap<String, TextLayoutResult>,
-    text: String,
-    anchor: Offset,
-    color: Color,
-    placedBoxes: MutableList<androidx.compose.ui.geometry.Rect>,
-    forceDraw: Boolean
+@Composable
+private fun MacroVowelZoomControls(
+    zoomScaleState: MutableState<Float>,
+    panOffsetState: MutableState<Offset>,
+    canvasSizeProvider: () -> IntSize,
+    modifier: Modifier = Modifier
 ) {
-    if (anchor.x !in 0f..size.width || anchor.y !in 0f..size.height) return
-
-    val layout = labelLayoutCache.getOrPut(text) {
-        textMeasurer.measure(
-            text = text,
-            style = VOWEL_LABEL_TEXT_STYLE
-        )
+    val isZoomed by remember(zoomScaleState) {
+        derivedStateOf { zoomScaleState.value > 1.03f }
     }
-    val tw = layout.size.width.toFloat()
-    val th = layout.size.height.toFloat()
-    val margin = 3.dp.toPx()
-
-    val candidates = arrayOf(
-        Offset(anchor.x + 6.dp.toPx(), anchor.y - th * 0.5f),
-        Offset(anchor.x - tw - 6.dp.toPx(), anchor.y - th * 0.5f),
-        Offset(anchor.x - tw * 0.5f, anchor.y - th - 5.dp.toPx()),
-        Offset(anchor.x - tw * 0.5f, anchor.y + 5.dp.toPx())
-    )
-
-    for (cand in candidates) {
-        val cx = cand.x.coerceIn(2f, (size.width - tw - 2f).coerceAtLeast(2f))
-        val cy = cand.y.coerceIn(2f, (size.height - th - 2f).coerceAtLeast(2f))
-        val rect = androidx.compose.ui.geometry.Rect(
-            left = cx - margin,
-            top = cy - margin,
-            right = cx + tw + margin,
-            bottom = cy + th + margin
-        )
-        val collides = placedBoxes.any { it.overlaps(rect) }
-        if (!collides) {
-            placedBoxes.add(rect)
-            drawText(textLayoutResult = layout, color = color, topLeft = Offset(cx, cy))
-            return
+    val zoomLabel by remember(zoomScaleState) {
+        derivedStateOf {
+            val z = zoomScaleState.value
+            if (z > 1.03f) String.format(Locale.US, "%.1fx 复位", z) else String.format(Locale.US, "%.1fx", z)
         }
     }
 
-    if (forceDraw) {
-        val fallback = candidates[0]
-        val cx = fallback.x.coerceIn(2f, (size.width - tw - 2f).coerceAtLeast(2f))
-        val cy = fallback.y.coerceIn(2f, (size.height - th - 2f).coerceAtLeast(2f))
-        drawText(textLayoutResult = layout, color = color, topLeft = Offset(cx, cy))
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceContainerHigh, 0.92f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        shadowElevation = 0.dp,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+        ) {
+            StudioIconButton(
+                onClick = {
+                    val nz = (zoomScaleState.value / 1.35f).coerceAtLeast(1f)
+                    zoomScaleState.value = nz
+                    val cSize = canvasSizeProvider()
+                    panOffsetState.value = clampVowelPan(panOffsetState.value, nz, cSize.width.toFloat(), cSize.height.toFloat())
+                },
+                modifier = Modifier
+                    .size(28.dp)
+                    .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                    .testTag("vowel_zoom_out")
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = S.acoustics.zoomOutVowelDesc, modifier = Modifier.size(15.dp))
+            }
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = if (isZoomed) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.extraSmall)
+                    .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                    .studioClickable {
+                        zoomScaleState.value = 1f
+                        panOffsetState.value = Offset.Zero
+                    }
+            ) {
+                Text(
+                    text = zoomLabel,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isZoomed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+            StudioIconButton(
+                onClick = {
+                    val nz = (zoomScaleState.value * 1.35f).coerceAtMost(3.5f)
+                    zoomScaleState.value = nz
+                    val cSize = canvasSizeProvider()
+                    panOffsetState.value = clampVowelPan(panOffsetState.value, nz, cSize.width.toFloat(), cSize.height.toFloat())
+                },
+                modifier = Modifier
+                    .size(28.dp)
+                    .then(if (DesktopAdaptiveState.isDesktopPlatform) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                    .testTag("vowel_zoom_in")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = S.acoustics.zoomInVowelDesc, modifier = Modifier.size(15.dp))
+            }
+        }
     }
 }
