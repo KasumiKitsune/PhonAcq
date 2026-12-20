@@ -151,6 +151,9 @@ interface WordDao {
     @Query("SELECT projectId, COUNT(*) as wordCount FROM words GROUP BY projectId")
     suspend fun getAllProjectWordCounts(): List<ProjectWordCountTuple>
 
+    @Query("SELECT DISTINCT projectId, imagePath FROM words WHERE imagePath IS NOT NULL AND imagePath != ''")
+    suspend fun getAllProjectImagePaths(): List<ProjectImagePathTuple>
+
     @Query("SELECT w.projectId as projectId, r.speakerId as speakerId, COUNT(*) as recordedCount FROM speaker_recordings r JOIN words w ON r.wordId = w.id GROUP BY w.projectId, r.speakerId")
     suspend fun getAllProjectSpeakerRecordingCounts(): List<ProjectSpeakerRecordingCountTuple>
 

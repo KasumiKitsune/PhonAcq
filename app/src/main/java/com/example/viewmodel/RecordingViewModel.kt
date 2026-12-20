@@ -1596,6 +1596,7 @@ class RecordingViewModel(
         val validProjectIds = (projects.map { it.id } + repository.getAllProjectIdsSync()).toHashSet()
 
         val projectStatsMap = HashMap<Long, ProjectStorageStat>(projects.size * 2)
+        var referencedImagesByProject: Map<Long, Set<String>>? = null
 
         for (proj in projects) {
             val projEntries = entriesByProject[proj.id] ?: emptyList()
@@ -1680,9 +1681,10 @@ class RecordingViewModel(
                 }
                 val imagesDir = File(projDir, WordImageManager.IMAGES_SUBDIR)
                 if (imagesDir.exists() && imagesDir.isDirectory) {
-                    val referencedImages = repository.getWordsForProjectSync(proj.id)
-                        .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
-                        .toHashSet()
+                    val imagesMap = referencedImagesByProject ?: repository.getAllProjectImagePathsMap().also {
+                        referencedImagesByProject = it
+                    }
+                    val referencedImages = imagesMap[proj.id].orEmpty()
                     imagesDir.listFiles()?.forEach { imgFile ->
                         if (!imgFile.isFile) return@forEach
                         val len = imgFile.length()
@@ -1848,6 +1850,7 @@ class RecordingViewModel(
             if (dbProjectIds.isEmpty() && entriesByProject.isNotEmpty()) {
                 Log.e(tag, "Abort orphan cleanup: projects table empty while ${entriesByProject.size} project recording groups exist")
             } else {
+                var referencedImagesByProject: Map<Long, Set<String>>? = null
                 extRoot?.listFiles { _, name -> name.startsWith("project_") }?.forEach { dir ->
                     val pid = dir.name.removePrefix("project_").toLongOrNull()
                     if (pid == null || pid !in dbProjectIds) {
@@ -1893,12 +1896,16 @@ class RecordingViewModel(
                                 }
                             }
                         }
-                        val referencedImages = repository.getWordsForProjectSync(pid)
-                            .mapNotNull { it.imagePath.takeIf { p -> p.isNotBlank() } }
-                            .toHashSet()
-                        val (imgFreed, imgCnt) = WordImageManager.pruneUnreferencedProjectImages(context, pid, referencedImages)
-                        freedBytes += imgFreed
-                        deletedCount += imgCnt
+                        val imagesDir = File(dir, WordImageManager.IMAGES_SUBDIR)
+                        if (imagesDir.exists() && imagesDir.isDirectory) {
+                            val imagesMap = referencedImagesByProject ?: repository.getAllProjectImagePathsMap().also {
+                                referencedImagesByProject = it
+                            }
+                            val referencedImages = imagesMap[pid].orEmpty()
+                            val (imgFreed, imgCnt) = WordImageManager.pruneUnreferencedProjectImages(context, pid, referencedImages)
+                            freedBytes += imgFreed
+                            deletedCount += imgCnt
+                        }
                     }
                 }
             }
