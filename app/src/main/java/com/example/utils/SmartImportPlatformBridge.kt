@@ -162,6 +162,9 @@ object SmartImportPlatformBridge {
     private const val MAX_CONSECUTIVE_TRY_AGAIN_AFTER_EOS = 200
     private const val MAX_CONSECUTIVE_IDLE_LOOPS = 500
 
+    @Volatile
+    internal var compressedTranscodeHookForTesting: ((File, File) -> Boolean)? = null
+
     /**
      * Normalizes or transcodes any supported audio file (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg`, `.aiff`)
      * into a canonical 44-byte 16-bit mono PCM `.wav` file on Android.
@@ -173,20 +176,44 @@ object SmartImportPlatformBridge {
     ): Boolean {
         if (!inputFile.exists() || inputFile.length() <= 16L) return false
 
-        // 1. Try pure-Kotlin RIFF/WAVE or AIFF/AIFC PCM/Float normalizer first (instantaneous)
+        // 1. Try pure-Kotlin RIFF/WAVE or AIFF/AIFC PCM/Float normalizer first (instantaneous, uses full CPU pool)
         if (AudioWavNormalizer.tryNormalizeRiffOrAiffToMono16Wav(inputFile, outputWavFile)) {
             return true
         }
 
-        // 2. Decode compressed formats (MP3, M4A/AAC, FLAC, OGG/Opus, AMR) via Android MediaExtractor + MediaCodec
-        var extractor: MediaExtractor? = null
-        var codec: MediaCodec? = null
-        var writer: AudioWavNormalizer.StreamingMono16WavWriter? = null
-        var succeeded = false
         val sameFile = runCatching {
             inputFile.canonicalPath == outputWavFile.canonicalPath
         }.getOrDefault(false)
         if (sameFile) return false
+
+        // 2. Decode compressed formats (MP3, M4A/AAC, FLAC, OGG/Opus, AMR) via Android MediaExtractor + MediaCodec
+        //    bounded by a lower concurrency cap so device MediaCodec slots are not exhausted.
+        return try {
+            AudioBatchWorkerPool.withCompressedTranscodePermit {
+                if (Thread.currentThread().isInterrupted) {
+                    runCatching { outputWavFile.delete() }
+                    return@withCompressedTranscodePermit false
+                }
+                compressedTranscodeHookForTesting?.let { hook ->
+                    return@withCompressedTranscodePermit hook(inputFile, outputWavFile)
+                }
+                transcodeCompressedWithMediaCodec(inputFile, outputWavFile)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            runCatching { outputWavFile.delete() }
+            false
+        }
+    }
+
+    private fun transcodeCompressedWithMediaCodec(
+        inputFile: File,
+        outputWavFile: File
+    ): Boolean {
+        var extractor: MediaExtractor? = null
+        var codec: MediaCodec? = null
+        var writer: AudioWavNormalizer.StreamingMono16WavWriter? = null
+        var succeeded = false
 
         return try {
             extractor = MediaExtractor()

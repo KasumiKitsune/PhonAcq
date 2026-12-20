@@ -21,6 +21,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1995,26 +1996,52 @@ object SmartImportEngine {
         val skippedExistingAudioFileById = HashMap<String, String>()
         val speakerIdByStagedAudioId = HashMap<String, Long>(activeRows.size * 2)
 
-        activeRows.forEachIndexed { idx, row ->
-            currentCoroutineContext().ensureActive()
-            currentStep++
-            onProgress(
-                SmartImportProgress(
-                    fraction = (currentStep.toFloat() / totalSteps).coerceIn(0.12f, 0.95f),
-                    stageMessage = SSmartImport.progressNormalizingAudio.withArgs(
-                        "current" to (idx + 1),
-                        "total" to activeRows.size,
-                        "name" to row.audioItem.displayName
+        data class PlannedAudioImportTask(
+            val audioId: String,
+            val displayName: String,
+            val wordId: Long,
+            val speakerId: Long,
+            val srcTemp: File,
+            val destWavName: String,
+            val destWavFile: File
+        )
+        data class EvaluatedAudioImportResult(
+            val task: PlannedAudioImportTask,
+            val recording: PendingImportedRecording?
+        )
+
+        val baseAudioStep = currentStep
+        val completedAudioSteps = AtomicInteger(0)
+        val progressLock = Any()
+        fun emitMonotonicAudioProgress(displayName: String) {
+            synchronized(progressLock) {
+                val done = completedAudioSteps.incrementAndGet()
+                onProgress(
+                    SmartImportProgress(
+                        fraction = ((baseAudioStep + done).toFloat() / totalSteps).coerceIn(0.12f, 0.95f),
+                        stageMessage = SSmartImport.progressNormalizingAudio.withArgs(
+                            "current" to done,
+                            "total" to activeRows.size,
+                            "name" to displayName
+                        )
                     )
                 )
-            )
+            }
+        }
+
+        // Phase 1 (Sequential): word lookup, speaker lookup, MergeAudioPolicy checks,
+        // prior custom recording backup, and monotonic takeTs assignment.
+        val plannedAudioTasks = ArrayList<PlannedAudioImportTask>(activeRows.size)
+        for (row in activeRows) {
+            currentCoroutineContext().ensureActive()
 
             val wordId = row.targetWordKey?.let { wordIdByCandidateKey[it] }
             val srcTemp = row.audioItem.localTempFile
             if (wordId == null || srcTemp == null || !srcTemp.exists()) {
                 failedAudioIds.add(row.audioItem.id)
                 skippedFiles++
-                return@forEachIndexed
+                emitMonotonicAudioProgress(row.audioItem.displayName)
+                continue
             }
 
             val speakerId = resolveSpeakerIdForName(row.resolvedSpeakerName)
@@ -2032,7 +2059,8 @@ object SmartImportEngine {
                             skippedExistingAudioFileById[row.audioItem.id] = existingRec.recordingFile
                         }
                         skippedFiles++
-                        return@forEachIndexed
+                        emitMonotonicAudioProgress(row.audioItem.displayName)
+                        continue
                     }
                     // Preserve custom-named prior recording in Multi-Take history before overwriting active pointer
                     if (handledPriorCustomRecording.add(pairKey)) {
@@ -2054,37 +2082,90 @@ object SmartImportEngine {
             val takeTs = baseEpoch + (takeCounterOffset++) * 10L
             val destWavName = "word_${wordId}_speaker_${speakerId}_${takeTs}.wav"
             val destWavFile = File(projDir, destWavName)
-
-            val normalizedOk = SmartImportPlatformBridge.transcodeAudioToMono16Wav(
-                context = context,
-                inputFile = srcTemp,
-                outputWavFile = destWavFile
-            )
-            if (!normalizedOk || !destWavFile.exists() || destWavFile.length() <= 44L) {
-                runCatching { destWavFile.delete() }
-                failedAudioIds.add(row.audioItem.id)
-                skippedFiles++
-                return@forEachIndexed
-            }
-
-            val report = SpeechQualityEvaluator.evaluate(destWavFile, lowVolumeThreshold)
-            val durationMs = report.totalDurationMs.toLong().coerceAtLeast(100L)
-            val peak = report.peakAmplitude.coerceIn(0, 32767)
-            val rms = report.avgSpeechRms.coerceAtLeast(0f)
-
-            createdWavFiles.add(destWavFile)
-            pendingAudioIds.add(row.audioItem.id)
-            pendingRecordings.add(
-                PendingImportedRecording(
+            plannedAudioTasks.add(
+                PlannedAudioImportTask(
+                    audioId = row.audioItem.id,
+                    displayName = row.audioItem.displayName,
                     wordId = wordId,
                     speakerId = speakerId,
-                    recordingFile = destWavName,
-                    durationMs = durationMs,
-                    qualityStatus = report.primaryStatus,
-                    avgRms = rms,
-                    peakAmplitude = peak
+                    srcTemp = srcTemp,
+                    destWavName = destWavName,
+                    destWavFile = destWavFile
                 )
             )
+        }
+
+        // Phase 2 (Bounded parallel): transcode/normalize audio and evaluate speech quality.
+        val evaluatedAudioResults = try {
+            AudioBatchWorkerPool.mapOrderedSuspend(plannedAudioTasks) { _, task ->
+                try {
+                    if (Thread.currentThread().isInterrupted) {
+                        runCatching { task.destWavFile.delete() }
+                        throw InterruptedException("SmartImport audio worker cancelled")
+                    }
+                    val normalizedOk = SmartImportPlatformBridge.transcodeAudioToMono16Wav(
+                        context = context,
+                        inputFile = task.srcTemp,
+                        outputWavFile = task.destWavFile
+                    )
+                    if (Thread.currentThread().isInterrupted) {
+                        runCatching { task.destWavFile.delete() }
+                        throw InterruptedException("SmartImport audio worker cancelled")
+                    }
+                    if (!normalizedOk || !task.destWavFile.exists() || task.destWavFile.length() <= 44L) {
+                        runCatching { task.destWavFile.delete() }
+                        emitMonotonicAudioProgress(task.displayName)
+                        return@mapOrderedSuspend EvaluatedAudioImportResult(task = task, recording = null)
+                    }
+
+                    val report = SpeechQualityEvaluator.evaluate(task.destWavFile, lowVolumeThreshold)
+                    if (Thread.currentThread().isInterrupted) {
+                        runCatching { task.destWavFile.delete() }
+                        throw InterruptedException("SmartImport audio worker cancelled")
+                    }
+                    val durationMs = report.totalDurationMs.toLong().coerceAtLeast(100L)
+                    val peak = report.peakAmplitude.coerceIn(0, 32767)
+                    val rms = report.avgSpeechRms.coerceAtLeast(0f)
+
+                    emitMonotonicAudioProgress(task.displayName)
+                    EvaluatedAudioImportResult(
+                        task = task,
+                        recording = PendingImportedRecording(
+                            wordId = task.wordId,
+                            speakerId = task.speakerId,
+                            recordingFile = task.destWavName,
+                            durationMs = durationMs,
+                            qualityStatus = report.primaryStatus,
+                            avgRms = rms,
+                            peakAmplitude = peak
+                        )
+                    )
+                } catch (t: Throwable) {
+                    runCatching { task.destWavFile.delete() }
+                    throw t
+                }
+            }
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                for (task in plannedAudioTasks) {
+                    runCatching { task.destWavFile.delete() }
+                }
+            }
+            throw t
+        }
+        currentStep = baseAudioStep + completedAudioSteps.get()
+
+        // Phase 3 (Sequential): collect evaluated results in exact original activeRows order.
+        for (res in evaluatedAudioResults) {
+            val rec = res.recording
+            if (rec == null) {
+                failedAudioIds.add(res.task.audioId)
+                skippedFiles++
+            } else {
+                createdWavFiles.add(res.task.destWavFile)
+                pendingAudioIds.add(res.task.audioId)
+                pendingRecordings.add(rec)
+            }
         }
 
         val importedWavByStagedAudioId = HashMap<String, String>(pendingRecordings.size * 2)

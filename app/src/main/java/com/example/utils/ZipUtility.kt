@@ -484,12 +484,94 @@ object ZipUtility {
                     )
                 } else null
 
+                val effectiveTgConfig = if (options.exportAsTeproj) {
+                    TextGridFormatConfig.fromPreset(TextGridPreset.PHONTRACER_COMPAT)
+                        .copy(acousticEngineMode = options.textGridConfig.acousticEngineMode)
+                } else {
+                    options.textGridConfig
+                }
+
+                data class RecordedZipWordInput(
+                    val word: Word,
+                    val originalFileName: String,
+                    val file: File,
+                    val parts: List<String>,
+                    val segCount: Int
+                )
+                data class PrecomputedZipWordData(
+                    val input: RecordedZipWordInput,
+                    val exactDurationSec: Double,
+                    val analysisResult: AcousticAnalyzer.AnalysisResult?
+                )
+
+                val recordedInputs = ArrayList<RecordedZipWordInput>(sortedWords.size)
                 for (word in sortedWords) {
                     val originalFileName = word.recordingFile
                     if (!word.isRecorded || originalFileName.isNullOrEmpty()) continue
 
                     val file = File(projectDir, originalFileName)
                     if (!file.exists() || file.length() <= 44L) continue
+
+                    val parts = extractSyllableLabels(word.text)
+                    recordedInputs.add(
+                        RecordedZipWordInput(
+                            word = word,
+                            originalFileName = originalFileName,
+                            file = file,
+                            parts = parts,
+                            segCount = parts.size.coerceAtLeast(1)
+                        )
+                    )
+                }
+
+                val precomputedWords: List<PrecomputedZipWordData> = if (shouldRunAnalysis && speakerPhonologyReport == null) {
+                    AudioBatchWorkerPool.mapOrderedBlocking(recordedInputs) { _, input ->
+                        val exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(input.file)
+                        val analysisResult = AcousticAnalyzer.analyzeByGender(
+                            file = input.file,
+                            speakerGender = speakerGender,
+                            segmentCount = input.segCount,
+                            pitchRange = effectivePitchRange,
+                            segmentLabels = input.parts,
+                            speakerMedianVoicedMs = medianVoicedMs,
+                            engineMode = effectiveTgConfig.acousticEngineMode,
+                            deferFlush = true
+                        )
+                        PrecomputedZipWordData(
+                            input = input,
+                            exactDurationSec = exactDurationSec,
+                            analysisResult = analysisResult
+                        )
+                    }
+                } else {
+                    recordedInputs.map { input ->
+                        val exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(input.file)
+                        val analysisResult = if (shouldRunAnalysis) {
+                            AcousticAnalyzer.analyzeByGender(
+                                file = input.file,
+                                speakerGender = speakerGender,
+                                segmentCount = input.segCount,
+                                pitchRange = effectivePitchRange,
+                                segmentLabels = input.parts,
+                                speakerMedianVoicedMs = medianVoicedMs,
+                                engineMode = effectiveTgConfig.acousticEngineMode,
+                                deferFlush = true
+                            )
+                        } else {
+                            null
+                        }
+                        PrecomputedZipWordData(
+                            input = input,
+                            exactDurationSec = exactDurationSec,
+                            analysisResult = analysisResult
+                        )
+                    }
+                }
+
+                for (precomputed in precomputedWords) {
+                    val word = precomputed.input.word
+                    val originalFileName = precomputed.input.originalFileName
+                    val file = precomputed.input.file
 
                     val idxStr = String.format(Locale.US, "%03d", word.originalIndex + 1)
                     val safeText = sanitizeFileNameComponent(word.text, "word_${word.id}").take(24)
@@ -521,32 +603,9 @@ object ZipUtility {
                         "audio/"
                     }
 
-                    val parts = extractSyllableLabels(word.text)
-                    val segCount = parts.size.coerceAtLeast(1)
-                    val exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(file)
+                    val exactDurationSec = precomputed.exactDurationSec
                     val exactDurationMs = (exactDurationSec * 1000.0).toLong().coerceAtLeast(1L)
-
-                    val effectiveTgConfig = if (options.exportAsTeproj) {
-                        TextGridFormatConfig.fromPreset(TextGridPreset.PHONTRACER_COMPAT)
-                            .copy(acousticEngineMode = options.textGridConfig.acousticEngineMode)
-                    } else {
-                        options.textGridConfig
-                    }
-
-                    val analysisResult = if (shouldRunAnalysis) {
-                        AcousticAnalyzer.analyzeByGender(
-                            file = file,
-                            speakerGender = speakerGender,
-                            segmentCount = segCount,
-                            pitchRange = effectivePitchRange,
-                            segmentLabels = parts,
-                            speakerMedianVoicedMs = medianVoicedMs,
-                            engineMode = effectiveTgConfig.acousticEngineMode,
-                            deferFlush = true
-                        )
-                    } else {
-                        null
-                    }
+                    val analysisResult = precomputed.analysisResult
 
                     val segmentation = if (shouldWriteAudio || options.includePraatTextGrid) {
                         resolveWordSegmentation(
@@ -821,6 +880,7 @@ object ZipUtility {
                 message = msg
             )
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             return ExportSummary(
                 success = false,
@@ -934,12 +994,62 @@ object ZipUtility {
                 val speakerGender = speaker?.gender ?: ""
 
                 val sortedWords = words.sortedBy { it.originalIndex }
+                data class RecordedSimpleWordInput(
+                    val word: Word,
+                    val file: File
+                )
+                data class PrecomputedSimpleWordData(
+                    val word: Word,
+                    val file: File,
+                    val exactDurationSec: Double,
+                    val analysisResult: AcousticAnalyzer.AnalysisResult?
+                )
+
+                val recordedInputs = ArrayList<RecordedSimpleWordInput>(sortedWords.size)
                 for (word in sortedWords) {
                     val originalFileName = word.recordingFile
                     if (!word.isRecorded || originalFileName.isNullOrEmpty()) continue
 
                     val file = File(projectDir, originalFileName)
                     if (!file.exists() || file.length() <= 44L) continue
+                    recordedInputs.add(RecordedSimpleWordInput(word, file))
+                }
+
+                val precomputedWords: List<PrecomputedSimpleWordData> = if (options.includePraatTextGrid) {
+                    AudioBatchWorkerPool.mapOrderedBlocking(recordedInputs) { _, input ->
+                        val exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(input.file)
+                        val parts = extractSyllableLabels(input.word.text)
+                        val segCount = parts.size.coerceAtLeast(1)
+                        val analysisResult = AcousticAnalyzer.analyzeByGender(
+                            file = input.file,
+                            speakerGender = speakerGender,
+                            segmentCount = segCount,
+                            pitchRange = pitchRange,
+                            segmentLabels = parts,
+                            engineMode = options.textGridConfig.acousticEngineMode,
+                            deferFlush = true
+                        )
+                        PrecomputedSimpleWordData(
+                            word = input.word,
+                            file = input.file,
+                            exactDurationSec = exactDurationSec,
+                            analysisResult = analysisResult
+                        )
+                    }
+                } else {
+                    recordedInputs.map { input ->
+                        PrecomputedSimpleWordData(
+                            word = input.word,
+                            file = input.file,
+                            exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(input.file),
+                            analysisResult = null
+                        )
+                    }
+                }
+
+                for (precomputed in precomputedWords) {
+                    val word = precomputed.word
+                    val file = precomputed.file
 
                     val idxStr = String.format(Locale.US, "%03d", word.originalIndex + 1)
                     val safeText = sanitizeFileNameComponent(word.text, "word_${word.id}").take(24)
@@ -949,7 +1059,7 @@ object ZipUtility {
                         "$audioRootFolder/"
                     }
 
-                    val exactDurationSec = AcousticAnalyzer.getExactWavDurationSec(file)
+                    val exactDurationSec = precomputed.exactDurationSec
                     val actualWavZipPath = putUniqueEntry("$audioSubDir${idxStr}_${safeText}.wav").also {
                         writeSanitizedWavToOutputStream(file, zipOut)
                         zipOut.closeEntry()
@@ -957,17 +1067,7 @@ object ZipUtility {
                     }
 
                     if (options.includePraatTextGrid) {
-                        val parts = extractSyllableLabels(word.text)
-                        val segCount = parts.size.coerceAtLeast(1)
-                        val analysisResult = AcousticAnalyzer.analyzeByGender(
-                            file = file,
-                            speakerGender = speakerGender,
-                            segmentCount = segCount,
-                            pitchRange = pitchRange,
-                            segmentLabels = parts,
-                            engineMode = options.textGridConfig.acousticEngineMode,
-                            deferFlush = true
-                        )
+                        val analysisResult = precomputed.analysisResult
                         val tgContent = buildPraatTextGrid(
                             word = word,
                             analysis = analysisResult,
@@ -1063,6 +1163,7 @@ object ZipUtility {
                 message = msg
             )
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             e.printStackTrace()
             return ExportSummary(
                 success = false,
@@ -3009,15 +3110,18 @@ object ZipUtility {
             val stagedRecordings = ArrayList<SpeakerRecording>()
             val stagedNotes = ArrayList<SpeakerWordNote>()
 
-            fun persistImportedWav(
+            data class EvaluatedImportedWavMetrics(
+                val durationMs: Long,
+                val avgRms: Float,
+                val peakAmplitude: Int,
+                val qualityStatus: String
+            )
+
+            fun evaluateImportedWav(
                 destFile: File,
-                destFileName: String,
-                targetWord: Word,
-                spkId: Long,
                 fallbackDurationMs: Long,
-                explicitQualityStatus: String,
-                speakerNote: String
-            ) {
+                explicitQualityStatus: String
+            ): EvaluatedImportedWavMetrics {
                 val report = runCatching { SpeechQualityEvaluator.evaluate(destFile) }.getOrNull()
                 val durMs = when {
                     report != null && report.totalDurationMs > 20 -> report.totalDurationMs.toLong()
@@ -3027,16 +3131,30 @@ object ZipUtility {
                 val avgRms = report?.avgSpeechRms?.takeIf { it.isFinite() && it >= 0f } ?: 0f
                 val peakAmp = report?.peakAmplitude?.coerceIn(0, 32767) ?: 0
                 val qualityStatus = explicitQualityStatus.ifBlank { report?.primaryStatus ?: "正常" }
+                return EvaluatedImportedWavMetrics(
+                    durationMs = durMs,
+                    avgRms = avgRms,
+                    peakAmplitude = peakAmp,
+                    qualityStatus = qualityStatus
+                )
+            }
 
+            fun appendEvaluatedWav(
+                destFileName: String,
+                targetWord: Word,
+                spkId: Long,
+                metrics: EvaluatedImportedWavMetrics,
+                speakerNote: String
+            ) {
                 stagedRecordings.add(
                     SpeakerRecording(
                         wordId = targetWord.id,
                         speakerId = spkId,
                         recordingFile = destFileName,
-                        durationMs = durMs,
-                        qualityStatus = qualityStatus,
-                        avgRms = avgRms,
-                        peakAmplitude = peakAmp
+                        durationMs = metrics.durationMs,
+                        qualityStatus = metrics.qualityStatus,
+                        avgRms = metrics.avgRms,
+                        peakAmplitude = metrics.peakAmplitude
                     )
                 )
                 val cleanNote = speakerNote.trim()
@@ -3088,17 +3206,50 @@ object ZipUtility {
                 return ok
             }
 
-            // Count remaining references to each staged WAV in 6A so we only renameTo/delete on last use
-            val stagedWavRefCount = HashMap<File, Int>()
+            val importBaseEpoch = System.currentTimeMillis()
+            var plannedDestIndex = 0
+
+            data class PlannedArchiveAudioTask(
+                val targetWord: Word,
+                val spkId: Long,
+                val destFileName: String,
+                val destFile: File,
+                val stagedFile: File? = null,
+                val canConsumeInPlace: Boolean = false,
+                val normLongFile: File? = null,
+                val sliceStartSec: Double = 0.0,
+                val sliceEndSec: Double = 0.0,
+                val fallbackDurationMs: Long = 0L,
+                val explicitQualityStatus: String = "",
+                val speakerNote: String = ""
+            )
+            data class EvaluatedArchiveAudioResult(
+                val task: PlannedArchiveAudioTask,
+                val metrics: EvaluatedImportedWavMetrics?
+            )
+
+            // Pre-identify all long-audio sources referenced by Pass 6A slices so no worker deletes them in place
             for (rec in analysisRecords) {
-                if (rec.wavRelPath.isNotBlank()) {
-                    findStagedWav(rec.wavRelPath)?.let { f ->
-                        stagedWavRefCount[f] = (stagedWavRefCount[f] ?: 0) + 1
+                if (rec.wavRelPath.isBlank() &&
+                    rec.longAudioRelPath.isNotBlank() &&
+                    rec.sliceStartSec != null &&
+                    rec.sliceEndSec != null &&
+                    rec.sliceEndSec > rec.sliceStartSec + 0.005
+                ) {
+                    findStagedWav(rec.longAudioRelPath)?.let { rawLong ->
+                        if (rawLong.exists() && rawLong.length() > 44L) {
+                            longAudioSourceFiles.add(rawLong)
+                        }
                     }
                 }
             }
 
-            // 6A. Match WAVs using analysis_results.json / project.json (both independent & long-audio sliced) / 录音汇总表.xlsx
+            // 6A Phase 1 (Sequential planning): word matching, destFileName allocation, stagedWavRefCount ownership,
+            // and shared resolveNormalizedLongAudio preparation.
+            val plannedClaimedWordForSpeaker = HashSet<Pair<Long, Long>>()
+            val plannedStagedWavRefCount = HashMap<File, Int>()
+            val rawPlanned6ATasks = ArrayList<PlannedArchiveAudioTask>(analysisRecords.size)
+
             for (rec in analysisRecords) {
                 currentCoroutineContext().ensureActive()
                 val spkId = speakerCodeToId[rec.speakerCode.trim().uppercase(Locale.US)]
@@ -3109,28 +3260,30 @@ object ZipUtility {
                 val targetWord = insertedByGroupTextOcc[Triple(recGroupNorm, rec.wordText, rec.occurrenceInGroupLabel)]
                     ?: insertedByTextOcc[rec.wordText to rec.occurrenceInLabel]
                     ?: insertedWords.getOrNull(rec.index1Based - 1)?.takeIf { it.text == rec.wordText }
-                    ?: insertedByGroupAndText[recGroupNorm to rec.wordText]?.firstOrNull { (spkId to it.id) !in claimedWordForSpeaker }
-                    ?: insertedByText[rec.wordText]?.firstOrNull { (spkId to it.id) !in claimedWordForSpeaker }
+                    ?: insertedByGroupAndText[recGroupNorm to rec.wordText]?.firstOrNull { (spkId to it.id) !in plannedClaimedWordForSpeaker }
+                    ?: insertedByText[rec.wordText]?.firstOrNull { (spkId to it.id) !in plannedClaimedWordForSpeaker }
                     ?: insertedByText[rec.wordText]?.firstOrNull()
                     ?: continue
 
-                val destFileName = "word_${targetWord.id}_speaker_${spkId}_${System.currentTimeMillis()}_${importedWavCount}.wav"
-                val destFile = File(projectDir, destFileName)
-
-                val writtenOk: Boolean = if (rec.wavRelPath.isNotBlank()) {
+                if (rec.wavRelPath.isNotBlank()) {
                     val stagedFile = findStagedWav(rec.wavRelPath)
-                    if (stagedFile != null) {
-                        val rem = (stagedWavRefCount[stagedFile] ?: 1) - 1
-                        stagedWavRefCount[stagedFile] = rem
-                        if (stagedFile.exists() && stagedFile.length() > 44L) {
-                            consumedStagedFiles.add(stagedFile)
-                            val canConsumeInPlace = rem <= 0 && stagedFile !in longAudioSourceFiles
-                            moveOrNormalizeStagedWav(stagedFile, destFile, canConsumeInPlace)
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
+                    if (stagedFile != null && stagedFile.exists() && stagedFile.length() > 44L) {
+                        consumedStagedFiles.add(stagedFile)
+                        plannedStagedWavRefCount[stagedFile] = (plannedStagedWavRefCount[stagedFile] ?: 0) + 1
+                        plannedClaimedWordForSpeaker.add(spkId to targetWord.id)
+                        val destFileName = "word_${targetWord.id}_speaker_${spkId}_${importBaseEpoch}_${plannedDestIndex++}.wav"
+                        rawPlanned6ATasks.add(
+                            PlannedArchiveAudioTask(
+                                targetWord = targetWord,
+                                spkId = spkId,
+                                destFileName = destFileName,
+                                destFile = File(projectDir, destFileName),
+                                stagedFile = stagedFile,
+                                fallbackDurationMs = rec.durationMs,
+                                explicitQualityStatus = rec.explicitQualityStatus,
+                                speakerNote = rec.speakerNote
+                            )
+                        )
                     }
                 } else if (rec.longAudioRelPath.isNotBlank() &&
                     rec.sliceStartSec != null &&
@@ -3143,35 +3296,110 @@ object ZipUtility {
                         longAudioSourceFiles.add(rawLongFile)
                         val normLong = resolveNormalizedLongAudio(rawLongFile)
                         if (normLong != null) {
-                            AudioWavNormalizer.sliceCanonicalMono16Wav(
-                                canonicalWavFile = normLong,
-                                startSec = rec.sliceStartSec,
-                                endSec = rec.sliceEndSec,
-                                outputWavFile = destFile
+                            plannedClaimedWordForSpeaker.add(spkId to targetWord.id)
+                            val destFileName = "word_${targetWord.id}_speaker_${spkId}_${importBaseEpoch}_${plannedDestIndex++}.wav"
+                            rawPlanned6ATasks.add(
+                                PlannedArchiveAudioTask(
+                                    targetWord = targetWord,
+                                    spkId = spkId,
+                                    destFileName = destFileName,
+                                    destFile = File(projectDir, destFileName),
+                                    normLongFile = normLong,
+                                    sliceStartSec = rec.sliceStartSec,
+                                    sliceEndSec = rec.sliceEndSec,
+                                    fallbackDurationMs = rec.durationMs,
+                                    explicitQualityStatus = rec.explicitQualityStatus,
+                                    speakerNote = rec.speakerNote
+                                )
                             )
-                        } else {
-                            false
                         }
-                    } else {
-                        false
                     }
-                } else {
-                    false
                 }
+            }
 
-                if (writtenOk) {
-                    persistImportedWav(
-                        destFile = destFile,
-                        destFileName = destFileName,
-                        targetWord = targetWord,
-                        spkId = spkId,
-                        fallbackDurationMs = rec.durationMs,
-                        explicitQualityStatus = rec.explicitQualityStatus,
-                        speakerNote = rec.speakerNote
-                    )
+            // Only allow in-place rename/delete when a staged WAV has a single planned consumer and is not a long-audio source.
+            // Shared staged WAVs are copied by workers and deleted only after all Pass 6A workers finish.
+            val sharedStagedFilesToDeleteAfter6A = LinkedHashSet<File>()
+            val planned6ATasks = rawPlanned6ATasks.map { task ->
+                val src = task.stagedFile
+                if (src != null) {
+                    val refs = plannedStagedWavRefCount[src] ?: 0
+                    val isLongSource = src in longAudioSourceFiles
+                    val canConsume = refs == 1 && !isLongSource
+                    if (!canConsume && !isLongSource) {
+                        sharedStagedFilesToDeleteAfter6A.add(src)
+                    }
+                    task.copy(canConsumeInPlace = canConsume)
                 } else {
-                    runCatching { destFile.delete() }
+                    task
                 }
+            }
+
+            // 6A Phase 2 (Bounded parallel): normalize/slice WAVs and evaluate speech quality.
+            val evaluated6AResults = try {
+                AudioBatchWorkerPool.mapOrderedSuspend(planned6ATasks) { _, task ->
+                    try {
+                        if (Thread.currentThread().isInterrupted) {
+                            runCatching { task.destFile.delete() }
+                            throw InterruptedException("Archive import Pass 6A cancelled")
+                        }
+                        val writtenOk = when {
+                            task.stagedFile != null -> moveOrNormalizeStagedWav(
+                                stagedFile = task.stagedFile,
+                                destFile = task.destFile,
+                                canConsumeInPlace = task.canConsumeInPlace
+                            )
+                            task.normLongFile != null -> AudioWavNormalizer.sliceCanonicalMono16Wav(
+                                canonicalWavFile = task.normLongFile,
+                                startSec = task.sliceStartSec,
+                                endSec = task.sliceEndSec,
+                                outputWavFile = task.destFile
+                            )
+                            else -> false
+                        }
+                        if (Thread.currentThread().isInterrupted) {
+                            runCatching { task.destFile.delete() }
+                            throw InterruptedException("Archive import Pass 6A cancelled")
+                        }
+                        if (!writtenOk || !task.destFile.exists() || task.destFile.length() <= 44L) {
+                            runCatching { task.destFile.delete() }
+                            return@mapOrderedSuspend EvaluatedArchiveAudioResult(task = task, metrics = null)
+                        }
+                        val metrics = evaluateImportedWav(
+                            destFile = task.destFile,
+                            fallbackDurationMs = task.fallbackDurationMs,
+                            explicitQualityStatus = task.explicitQualityStatus
+                        )
+                        EvaluatedArchiveAudioResult(task = task, metrics = metrics)
+                    } catch (t: Throwable) {
+                        runCatching { task.destFile.delete() }
+                        throw t
+                    }
+                }
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    for (task in planned6ATasks) {
+                        runCatching { task.destFile.delete() }
+                    }
+                }
+                throw t
+            }
+            for (sharedFile in sharedStagedFilesToDeleteAfter6A) {
+                if (sharedFile.exists()) {
+                    runCatching { sharedFile.delete() }
+                }
+            }
+
+            // 6A Phase 3 (Sequential ordered assembly)
+            for (res in evaluated6AResults) {
+                val metrics = res.metrics ?: continue
+                appendEvaluatedWav(
+                    destFileName = res.task.destFileName,
+                    targetWord = res.task.targetWord,
+                    spkId = res.task.spkId,
+                    metrics = metrics,
+                    speakerNote = res.task.speakerNote
+                )
             }
 
             // 6B. Fallback filename matcher for WAVs not covered by structured metadata (excluding long-audio source files)
@@ -3181,6 +3409,8 @@ object ZipUtility {
             val nameIndexRegex = Regex("^([^_]+)_(\\d{1,4})_([^._]+).*\\.wav$", RegexOption.IGNORE_CASE)
             val indexWordRegex = Regex("^(\\d{1,4})_([^._]+).*\\.wav$", RegexOption.IGNORE_CASE)
 
+            // 6B Phase 1 (Sequential planning)
+            val planned6BTasks = ArrayList<PlannedArchiveAudioTask>(remainingWavs.size)
             for ((rawRelPath, stagedFile) in remainingWavs) {
                 currentCoroutineContext().ensureActive()
                 val wavName = rawRelPath.substringAfterLast('/')
@@ -3222,21 +3452,68 @@ object ZipUtility {
                 }
 
                 if (matchedWord != null) {
-                    val destFileName = "word_${matchedWord.id}_speaker_${matchedSpeakerId}_${System.currentTimeMillis()}_${importedWavCount}.wav"
-                    val destFile = File(projectDir, destFileName)
-                    val movedOk = moveOrNormalizeStagedWav(stagedFile, destFile, canConsumeInPlace = true)
-                    if (movedOk && destFile.exists() && destFile.length() > 44L) {
-                        persistImportedWav(
-                            destFile = destFile,
-                            destFileName = destFileName,
+                    val destFileName = "word_${matchedWord.id}_speaker_${matchedSpeakerId}_${importBaseEpoch}_${plannedDestIndex++}.wav"
+                    planned6BTasks.add(
+                        PlannedArchiveAudioTask(
                             targetWord = matchedWord,
                             spkId = matchedSpeakerId,
-                            fallbackDurationMs = 0L,
-                            explicitQualityStatus = "",
-                            speakerNote = ""
+                            destFileName = destFileName,
+                            destFile = File(projectDir, destFileName),
+                            stagedFile = stagedFile,
+                            canConsumeInPlace = true
                         )
+                    )
+                }
+            }
+
+            // 6B Phase 2 (Bounded parallel)
+            val evaluated6BResults = try {
+                AudioBatchWorkerPool.mapOrderedSuspend(planned6BTasks) { _, task ->
+                    try {
+                        if (Thread.currentThread().isInterrupted) {
+                            runCatching { task.destFile.delete() }
+                            throw InterruptedException("Archive import Pass 6B cancelled")
+                        }
+                        val src = task.stagedFile
+                        val movedOk = src != null && moveOrNormalizeStagedWav(src, task.destFile, canConsumeInPlace = true)
+                        if (Thread.currentThread().isInterrupted) {
+                            runCatching { task.destFile.delete() }
+                            throw InterruptedException("Archive import Pass 6B cancelled")
+                        }
+                        if (!movedOk || !task.destFile.exists() || task.destFile.length() <= 44L) {
+                            runCatching { task.destFile.delete() }
+                            return@mapOrderedSuspend EvaluatedArchiveAudioResult(task = task, metrics = null)
+                        }
+                        val metrics = evaluateImportedWav(
+                            destFile = task.destFile,
+                            fallbackDurationMs = 0L,
+                            explicitQualityStatus = ""
+                        )
+                        EvaluatedArchiveAudioResult(task = task, metrics = metrics)
+                    } catch (t: Throwable) {
+                        runCatching { task.destFile.delete() }
+                        throw t
                     }
                 }
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    for (task in planned6BTasks) {
+                        runCatching { task.destFile.delete() }
+                    }
+                }
+                throw t
+            }
+
+            // 6B Phase 3 (Sequential ordered assembly)
+            for (res in evaluated6BResults) {
+                val metrics = res.metrics ?: continue
+                appendEvaluatedWav(
+                    destFileName = res.task.destFileName,
+                    targetWord = res.task.targetWord,
+                    spkId = res.task.spkId,
+                    metrics = metrics,
+                    speakerNote = ""
+                )
             }
 
             val resolvedPrimarySpeakerId = when {
